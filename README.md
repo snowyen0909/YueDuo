@@ -7,18 +7,7 @@
 
 ---
 
-## 一、在 GitHub 上打包 iOS 安裝檔（不需要 Mac）
-
-1. 到 GitHub 建一個新的 **Public** repo（公開 repo 的 macOS 建置免費；私有 repo 會用掉較多額度）。
-2. 把這個資料夾裡的所有檔案上傳（包含 `.github` 資料夾）。
-   - 最簡單：repo 頁面 → **Add file → Upload files** → 把整個資料夾內容拖進去 → Commit。
-   - 注意 `.github` 是隱藏資料夾，Windows 檔案總管要開「顯示隱藏的項目」才看得到。
-3. 上傳後到 **Actions** 分頁，會自動開始跑 **Build iOS IPA**（約 10–20 分鐘）。
-   也可以點 **Run workflow** 手動觸發。
-4. 跑完後點進那次建置，最下面 **Artifacts** 下載 `legado_flutter-ipa`（解壓後是 `legado_flutter.ipa`）。
-
-## 二、安裝到 iPhone（Windows）
-
+#
 用 [Sideloadly](https://sideloadly.io/)：
 
 1. Windows 先安裝 iTunes 和 iCloud（**從 Apple 官網下載的版本**，不是 Microsoft Store 版）。
