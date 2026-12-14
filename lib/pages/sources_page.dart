@@ -300,9 +300,9 @@ class _SourcesPageState extends State<SourcesPage> {
                           subtitle: Padding(
                             padding: const EdgeInsets.only(top: 4),
                             child: Wrap(spacing: 4, runSpacing: 4, children: [
-                              if (s.group.isNotEmpty) Tag(s.group),
-                              if (s.type == 1) const Tag('有聲'),
-                              if (s.type == 2) const Tag('漫畫'),
+                              if (s.group.isNotEmpty) Tag(_groupLabel(s.group)),
+                              if (s.type == 1 && !s.group.contains('有聲')) const Tag('有聲'),
+                              if (s.type == 2 && !s.group.contains('漫畫')) const Tag('漫畫'),
                               if (s.type == 3) Tag('檔案（不支援）', color: cs.errorContainer),
                               if (s.exploreUrl.isNotEmpty) Tag('發現', color: cs.tertiaryContainer),
                               if (kind != LoginKind.none) Tag('需登入', color: cs.primaryContainer),
@@ -323,5 +323,11 @@ class _SourcesPageState extends State<SourcesPage> {
         );
       },
     );
+  }
+
+  static String _groupLabel(String g) {
+    final parts = g.split(RegExp(r'[,;，；]')).map((e) => e.trim()).where((e) => e.isNotEmpty).toList();
+    if (parts.length <= 2) return parts.join('、');
+    return '${parts.take(2).join('、')} +${parts.length - 2}';
   }
 }

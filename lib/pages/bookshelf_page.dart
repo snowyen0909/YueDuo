@@ -57,7 +57,7 @@ class _BookshelfPageState extends State<BookshelfPage> {
             onRefresh: _checkUpdates,
             child: CustomScrollView(
               slivers: [
-                SliverAppBar.large(
+                SliverAppBar.medium(
                   title: const Text('書架'),
                   actions: [
                     IconButton(

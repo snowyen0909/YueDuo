@@ -46,9 +46,18 @@ class _GeneratedCover extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final hue = (name.codeUnits.fold<int>(7, (a, b) => a * 31 + b) % 360).toDouble();
-    final c1 = HSLColor.fromAHSL(1, hue, 0.35, 0.42).toColor();
-    final c2 = HSLColor.fromAHSL(1, (hue + 30) % 360, 0.40, 0.28).toColor();
+    const palette = [
+      (Color(0xFF8E4B32), Color(0xFF4A2418)), // 赤陶
+      (Color(0xFF35506B), Color(0xFF1C2B3B)), // 靛藍
+      (Color(0xFF4F6B4A), Color(0xFF263524)), // 松綠
+      (Color(0xFF6B4E71), Color(0xFF34243A)), // 紫藤
+      (Color(0xFF9A7B4F), Color(0xFF4D3B22)), // 琥珀
+      (Color(0xFF3F6A68), Color(0xFF1D3332)), // 青瓷
+      (Color(0xFF7A3E48), Color(0xFF3B1C22)), // 胭脂
+      (Color(0xFF55595F), Color(0xFF2A2C30)), // 石墨
+    ];
+    final h = name.codeUnits.fold<int>(7, (a, b) => (a * 31 + b) & 0x7fffffff);
+    final (c1, c2) = palette[h % palette.length];
     final small = width < 60;
     return Container(
       decoration: BoxDecoration(

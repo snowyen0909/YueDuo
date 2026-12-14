@@ -69,11 +69,13 @@ class AnalyzeUrl {
     });
 
     // 舊式 searchKey / searchPage
-    s = s.replaceAll('searchKey', key ?? '');
-    s = s.replaceAllMapped(RegExp(r'searchPage([-+]\d+)?'), (m) {
-      final d = int.tryParse(m.group(1) ?? '') ?? 0;
-      return '${page + d}';
-    });
+    if (!s.startsWith('data:')) {
+      s = s.replaceAll('searchKey', key ?? '');
+      s = s.replaceAllMapped(RegExp(r'searchPage([-+]\d+)?'), (m) {
+        final d = int.tryParse(m.group(1) ?? '') ?? 0;
+        return '${page + d}';
+      });
+    }
 
     // {{key}} {{page}} {{page*20-20}}
     s = s.replaceAllMapped(RegExp(r'\{\{([\s\S]*?)\}\}'), (m) {
@@ -90,12 +92,12 @@ class AnalyzeUrl {
     String? body;
     String? charset;
     final hdrs = <String, String>{'User-Agent': defaultUA, ...headers};
-    final optMatch = RegExp(r'^([^{]*?)\s*,\s*(\{[\s\S]*\})\s*$').firstMatch(s);
+    final optMatch = _splitOptions(s);
     if (optMatch != null) {
       try {
-        final opt = jsonDecode(optMatch.group(2)!);
+        final opt = jsonDecode(optMatch.$2);
         if (opt is Map) {
-          s = optMatch.group(1)!;
+          s = optMatch.$1;
           method = '${opt['method'] ?? 'GET'}'.toUpperCase();
           final b = opt['body'];
           if (b != null) body = b is String ? b : jsonEncode(b);
@@ -112,14 +114,41 @@ class AnalyzeUrl {
     }
 
     var full = AnalyzeRule.absoluteUrl(baseUrl, s.trim());
-    full = _encodeQuery(full, charset);
+    if (!full.startsWith('data:')) full = _encodeQuery(full, charset);
     if (body != null && !body.trimLeft().startsWith('{') && !body.trimLeft().startsWith('[')) {
       body = _encodeForm(body, charset);
     }
     return AnalyzeUrl._(full, method, body, charset, hdrs);
   }
 
+  /// 找出網址後面的 `,{json 選項}`；網址本身可能含逗號（data:;base64,...），所以從第一個能解析成 JSON 的 ,{ 開始。
+  static (String, String)? _splitOptions(String s) {
+    var from = 0;
+    while (true) {
+      final i = s.indexOf(RegExp(r',\s*\{'), from);
+      if (i < 0) return null;
+      final rest = s.substring(i + 1).trim();
+      if (rest.endsWith('}')) {
+        try {
+          if (jsonDecode(rest) is Map) return (s.substring(0, i).trim(), rest);
+        } catch (_) {}
+      }
+      from = i + 1;
+    }
+  }
+
   Future<StrResponse> getStrResponse({Duration timeout = const Duration(seconds: 15)}) async {
+    // data: 網址不連網：Legado 把解出來的位元組轉成十六進位字串交給規則（書源再用 java.hexDecodeToString 還原）
+    if (url.startsWith('data:')) {
+      final m = RegExp(r'^data:[^,]*?;base64,([^,]*)').firstMatch(url);
+      if (m != null) {
+        final b64 = m.group(1)!.replaceAll(RegExp(r'\s'), '');
+        final bytes = base64.decode(b64.padRight((b64.length + 3) ~/ 4 * 4, '='));
+        return StrResponse(url, bytes.map((x) => x.toRadixString(16).padLeft(2, '0')).join());
+      }
+      final i = url.indexOf(',');
+      return StrResponse(url, i < 0 ? '' : Uri.decodeComponent(url.substring(i + 1)));
+    }
     var uri = Uri.parse(url);
     var m = method;
     var b = body;

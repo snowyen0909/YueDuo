@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../models/book.dart';
 import '../services/book_cache.dart';
 import '../store.dart';
+import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'change_source_sheet.dart';
 import 'reader_launcher.dart';
@@ -43,7 +44,7 @@ class _BookDetailPageState extends State<BookDetailPage> {
       setState(() => _chapters = toc);
       if (AppStore.instance.inShelf(book)) AppStore.instance.saveShelf();
     } catch (e) {
-      if (mounted) setState(() => _error = '$e');
+      if (mounted) setState(() => _error = friendlyError(e));
     }
   }
 
@@ -74,7 +75,7 @@ class _BookDetailPageState extends State<BookDetailPage> {
       if (mounted) toast(context, '已換到「${neu.originName}」');
     } catch (e) {
       if (mounted) {
-        toast(context, '換源失敗：$e');
+        toast(context, '換源失敗：${friendlyError(e)}');
         _load();
       }
     }
@@ -157,7 +158,7 @@ class _BookDetailPageState extends State<BookDetailPage> {
       body: CustomScrollView(slivers: [
         SliverAppBar(
           pinned: true,
-          expandedHeight: 280,
+          expandedHeight: 250,
           actions: [
             IconButton(tooltip: '換源', icon: const Icon(Icons.swap_horiz), onPressed: _changeSource),
             ValueListenableBuilder(
@@ -225,29 +226,46 @@ class _BookDetailPageState extends State<BookDetailPage> {
             padding: const EdgeInsets.fromLTRB(20, 4, 20, 0),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Row(children: [
-                Expanded(
-                  child: ListenableBuilder(
-                    listenable: store,
-                    builder: (_, __) => OutlinedButton.icon(
-                      style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
-                      icon: Icon(store.inShelf(book) ? Icons.bookmark_added : Icons.bookmark_add_outlined),
-                      label: Text(store.inShelf(book) ? '已在書架' : '加入書架'),
-                      onPressed: () => store.inShelf(book) ? store.removeFromShelf(book) : store.addToShelf(book),
-                    ),
-                  ),
+                ListenableBuilder(
+                  listenable: store,
+                  builder: (_, __) {
+                    final inShelf = store.inShelf(book);
+                    return SizedBox(
+                      height: 50,
+                      child: OutlinedButton(
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 14),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                        ),
+                        onPressed: () => inShelf ? store.removeFromShelf(book) : store.addToShelf(book),
+                        child: Row(mainAxisSize: MainAxisSize.min, children: [
+                          Icon(inShelf ? Icons.bookmark_added : Icons.bookmark_add_outlined, size: 20),
+                          const SizedBox(width: 6),
+                          Text(inShelf ? '已加入' : '書架'),
+                        ]),
+                      ),
+                    );
+                  },
                 ),
                 const SizedBox(width: 12),
                 Expanded(
-                  flex: 2,
-                  child: FilledButton.icon(
-                    style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
-                    icon: Icon(book.type == 1 ? Icons.headphones : Icons.chrome_reader_mode_outlined),
-                    label: Text(book.durChapterTitle.isNotEmpty ? '繼續：${book.durChapterTitle}' : (book.type == 1 ? '開始收聽' : '開始閱讀'),
-                        maxLines: 1, overflow: TextOverflow.ellipsis),
-                    onPressed: chapters == null || chapters.isEmpty ? null : () => _read(book.durChapterIndex),
+                  child: SizedBox(
+                    height: 50,
+                    child: FilledButton.icon(
+                      style: FilledButton.styleFrom(shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))),
+                      icon: Icon(book.type == 1 ? Icons.headphones : Icons.auto_stories),
+                      label: Text(book.durChapterTitle.isNotEmpty ? '繼續閱讀' : (book.type == 1 ? '開始收聽' : '開始閱讀')),
+                      onPressed: chapters == null || chapters.isEmpty ? null : () => _read(book.durChapterIndex),
+                    ),
                   ),
                 ),
               ]),
+              if (book.durChapterTitle.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text('上次讀到：${book.durChapterTitle}',
+                      maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12.5, color: cs.onSurfaceVariant)),
+                ),
               if (book.intro.isNotEmpty) ...[
                 const SizedBox(height: 18),
                 GestureDetector(

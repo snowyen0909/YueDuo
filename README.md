@@ -70,6 +70,14 @@
   `java.util.HashMap/ArrayList/Base64`、`android.util.Base64`、`Packages.*`、`JavaImporter`、`importPackage`、
   Java 字串方法（`equals`、`contains`、`replaceAll` 正則語意…）
 - **登入**：網頁登入（擷取所有 Cookie，**含 HttpOnly**）、帳號登入（`loginUi` 表單 + `login()`）、手動編輯 Cookie
+  - 登入頁的按鈕依書源的 `layout_flexBasisPercent` 排成格狀；按鈕執行時 `result` 是表單內容
+- **進階書源（聚合源）**
+  - `jsLib`：書源共用的 JS 函式庫，載入到全域，`this.getVariable()` 等寫法可用
+  - `data:;base64,...` 網址：不連網，內容以十六進位交給規則（同 Legado）
+  - `java.startBrowserAwait()`：開內建瀏覽器，按 ✓ 後把頁面 HTML 交回腳本（書源設定頁就是這樣）
+  - `java.startBrowser / refreshExplore / searchBook / toast / longToast`、`book.type` 回寫、`infoMap`
+  - 腳本把 `java.ajax` 包在 try/catch 裡也能正常運作（遇到未下載的網址時，之後的寫入與提示都暫緩，下載完重跑）
+- **發現頁互動元件**：下拉選單、輸入框、按鈕、`{{js}}` 連結、分類標籤
 
 **同步**：WebDAV（堅果雲、Nextcloud…）備份/還原書源、書架、設定；閱讀進度自動同步
 

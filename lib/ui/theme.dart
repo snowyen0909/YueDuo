@@ -4,6 +4,9 @@ import 'package:flutter/material.dart';
 class AppTheme {
   static const seed = Color(0xFFB4663F); // 赤陶色
 
+  /// 只有截圖測試會設定（載入思源黑體）；正式 App 用系統字型
+  static String? fontFamily;
+
   static ThemeData light() => _build(Brightness.light);
   static ThemeData dark() => _build(Brightness.dark);
 
@@ -18,7 +21,7 @@ class AppTheme {
       surfaceContainerHigh: isDark ? const Color(0xFF2A251F) : const Color(0xFFEBE4D9),
       surfaceContainerHighest: isDark ? const Color(0xFF332D26) : const Color(0xFFE4DCCF),
     );
-    final base = ThemeData(colorScheme: scheme, useMaterial3: true, brightness: b);
+    final base = ThemeData(colorScheme: scheme, useMaterial3: true, brightness: b, fontFamily: fontFamily);
     final t = base.textTheme;
     return base.copyWith(
       scaffoldBackgroundColor: scheme.surface,
@@ -73,6 +76,18 @@ class AppTheme {
     );
   }
 }
+
+/// 次要按鈕：中性底色，避免一整片主題色
+ButtonStyle neutralButton(ColorScheme cs, {double height = 44}) => FilledButton.styleFrom(
+      backgroundColor: cs.surfaceContainerHighest,
+      foregroundColor: cs.onSurface,
+      minimumSize: Size(0, height),
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+    );
+
+/// 錯誤訊息去掉 "Exception: " 之類的前綴
+String friendlyError(Object e) => '$e'.replaceFirst(RegExp(r'^(Exception|FormatException|HttpException|ClientException):\s*'), '');
 
 /// 閱讀器背景主題：(名稱, 背景, 文字)
 const readerThemes = <(String, Color, Color)>[

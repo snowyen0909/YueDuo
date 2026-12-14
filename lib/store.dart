@@ -180,10 +180,11 @@ class AppStore extends ChangeNotifier {
       shelf.insert(0, b);
     }
     saveShelf();
-    if (getB('syncProgress')) {
+    final dav = getB('syncProgress') ? WebDav.fromSettings() : null;
+    if (dav != null) {
       _syncTimer?.cancel();
       _syncTimer = Timer(const Duration(seconds: 5), () {
-        WebDav.fromSettings()?.uploadProgress(b).catchError((_) {});
+        dav.uploadProgress(b).catchError((_) {});
       });
     }
   }

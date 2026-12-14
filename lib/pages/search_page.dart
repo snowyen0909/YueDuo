@@ -3,13 +3,17 @@ import 'package:flutter/material.dart';
 import '../engine/web_book.dart';
 import '../models/book.dart';
 import '../store.dart';
+import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'book_detail_page.dart';
 
 /// 多書源並行搜尋，同名同作者的結果合併成一筆。
 class SearchPage extends StatefulWidget {
   final String? initial;
-  const SearchPage({super.key, this.initial});
+
+  /// 只用這個書源搜尋（書源自己的搜尋按鈕會指定）
+  final String? onlySource;
+  const SearchPage({super.key, this.initial, this.onlySource});
 
   @override
   State<SearchPage> createState() => _SearchPageState();
@@ -46,8 +50,11 @@ class _SearchPageState extends State<SearchPage> {
     if (key.isEmpty) return;
     FocusScope.of(context).unfocus();
     final id = ++_searchId;
+    final only = widget.onlySource;
     final sources = AppStore.instance.sources
-        .where((s) => s.enabled && s.searchUrl.isNotEmpty && (_group.isEmpty || s.group.contains(_group)))
+        .where((s) => only != null
+            ? s.url == only
+            : s.enabled && s.searchUrl.isNotEmpty && (_group.isEmpty || s.group.contains(_group)))
         .toList();
     setState(() {
       _groups.clear();
@@ -63,12 +70,12 @@ class _SearchPageState extends State<SearchPage> {
           final list = await WebBook(s).search(key);
           if (id != _searchId || !mounted) return;
           setState(() {
-            for (final b in list.where((b) => b.name.contains(key) || b.author.contains(key))) {
+            for (final b in list) {
               _groups.putIfAbsent('${b.name}|${b.author}', () => _Group()).books.add(b);
             }
           });
         } catch (e) {
-          _errors[s.name] = '$e';
+          _errors[s.name] = friendlyError(e);
         }
         if (id == _searchId && mounted) setState(() => _done++);
       }
@@ -116,7 +123,7 @@ class _SearchPageState extends State<SearchPage> {
         ),
       ),
       body: Column(children: [
-        if (allGroups.isNotEmpty)
+        if (allGroups.isNotEmpty && widget.onlySource == null)
           SizedBox(
             height: 48,
             child: ListView(

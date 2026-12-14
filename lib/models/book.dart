@@ -89,9 +89,47 @@ class BookChapter {
   static BookChapter fromJson(Map j, int i) => BookChapter('${j['t']}', '${j['u']}', i);
 }
 
-/// 發現頁的分類
+/// 發現頁的項目。Legado 新版除了「分類連結」，還有下拉選單、文字輸入、按鈕。
 class ExploreKind {
   final String title;
   final String url;
-  ExploreKind(this.title, this.url);
+
+  /// url（預設）/ select / text / button / toggle
+  final String type;
+
+  /// select / text / button 被操作時執行的 JS；infoMap 裡有目前各欄位的值
+  final String action;
+  final List<String> chars;
+  final String defaultValue;
+  final String viewName;
+
+  /// 版面寬度比例（layout_flexBasisPercent，0~1）
+  final double basis;
+
+  ExploreKind(this.title, this.url,
+      {this.type = 'url', this.action = '', this.chars = const [], this.defaultValue = '', this.viewName = '', this.basis = 0});
+
+  bool get isLink => type == 'url' || type.isEmpty;
+
+  /// url 是 {{java.xxx(...)}} 這種「點了執行 JS」的連結
+  bool get isScriptLink {
+    final u = url.trim();
+    return u.startsWith('{{') && u.endsWith('}}') && !u.contains('{{page}}') && !u.contains('{{key}}');
+  }
+
+  static ExploreKind fromJson(Map m) {
+    final style = m['style'] is Map ? m['style'] as Map : const {};
+    final chars = m['chars'];
+    String clean(dynamic v) => v == null ? '' : '$v'.replaceAll(RegExp(r"^'|'$"), '');
+    return ExploreKind(
+      '${m['title'] ?? m['name'] ?? ''}',
+      '${m['url'] ?? ''}'.replaceAll('{\\{', '{{'),
+      type: '${m['type'] ?? 'url'}',
+      action: '${m['action'] ?? ''}',
+      chars: chars is List ? chars.map((e) => '$e').toList() : (chars is String ? chars.split(',') : const []),
+      defaultValue: '${m['default'] ?? ''}',
+      viewName: clean(m['viewName']),
+      basis: (style['layout_flexBasisPercent'] as num?)?.toDouble() ?? 0,
+    );
+  }
 }

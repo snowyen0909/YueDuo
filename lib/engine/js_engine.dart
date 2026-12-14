@@ -29,7 +29,41 @@ class PendingFetch {
   final String spec;
   final String baseUrl;
   final BookSource? source;
-  PendingFetch(this.spec, this.baseUrl, this.source);
+
+  /// 'ajax'：下載網頁；'browser'：開內建瀏覽器等使用者按 ✓（startBrowserAwait）
+  final String kind;
+  final String title;
+  PendingFetch(this.spec, this.baseUrl, this.source, {this.kind = 'ajax', this.title = ''});
+}
+
+/// JS 需要 App 介面配合的動作（由 UI 層實作並設定到 [JsEngine.host]）。
+abstract class JsHost {
+  void toast(String msg, {bool long = false});
+
+  /// 開啟內建瀏覽器（不等待）
+  void openBrowser(String url, String title, {String? html});
+
+  /// 開啟內建瀏覽器並等使用者按 ✓，回傳頁面最後的 HTML；取消回傳 null。
+  Future<String?> browserAwait(String url, String title, {String? html});
+
+  /// 發現頁需要重新整理
+  void refreshExplore(String sourceUrl);
+
+  /// 用指定關鍵字搜尋
+  void searchBook(String key, {String? sourceUrl});
+}
+
+class _LogHost implements JsHost {
+  @override
+  void toast(String msg, {bool long = false}) => JsEngine.instance.logs.add('[toast] $msg');
+  @override
+  void openBrowser(String url, String title, {String? html}) => JsEngine.instance.logs.add('[browser] $title $url');
+  @override
+  Future<String?> browserAwait(String url, String title, {String? html}) async => null;
+  @override
+  void refreshExplore(String sourceUrl) {}
+  @override
+  void searchBook(String key, {String? sourceUrl}) {}
 }
 
 /// 執行書源 JS（對應 Legado 的 Rhino + JsExtensions）。
@@ -54,10 +88,25 @@ class JsEngine {
   final List<String> _bindingStack = [];
   final List<PendingFetch> _pending = [];
 
-  /// ajax 快取：網址規格 → 回應
-  final _cache = <String, _Cached>{}; // Dart 的 Map 字面值保留插入順序
-  static const _cacheMax = 200;
-  static const _cacheTtl = Duration(minutes: 10);
+  /// 本次執行已遇到未下載的網址：之後的寫入一律忽略（結果會被丟掉並重跑）
+  bool _tainted = false;
+
+  /// 本次執行產生、要等執行成功才送出的介面動作（提示、開瀏覽器…）
+  final List<void Function(JsHost)> _effects = [];
+
+  /// 介面動作的實作，由 App 設定
+  static JsHost host = _LogHost();
+
+  /// ajax / 瀏覽器結果快取，以每次 [run] 為範圍（同一個操作重跑時共用，操作結束就丟掉）
+  final Map<int, Map<String, StrResponse>> _scopes = {};
+  int _scope = 0;
+  int _scopeSeq = 0;
+
+  /// 目前已載入到 JS 全域的 jsLib（書源網址 + 內容雜湊）
+  String _libKey = '';
+
+  /// 一般解析時要看到的 infoMap（發現頁按鈕）
+  Map<String, dynamic>? _infoMap;
 
   /// org.jsoup 相容層：JS 端拿到的是編號，實際節點放在這裡（每次最外層 eval 結束後清空）
   final Map<int, Node> _nodes = {};
@@ -107,8 +156,10 @@ class JsEngine {
     String? key,
     int? page,
     String? nextChapterUrl,
+    Map<String, dynamic>? infoMap,
   }) {
     final rt = _runtime;
+    if (infoMap != null) _infoMap = infoMap;
     source ??= ctx?.source;
     book ??= ctx?.book;
     chapter ??= ctx?.chapter;
@@ -119,6 +170,12 @@ class JsEngine {
     _ctx = ctx;
     _source = source;
     _baseUrl = baseUrl;
+    if (_depth == 0) {
+      _tainted = false;
+      _effects.clear();
+    }
+    if (source != null) _ensureLib(rt, source);
+    final bookJson = book == null ? null : _bookJson(book);
 
     final bind = StringBuffer()
       ..write('result=${_lit(result)};')
@@ -126,7 +183,8 @@ class JsEngine {
       ..write('key=${jsonEncode(key ?? '')};')
       ..write('page=${page ?? 1};')
       ..write('source=__mkSource(${source == null ? 'null' : jsonEncode(_sourceJson(source))});')
-      ..write('book=__mkBook(${book == null ? 'null' : jsonEncode(book.toJson())});')
+      ..write('book=__mkBook(${bookJson == null ? 'null' : jsonEncode(bookJson)});')
+      ..write('infoMap=__mkInfo(${jsonEncode(_infoMap ?? {})});')
       ..write('chapter=${chapter == null ? 'null' : jsonEncode({'title': chapter.title, 'url': chapter.url, 'index': chapter.index})};')
       ..write('title=${jsonEncode(chapter?.title ?? '')};')
       ..write('nextChapterUrl=${jsonEncode(nextChapterUrl ?? '')};')
@@ -144,10 +202,26 @@ class JsEngine {
           r"return '\u0001S'+String(__r);})()";
       final out = rt.evaluate(wrapped).stringResult;
 
-      if (_pending.isNotEmpty) {
+      if (_pending.isNotEmpty || _tainted) {
         final list = List.of(_pending);
-        if (_depth == 1) _pending.clear();
+        if (_depth == 1) {
+          _pending.clear();
+          _effects.clear();
+        }
         throw NeedFetchException(list);
+      }
+      if (book != null && bookJson != null) _writeBackBook(rt, book, bookJson);
+      if (_depth == 1 && _effects.isNotEmpty) {
+        final fx = List.of(_effects);
+        _effects.clear();
+        // 介面動作延後到目前的同步解析結束後再做
+        scheduleMicrotask(() {
+          for (final f in fx) {
+            try {
+              f(host);
+            } catch (_) {}
+          }
+        });
       }
       if (!out.startsWith('\u0001') || out.length < 2) {
         _log('JS 執行失敗：$out');
@@ -179,20 +253,41 @@ class JsEngine {
   }
 
   /// 執行一段可能用到 java.ajax 的解析程式；遇到未下載的網址就下載後重跑。
+  /// 同一次 run 裡下載過的內容會保留到 run 結束。
   static Future<T> run<T>(FutureOr<T> Function() f) async {
-    for (var i = 0; i < 40; i++) {
-      try {
-        return await f();
-      } on NeedFetchException catch (e) {
-        await instance._prefetch(e.pending);
+    final e = instance;
+    final id = ++e._scopeSeq;
+    e._scopes[id] = {};
+    try {
+      for (var i = 0; i < 60; i++) {
+        final saved = e._scope;
+        e._scope = id;
+        try {
+          return await f();
+        } on NeedFetchException catch (ex) {
+          e._scope = saved;
+          await e._prefetch(id, ex.pending);
+        } finally {
+          e._scope = saved;
+        }
       }
+      throw Exception('JS 需要的網頁太多（超過 60 次 ajax）');
+    } finally {
+      e._scopes.remove(id);
     }
-    throw Exception('JS 需要的網頁太多（超過 40 次 ajax）');
   }
 
-  Future<void> _prefetch(List<PendingFetch> list) async {
+  Future<void> _prefetch(int scope, List<PendingFetch> list) async {
     final seen = <String>{};
-    await Future.wait(list.where((p) => seen.add(p.spec)).map((p) async {
+    final cache = _scopes[scope] ?? _scopes.putIfAbsent(0, () => {});
+    await Future.wait(list.where((p) => seen.add('${p.kind}|${p.spec}')).map((p) async {
+      if (p.kind == 'browser') {
+        final html = _dataHtml(p.spec);
+        final body = await host.browserAwait(html == null ? p.spec : 'about:blank', p.title, html: html);
+        cache['browser|${p.spec}|${p.title}'] =
+            body == null ? StrResponse(p.spec, '', code: -1) : StrResponse(p.spec, body, code: 200);
+        return;
+      }
       try {
         final res = await run(() => AnalyzeUrl(
               p.spec,
@@ -200,33 +295,28 @@ class JsEngine {
               headers: p.source?.headers ?? const {},
               source: p.source,
             ).getStrResponse());
-        _putCache(p.spec, res);
-      } catch (e) {
-        _log('ajax 失敗 ${p.spec}：$e');
-        _putCache(p.spec, StrResponse(p.spec, '', code: 0));
+        cache[p.spec] = res;
+      } catch (err) {
+        _log('ajax 失敗 ${p.spec}：$err');
+        cache[p.spec] = StrResponse(p.spec, '', code: 0);
       }
     }));
   }
 
-  void _putCache(String spec, StrResponse r) {
-    _cache.remove(spec);
-    _cache[spec] = _Cached(r, DateTime.now());
-    while (_cache.length > _cacheMax) {
-      _cache.remove(_cache.keys.first);
-    }
-  }
-
-  StrResponse? _getCache(String spec) {
-    final c = _cache[spec];
-    if (c == null) return null;
-    if (DateTime.now().difference(c.time) > _cacheTtl) {
-      _cache.remove(spec);
+  /// data:text/html;base64,... → HTML 內容
+  static String? _dataHtml(String url) {
+    final m = RegExp(r'^data:[^,]*?;base64,([^,]+)').firstMatch(url.trim());
+    if (m == null) return null;
+    try {
+      return utf8.decode(SymmetricCrypto.base64Decode(m.group(1)!), allowMalformed: true);
+    } catch (_) {
       return null;
     }
-    return c.res;
   }
 
-  void clearCache() => _cache.clear();
+  StrResponse? _getCache(String spec) => (_scopes[_scope] ?? _scopes[0])?[spec];
+
+  void clearCache() => _scopes.clear();
 
   /// 書源登入後保存的標頭（source.putLoginHeader 存的 JSON）。
   static Map<String, String>? loginHeaderOf(String sourceUrl) {
@@ -277,6 +367,7 @@ class JsEngine {
       case 'get':
         return _vars[_s(a, 0)] ?? '';
       case 'put':
+        if (!_canWrite) return null;
         final k = _s(a, 0);
         if (a.length < 2 || a[1] == null) {
           _vars.remove(k);
@@ -299,6 +390,7 @@ class JsEngine {
         }
         return els.map(_toJs).toList();
       case 'setContent':
+        if (!_canWrite) return null;
         _ctx?.setContent(a.isNotEmpty ? a[0] : '');
         if (a.length > 1 && a[1] != null) _ctx?.baseUrl = '${a[1]}';
         return null;
@@ -354,8 +446,44 @@ class JsEngine {
       case 'ua':
         return AnalyzeUrl.defaultUA;
       case 'log':
-        _log('[js] ${_s(a, 0)}');
+        if (_canWrite) _log('[js] ${_s(a, 0)}');
         return null;
+      case 'toast':
+        final msg = _s(a, 0).trim();
+        final long = a.length > 1 && a[1] == true;
+        if (msg.isNotEmpty) _effect((h) => h.toast(msg, long: long));
+        return null;
+      case 'startBrowser':
+        final url = _s(a, 0), title = _s(a, 1);
+        _effect((h) => h.openBrowser(url, title, html: _dataHtml(url)));
+        return null;
+      case 'startBrowserAwait':
+        final url = _s(a, 0), title = _s(a, 1);
+        final hit = _getCache('browser|$url|$title');
+        if (hit != null) {
+          if (hit.code == -1) throw Exception('使用者取消');
+          return {'body': hit.body, 'url': url, 'code': 200, 'headers': {}};
+        }
+        if (!_tainted) _pending.add(PendingFetch(url, _baseUrl, _source, kind: 'browser', title: title));
+        _tainted = true;
+        throw NeedFetchException(List.of(_pending));
+      case 'refreshExplore':
+        final u = _source?.url ?? '';
+        _effect((h) => h.refreshExplore(u));
+        return null;
+      case 'searchBook':
+        final k = _s(a, 0);
+        final u = _source?.url;
+        _effect((h) => h.searchBook(k, sourceUrl: u));
+        return null;
+      case 'deviceId':
+        var id = KvStore.instance.get('deviceId');
+        if (id == null) {
+          final r = Random.secure();
+          id = List.generate(16, (_) => r.nextInt(16).toRadixString(16)).join();
+          KvStore.instance.put('deviceId', id);
+        }
+        return id;
 
       // Cookie
       case 'cookieGet':
@@ -363,12 +491,15 @@ class JsEngine {
       case 'cookieKey':
         return CookieStore.instance.getKey(_s(a, 0), _s(a, 1));
       case 'cookieSet':
+        if (!_canWrite) return null;
         CookieStore.instance.setCookie(_s(a, 0), _s(a, 1));
         return null;
       case 'cookieReplace':
+        if (!_canWrite) return null;
         CookieStore.instance.replaceCookie(_s(a, 0), _s(a, 1));
         return null;
       case 'cookieRemove':
+        if (!_canWrite) return null;
         CookieStore.instance.removeCookie(_s(a, 0));
         return null;
 
@@ -376,6 +507,7 @@ class JsEngine {
       case 'cacheGet':
         return KvStore.instance.get('cache_${_s(a, 0)}');
       case 'cachePut':
+        if (!_canWrite) return null;
         KvStore.instance.put('cache_${_s(a, 0)}', a.length > 1 && a[1] != null ? '${a[1]}' : null,
             seconds: a.length > 2 && a[2] is num ? (a[2] as num).toInt() : 0);
         return null;
@@ -384,21 +516,25 @@ class JsEngine {
       case 'srcVarGet':
         return KvStore.instance.get('srcVar_${_s(a, 0)}') ?? '';
       case 'srcVarSet':
+        if (!_canWrite) return null;
         KvStore.instance.put('srcVar_${_s(a, 0)}', a.length > 1 && a[1] != null ? '${a[1]}' : null);
         return null;
       case 'srcGet':
         return KvStore.instance.get('src_${_s(a, 0)}_${_s(a, 1)}') ?? '';
       case 'srcPut':
+        if (!_canWrite) return null;
         KvStore.instance.put('src_${_s(a, 0)}_${_s(a, 1)}', _s(a, 2));
         return null;
       case 'loginHeaderGet':
         return KvStore.instance.get('loginHeader_${_s(a, 0)}');
       case 'loginHeaderPut':
+        if (!_canWrite) return null;
         KvStore.instance.put('loginHeader_${_s(a, 0)}', _s(a, 1));
         return null;
       case 'loginInfoGet':
         return KvStore.instance.get('loginInfo_${_s(a, 0)}');
       case 'loginInfoPut':
+        if (!_canWrite) return null;
         KvStore.instance.put('loginInfo_${_s(a, 0)}', _s(a, 1));
         return null;
 
@@ -508,17 +644,68 @@ class JsEngine {
     return SymmetricCrypto(_s(a, 0, 'AES/ECB/PKCS5Padding'), bytes(a[1], enc) ?? const [], bytes(a.length > 2 ? a[2] : null, enc));
   }
 
+  /// 只記錄「第一個」未下載的網址：之後的呼叫可能是用假資料算出來的，不能信。
   StrResponse? _ajaxNoThrow(String spec) {
     final hit = _getCache(spec);
     if (hit != null) return hit;
-    _pending.add(PendingFetch(spec, _baseUrl.isNotEmpty ? _baseUrl : (_source?.url ?? ''), _source));
+    if (!_tainted) {
+      _pending.add(PendingFetch(spec, _baseUrl.isNotEmpty ? _baseUrl : (_source?.url ?? ''), _source));
+    }
     return null;
   }
 
   StrResponse? _ajax(String spec) {
     final r = _ajaxNoThrow(spec);
-    if (r == null) throw NeedFetchException(List.of(_pending));
+    if (r == null) {
+      _tainted = true;
+      throw NeedFetchException(List.of(_pending));
+    }
     return r;
+  }
+
+  /// 會改變狀態的動作：執行已經被標記為要重跑時就略過
+  bool get _canWrite => !_tainted;
+
+  void _effect(void Function(JsHost) f) {
+    if (!_tainted) _effects.add(f);
+  }
+
+  void _ensureLib(JavascriptRuntime rt, BookSource s) {
+    final lib = '${s.raw['jsLib'] ?? ''}';
+    if (lib.trim().isEmpty) return;
+    final key = '${s.url}#${lib.hashCode}';
+    if (_libKey == key) return;
+    // 最上層的 let/const 改成 var，才能重複載入（切換書源時）而不會「重複宣告」
+    final code = lib.replaceFirst('\uFEFF', '').replaceAllMapped(RegExp(r'^(let|const)(\s)', multiLine: true), (m) => 'var${m.group(2)}');
+    final r = rt.evaluate(code);
+    if (r.isError) _log('jsLib 載入失敗（${s.name}）：${r.stringResult}');
+    _libKey = key;
+  }
+
+  Map<String, dynamic> _bookJson(Book b) => {
+        ...b.toJson(),
+        'order': AppStoreBridge.inShelf?.call(b) == true ? 1 : 0,
+      };
+
+  /// JS 可能改了 book.type / book.durChapterIndex，寫回 Dart 的 Book
+  void _writeBackBook(JavascriptRuntime rt, Book b, Map<String, dynamic> before) {
+    final r = rt.evaluate("book?JSON.stringify({t:book.type,d:book.durChapterIndex}):''").stringResult;
+    if (r.isEmpty || !r.startsWith('{')) return;
+    try {
+      final m = jsonDecode(r) as Map;
+      final t = m['t'];
+      if (t is num && t.toInt() != before['type']) b.type = legadoTypeToLocal(t.toInt());
+      final d = m['d'];
+      if (d is num && d.toInt() != before['durChapterIndex'] && d >= 0) b.durChapterIndex = d.toInt();
+    } catch (_) {}
+  }
+
+  /// Legado 的書籍類型：舊版 0 文字 / 1 有聲 / 2 圖片；新版位元旗標 8 文字 / 32 有聲 / 64 圖片
+  static int legadoTypeToLocal(int t) {
+    if (t <= 3) return t == 3 ? 0 : t;
+    if (t & 32 != 0) return 1;
+    if (t & 64 != 0) return 2;
+    return 0;
   }
 
   AnalyzeRule? _ctxFor(dynamic content) {
@@ -638,16 +825,26 @@ var java = {
   timeFormatUTC: function (t, f, h) { return __legado.call('timeFormatUTC', [Number(t), f || 'yyyy-MM-dd HH:mm:ss', Number(h || 0)]); },
   getCookie: function (t, k) { return k ? cookie.getKey(t, k) : cookie.getCookie(t); },
   randomUUID: function () { return __legado.call('uuid', []); },
-  androidId: function () { return 'legado-flutter'; },
-  deviceID: function () { return 'legado-flutter'; },
   getWebViewUA: function () { return __legado.call('ua', []); },
   t2s: function (s) { return s; },
   s2t: function (s) { return s; },
   log: function (m) { __legado.call('log', [String(m)]); return m; },
   logType: function (m) { __legado.call('log', [typeof m]); },
-  toast: function (m) { __legado.call('log', [String(m)]); },
-  longToast: function (m) { __legado.call('log', [String(m)]); }
+  toast: function (m) { __legado.call('toast', [String(m), false]); },
+  longToast: function (m) { __legado.call('toast', [String(m), true]); },
+  startBrowser: function (u, t) { __legado.call('startBrowser', [String(u), String(t || '')]); },
+  startBrowserAwait: function (u, t) { return __legado.resp(__legado.call('startBrowserAwait', [String(u), String(t || '')])); },
+  showReadingBrowser: function (u, t) { __legado.call('startBrowser', [String(u), String(t || '')]); },
+  startBrowserDp: function (u, t) { __legado.call('startBrowser', [String(u), String(t || '')]); },
+  showBrowser: function (u, h, j, o) { __legado.call('startBrowser', [h ? 'data:text/html;base64,' + java.base64Encode(String(h)) : String(u), '']); },
+  refreshExplore: function () { __legado.call('refreshExplore', []); },
+  searchBook: function (k) { __legado.call('searchBook', [String(k)]); },
+  open: function (what, k) { if (String(what) === 'search') java.searchBook(k); },
+  reLoginView: function () {},
+  importScript: function () { return ''; }
 };
+java.androidId = function () { return __legado.call('deviceId', []); };
+java.deviceID = java.androidId;
 var cookie = {
   getCookie: function (t) { return __legado.call('cookieGet', [String(t)]); },
   getKey: function (t, k) { return __legado.call('cookieKey', [String(t), String(k)]); },
@@ -677,8 +874,19 @@ function __mkSource(o) {
   o.getLoginInfoMap = function () { try { return JSON.parse(o.getLoginInfo() || '{}'); } catch (e) { return {}; } };
   return o;
 }
+function __mkInfo(o) {
+  o = o || {};
+  Object.defineProperty(o, 'get', { value: function (k) { return o[k] === undefined ? null : o[k]; }, enumerable: false });
+  Object.defineProperty(o, 'put', { value: function (k, v) { o[k] = v; return v; }, enumerable: false });
+  return o;
+}
+var infoMap = __mkInfo({});
 function __mkBook(o) {
   if (!o) return null;
+  if (o.order === undefined) o.order = 0;
+  o.readConfig = o.readConfig || {};
+  o.setUseReplaceRule = function (v) { o.readConfig.useReplaceRule = !!v; };
+  o.getUseReplaceRule = function () { return !!o.readConfig.useReplaceRule; };
   o.getVariable = function (k) { return __legado.call('srcGet', ['book:' + o.bookUrl, String(k || '')]); };
   o.putVariable = function (k, v) { __legado.call('srcPut', ['book:' + o.bookUrl, String(k), String(v)]); };
   return o;
@@ -865,8 +1073,7 @@ function __mkBook(o) {
 ''';
 }
 
-class _Cached {
-  final StrResponse res;
-  final DateTime time;
-  _Cached(this.res, this.time);
+/// 引擎需要知道書是否在書架上（book.order），由 App 設定，避免引擎直接依賴 UI 狀態
+class AppStoreBridge {
+  static bool Function(Book)? inShelf;
 }

@@ -88,7 +88,7 @@ class WebBook {
     if (raw.startsWith('[')) {
       try {
         for (final e in jsonDecode(raw) as List) {
-          if (e is Map && e['title'] != null) out.add(ExploreKind('${e['title']}', '${e['url'] ?? ''}'));
+          if (e is Map && (e['title'] ?? e['name']) != null) out.add(ExploreKind.fromJson(e));
         }
         return out;
       } catch (_) {}
@@ -102,6 +102,14 @@ class WebBook {
       out.add(ExploreKind(line.substring(0, i).trim(), line.substring(i + 2).trim()));
     }
     return out;
+  }
+
+  /// 執行發現頁按鈕 / 下拉選單 / 文字框的動作，或 {{js}} 連結。
+  Future<void> exploreAction(String code, Map<String, dynamic> infoMap) async {
+    var js = code.trim();
+    if (js.startsWith('{{') && js.endsWith('}}')) js = js.substring(2, js.length - 2);
+    if (js.isEmpty) return;
+    await JsEngine.run(() => JsEngine.instance.eval(js, source: source, baseUrl: source.url, infoMap: infoMap));
   }
 
   Future<List<Book>> explore(String url, {int page = 1}) async {

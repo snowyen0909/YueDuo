@@ -114,7 +114,7 @@ class _ReaderPageState extends State<ReaderPage> {
     } catch (e) {
       if (mounted && _ci == i) {
         setState(() {
-          _error = '$e';
+          _error = friendlyError(e);
           _loading = false;
         });
       }
@@ -188,11 +188,12 @@ class _ReaderPageState extends State<ReaderPage> {
         lineHeight: store.getD('lineHeight'),
         paraSpacing: store.getD('paraSpacing'),
         color: readerThemes[store.get<int>('readerTheme').clamp(0, readerThemes.length - 1)].$3,
+        fontFamily: Theme.of(context).textTheme.bodyMedium?.fontFamily,
       );
 
   void _relayout(Size size, ReaderStyle style) {
     final key = '$_ci|${size.width.round()}x${size.height.round()}|${style.fontSize}|${style.lineHeight}|'
-        '${style.paraSpacing}|${_content.hashCode}';
+        '${style.paraSpacing}|${style.fontFamily}|${_content.hashCode}';
     if (key == _layoutKey) return;
     _layoutKey = key;
     _pages = paginate(_chapters[_ci].title, _content ?? '', size, style);
@@ -498,7 +499,7 @@ class _ReaderPageState extends State<ReaderPage> {
     } catch (e) {
       if (mounted) {
         setState(() => _loading = false);
-        toast(context, '換源失敗：$e');
+        toast(context, '換源失敗：${friendlyError(e)}');
       }
     }
   }

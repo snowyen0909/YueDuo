@@ -22,12 +22,36 @@ class ReaderStyle {
   final double lineHeight;
   final double paraSpacing;
   final Color color;
-  const ReaderStyle({required this.fontSize, required this.lineHeight, required this.paraSpacing, required this.color});
 
-  TextStyle get body => TextStyle(fontSize: fontSize, height: lineHeight, color: color, letterSpacing: 0.4);
-  StrutStyle get bodyStrut => StrutStyle(fontSize: fontSize, height: lineHeight, forceStrutHeight: true);
-  TextStyle get title => TextStyle(fontSize: fontSize * 1.35, height: 1.5, color: color, fontWeight: FontWeight.w700);
-  StrutStyle get titleStrut => StrutStyle(fontSize: fontSize * 1.35, height: 1.5, forceStrutHeight: true);
+  /// 量字與畫字必須用同一個字型，否則換行位置不同會溢出
+  final String? fontFamily;
+  const ReaderStyle({required this.fontSize, required this.lineHeight, required this.paraSpacing, required this.color, this.fontFamily});
+
+  // inherit: false —— 不吃主題的預設文字樣式（例如 Material 3 的 leadingDistribution），
+  // 這樣 TextPainter 量出來的高度和畫面上的 Text 完全一致。
+  TextStyle _style(double size, double h, FontWeight w) => TextStyle(
+        inherit: false,
+        fontSize: size,
+        height: h,
+        color: color,
+        fontWeight: w,
+        letterSpacing: w == FontWeight.w400 ? 0.4 : 0,
+        fontFamily: fontFamily,
+        leadingDistribution: TextLeadingDistribution.even,
+        textBaseline: TextBaseline.alphabetic,
+      );
+  StrutStyle _strut(double size, double h) => StrutStyle(
+        fontSize: size,
+        height: h,
+        forceStrutHeight: true,
+        fontFamily: fontFamily,
+        leadingDistribution: TextLeadingDistribution.even,
+      );
+
+  TextStyle get body => _style(fontSize, lineHeight, FontWeight.w400);
+  StrutStyle get bodyStrut => _strut(fontSize, lineHeight);
+  TextStyle get title => _style(fontSize * 1.35, 1.5, FontWeight.w700);
+  StrutStyle get titleStrut => _strut(fontSize * 1.35, 1.5);
   double get gap => fontSize * paraSpacing;
 }
 
@@ -66,6 +90,18 @@ List<TextPage> paginate(String title, String content, Size size, ReaderStyle sty
       starts.add(tp.getLineBoundary(TextPosition(offset: pos)).start);
       top += l.height;
     }
+    double measure(String frag) {
+      final p = TextPainter(
+        text: TextSpan(text: frag, style: ts),
+        textDirection: TextDirection.ltr,
+        strutStyle: strut,
+        textScaler: TextScaler.noScaling,
+      )..layout(maxWidth: size.width);
+      final h = p.height;
+      p.dispose();
+      return h;
+    }
+
     var i = 0;
     while (i < lines.length) {
       final avail = size.height - used;
@@ -75,20 +111,29 @@ List<TextPage> paginate(String title, String content, Size size, ReaderStyle sty
         h += lines[i + take].height;
         take++;
       }
-      if (take == 0) {
-        if (items.isEmpty) {
-          take = 1; // 單行就比整頁高（極端字級），硬塞
-          h = lines[i].height;
-        } else {
-          flush();
-          continue;
-        }
+      if (take == 0 && items.isNotEmpty) {
+        flush();
+        continue;
       }
-      final endLine = i + take - 1;
-      final complete = endLine == lines.length - 1;
-      final from = starts[i];
-      final to = complete ? text.length : starts[endLine + 1];
-      items.add(PageItem(text.substring(from, to).trimRight(), isTitle: isTitle, gapAfter: complete ? gapAfter : 0));
+      if (take == 0) take = 1; // 單行就比整頁高（極端字級），硬塞
+      // 逐行加總的高度會比實際排版略小（行距的上下留白），用實際排版高度再確認一次
+      late String frag;
+      late int to;
+      late bool complete;
+      while (true) {
+        final endLine = i + take - 1;
+        complete = endLine == lines.length - 1;
+        to = complete ? text.length : starts[endLine + 1];
+        frag = text.substring(starts[i], to).trimRight();
+        h = measure(frag);
+        if (used + h <= size.height + 0.5 || take == 1) break;
+        take--;
+      }
+      if (used + h > size.height + 0.5 && items.isNotEmpty) {
+        flush();
+        continue;
+      }
+      items.add(PageItem(frag, isTitle: isTitle, gapAfter: complete ? gapAfter : 0));
       if (!isTitle) lastEnd = offset + to;
       used += h + (complete ? gapAfter : 0);
       i += take;
@@ -123,14 +168,15 @@ class PageView2 extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        for (final it in page.items) ...[
+        for (var i = 0; i < page.items.length; i++) ...[
           Text(
-            it.text,
-            style: it.isTitle ? style.title : style.body,
-            strutStyle: it.isTitle ? style.titleStrut : style.bodyStrut,
+            page.items[i].text,
+            style: page.items[i].isTitle ? style.title : style.body,
+            strutStyle: page.items[i].isTitle ? style.titleStrut : style.bodyStrut,
             textScaler: TextScaler.noScaling,
           ),
-          if (it.gapAfter > 0) SizedBox(height: it.gapAfter),
+          // 頁尾最後一段後面的段距不用畫（分頁時允許它超出頁面）
+          if (page.items[i].gapAfter > 0 && i < page.items.length - 1) SizedBox(height: page.items[i].gapAfter),
         ],
       ],
     );
