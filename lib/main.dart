@@ -29,6 +29,7 @@ class MyApp extends StatelessWidget {
       listenable: store,
       builder: (_, __) {
         AppTheme.paletteIndex = store.get<int?>('palette') ?? 0;
+        AppTheme.custom = paletteFromMap(store.get<Map?>('customPalette'));
         return MaterialApp(
         title: '閱讀',
         navigatorKey: navigatorKey,

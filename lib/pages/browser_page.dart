@@ -7,6 +7,61 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
 import '../engine/analyze_url.dart';
 import '../engine/cookie_store.dart';
+import '../store.dart';
+
+/// 電腦版瀏覽器的 User-Agent（macOS Safari）
+const desktopUA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 '
+    '(KHTML, like Gecko) Version/17.0 Safari/605.1.15';
+
+bool get browserDesktop => AppStore.instance.getB('browserDesktop');
+
+/// 內建瀏覽器設定：依「電腦版／手機版」切換 User-Agent 與排版模式
+InAppWebViewSettings browserSettings() {
+  final desktop = browserDesktop;
+  return InAppWebViewSettings(
+    userAgent: desktop ? desktopUA : AnalyzeUrl.defaultUA,
+    preferredContentMode: desktop ? UserPreferredContentMode.DESKTOP : UserPreferredContentMode.MOBILE,
+    useWideViewPort: true,
+    loadWithOverviewMode: desktop,
+    javaScriptEnabled: true,
+    mediaPlaybackRequiresUserGesture: false,
+    allowsInlineMediaPlayback: true,
+  );
+}
+
+/// 右上角的「電腦版／手機版」切換鈕
+class UaToggleButton extends StatelessWidget {
+  final InAppWebViewController? Function() controller;
+  const UaToggleButton({super.key, required this.controller});
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: AppStore.instance,
+      builder: (context, _) {
+        final desktop = browserDesktop;
+        return IconButton(
+          tooltip: desktop ? '目前：電腦版（點一下切換成手機版）' : '目前：手機版（點一下切換成電腦版）',
+          icon: Icon(desktop ? Icons.desktop_windows_outlined : Icons.phone_iphone),
+          onPressed: () async {
+            final messenger = ScaffoldMessenger.maybeOf(context);
+            await AppStore.instance.set('browserDesktop', !desktop);
+            final c = controller();
+            if (c != null) {
+              try {
+                await c.setSettings(settings: browserSettings());
+                await c.reload();
+              } catch (_) {}
+            }
+            messenger
+              ?..hideCurrentSnackBar()
+              ..showSnackBar(SnackBar(content: Text(desktop ? '已切換成手機版網頁' : '已切換成電腦版網頁'), duration: const Duration(seconds: 1)));
+          },
+        );
+      },
+    );
+  }
+}
 
 /// 內建瀏覽器：書源的 java.startBrowser / startBrowserAwait 都用這頁。
 /// - [awaitResult] 為 true 時右上角有 ✓，按下回傳頁面目前的 HTML（書源設定頁就是這樣讀回設定）
@@ -74,6 +129,7 @@ class _BrowserPageState extends State<BrowserPage> {
               Text(Uri.tryParse(_current)?.host ?? '', style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant)),
           ]),
           actions: [
+            UaToggleButton(controller: () => _web),
             IconButton(tooltip: '重新整理', icon: const Icon(Icons.refresh), onPressed: () => _web?.reload()),
             if (widget.awaitResult)
               Padding(
@@ -92,12 +148,7 @@ class _BrowserPageState extends State<BrowserPage> {
                 initialData: widget.html == null
                     ? null
                     : InAppWebViewInitialData(data: widget.html!, baseUrl: WebUri('https://localhost/'), mimeType: 'text/html', encoding: 'utf-8'),
-                initialSettings: InAppWebViewSettings(
-                  userAgent: AnalyzeUrl.defaultUA,
-                  javaScriptEnabled: true,
-                  mediaPlaybackRequiresUserGesture: false,
-                  allowsInlineMediaPlayback: true,
-                ),
+                initialSettings: browserSettings(),
                 onWebViewCreated: (c) => _web = c,
                 onProgressChanged: (_, p) => setState(() => _progress = p / 100),
                 onTitleChanged: (_, t) => setState(() => _pageTitle = t ?? ''),

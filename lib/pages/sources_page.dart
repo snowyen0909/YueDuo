@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+
+import 'source_editor_page.dart';
 import 'package:flutter/services.dart';
 
 import '../models/book_source.dart';
@@ -131,6 +133,16 @@ class _SourcesPageState extends State<SourcesPage> {
               _importClipboard();
             },
           ),
+          const Divider(),
+          ListTile(
+            leading: const Icon(Icons.post_add),
+            title: const Text('新建書源'),
+            subtitle: const Text('自己寫規則，可邊寫邊除錯'),
+            onTap: () {
+              Navigator.pop(c);
+              Navigator.push(context, MaterialPageRoute(builder: (_) => const SourceEditorPage()));
+            },
+          ),
         ]),
       ),
     );
@@ -150,6 +162,14 @@ class _SourcesPageState extends State<SourcesPage> {
               subtitle: Text([s.url, if (s.comment.isNotEmpty) s.comment].join('\n'), maxLines: 3, overflow: TextOverflow.ellipsis),
             ),
             const Divider(),
+            ListTile(
+              leading: const Icon(Icons.edit_note),
+              title: const Text('編輯書源'),
+              onTap: () {
+                Navigator.pop(c);
+                Navigator.push(context, MaterialPageRoute(builder: (_) => SourceEditorPage(source: s)));
+              },
+            ),
             if (kind != LoginKind.none)
               ListTile(
                 leading: const Icon(Icons.login),

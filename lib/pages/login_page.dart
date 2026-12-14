@@ -6,13 +6,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
 import '../engine/analyze_rule.dart';
-import '../engine/analyze_url.dart';
 import '../engine/cookie_store.dart';
 import '../engine/js_engine.dart';
 import '../engine/kv_store.dart';
 import '../models/book_source.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+import 'browser_page.dart';
 
 /// 書源登入的兩種形式
 enum LoginKind { none, web, form }
@@ -62,6 +62,7 @@ class _WebLoginPageState extends State<WebLoginPage> {
       widget.url ?? AnalyzeRule.absoluteUrl(widget.source.url, widget.source.loginUrl.split(',{').first.trim());
   final _cookies = CookieManager.instance();
   double _progress = 0;
+  InAppWebViewController? _web;
   String _current = '';
   bool _ready = false;
 
@@ -103,6 +104,7 @@ class _WebLoginPageState extends State<WebLoginPage> {
       appBar: AppBar(
         title: Text('登入：${widget.source.name}', style: const TextStyle(fontSize: 16)),
         actions: [
+          UaToggleButton(controller: () => _web),
           FilledButton.tonal(
             onPressed: () async {
               final n = await _grab();
@@ -122,7 +124,8 @@ class _WebLoginPageState extends State<WebLoginPage> {
           ? const Center(child: CircularProgressIndicator())
           : InAppWebView(
               initialUrlRequest: URLRequest(url: WebUri(_url)),
-              initialSettings: InAppWebViewSettings(userAgent: AnalyzeUrl.defaultUA, javaScriptEnabled: true),
+              initialSettings: browserSettings(),
+              onWebViewCreated: (c) => _web = c,
               onProgressChanged: (_, p) => setState(() => _progress = p / 100),
               onLoadStop: (_, u) {
                 if (u != null) _current = u.toString();

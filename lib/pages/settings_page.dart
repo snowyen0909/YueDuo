@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
 
+import '../version.dart';
+import 'palette_editor_page.dart';
+
 import '../engine/js_engine.dart';
 import '../services/book_cache.dart';
 import '../services/webdav.dart';
@@ -108,6 +111,31 @@ class _SettingsPageState extends State<SettingsPage> {
                     dark: Theme.of(context).brightness == Brightness.dark,
                     onTap: () => store.set('palette', i),
                   ),
+                if (store.get<Map?>('customPalette') != null)
+                  _PaletteSwatch(
+                    palette: paletteFromMap(store.get<Map?>('customPalette')),
+                    selected: (store.get<int?>('palette') ?? 0) == palettes.length,
+                    dark: Theme.of(context).brightness == Brightness.dark,
+                    onTap: () => (store.get<int?>('palette') ?? 0) == palettes.length
+                        ? Navigator.push(context, MaterialPageRoute(builder: (_) => const PaletteEditorPage()))
+                        : store.set('palette', palettes.length),
+                  ),
+                GestureDetector(
+                  onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const PaletteEditorPage())),
+                  child: Column(children: [
+                    Container(
+                      width: 64,
+                      height: 60,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: cs.outlineVariant),
+                      ),
+                      child: Icon(store.get<Map?>('customPalette') == null ? Icons.add : Icons.palette_outlined, color: cs.onSurfaceVariant),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(store.get<Map?>('customPalette') == null ? '自訂' : '編輯自訂', style: const TextStyle(fontSize: 12)),
+                  ]),
+                ),
               ],
             ),
           ),
@@ -196,6 +224,11 @@ class _SettingsPageState extends State<SettingsPage> {
               title: const Text('閱讀 · Flutter 版'),
               subtitle: const Text('相容 Legado（開源閱讀）書源 · GPL-3.0'),
             ),
+            ListTile(
+              leading: const Icon(Icons.new_releases_outlined),
+              title: const Text('版本'),
+              trailing: Text('$appVersion（$appBuild）', style: TextStyle(color: cs.onSurfaceVariant)),
+            ),
           ]),
         ]),
       ),
@@ -215,7 +248,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 padding: const EdgeInsets.all(16),
                 itemCount: logs.length,
                 separatorBuilder: (_, __) => const Divider(),
-                itemBuilder: (_, i) => SelectableText(logs[i], style: const TextStyle(fontSize: 12, fontFamily: 'monospace')),
+                itemBuilder: (_, i) => SelectableText(logs[i], style: TextStyle(fontSize: 12, fontFamily: monoFamily, fontFamilyFallback: monoFallback)),
               ),
       ),
     );

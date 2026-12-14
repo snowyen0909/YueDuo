@@ -49,7 +49,7 @@ jobs:
         run: flutter test test/js_cookie_test.dart test/crypto_xpath_rhino_test.dart
 
       - name: Build (unsigned)
-        run: flutter build ios --release --no-codesign
+        run: flutter build ios --release --no-codesign --build-number=${{ github.run_number }} --dart-define=BUILD_NUMBER=${{ github.run_number }}
 
       - name: Package IPA
         run: |

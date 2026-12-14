@@ -22,13 +22,41 @@ const palettes = <Palette>[
       Color(0xFF121110), Color(0xFF1C1A17), Color(0xFF26231F), Color(0xFFECE4D6), Color(0xFFA0968A), Color(0xFFE07A5F)),
 ];
 
+/// 自訂配色：只要挑日間的 主色／背景／卡片／文字，其餘（含夜間）自動推算。
+Palette customPalette(Color accent, Color bg, Color card, Color ink, {Color? nAccent, Color? nBg, Color? nCard, Color? nInk}) {
+  final deep = Color.lerp(bg, ink, 0.07)!;
+  final inkSoft = Color.lerp(ink, bg, 0.45)!;
+  final hsl = HSLColor.fromColor(bg);
+  final nb = nBg ?? hsl.withLightness(0.055).withSaturation((hsl.saturation * 0.6).clamp(0, 0.3)).toColor();
+  final nc = nCard ?? Color.lerp(nb, Colors.white, 0.05)!;
+  final ni = nInk ?? Color.lerp(nb, Colors.white, 0.9)!;
+  final na = nAccent ?? (HSLColor.fromColor(accent).lightness < 0.6 ? Color.lerp(accent, Colors.white, 0.28)! : accent);
+  return Palette('自訂', bg, card, deep, ink, inkSoft, accent, nb, nc, Color.lerp(nb, Colors.white, 0.1)!, ni,
+      Color.lerp(ni, nb, 0.4)!, na);
+}
+
+/// 存在設定裡的自訂配色 → [Palette]
+Palette paletteFromMap(Map? m) {
+  Color c(String k, int d) => Color((m?[k] as num?)?.toInt() ?? d);
+  Color? o(String k) => m?[k] == null ? null : Color((m![k] as num).toInt());
+  return customPalette(c('accent', 0xFF2F6FED), c('bg', 0xFFF7F8FA), c('card', 0xFFFFFFFF), c('ink', 0xFF15181E),
+      nAccent: o('nAccent'), nBg: o('nBg'), nCard: o('nCard'), nInk: o('nInk'));
+}
+
+/// 等寬字（規則、色碼、日誌）。iOS 用 Menlo，找不到時退回一般字型。
+List<String> get monoFallback => [if (AppTheme.fontFamily != null) AppTheme.fontFamily!, 'Courier'];
+const monoFamily = 'Menlo';
+
 class AppTheme {
   /// 只有截圖測試會設定（載入思源黑體）；正式 App 用系統字型
   static String? fontFamily;
 
   /// 目前的配色（由設定決定）
   static int paletteIndex = 0;
-  static Palette get palette => palettes[paletteIndex.clamp(0, palettes.length - 1)];
+
+  /// paletteIndex == palettes.length 時用自訂配色
+  static Palette custom = paletteFromMap(null);
+  static Palette get palette => paletteIndex == palettes.length ? custom : palettes[paletteIndex.clamp(0, palettes.length - 1)];
 
   static ThemeData light() => _build(Brightness.light);
   static ThemeData dark() => _build(Brightness.dark);

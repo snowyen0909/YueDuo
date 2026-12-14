@@ -19,6 +19,8 @@ import 'package:legado_flutter/pages/reader/reader_page.dart';
 import 'package:legado_flutter/pages/search_page.dart';
 import 'package:legado_flutter/services/book_cache.dart';
 import 'package:legado_flutter/store.dart';
+import 'package:legado_flutter/pages/source_editor_page.dart';
+import 'package:legado_flutter/pages/palette_editor_page.dart';
 import 'package:legado_flutter/ui/widgets.dart';
 import 'package:legado_flutter/ui/app_host.dart';
 import 'package:legado_flutter/ui/theme.dart';
@@ -109,6 +111,7 @@ void main() {
       '/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc',
       '/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc',
     ]);
+    await loadFont('Menlo', ['/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf']);
     await loadFont('MaterialIcons', ['/opt/flutter/bin/cache/artifacts/material_fonts/MaterialIcons-Regular.otf']);
     AppTheme.fontFamily = 'Noto';
   });
@@ -211,6 +214,44 @@ void main() {
     await t.tap(find.text('追更中'));
     await settle(t);
     await shot(t, '15_folder');
+  }, skip: !enabled);
+
+  testWidgets('自訂配色', (t) async {
+    await prepare(t);
+    final custom = {'accent': 0xFF00A6A6, 'bg': 0xFFFDF6E3, 'card': 0xFFFFFFFF, 'ink': 0xFF3C3A36};
+    await AppStore.instance.set('customPalette', custom);
+    await t.pumpWidget(MaterialApp(debugShowCheckedModeBanner: false, theme: AppTheme.light(), home: const PaletteEditorPage()));
+    await settle(t);
+    await shot(t, '16_palette_editor');
+    await t.tap(find.text('主色'));
+    await settle(t);
+    await shot(t, '17_color_picker');
+    await AppStore.instance.set('palette', palettes.length);
+    await t.pumpWidget(const MyApp());
+    await settle(t);
+    await shot(t, '18_custom_shelf');
+    await t.tap(find.byIcon(Icons.person_outline));
+    await settle(t);
+    await shot(t, '19_settings_custom');
+  }, skip: !enabled);
+
+  testWidgets('書源編輯', (t) async {
+    await prepare(t);
+    final src = AppStore.instance.sources.first;
+    await t.pumpWidget(MaterialApp(debugShowCheckedModeBanner: false, theme: AppTheme.light(), home: SourceEditorPage(source: src)));
+    await settle(t);
+    await shot(t, '20_source_editor');
+    await t.tap(find.text('目錄'));
+    await settle(t);
+    await shot(t, '21_source_editor_toc');
+    await t.tap(find.byIcon(Icons.bug_report_outlined));
+    await settle(t);
+    await t.enterText(find.byType(TextField).last, '十日终焉');
+    await t.tap(find.text('開始'));
+    for (var i = 0; i < 6; i++) {
+      await settle(t);
+    }
+    await shot(t, '22_source_debug');
   }, skip: !enabled);
 
   testWidgets('書架（夜間）', (t) async {
