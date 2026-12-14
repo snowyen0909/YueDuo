@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:html/dom.dart';
 import 'package:html/parser.dart' as html_parser;
 import 'package:json_path/json_path.dart';
+import 'package:xpath_selector/xpath_selector.dart';
+import 'package:xpath_selector_html_parser/xpath_selector_html_parser.dart';
 
 import '../models/book.dart';
 import '../models/book_source.dart';
@@ -241,6 +243,7 @@ class AnalyzeRule {
       case _Mode.json:
         return _jsonRead(_root, rule);
       case _Mode.xpath:
+        return _xpath(rule).nodes.map((n) => n.node).toList();
       case _Mode.js:
         return [];
       case _Mode.def:
@@ -263,7 +266,10 @@ class AnalyzeRule {
             : rule.replaceAll(RegExp(r'</?js>'), '');
         return _asStrings(evalJs(code, _rawText ?? _root));
       case _Mode.xpath:
-        return [];
+        final r = _xpath(rule);
+        final attrs = r.attrs.whereType<String>().toList();
+        if (attrs.isNotEmpty) return attrs.map((s) => s.trim()).toList();
+        return r.nodes.map((n) => (n.text ?? '').trim()).toList();
       case _Mode.json:
         return _jsonRead(_root, rule).expand(_jsonToStrings).toList();
       case _Mode.css:
@@ -297,6 +303,20 @@ class AnalyzeRule {
     if (lower.startsWith('@js:') || lower.startsWith('<js>')) return _Mode.js;
     if (_isJson) return _Mode.json;
     return _Mode.def;
+  }
+
+  // ───────────────────────── XPath ─────────────────────────
+
+  XPathResult<Node> _xpath(String rule) {
+    var xp = rule;
+    if (xp.toLowerCase().startsWith('@xpath:')) xp = xp.substring(7).trim();
+    final root = _root;
+    if (root is! Node) return XPathResult([], []);
+    try {
+      return HtmlXPath.node(root is Document ? (root.documentElement ?? root) : root).query(xp);
+    } catch (_) {
+      return XPathResult([], []);
+    }
   }
 
   // ───────────────────────── JSONPath ─────────────────────────

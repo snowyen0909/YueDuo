@@ -11,6 +11,14 @@ class BookSource {
   String get group => _s(raw['bookSourceGroup']);
   int get type => (raw['bookSourceType'] as num?)?.toInt() ?? 0;
   String get searchUrl => _s(raw['searchUrl']);
+  String get exploreUrl => _s(raw['exploreUrl']);
+  String get loginUrl => _s(raw['loginUrl']);
+  String get loginUi => _s(raw['loginUi']);
+  String get comment => _s(raw['bookSourceComment']);
+  int get customOrder => (raw['customOrder'] as num?)?.toInt() ?? 0;
+
+  bool get enabledExplore => raw['enabledExplore'] != false;
+  set enabledExplore(bool v) => raw['enabledExplore'] = v;
 
   bool get enabled => raw['enabled'] != false;
   set enabled(bool v) => raw['enabled'] = v;
@@ -26,6 +34,13 @@ class BookSource {
   }
 
   Map<String, String> get ruleSearch => _rule('ruleSearch');
+
+  /// 發現頁規則；沒寫的欄位沿用搜尋規則（與 Legado 相同）。
+  Map<String, String> get ruleExplore {
+    final e = _rule('ruleExplore');
+    if ((e['bookList'] ?? '').isEmpty) return ruleSearch;
+    return {...ruleSearch, ...e..removeWhere((k, v) => v.isEmpty)};
+  }
   Map<String, String> get ruleBookInfo => _rule('ruleBookInfo');
   Map<String, String> get ruleToc => _rule('ruleToc');
   Map<String, String> get ruleContent => _rule('ruleContent');

@@ -29,17 +29,24 @@ jobs:
           /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity dict" $PLIST
           /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity:NSAllowsArbitraryLoads bool true" $PLIST
           /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName 閱讀" $PLIST
+          # 鎖屏後繼續播放有聲書、朗讀
+          /usr/libexec/PlistBuddy -c "Delete :UIBackgroundModes" $PLIST || true
+          /usr/libexec/PlistBuddy -c "Add :UIBackgroundModes array" $PLIST
+          /usr/libexec/PlistBuddy -c "Add :UIBackgroundModes:0 string audio" $PLIST
+          # 讓「檔案」App 看得到 App 的文件資料夾（方便放書源檔）
+          /usr/libexec/PlistBuddy -c "Add :UIFileSharingEnabled bool true" $PLIST || true
+          /usr/libexec/PlistBuddy -c "Add :LSSupportsOpeningDocumentsInPlace bool true" $PLIST || true
 
       - run: flutter pub get
 
       - name: 單元測試（規則引擎、介面）
-        run: flutter test test/analyze_rule_test.dart test/widget_test.dart
+        run: flutter test test/analyze_rule_test.dart test/widget_test.dart test/features_test.dart test/reader_test.dart
 
       # macOS 上 flutter_js 會用 JavaScriptCore（與 iPhone 相同的引擎），順便驗證 JS 相容性。
       # 失敗不會擋住打包，但請到這一步的紀錄看哪裡不相容。
       - name: JS / Cookie 測試（JavaScriptCore）
         continue-on-error: true
-        run: flutter test test/js_cookie_test.dart
+        run: flutter test test/js_cookie_test.dart test/crypto_xpath_rhino_test.dart
 
       - name: Build (unsigned)
         run: flutter build ios --release --no-codesign

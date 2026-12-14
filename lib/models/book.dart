@@ -11,6 +11,10 @@ class Book {
   String originName;
   int durChapterIndex;
   String durChapterTitle;
+  int durChapterPos; // 章節內的字元位置
+  int type; // 0 文字 1 有聲 2 圖片(漫畫) 3 檔案
+  int totalChapters;
+  int lastReadTime;
 
   Book({
     required this.name,
@@ -25,7 +29,14 @@ class Book {
     this.originName = '',
     this.durChapterIndex = 0,
     this.durChapterTitle = '',
+    this.durChapterPos = 0,
+    this.type = 0,
+    this.totalChapters = 0,
+    this.lastReadTime = 0,
   });
+
+  /// 用書名+作者辨識同一本書（換源、WebDAV 進度同步用）
+  String get identity => '$name|$author';
 
   Map<String, dynamic> toJson() => {
         'name': name,
@@ -40,6 +51,10 @@ class Book {
         'originName': originName,
         'durChapterIndex': durChapterIndex,
         'durChapterTitle': durChapterTitle,
+        'durChapterPos': durChapterPos,
+        'type': type,
+        'totalChapters': totalChapters,
+        'lastReadTime': lastReadTime,
       };
 
   factory Book.fromJson(Map<String, dynamic> j) => Book(
@@ -55,7 +70,13 @@ class Book {
         originName: j['originName'] ?? '',
         durChapterIndex: (j['durChapterIndex'] as num?)?.toInt() ?? 0,
         durChapterTitle: j['durChapterTitle'] ?? '',
+        durChapterPos: (j['durChapterPos'] as num?)?.toInt() ?? 0,
+        type: (j['type'] as num?)?.toInt() ?? 0,
+        totalChapters: (j['totalChapters'] as num?)?.toInt() ?? 0,
+        lastReadTime: (j['lastReadTime'] as num?)?.toInt() ?? 0,
       );
+
+  Book copy() => Book.fromJson(toJson());
 }
 
 class BookChapter {
@@ -63,4 +84,14 @@ class BookChapter {
   final String url;
   final int index;
   BookChapter(this.title, this.url, this.index);
+
+  Map<String, dynamic> toJson() => {'t': title, 'u': url};
+  static BookChapter fromJson(Map j, int i) => BookChapter('${j['t']}', '${j['u']}', i);
+}
+
+/// 發現頁的分類
+class ExploreKind {
+  final String title;
+  final String url;
+  ExploreKind(this.title, this.url);
 }

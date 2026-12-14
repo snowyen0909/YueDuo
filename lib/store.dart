@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -9,15 +10,59 @@ import 'engine/cookie_store.dart';
 import 'engine/kv_store.dart';
 import 'models/book.dart';
 import 'models/book_source.dart';
+import 'services/webdav.dart';
 
-/// 全域狀態：書源與書架，存在 SharedPreferences。
+/// 全域狀態：書源、書架、設定，存在 SharedPreferences。
 class AppStore extends ChangeNotifier {
   AppStore._();
   static final instance = AppStore._();
 
   List<BookSource> sources = [];
   List<Book> shelf = [];
-  double fontSize = 19;
+  Map<String, dynamic> settings = {};
+
+  static const defaults = <String, dynamic>{
+    'fontSize': 19.0,
+    'lineHeight': 1.8,
+    'paraSpacing': 0.6, // 段距（字高倍數）
+    'padding': 22.0,
+    'readerTheme': 0,
+    'pageMode': 'slide', // slide / cover / scroll / none
+    'ttsRate': 0.5,
+    'ttsPitch': 1.0,
+    'themeMode': 'system', // system / light / dark
+    'shelfLayout': 'grid', // grid / list
+    'webdavUrl': '',
+    'webdavUser': '',
+    'webdavPass': '',
+    'syncProgress': true,
+  };
+
+  double get fontSize => getD('fontSize');
+
+  T get<T>(String k) => (settings[k] ?? defaults[k]) as T;
+  double getD(String k) => ((settings[k] ?? defaults[k]) as num).toDouble();
+  String getS(String k) => '${settings[k] ?? defaults[k] ?? ''}';
+  bool getB(String k) => (settings[k] ?? defaults[k]) == true;
+
+  Future<void> set(String k, dynamic v) async {
+    settings[k] = v;
+    notifyListeners();
+    final p = await SharedPreferences.getInstance();
+    await p.setString('settings', jsonEncode(settings));
+  }
+
+  Future<void> setFontSize(double v) => set('fontSize', v);
+
+  Map<String, dynamic> exportSettings() => Map.of(settings)..remove('webdavPass');
+
+  void importSettings(Map<String, dynamic> m) {
+    m.remove('webdavPass');
+    m.remove('webdavUrl');
+    m.remove('webdavUser');
+    settings.addAll(m);
+    set('_', null);
+  }
 
   Future<void> load() async {
     await CookieStore.instance.load();
@@ -30,7 +75,12 @@ class AppStore extends ChangeNotifier {
       final list = jsonDecode(p.getString('shelf') ?? '[]') as List;
       shelf = list.map((e) => Book.fromJson(Map<String, dynamic>.from(e))).toList();
     } catch (_) {}
-    fontSize = p.getDouble('fontSize') ?? 19;
+    try {
+      settings = Map<String, dynamic>.from(jsonDecode(p.getString('settings') ?? '{}'));
+    } catch (_) {}
+    // 舊版只存了字體大小
+    final fs = p.getDouble('fontSize');
+    if (fs != null && !settings.containsKey('fontSize')) settings['fontSize'] = fs;
     notifyListeners();
   }
 
@@ -46,13 +96,6 @@ class AppStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> setFontSize(double v) async {
-    fontSize = v;
-    final p = await SharedPreferences.getInstance();
-    await p.setDouble('fontSize', v);
-    notifyListeners();
-  }
-
   BookSource? sourceOf(String url) {
     for (final s in sources) {
       if (s.url == url) return s;
@@ -60,27 +103,48 @@ class AppStore extends ChangeNotifier {
     return null;
   }
 
-  /// 匯入書源：可以是 JSON 文字，也可以是網址。回傳新增/更新的數量。
+  List<String> get groups {
+    final g = <String>{};
+    for (final s in sources) {
+      for (final x in s.group.split(RegExp(r'[,;，；]'))) {
+        if (x.trim().isNotEmpty) g.add(x.trim());
+      }
+    }
+    return g.toList()..sort();
+  }
+
+  // ───────────────────────── 匯入書源 ─────────────────────────
+
+  /// 匯入書源：可以是 JSON 文字、網址或 legado:// 匯入連結。回傳新增/更新的數量。
   Future<int> importSources(String input) async {
     var text = input.trim();
+    final legado = RegExp(r'^(legado|yuedu)://import/\w+\?src=(.+)$').firstMatch(text);
+    if (legado != null) text = Uri.decodeComponent(legado.group(2)!);
     if (text.startsWith('http://') || text.startsWith('https://')) {
       final res = await http
           .get(Uri.parse(text), headers: {'User-Agent': AnalyzeUrl.defaultUA})
           .timeout(const Duration(seconds: 30));
       text = utf8.decode(res.bodyBytes, allowMalformed: true);
     }
+    return importSourceText(text);
+  }
+
+  /// 從本機檔案內容匯入（.json / .txt，可含 BOM）。
+  Future<int> importSourceBytes(List<int> bytes) =>
+      importSourceText(utf8.decode(bytes, allowMalformed: true).replaceFirst('﻿', ''));
+
+  Future<int> importSourceText(String text) async {
     final list = BookSource.parseList(text);
+    if (list.isEmpty) throw const FormatException('檔案裡沒有找到書源（需要 Legado 書源 JSON）');
     for (final s in list) {
       final i = sources.indexWhere((e) => e.url == s.url);
-      if (i >= 0) {
-        sources[i] = s;
-      } else {
-        sources.add(s);
-      }
+      i >= 0 ? sources[i] = s : sources.add(s);
     }
     await saveSources();
     return list.length;
   }
+
+  // ───────────────────────── 書架 ─────────────────────────
 
   bool inShelf(Book b) => shelf.any((e) => e.bookUrl == b.bookUrl);
 
@@ -92,5 +156,35 @@ class AppStore extends ChangeNotifier {
   Future<void> removeFromShelf(Book b) async {
     shelf.removeWhere((e) => e.bookUrl == b.bookUrl);
     await saveShelf();
+  }
+
+  /// 換源後用新書取代舊書。
+  Future<void> replaceBook(Book old, Book neu) async {
+    final i = shelf.indexWhere((e) => e.bookUrl == old.bookUrl);
+    if (i >= 0) {
+      shelf[i] = neu;
+      await saveShelf();
+    }
+  }
+
+  Timer? _syncTimer;
+
+  /// 記錄閱讀進度（存在本機，並在停止翻頁 5 秒後同步到 WebDAV）。
+  void saveProgress(Book b) {
+    b.lastReadTime = DateTime.now().millisecondsSinceEpoch;
+    if (!inShelf(b)) return;
+    // 把書移到最前面
+    final i = shelf.indexWhere((e) => e.bookUrl == b.bookUrl);
+    if (i > 0) {
+      shelf.removeAt(i);
+      shelf.insert(0, b);
+    }
+    saveShelf();
+    if (getB('syncProgress')) {
+      _syncTimer?.cancel();
+      _syncTimer = Timer(const Duration(seconds: 5), () {
+        WebDav.fromSettings()?.uploadProgress(b).catchError((_) {});
+      });
+    }
   }
 }

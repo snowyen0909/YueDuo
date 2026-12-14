@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import '../models/book.dart';
 import '../models/book_source.dart';
 import 'analyze_rule.dart';
@@ -32,7 +34,10 @@ class WebBook {
   Future<List<Book>> search(String key, {int page = 1}) async {
     if (source.searchUrl.isEmpty) return [];
     final res = await _fetch(source.searchUrl, key: key, page: page);
-    final r = source.ruleSearch;
+    return _parseBookList(res, source.ruleSearch, key: key);
+  }
+
+  Future<List<Book>> _parseBookList(StrResponse res, Map<String, String> r, {String? key}) {
     return JsEngine.run(() {
       final ar = _rule(res.body, res.url, key: key);
       final list = ar.getElements(r['bookList'] ?? '');
@@ -53,10 +58,56 @@ class WebBook {
           lastChapter: a.getString(r['lastChapter'] ?? ''),
           origin: source.url,
           originName: source.name,
+          type: source.type,
         ));
       }
       return out;
     });
+  }
+
+  // ───────────────────────── 發現 ─────────────────────────
+
+  /// 解析 exploreUrl：`分類::網址` 以換行或 && 分隔、JSON 陣列、或 JS 產生上述內容。
+  Future<List<ExploreKind>> exploreKinds() async {
+    var raw = source.exploreUrl.trim();
+    if (raw.isEmpty) return [];
+    final pieces = AnalyzeRule.splitJs(raw);
+    if (pieces != null) {
+      final v = await JsEngine.run(() {
+        dynamic cur = '';
+        for (final p in pieces) {
+          cur = p.isJs
+              ? JsEngine.instance.eval(p.text, result: cur, baseUrl: source.url, source: source)
+              : p.text;
+        }
+        return cur;
+      });
+      raw = v is String ? v.trim() : jsonEncode(v);
+    }
+    final out = <ExploreKind>[];
+    if (raw.startsWith('[')) {
+      try {
+        for (final e in jsonDecode(raw) as List) {
+          if (e is Map && e['title'] != null) out.add(ExploreKind('${e['title']}', '${e['url'] ?? ''}'));
+        }
+        return out;
+      } catch (_) {}
+    }
+    for (final line in raw.split(RegExp(r'(&&|\n)+'))) {
+      final i = line.indexOf('::');
+      if (i < 0) {
+        if (line.trim().isNotEmpty) out.add(ExploreKind(line.trim(), ''));
+        continue;
+      }
+      out.add(ExploreKind(line.substring(0, i).trim(), line.substring(i + 2).trim()));
+    }
+    return out;
+  }
+
+  Future<List<Book>> explore(String url, {int page = 1}) async {
+    if (url.isEmpty) return [];
+    final res = await _fetch(url, page: page);
+    return _parseBookList(res, source.ruleExplore);
   }
 
   // ───────────────────────── 詳情 ─────────────────────────
@@ -88,6 +139,7 @@ class WebBook {
       if (last.isNotEmpty) book.lastChapter = last;
       if (cover.isNotEmpty) book.coverUrl = cover;
       book.tocUrl = toc.isNotEmpty ? toc : res.url;
+      book.type = source.type;
     });
     return res;
   }
@@ -174,6 +226,51 @@ class WebBook {
       content = await JsEngine.run(() => _applyReplace(content, replace, book, chapter));
     }
     return content;
+  }
+
+  /// 有聲書、漫畫用：不排版，直接回傳規則結果（音訊網址或含圖片的 HTML/網址清單）。
+  Future<String> getContentRaw(BookChapter chapter, {Book? book, String? nextChapterUrl}) async {
+    final r = source.ruleContent;
+    final parts = <String>[];
+    final visited = <String>{};
+    var url = chapter.url;
+    for (var i = 0; i < 50; i++) {
+      visited.add(url);
+      final res = await _fetch(url, book: book);
+      final (text, next) = await JsEngine.run(() {
+        final ar = _rule(res.body, res.url, book: book, chapter: chapter);
+        final t = source.type == 1
+            ? ar.getString(r['content'] ?? '', isUrl: true)
+            : _absolutizeImages(ar.getString(r['content'] ?? ''), res.url);
+        final nextRule = r['nextContentUrl'] ?? '';
+        final n = nextRule.isEmpty || source.type == 1 ? '' : ar.getString(nextRule, isUrl: true);
+        return (t, n);
+      });
+      parts.add(text);
+      if (next.isEmpty || visited.contains(next) || next == nextChapterUrl) break;
+      url = next;
+    }
+    return parts.join('\n');
+  }
+
+  /// 把正文中的圖片（<img src / data-src / data-original> 或一行一個網址）整理成絕對網址清單。
+  static String _absolutizeImages(String content, String base) {
+    final urls = <String>[];
+    if (content.contains('<img')) {
+      for (final m in RegExp(r'<img[^>]*>', caseSensitive: false).allMatches(content)) {
+        final tag = m.group(0)!;
+        final src = RegExp(r'''(?:data-original|data-src|data-lazy|src)\s*=\s*["']([^"']+)["']''', caseSensitive: false)
+            .firstMatch(tag)
+            ?.group(1);
+        if (src != null && !src.startsWith('data:image/gif')) urls.add(AnalyzeRule.absoluteUrl(base, src));
+      }
+    } else {
+      for (final l in content.split(RegExp(r'[\n,]'))) {
+        final t = l.trim();
+        if (t.isNotEmpty) urls.add(AnalyzeRule.absoluteUrl(base, t));
+      }
+    }
+    return urls.join('\n');
   }
 
   String _applyReplace(String content, String rule, Book? book, BookChapter chapter) {

@@ -1,0 +1,161 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
+import 'package:path_provider/path_provider.dart';
+
+import '../engine/web_book.dart';
+import '../models/book.dart';
+import '../models/book_source.dart';
+
+/// 快取檔名用的雜湊
+String md5Key(String s) => md5.convert(utf8.encode(s)).toString();
+
+/// 離線快取：每本書一個資料夾，存目錄（toc.json）與各章內容（`md5(章節網址).txt`）。
+class BookCache {
+  static Directory? _root;
+
+  static Future<Directory> root() async {
+    final r = _root;
+    if (r != null) return r;
+    final base = await getApplicationSupportDirectory();
+    final d = Directory('${base.path}/book_cache');
+    await d.create(recursive: true);
+    return _root = d;
+  }
+
+
+  static Future<Directory> _dir(Book b) async {
+    final d = Directory('${(await root()).path}/${md5Key(b.bookUrl)}');
+    await d.create(recursive: true);
+    return d;
+  }
+
+  static Future<void> saveToc(Book b, List<BookChapter> chapters) async {
+    try {
+      final f = File('${(await _dir(b)).path}/toc.json');
+      await f.writeAsString(jsonEncode(chapters.map((c) => c.toJson()).toList()));
+    } catch (_) {}
+  }
+
+  static Future<List<BookChapter>?> loadToc(Book b) async {
+    try {
+      final f = File('${(await _dir(b)).path}/toc.json');
+      if (!await f.exists()) return null;
+      final list = jsonDecode(await f.readAsString()) as List;
+      return [for (var i = 0; i < list.length; i++) BookChapter.fromJson(list[i] as Map, i)];
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<String?> getContent(Book b, BookChapter c) async {
+    try {
+      final f = File('${(await _dir(b)).path}/${md5Key(c.url)}.txt');
+      if (await f.exists()) return await f.readAsString();
+    } catch (_) {}
+    return null;
+  }
+
+  static Future<void> putContent(Book b, BookChapter c, String text) async {
+    if (text.trim().isEmpty) return;
+    try {
+      await File('${(await _dir(b)).path}/${md5Key(c.url)}.txt').writeAsString(text);
+    } catch (_) {}
+  }
+
+  /// 已快取的章節網址（以 md5 比對）
+  static Future<Set<String>> cachedKeys(Book b) async {
+    try {
+      final d = await _dir(b);
+      return d
+          .listSync()
+          .whereType<File>()
+          .map((f) => f.uri.pathSegments.last)
+          .where((n) => n.endsWith('.txt'))
+          .map((n) => n.substring(0, n.length - 4))
+          .toSet();
+    } catch (_) {
+      return {};
+    }
+  }
+
+  static Future<int> cachedCount(Book b, List<BookChapter> chapters) async {
+    final keys = await cachedKeys(b);
+    return chapters.where((c) => keys.contains(md5Key(c.url))).length;
+  }
+
+  static Future<void> clear(Book b) async {
+    try {
+      await (await _dir(b)).delete(recursive: true);
+    } catch (_) {}
+  }
+
+  static Future<int> totalBytes() async {
+    try {
+      var n = 0;
+      await for (final f in (await root()).list(recursive: true)) {
+        if (f is File) n += await f.length();
+      }
+      return n;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  static Future<void> clearAll() async {
+    try {
+      await (await root()).delete(recursive: true);
+      _root = null;
+    } catch (_) {}
+  }
+}
+
+/// 背景下載章節（同時 3 章），進度用 [progress] 通知畫面。
+class CacheDownloader {
+  CacheDownloader._();
+  static final instance = CacheDownloader._();
+
+  /// bookUrl → (完成數, 總數)
+  final progress = ValueNotifier<Map<String, (int, int)>>({});
+  final Set<String> _cancel = {};
+
+  bool isRunning(Book b) => progress.value.containsKey(b.bookUrl);
+
+  void cancel(Book b) => _cancel.add(b.bookUrl);
+
+  Future<void> download(Book book, BookSource source, List<BookChapter> chapters, {int from = 0, int? count}) async {
+    if (isRunning(book)) return;
+    final end = count == null ? chapters.length : (from + count).clamp(0, chapters.length);
+    final keys = await BookCache.cachedKeys(book);
+    final todo = [
+      for (var i = from; i < end; i++)
+        if (!keys.contains(md5Key(chapters[i].url))) i
+    ];
+    var done = 0;
+    void report() => progress.value = {...progress.value, book.bookUrl: (done, todo.length)};
+    report();
+    final wb = WebBook(source);
+    var next = 0;
+    Future<void> worker() async {
+      while (next < todo.length && !_cancel.contains(book.bookUrl)) {
+        final i = todo[next++];
+        try {
+          final c = chapters[i];
+          final nextUrl = i + 1 < chapters.length ? chapters[i + 1].url : null;
+          final text = book.type == 0
+              ? await wb.getContent(c, book: book, nextChapterUrl: nextUrl)
+              : await wb.getContentRaw(c, book: book, nextChapterUrl: nextUrl);
+          await BookCache.putContent(book, c, text);
+        } catch (_) {}
+        done++;
+        report();
+      }
+    }
+
+    await Future.wait(List.generate(3, (_) => worker()));
+    _cancel.remove(book.bookUrl);
+    progress.value = {...progress.value}..remove(book.bookUrl);
+  }
+}

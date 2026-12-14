@@ -14,25 +14,38 @@ void main() {
     expect(list.single.ruleSearch['bookList'], 'class.item');
   });
 
-  testWidgets('App 能啟動並切換三個分頁', (tester) async {
+  testWidgets('App 能啟動並切換四個分頁', (tester) async {
+    tester.view.physicalSize = const Size(1170, 2532);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
     SharedPreferences.setMockInitialValues({
-      'sources': '[{"bookSourceUrl":"https://a.com","bookSourceName":"測試源","loginUrl":"/login"}]',
+      'sources': '[{"bookSourceUrl":"https://a.com","bookSourceName":"測試源","loginUrl":"/login","bookSourceGroup":"小說"}]',
+      'shelf': '[{"name":"範例書","author":"作者","bookUrl":"https://a.com/b","origin":"https://a.com","durChapterTitle":"第一章"}]',
     });
     await AppStore.instance.load();
     await tester.pumpWidget(const MyApp());
-    expect(find.text('書架'), findsWidgets);
-
-    await tester.tap(find.text('搜尋'));
     await tester.pumpAndSettle();
-    expect(find.byType(TextField), findsOneWidget);
+    expect(find.text('繼續閱讀'), findsOneWidget);
+    expect(find.text('範例書'), findsWidgets);
 
-    await tester.tap(find.text('書源'));
+    await tester.tap(find.text('發現'));
+    await tester.pumpAndSettle();
+    expect(find.text('沒有可用的發現頁'), findsOneWidget);
+
+    await tester.tap(find.text('書源').last);
     await tester.pumpAndSettle();
     expect(find.text('測試源'), findsOneWidget);
-    expect(find.textContaining('需登入'), findsOneWidget);
-
+    expect(find.text('需登入'), findsOneWidget);
     await tester.tap(find.text('測試源'));
     await tester.pumpAndSettle();
+    expect(find.text('網頁登入'), findsOneWidget);
     expect(find.text('編輯 Cookie'), findsOneWidget);
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('我的'));
+    await tester.pumpAndSettle();
+    expect(find.text('WebDAV 同步'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 }

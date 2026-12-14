@@ -46,34 +46,37 @@
 
 ---
 
-## 目前功能
+## 功能
 
-- **JS 規則**：`@js:`、`<js></js>`、`{{js}}`、`規則<js>…</js>` 串接；searchUrl / 各欄位 / 目錄 / 正文 / `ruleBookInfo.init` / `replaceRegex` 都可用 JS
-  - iOS 用系統內建 JavaScriptCore，Android / Windows 用 QuickJS
-  - `java.ajax / connect / ajaxAll / get(url,headers) / post`（同步呼叫，實作方式見 `lib/engine/js_engine.dart` 開頭說明）
-  - `java.getString / getStringList / getElements / setContent / put / get`
-  - `java.base64Decode / base64Encode / md5Encode / md5Encode16 / digestHex / encodeURI / hexDecodeToString / htmlFormat / timeFormat / randomUUID / log`
-  - `cookie.*`、`cache.get/put`、`source.getVariable/setVariable/getLoginHeader/putLoginHeader`、`book`、`chapter`、`baseUrl`、`key`、`page`
-- **Cookie**：依主網域自動保存（含重新導向途中的 Set-Cookie）、自動帶上；書源 header 裡的 Cookie 會合併
-  - 書源頁點書源 →「網頁登入」（有 loginUrl 的書源，iPhone/Android 可用）或「編輯 Cookie」手動貼上
-  - 書源頁右上選單 →「Cookie 管理」、「JS 除錯日誌」（JS 錯誤、java.log 輸出）
+**介面**：書架（格狀/清單、繼續閱讀卡片、下拉檢查更新）、發現、書源、我的；淺色/深色/跟隨系統
 
-- 匯入書源：網址或剪貼簿 JSON（Legado 3.x 格式，單一或陣列）
-- 多書源並行搜尋 → 書籍詳情 → 目錄（支援 `nextTocUrl` 分頁）→ 正文（支援 `nextContentUrl` 分頁）
-- 書架、閱讀進度、字體大小、4 種背景
-- 規則引擎（`lib/engine/analyze_rule.dart`）：
-  - 預設語法 `class.xx.0@tag.a@href`、`id.`、`tag.`、`text.`、`children`，索引 `.0` `.-1` `!0` `[0,2]` `[1:5]` `[!0]`
-  - `@css:`、`@json:` / `$.` JSONPath、`{$.id}`、`{{規則}}`
-  - `&&` `||` `%%`、`##正則##替換###`、清單前綴 `-`
-  - 網址：`{{key}}` `{{page}}` `{{(page-1)*20}}` `<,{{page}}>`、`,{"method","body","charset":"gbk","headers"}`
+**閱讀**
+- 文字：滑動 / 覆蓋 / 無動畫 翻頁，或上下捲動；字級、行距、段距、邊距、6 種背景、夜間模式
+- 點左右兩側翻頁、中間開選單；目錄、章節進度條、自動記錄閱讀位置
+- 朗讀（TTS）：自動翻頁、自動接下一章、可調語速，鎖屏可繼續
+- 有聲書（書源類型 1）：播放器、倍速、快轉、自動下一章
+- 漫畫（書源類型 2）：上下捲動、自動接下一話
+- 換源：搜尋所有書源的同名書，依章名對應進度
+- 離線快取：往後 50 章 / 到最後 / 全部，背景下載，離線也能開目錄與內容
 
-## 尚未支援（依優先順序）
+**書源**
+- 匯入：**本機檔案**（.json/.txt，可多選）、網址、`legado://` 連結、剪貼簿
+- 搜尋、分組篩選、批次啟用/停用、複製 JSON
+- 規則：預設語法、CSS、JSONPath、**XPath**、正則、`{{}}`、`&&` `||` `%%`
+- JS：`@js:`、`<js>`、`{{js}}`；`java.ajax/connect/post/get`、`java.getString/getElements`、`cookie.*`、`cache.*`、`source.*`
+- **加解密**：`java.aesDecodeToString` 等全系列、`createSymmetricCrypto`、`tripleDES*`、`HMacHex/Base64`、`digestHex`、`md5Encode`
+  - 支援 AES / DES / 3DES，ECB / CBC / CFB / OFB / CTR，PKCS5 / PKCS7 / Zero / NoPadding
+- **Rhino 相容層**：`org.jsoup.Jsoup`、`java.lang.String/StringBuilder/Integer`、`java.net.URLEncoder/URLDecoder`、
+  `java.util.HashMap/ArrayList/Base64`、`android.util.Base64`、`Packages.*`、`JavaImporter`、`importPackage`、
+  Java 字串方法（`equals`、`contains`、`replaceAll` 正則語意…）
+- **登入**：網頁登入（擷取所有 Cookie，**含 HttpOnly**）、帳號登入（`loginUi` 表單 + `login()`）、手動編輯 Cookie
 
-1. 加解密函式：`java.aesDecodeToString`、`createSymmetricCrypto` 等（部分書源用來解密正文）
-2. XPath 規則（`@XPath:`、`//`）
-3. JS 形式的登入（`loginUi` 表單 + `login()` 函式）、HttpOnly Cookie 的自動擷取（目前需手動貼）
-4. Rhino 專屬寫法：`Packages.*`、`org.jsoup.*`、`java.lang.*` 等直接呼叫 Java 類別
-5. 發現頁（`exploreUrl`）、換源、離線快取、翻頁動畫、TTS 朗讀、WebDAV 同步
-6. 有聲書、漫畫書源（`bookSourceType` ≠ 0）
+**同步**：WebDAV（堅果雲、Nextcloud…）備份/還原書源、書架、設定；閱讀進度自動同步
 
-搜尋時某個書源失敗，搜尋頁上方會顯示「N 個失敗」，點開可以看原因。
+## 尚未支援
+
+- 書源類型 3（檔案下載）、RSS 訂閱、`webView: true` 的網頁渲染抓取
+- 仿真（捲曲）翻頁動畫
+- 本機 TXT / EPUB 書籍匯入
+
+搜尋時某個書源失敗，搜尋頁上方會顯示「N 個失敗」，點開可以看原因；JS 錯誤在「我的 → JS 除錯日誌」。

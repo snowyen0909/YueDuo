@@ -6,12 +6,14 @@ import 'package:crypto/crypto.dart';
 import 'package:fast_gbk/fast_gbk.dart';
 import 'package:flutter_js/flutter_js.dart';
 import 'package:html/dom.dart';
+import 'package:html/parser.dart' as html_parser;
 
 import '../models/book.dart';
 import '../models/book_source.dart';
 import 'analyze_rule.dart';
 import 'analyze_url.dart';
 import 'cookie_store.dart';
+import 'crypto_util.dart';
 import 'kv_store.dart';
 
 /// JS 規則需要一個還沒下載的網址（java.ajax / java.connect）。
@@ -56,6 +58,18 @@ class JsEngine {
   final _cache = <String, _Cached>{}; // Dart 的 Map 字面值保留插入順序
   static const _cacheMax = 200;
   static const _cacheTtl = Duration(minutes: 10);
+
+  /// org.jsoup 相容層：JS 端拿到的是編號，實際節點放在這裡（每次最外層 eval 結束後清空）
+  final Map<int, Node> _nodes = {};
+  int _nodeSeq = 0;
+
+  int _keep(Node n) {
+    _nodes[++_nodeSeq] = n;
+    return _nodeSeq;
+  }
+
+  List<Node> _nodesOf(dynamic ids) =>
+      (ids is List ? ids : [ids]).map((i) => _nodes[(i as num).toInt()]).whereType<Node>().toList();
 
   /// java.put / java.get 的暫存變數
   final Map<String, String> _vars = {};
@@ -155,6 +169,7 @@ class JsEngine {
     } finally {
       _depth--;
       _bindingStack.removeLast();
+      if (_depth == 0) _nodes.clear();
       _ctx = prev.$1;
       _source = prev.$2;
       _baseUrl = prev.$3;
@@ -278,8 +293,11 @@ class JsEngine {
         final c = _ctxFor(a.length > 1 ? a[1] : null);
         return c?.getStringList(_s(a, 0), isUrl: a.length > 2 && a[2] == true) ?? <String>[];
       case 'getElements':
-        final c = _ctxFor(null);
-        return (c?.getElements(_s(a, 0)) ?? []).map(_toJs).toList();
+        final els = _ctxFor(null)?.getElements(_s(a, 0)) ?? [];
+        if (els.isNotEmpty && els.every((e) => e is Node)) {
+          return {'__ids': els.map((e) => _keep(e as Node)).toList()};
+        }
+        return els.map(_toJs).toList();
       case 'setContent':
         _ctx?.setContent(a.isNotEmpty ? a[0] : '');
         if (a.length > 1 && a[1] != null) _ctx?.baseUrl = '${a[1]}';
@@ -383,8 +401,111 @@ class JsEngine {
       case 'loginInfoPut':
         KvStore.instance.put('loginInfo_${_s(a, 0)}', _s(a, 1));
         return null;
+
+      // 加解密
+      case 'symDecrypt': // [transformation, key, iv, data, keyEnc, outType]
+        final c = _sym(a);
+        final out = c.decrypt(SymmetricCrypto.decodeInput(a[3]));
+        return _s(a, 5) == 'bytes' ? out.toList() : utf8.decode(out, allowMalformed: true);
+      case 'symEncrypt':
+        final c = _sym(a);
+        final data = a[3] is List ? (a[3] as List).map((e) => (e as num).toInt() & 0xff).toList() : utf8.encode(_s(a, 3));
+        final out = c.encrypt(data);
+        return switch (_s(a, 5)) {
+          'hex' => SymmetricCrypto.hex(out),
+          'bytes' => out.toList(),
+          'raw' => latin1.decode(out),
+          _ => base64.encode(out),
+        };
+      case 'hmac':
+        final out = SymmetricCrypto.hmac(_s(a, 1), utf8.encode(_s(a, 2)), utf8.encode(_s(a, 0)));
+        return _s(a, 3) == 'base64' ? base64.encode(out) : SymmetricCrypto.hex(out);
+      case 'b64ToBytes':
+        return SymmetricCrypto.base64Decode(_s(a, 0)).toList();
+      case 'bytesToB64':
+        return base64.encode((a.isNotEmpty ? a[0] as List : const []).map((e) => (e as num).toInt() & 0xff).toList());
+      case 'urlDecode':
+        final cs = _s(a, 1, 'utf-8').toLowerCase();
+        final str = _s(a, 0).replaceAll('+', ' ');
+        if (cs.contains('gb')) {
+          final bytes = <int>[];
+          for (var i = 0; i < str.length; i++) {
+            if (str[i] == '%' && i + 2 < str.length) {
+              bytes.add(int.parse(str.substring(i + 1, i + 3), radix: 16));
+              i += 2;
+            } else {
+              bytes.addAll(gbk.encode(str[i]));
+            }
+          }
+          return gbk.decode(bytes);
+        }
+        return Uri.decodeComponent(str);
+
+      // org.jsoup 相容層
+      case 'jsoupParse':
+        return [_keep(html_parser.parse(_s(a, 0)))];
+      case 'jsoupSelect':
+        return _nodesOf(a[0])
+            .expand((n) => n is Element ? n.querySelectorAll(_s(a, 1)) : n is Document ? n.querySelectorAll(_s(a, 1)) : <Element>[])
+            .map(_keep)
+            .toList();
+      case 'jsoupGet': // [ids, what, arg]
+        final nodes = _nodesOf(a[0]);
+        final what = _s(a, 1);
+        Element? el(Node n) => n is Document ? (n.body ?? n.documentElement) : (n is Element ? n : null);
+        switch (what) {
+          case 'text':
+            return nodes.map((n) => (n.text ?? '').replaceAll(RegExp(r'\s+'), ' ').trim()).join(' ');
+          case 'ownText':
+            return nodes.map((n) => n.nodes.whereType<Text>().map((t) => t.text).join().trim()).join(' ');
+          case 'html':
+            return nodes.map((n) => el(n)?.innerHtml ?? '').join('\n');
+          case 'outerHtml':
+            return nodes.map((n) => el(n)?.outerHtml ?? '').join('\n');
+          case 'attr':
+            for (final n in nodes) {
+              final v = el(n)?.attributes[_s(a, 2)];
+              if (v != null) return v;
+            }
+            return '';
+          case 'absUrl':
+            for (final n in nodes) {
+              final v = el(n)?.attributes[_s(a, 2)];
+              if (v != null) return AnalyzeRule.absoluteUrl(_baseUrl, v);
+            }
+            return '';
+          case 'tagName':
+            return nodes.isEmpty ? '' : (el(nodes.first)?.localName ?? '');
+          case 'children':
+            return nodes.expand((n) => el(n)?.children ?? <Element>[]).map(_keep).toList();
+          case 'parent':
+            return nodes.map((n) => n.parent).whereType<Node>().map(_keep).toList();
+          case 'eachText':
+            return nodes.map((n) => (n.text ?? '').trim()).toList();
+          case 'eachAttr':
+            return nodes.map((n) => el(n)?.attributes[_s(a, 2)] ?? '').toList();
+          case 'hasClass':
+            return nodes.any((n) => el(n)?.classes.contains(_s(a, 2)) ?? false) ? 'true' : 'false';
+        }
+        return null;
     }
     throw Exception('不支援的函式 java.$name');
+  }
+
+  /// a = [transformation, key, iv, data, keyEncoding('utf8'|'base64'|'hex')]
+  SymmetricCrypto _sym(List a) {
+    List<int>? bytes(dynamic v, String enc) {
+      if (v == null) return null;
+      if (v is List) return v.map((e) => (e as num).toInt() & 0xff).toList();
+      final s = '$v';
+      if (s.isEmpty) return null;
+      if (enc == 'base64') return SymmetricCrypto.base64Decode(s);
+      if (enc == 'hex') return SymmetricCrypto.unhex(s);
+      return utf8.encode(s);
+    }
+
+    final enc = _s(a, 4, 'utf8');
+    return SymmetricCrypto(_s(a, 0, 'AES/ECB/PKCS5Padding'), bytes(a[1], enc) ?? const [], bytes(a.length > 2 ? a[2] : null, enc));
   }
 
   StrResponse? _ajaxNoThrow(String spec) {
@@ -562,6 +683,185 @@ function __mkBook(o) {
   o.putVariable = function (k, v) { __legado.call('srcPut', ['book:' + o.bookUrl, String(k), String(v)]); };
   return o;
 }
+
+// ── 加解密（對應 Legado JsEncodeUtils）──
+(function () {
+  function sym(t, k, iv, d, ke, out, enc) { return __legado.call(enc ? 'symEncrypt' : 'symDecrypt', [String(t), k, iv == null ? null : iv, d, ke || 'utf8', out || '']); }
+  function wrap(t, k, iv, ke) {
+    return {
+      decrypt: function (d) { return sym(t, k, iv, d, ke, 'bytes'); },
+      decryptStr: function (d) { return sym(t, k, iv, d, ke, ''); },
+      encrypt: function (d) { return sym(t, k, iv, d, ke, 'bytes', true); },
+      encryptBase64: function (d) { return sym(t, k, iv, d, ke, 'base64', true); },
+      encryptHex: function (d) { return sym(t, k, iv, d, ke, 'hex', true); },
+      setIv: function (v) { iv = v; return this; }
+    };
+  }
+  java.createSymmetricCrypto = function (t, k, iv) { return wrap(t, k, iv, 'utf8'); };
+  var algs = { aes: 'AES', des: 'DES' };
+  for (var n in algs) (function (n, A) {
+    java[n + 'DecodeToString'] = function (s, k, t, iv) { return sym(t || A + '/ECB/PKCS5Padding', k, iv, s, 'utf8', ''); };
+    java[n + 'Base64DecodeToString'] = java[n + 'DecodeToString'];
+    java[n + 'DecodeToByteArray'] = function (s, k, t, iv) { return sym(t || A + '/ECB/PKCS5Padding', k, iv, s, 'utf8', 'bytes'); };
+    java[n + 'Base64DecodeToByteArray'] = java[n + 'DecodeToByteArray'];
+    java[n + 'EncodeToString'] = function (s, k, t, iv) { return sym(t || A + '/ECB/PKCS5Padding', k, iv, s, 'utf8', 'raw', true); };
+    java[n + 'EncodeToByteArray'] = function (s, k, t, iv) { return sym(t || A + '/ECB/PKCS5Padding', k, iv, s, 'utf8', 'bytes', true); };
+    java[n + 'EncodeToBase64String'] = function (s, k, t, iv) { return sym(t || A + '/ECB/PKCS5Padding', k, iv, s, 'utf8', 'base64', true); };
+    java[n + 'EncodeToBase64ByteArray'] = function (s, k, t, iv) { return java.strToBytes(java[n + 'EncodeToBase64String'](s, k, t, iv)); };
+  })(n, algs[n]);
+  java.tripleDESDecodeStr = function (d, k, m, p, iv) { return sym('DESede/' + m + '/' + p, k, iv, d, 'utf8', ''); };
+  java.tripleDESDecodeArgsBase64Str = function (d, k, m, p, iv) { return sym('DESede/' + m + '/' + p, k, iv, d, 'base64', ''); };
+  java.tripleDESEncodeBase64Str = function (d, k, m, p, iv) { return sym('DESede/' + m + '/' + p, k, iv, d, 'utf8', 'base64', true); };
+  java.tripleDESEncodeArgsBase64Str = function (d, k, m, p, iv) { return sym('DESede/' + m + '/' + p, k, iv, d, 'base64', 'base64', true); };
+  java.HMacHex = function (d, a, k) { return __legado.call('hmac', [String(d), String(a), String(k), 'hex']); };
+  java.HMacBase64 = function (d, a, k) { return __legado.call('hmac', [String(d), String(a), String(k), 'base64']); };
+  java.base64DecodeToByteArray = function (s) { return __legado.call('b64ToBytes', [String(s)]); };
+  java.base64EncodeBytes = function (b) { return __legado.call('bytesToB64', [Array.prototype.slice.call(b)]); };
+})();
+
+// ── Rhino / Java 相容層：讓為 Android 版寫的書源能直接跑 ──
+(function () {
+  function sel(ids) {
+    var o = {
+      __ids: ids,
+      size: function () { return ids.length; },
+      length: ids.length,
+      isEmpty: function () { return ids.length === 0; },
+      get: function (i) { return sel(ids[i] === undefined ? [] : [ids[i]]); },
+      first: function () { return ids.length ? sel([ids[0]]) : null; },
+      last: function () { return ids.length ? sel([ids[ids.length - 1]]) : null; },
+      select: function (c) { return sel(__legado.call('jsoupSelect', [ids, String(c)])); },
+      selectFirst: function (c) { var r = __legado.call('jsoupSelect', [ids, String(c)]); return r.length ? sel([r[0]]) : null; },
+      text: function () { return __legado.call('jsoupGet', [ids, 'text']); },
+      ownText: function () { return __legado.call('jsoupGet', [ids, 'ownText']); },
+      html: function () { return __legado.call('jsoupGet', [ids, 'html']); },
+      outerHtml: function () { return __legado.call('jsoupGet', [ids, 'outerHtml']); },
+      attr: function (k) { return __legado.call('jsoupGet', [ids, 'attr', String(k)]); },
+      absUrl: function (k) { return __legado.call('jsoupGet', [ids, 'absUrl', String(k)]); },
+      hasClass: function (k) { return __legado.call('jsoupGet', [ids, 'hasClass', String(k)]) === 'true'; },
+      tagName: function () { return __legado.call('jsoupGet', [ids, 'tagName']); },
+      children: function () { return sel(__legado.call('jsoupGet', [ids, 'children'])); },
+      child: function (i) { return this.children().get(i); },
+      parent: function () { return sel(__legado.call('jsoupGet', [ids, 'parent'])); },
+      eachText: function () { return __legado.call('jsoupGet', [ids, 'eachText']); },
+      eachAttr: function (k) { return __legado.call('jsoupGet', [ids, 'eachAttr', String(k)]); },
+      toArray: function () { return ids.map(function (i) { return sel([i]); }); },
+      forEach: function (f) { ids.forEach(function (i, n) { f(sel([i]), n); }); },
+      map: function (f) { return ids.map(function (i, n) { return f(sel([i]), n); }); },
+      body: function () { return this.select('body').first(); },
+      title: function () { var t = this.select('title'); return t.size() ? t.text() : ''; },
+      getElementById: function (id) { return this.selectFirst('#' + id); },
+      getElementsByClass: function (c) { return this.select('.' + c); },
+      getElementsByTag: function (t) { return this.select(t); },
+      toString: function () { return this.outerHtml(); }
+    };
+    for (var i = 0; i < ids.length; i++) (function (i) {
+      Object.defineProperty(o, i, { get: function () { return sel([ids[i]]); } });
+    })(i);
+    return o;
+  }
+  var Jsoup = { parse: function (h) { return sel(__legado.call('jsoupParse', [String(h)])); } };
+  function wrapEls(r) { return r && r.__ids ? sel(r.__ids) : r; }
+  java.getElements = function (r) { return wrapEls(__legado.call('getElements', [String(r)])); };
+  java.getElement = function (r) { var e = java.getElements(r); return e && e.__ids ? (e.size() ? e.get(0) : null) : (e && e.length ? e[0] : null); };
+  Jsoup.parseBodyFragment = Jsoup.parse;
+  org = { jsoup: { Jsoup: Jsoup, nodes: {}, select: {} } };
+
+  function JString(x, cs) {
+    var s = (x != null && typeof x === 'object' && typeof x.length === 'number' && typeof x !== 'string' && !(x instanceof String))
+      ? java.bytesToStr(x, cs || 'utf-8') : String(x == null ? '' : x);
+    return (this instanceof JString) ? new String(s) : s;
+  }
+  function SB(s) {
+    var b = s == null ? '' : String(s);
+    this.append = function (x) { b += x; return this; };
+    this.insert = function (i, x) { b = b.slice(0, i) + x + b.slice(i); return this; };
+    this.reverse = function () { b = b.split('').reverse().join(''); return this; };
+    this.length = function () { return b.length; };
+    this.toString = function () { return b; };
+  }
+  function HashMap() {
+    var m = {};
+    this.put = function (k, v) { m[k] = v; return v; };
+    this.get = function (k) { return m.hasOwnProperty(k) ? m[k] : null; };
+    this.containsKey = function (k) { return m.hasOwnProperty(k); };
+    this.remove = function (k) { var v = m[k]; delete m[k]; return v; };
+    this.keySet = function () { return Object.keys(m); };
+    this.size = function () { return Object.keys(m).length; };
+    this.toString = function () { return JSON.stringify(m); };
+  }
+  function ArrayList() {
+    var a = [];
+    a.add = function (x) { a.push(x); return true; };
+    a.get = function (i) { return a[i]; };
+    a.size = function () { return a.length; };
+    a.isEmpty = function () { return a.length === 0; };
+    return a;
+  }
+  var num = function (f) { return { parseInt: f, valueOf: f, parseLong: f, parseDouble: parseFloat, parseFloat: parseFloat, toString: String, MAX_VALUE: 2147483647 }; };
+  java.lang = {
+    String: JString, StringBuilder: SB, StringBuffer: SB,
+    Integer: num(function (s, r) { return parseInt(s, r || 10); }),
+    Long: num(function (s, r) { return parseInt(s, r || 10); }),
+    Double: num(parseFloat), Float: num(parseFloat),
+    Math: Math,
+    System: { currentTimeMillis: function () { return Date.now(); }, nanoTime: function () { return Date.now() * 1e6; } },
+    Thread: { sleep: function () {} },
+    Character: { isDigit: function (c) { return /\d/.test(c); }, isLetter: function (c) { return /\p{L}/u.test(c); } },
+    Exception: Error
+  };
+  java.net = {
+    URLEncoder: { encode: function (s, e) { return java.encodeURI(s, e || 'utf-8'); } },
+    URLDecoder: { decode: function (s, e) { return __legado.call('urlDecode', [String(s), e || 'utf-8']); } },
+    URL: function (u) { var m = String(u).match(/^(\w+):\/\/([^/:?#]+)(?::(\d+))?([^?#]*)(\?[^#]*)?/) || []; this.getProtocol = function () { return m[1]; }; this.getHost = function () { return m[2]; }; this.getPath = function () { return m[4] || ''; }; this.getQuery = function () { return (m[5] || '').slice(1); }; this.toString = function () { return String(u); }; }
+  };
+  var B64 = {
+    getDecoder: function () { return { decode: function (s) { return java.base64DecodeToByteArray(s); } }; },
+    getEncoder: function () { return { encodeToString: function (b) { return typeof b === 'string' ? java.base64Encode(b) : java.base64EncodeBytes(b); } }; },
+    getMimeDecoder: function () { return B64.getDecoder(); },
+    getUrlDecoder: function () { return B64.getDecoder(); }
+  };
+  java.util = {
+    HashMap: HashMap, LinkedHashMap: HashMap, ArrayList: ArrayList, Base64: B64,
+    UUID: { randomUUID: function () { var u = java.randomUUID(); return { toString: function () { return u; } }; } },
+    Date: Date
+  };
+  java.text = { SimpleDateFormat: function (f) { this.format = function (d) { return java.timeFormatUTC(d && d.getTime ? d.getTime() : Number(d), f, 8); }; } };
+  android = {
+    util: { Base64: {
+      DEFAULT: 0, NO_PADDING: 1, NO_WRAP: 2, URL_SAFE: 8,
+      decode: function (s) { return java.base64DecodeToByteArray(typeof s === 'string' ? s : java.bytesToStr(s)); },
+      encodeToString: function (b) { return typeof b === 'string' ? java.base64Encode(b) : java.base64EncodeBytes(b); },
+      encode: function (b) { return java.strToBytes(android.util.Base64.encodeToString(b)); }
+    } },
+    text: { TextUtils: { isEmpty: function (s) { return s == null || String(s).length === 0; }, join: function (d, a) { return a.join(d); } } }
+  };
+  javax = { crypto: {} };
+  Packages = { java: java, org: org, android: android, javax: javax, cn: { hutool: {} } };
+  importPackage = function () {};
+  importClass = function () {};
+  JavaImporter = function () {
+    var o = {};
+    for (var i = 0; i < arguments.length; i++) { var p = arguments[i]; for (var k in p) o[k] = p[k]; }
+    return o;
+  };
+
+  // Rhino 裡 java.ajax 等回傳的是 Java 字串，書源常直接用 Java 的字串方法
+  var SP = String.prototype, nativeReplaceAll = SP.replaceAll;
+  SP.equals = function (s) { return String(this) === String(s); };
+  SP.equalsIgnoreCase = function (s) { return String(this).toLowerCase() === String(s).toLowerCase(); };
+  SP.contains = function (s) { return this.indexOf(s) >= 0; };
+  SP.isEmpty = function () { return this.length === 0; };
+  SP.matches = function (r) { return new RegExp('^(?:' + r + ')$').test(this); };
+  SP.replaceAll = function (a, b) {
+    if (a instanceof RegExp) return nativeReplaceAll ? nativeReplaceAll.call(this, a, b) : this.replace(a, b);
+    return this.replace(new RegExp(a, 'g'), b);
+  };
+  SP.replaceFirst = function (a, b) { return this.replace(new RegExp(a), b); };
+  SP.getBytes = function (cs) { return java.strToBytes(String(this), cs || 'utf-8'); };
+  SP.charAt0 = SP.charAt;
+  SP.compareTo = function (s) { return this < s ? -1 : this > s ? 1 : 0; };
+})();
 ''';
 }
 

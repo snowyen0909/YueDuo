@@ -1,0 +1,217 @@
+import 'package:flutter/material.dart';
+
+import '../engine/js_engine.dart';
+import '../services/book_cache.dart';
+import '../services/webdav.dart';
+import '../store.dart';
+import '../ui/widgets.dart';
+import 'cookie_page.dart';
+
+/// 「我的」：外觀、WebDAV 同步、資料管理
+class SettingsPage extends StatefulWidget {
+  const SettingsPage({super.key});
+
+  @override
+  State<SettingsPage> createState() => _SettingsPageState();
+}
+
+class _SettingsPageState extends State<SettingsPage> {
+  AppStore get store => AppStore.instance;
+  int? _cacheBytes;
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    BookCache.totalBytes().then((v) => mounted ? setState(() => _cacheBytes = v) : null);
+  }
+
+  String _size(int b) => b > 1 << 20 ? '${(b / (1 << 20)).toStringAsFixed(1)} MB' : '${(b / 1024).toStringAsFixed(0)} KB';
+
+  Future<void> _webdavDialog() async {
+    final url = TextEditingController(text: store.getS('webdavUrl'));
+    final user = TextEditingController(text: store.getS('webdavUser'));
+    final pass = TextEditingController(text: store.getS('webdavPass'));
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('WebDAV 設定'),
+        content: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            TextField(controller: url, decoration: const InputDecoration(labelText: '伺服器網址', hintText: 'https://dav.jianguoyun.com/dav/')),
+            const SizedBox(height: 10),
+            TextField(controller: user, decoration: const InputDecoration(labelText: '帳號')),
+            const SizedBox(height: 10),
+            TextField(controller: pass, obscureText: true, decoration: const InputDecoration(labelText: '密碼（堅果雲請用應用密碼）')),
+          ]),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('取消')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('儲存並測試')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    await store.set('webdavUrl', url.text.trim());
+    await store.set('webdavUser', user.text.trim());
+    await store.set('webdavPass', pass.text);
+    await _davJob((d) async {
+      final err = await d.check();
+      return err == null ? '連線成功' : '連線失敗：$err';
+    });
+  }
+
+  Future<void> _davJob(Future<String> Function(WebDav) job) async {
+    final d = WebDav.fromSettings();
+    if (d == null) {
+      toast(context, '請先設定 WebDAV');
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      final msg = await job(d);
+      if (mounted) toast(context, msg);
+    } catch (e) {
+      if (mounted) toast(context, '失敗：$e');
+    }
+    if (mounted) setState(() => _busy = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return ListenableBuilder(
+      listenable: store,
+      builder: (context, _) => Scaffold(
+        appBar: AppBar(title: const Text('我的'), bottom: _busy ? const PreferredSize(preferredSize: Size.fromHeight(3), child: LinearProgressIndicator(minHeight: 3)) : null),
+        body: ListView(children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
+            child: Row(children: [
+              _Stat(label: '書架', value: '${store.shelf.length}'),
+              _Stat(label: '書源', value: '${store.sources.length}'),
+              _Stat(label: '快取', value: _cacheBytes == null ? '…' : _size(_cacheBytes!)),
+            ]),
+          ),
+          const SectionTitle('外觀'),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            child: SegmentedButton<String>(
+              segments: const [
+                ButtonSegment(value: 'system', label: Text('跟隨系統'), icon: Icon(Icons.brightness_auto_outlined)),
+                ButtonSegment(value: 'light', label: Text('淺色'), icon: Icon(Icons.light_mode_outlined)),
+                ButtonSegment(value: 'dark', label: Text('深色'), icon: Icon(Icons.dark_mode_outlined)),
+              ],
+              selected: {store.getS('themeMode')},
+              onSelectionChanged: (v) => store.set('themeMode', v.first),
+            ),
+          ),
+          const SectionTitle('WebDAV 同步'),
+          ListTile(
+            leading: const Icon(Icons.cloud_outlined),
+            title: const Text('伺服器設定'),
+            subtitle: Text(store.getS('webdavUrl').isEmpty ? '尚未設定（例如堅果雲、Nextcloud）' : store.getS('webdavUrl')),
+            onTap: _webdavDialog,
+          ),
+          ListTile(
+            leading: const Icon(Icons.backup_outlined),
+            title: const Text('備份到雲端'),
+            subtitle: const Text('書源、書架與設定'),
+            onTap: _busy ? null : () => _davJob((d) async {
+                  await d.backup();
+                  return '備份完成';
+                }),
+          ),
+          ListTile(
+            leading: const Icon(Icons.settings_backup_restore),
+            title: const Text('從雲端還原'),
+            subtitle: const Text('與目前資料合併，不會刪除現有內容'),
+            onTap: _busy ? null : () => _davJob((d) async {
+                  final (s, b) = await d.restore();
+                  return '還原 $s 個書源、$b 本書';
+                }),
+          ),
+          SwitchListTile(
+            secondary: const Icon(Icons.sync),
+            title: const Text('同步閱讀進度'),
+            subtitle: const Text('翻頁後自動上傳，開書時取用較新的進度'),
+            value: store.getB('syncProgress'),
+            onChanged: (v) => store.set('syncProgress', v),
+          ),
+          const SectionTitle('資料'),
+          ListTile(
+            leading: const Icon(Icons.cookie_outlined),
+            title: const Text('Cookie 管理'),
+            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const CookiePage())),
+          ),
+          ListTile(
+            leading: const Icon(Icons.cleaning_services_outlined),
+            title: const Text('清除所有離線快取'),
+            subtitle: Text(_cacheBytes == null ? '' : '目前 ${_size(_cacheBytes!)}'),
+            onTap: () async {
+              await BookCache.clearAll();
+              setState(() => _cacheBytes = 0);
+              if (context.mounted) toast(context, '已清除');
+            },
+          ),
+          ListTile(
+            leading: const Icon(Icons.bug_report_outlined),
+            title: const Text('JS 除錯日誌'),
+            subtitle: Text('${JsEngine.instance.logs.length} 筆'),
+            onTap: _showLogs,
+          ),
+          const SectionTitle('關於'),
+          ListTile(
+            leading: Icon(Icons.auto_stories, color: cs.primary),
+            title: const Text('閱讀 · Flutter 版'),
+            subtitle: const Text('相容 Legado（開源閱讀）書源 · GPL-3.0'),
+          ),
+          const SizedBox(height: 32),
+        ]),
+      ),
+    );
+  }
+
+  void _showLogs() {
+    final logs = JsEngine.instance.logs.reversed.toList();
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      builder: (_) => SizedBox(
+        height: MediaQuery.of(context).size.height * 0.75,
+        child: logs.isEmpty
+            ? const EmptyHint(icon: Icons.check_circle_outline, title: '沒有日誌')
+            : ListView.separated(
+                padding: const EdgeInsets.all(16),
+                itemCount: logs.length,
+                separatorBuilder: (_, __) => const Divider(),
+                itemBuilder: (_, i) => SelectableText(logs[i], style: const TextStyle(fontSize: 12, fontFamily: 'monospace')),
+              ),
+      ),
+    );
+  }
+}
+
+class _Stat extends StatelessWidget {
+  final String label;
+  final String value;
+  const _Stat({required this.label, required this.value});
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Expanded(
+      child: Card(
+        margin: const EdgeInsets.symmetric(horizontal: 4),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 16),
+          child: Column(children: [
+            Text(value, style: Theme.of(context).textTheme.titleLarge?.copyWith(color: cs.primary)),
+            const SizedBox(height: 2),
+            Text(label, style: TextStyle(color: cs.onSurfaceVariant, fontSize: 12)),
+          ]),
+        ),
+      ),
+    );
+  }
+}
