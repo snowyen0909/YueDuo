@@ -54,9 +54,17 @@ class _HomePageState extends State<HomePage> {
   /// 分頁第一次被打開才建立（發現頁會連網，不要一開 App 就載入）
   final _opened = <int>{0};
 
+  static const _items = [
+    (Icons.auto_stories_outlined, Icons.auto_stories, '書架'),
+    (Icons.explore_outlined, Icons.explore, '發現'),
+    (Icons.hub_outlined, Icons.hub, '書源'),
+    (Icons.person_outline, Icons.person, '我的'),
+  ];
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      extendBody: true,
       body: IndexedStack(
         index: _tab,
         children: [
@@ -66,18 +74,70 @@ class _HomePageState extends State<HomePage> {
           _opened.contains(3) ? const SettingsPage() : const SizedBox(),
         ],
       ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _tab,
-        onDestinationSelected: (i) => setState(() {
+      bottomNavigationBar: _FloatingNav(
+        index: _tab,
+        items: _items,
+        onTap: (i) => setState(() {
           _tab = i;
           _opened.add(i);
         }),
-        destinations: const [
-          NavigationDestination(icon: Icon(Icons.auto_stories_outlined), selectedIcon: Icon(Icons.auto_stories), label: '書架'),
-          NavigationDestination(icon: Icon(Icons.explore_outlined), selectedIcon: Icon(Icons.explore), label: '發現'),
-          NavigationDestination(icon: Icon(Icons.hub_outlined), selectedIcon: Icon(Icons.hub), label: '書源'),
-          NavigationDestination(icon: Icon(Icons.person_outline), selectedIcon: Icon(Icons.person), label: '我的'),
-        ],
+      ),
+    );
+  }
+}
+
+/// 浮在畫面底部的墨色膠囊導覽列
+class _FloatingNav extends StatelessWidget {
+  final int index;
+  final List<(IconData, IconData, String)> items;
+  final ValueChanged<int> onTap;
+  const _FloatingNav({required this.index, required this.items, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final bar = cs.inverseSurface;
+    final on = cs.onInverseSurface;
+    return SafeArea(
+      top: false,
+      minimum: const EdgeInsets.only(bottom: 10),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 28),
+        child: Container(
+          height: 62,
+          padding: const EdgeInsets.all(6),
+          decoration: BoxDecoration(
+            color: bar,
+            borderRadius: BorderRadius.circular(31),
+            boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.18), blurRadius: 24, offset: const Offset(0, 8))],
+          ),
+          child: Row(children: [
+            for (var i = 0; i < items.length; i++)
+              Expanded(
+                flex: i == index ? 5 : 3,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => onTap(i),
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 220),
+                    curve: Curves.easeOutCubic,
+                    decoration: BoxDecoration(
+                      color: i == index ? on : Colors.transparent,
+                      borderRadius: BorderRadius.circular(25),
+                    ),
+                    alignment: Alignment.center,
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      Icon(i == index ? items[i].$2 : items[i].$1, size: 22, color: i == index ? bar : on.withValues(alpha: 0.7)),
+                      if (i == index) ...[
+                        const SizedBox(width: 6),
+                        Text(items[i].$3, style: TextStyle(color: bar, fontWeight: FontWeight.w700, fontSize: 14)),
+                      ],
+                    ]),
+                  ),
+                ),
+              ),
+          ]),
+        ),
       ),
     );
   }

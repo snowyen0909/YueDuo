@@ -44,9 +44,26 @@ class _BookshelfPageState extends State<BookshelfPage> {
     if (mounted) setState(() => _checking = false);
   }
 
+  static String _greeting() {
+    final h = DateTime.now().hour;
+    if (h < 5) return '夜深了，再讀一章就睡';
+    if (h < 11) return '早安，今天讀點什麼？';
+    if (h < 14) return '午安，休息一下';
+    if (h < 18) return '午後，適合讀書';
+    if (h < 22) return '晚上好，翻開一本書';
+    return '夜深了，再讀一章就睡';
+  }
+
+  static String _date() {
+    final n = DateTime.now();
+    const w = ['一', '二', '三', '四', '五', '六', '日'];
+    return '${n.month} 月 ${n.day} 日　星期${w[n.weekday - 1]}';
+  }
+
   @override
   Widget build(BuildContext context) {
     final store = AppStore.instance;
+    final t = Theme.of(context).textTheme;
     return ListenableBuilder(
       listenable: store,
       builder: (context, _) {
@@ -57,27 +74,26 @@ class _BookshelfPageState extends State<BookshelfPage> {
             onRefresh: _checkUpdates,
             child: CustomScrollView(
               slivers: [
-                SliverAppBar.medium(
-                  title: const Text('書架'),
-                  actions: [
-                    IconButton(
-                      tooltip: '搜尋',
-                      icon: const Icon(Icons.search),
-                      onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SearchPage())),
+                SliverToBoxAdapter(
+                  child: SafeArea(
+                    bottom: false,
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(22, 18, 14, 6),
+                      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Expanded(
+                          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                            Text(_date(), style: sectionLabelOf(context)),
+                            const SizedBox(height: 6),
+                            Text(_greeting(), style: t.headlineSmall),
+                          ]),
+                        ),
+                        _RoundButton(
+                          icon: Icons.search,
+                          onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SearchPage())),
+                        ),
+                      ]),
                     ),
-                    IconButton(
-                      tooltip: grid ? '清單檢視' : '格狀檢視',
-                      icon: Icon(grid ? Icons.view_list_outlined : Icons.grid_view_outlined),
-                      onPressed: () => store.set('shelfLayout', grid ? 'list' : 'grid'),
-                    ),
-                    IconButton(
-                      tooltip: '檢查更新',
-                      icon: _checking
-                          ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
-                          : const Icon(Icons.sync),
-                      onPressed: _checkUpdates,
-                    ),
-                  ],
+                  ),
                 ),
                 if (shelf.isEmpty)
                   SliverFillRemaining(
@@ -95,15 +111,36 @@ class _BookshelfPageState extends State<BookshelfPage> {
                   )
                 else ...[
                   SliverToBoxAdapter(child: _ContinueCard(book: shelf.first)),
+                  SliverToBoxAdapter(
+                    child: SectionTitle(
+                      '我的書架　${shelf.length}',
+                      trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                        IconButton(
+                          tooltip: grid ? '清單' : '書封',
+                          visualDensity: VisualDensity.compact,
+                          icon: Icon(grid ? Icons.view_agenda_outlined : Icons.grid_view_outlined, size: 20),
+                          onPressed: () => store.set('shelfLayout', grid ? 'list' : 'grid'),
+                        ),
+                        IconButton(
+                          tooltip: '檢查更新',
+                          visualDensity: VisualDensity.compact,
+                          icon: _checking
+                              ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                              : const Icon(Icons.sync, size: 20),
+                          onPressed: _checkUpdates,
+                        ),
+                      ]),
+                    ),
+                  ),
                   if (grid)
                     SliverPadding(
-                      padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
+                      padding: const EdgeInsets.fromLTRB(22, 4, 22, 0),
                       sliver: SliverGrid(
                         gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                          maxCrossAxisExtent: 130,
-                          mainAxisSpacing: 18,
-                          crossAxisSpacing: 16,
-                          childAspectRatio: 0.5,
+                          maxCrossAxisExtent: 124,
+                          mainAxisSpacing: 22,
+                          crossAxisSpacing: 18,
+                          childAspectRatio: 0.48,
                         ),
                         delegate: SliverChildBuilderDelegate(
                           (_, i) => _GridItem(book: shelf[i], newCount: _newChapters[shelf[i].bookUrl] ?? 0),
@@ -112,12 +149,16 @@ class _BookshelfPageState extends State<BookshelfPage> {
                       ),
                     )
                   else
-                    SliverList.separated(
-                      itemCount: shelf.length,
-                      separatorBuilder: (_, __) => const Divider(indent: 100),
-                      itemBuilder: (_, i) => _ListItem(book: shelf[i], newCount: _newChapters[shelf[i].bookUrl] ?? 0),
+                    SliverPadding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      sliver: SliverList.separated(
+                        itemCount: shelf.length,
+                        separatorBuilder: (_, __) => const SizedBox(height: 10),
+                        itemBuilder: (_, i) => _ListItem(book: shelf[i], newCount: _newChapters[shelf[i].bookUrl] ?? 0),
+                      ),
                     ),
                 ],
+                SliverToBoxAdapter(child: SizedBox(height: MediaQuery.of(context).padding.bottom + 24)),
               ],
             ),
           ),
@@ -126,6 +167,30 @@ class _BookshelfPageState extends State<BookshelfPage> {
     );
   }
 }
+
+class _RoundButton extends StatelessWidget {
+  final IconData icon;
+  final VoidCallback onTap;
+  const _RoundButton({required this.icon, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Material(
+      color: cs.surfaceContainerLow,
+      shape: CircleBorder(side: BorderSide(color: cs.outlineVariant)),
+      child: InkWell(
+        customBorder: const CircleBorder(),
+        onTap: onTap,
+        child: Padding(padding: const EdgeInsets.all(11), child: Icon(icon, size: 22, color: cs.onSurface)),
+      ),
+    );
+  }
+}
+
+String _pctText(double p) => p > 0 && p < 0.1 ? '${(p * 100).toStringAsFixed(1)}%' : '${(p * 100).round()}%';
+
+double _pct(Book b) => b.totalChapters > 0 ? ((b.durChapterIndex + 1) / b.totalChapters).clamp(0, 1).toDouble() : 0;
 
 void _openDetail(BuildContext context, Book b) =>
     Navigator.push(context, MaterialPageRoute(builder: (_) => BookDetailPage(book: b)));
@@ -182,11 +247,6 @@ Future<void> _bookMenu(BuildContext context, Book b) async {
   );
 }
 
-String _progressText(Book b) {
-  if (b.durChapterTitle.isEmpty) return '尚未開始';
-  if (b.totalChapters > 0) return '${b.durChapterIndex + 1}/${b.totalChapters} 章';
-  return b.durChapterTitle;
-}
 
 class _ContinueCard extends StatelessWidget {
   final Book book;
@@ -195,46 +255,52 @@ class _ContinueCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final t = Theme.of(context).textTheme;
-    final pct = book.totalChapters > 0 ? (book.durChapterIndex + 1) / book.totalChapters : 0.0;
+    final bg = cs.inverseSurface;
+    final fg = cs.onInverseSurface;
+    final pct = _pct(book);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
       child: Material(
-        color: cs.primaryContainer.withValues(alpha: 0.55),
-        borderRadius: BorderRadius.circular(20),
+        color: bg,
+        borderRadius: BorderRadius.circular(26),
+        clipBehavior: Clip.antiAlias,
         child: InkWell(
-          borderRadius: BorderRadius.circular(20),
           onTap: () => continueReading(context, book),
           onLongPress: () => _bookMenu(context, book),
           child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Row(children: [
-              BookCover(book: book, width: 64),
-              const SizedBox(width: 16),
+            padding: const EdgeInsets.fromLTRB(18, 18, 18, 18),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+              BookCover(book: book, width: 84),
+              const SizedBox(width: 18),
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text('繼續閱讀', style: t.labelMedium?.copyWith(color: cs.primary, fontWeight: FontWeight.w700)),
+                  Text('繼續閱讀', style: TextStyle(fontSize: 12, letterSpacing: 2.4, fontWeight: FontWeight.w700, color: cs.primary)),
+                  const SizedBox(height: 8),
+                  Text(book.name,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 21, height: 1.25, fontWeight: FontWeight.w800, color: fg)),
                   const SizedBox(height: 4),
-                  Text(book.name, style: t.titleMedium, maxLines: 1, overflow: TextOverflow.ellipsis),
-                  const SizedBox(height: 2),
                   Text(
-                    book.durChapterTitle.isEmpty ? book.author : book.durChapterTitle,
-                    style: t.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+                    book.durChapterTitle.isEmpty ? (book.author.isEmpty ? '尚未開始' : book.author) : book.durChapterTitle,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 13, color: fg.withValues(alpha: 0.65)),
                   ),
-                  const SizedBox(height: 10),
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(4),
-                    child: LinearProgressIndicator(value: pct, minHeight: 5, backgroundColor: cs.surface.withValues(alpha: 0.6)),
-                  ),
+                  const SizedBox(height: 16),
+                  Row(children: [
+                    Expanded(child: ThinProgress(pct, track: fg.withValues(alpha: 0.15))),
+                    const SizedBox(width: 10),
+                    Text(_pctText(pct), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: fg.withValues(alpha: 0.8))),
+                  ]),
                 ]),
               ),
-              const SizedBox(width: 12),
-              CircleAvatar(
-                radius: 22,
-                backgroundColor: cs.primary,
-                child: Icon(book.type == 1 ? Icons.headphones : Icons.play_arrow_rounded, color: cs.onPrimary),
+              const SizedBox(width: 14),
+              Container(
+                width: 46,
+                height: 46,
+                decoration: BoxDecoration(color: cs.primary, shape: BoxShape.circle),
+                child: Icon(book.type == 1 ? Icons.headphones : Icons.play_arrow_rounded, color: Colors.white, size: 26),
               ),
             ]),
           ),
@@ -252,9 +318,9 @@ class _Badge extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-      decoration: BoxDecoration(color: cs.error, borderRadius: BorderRadius.circular(10)),
-      child: Text('+$n', style: TextStyle(color: cs.onError, fontSize: 10, fontWeight: FontWeight.w700)),
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+      decoration: BoxDecoration(color: cs.primary, borderRadius: BorderRadius.circular(10), border: Border.all(color: cs.surface, width: 2)),
+      child: Text('+$n', style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w800)),
     );
   }
 }
@@ -267,6 +333,7 @@ class _GridItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    final pct = _pct(book);
     return GestureDetector(
       onTap: () => continueReading(context, book),
       onLongPress: () => _bookMenu(context, book),
@@ -274,19 +341,31 @@ class _GridItem extends StatelessWidget {
         LayoutBuilder(
           builder: (_, c) => Stack(clipBehavior: Clip.none, children: [
             BookCover(book: book, width: c.maxWidth),
-            if (newCount > 0) Positioned(right: -4, top: -4, child: _Badge(newCount)),
+            if (newCount > 0) Positioned(right: -6, top: -6, child: _Badge(newCount)),
             if (book.type != 0)
               Positioned(
-                left: 6,
+                right: 6,
                 bottom: 6,
-                child: Icon(book.type == 1 ? Icons.headphones : Icons.photo_library_outlined, size: 16, color: Colors.white),
+                child: Container(
+                  padding: const EdgeInsets.all(4),
+                  decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.5), shape: BoxShape.circle),
+                  child: Icon(book.type == 1 ? Icons.headphones : Icons.photo_library_outlined, size: 13, color: Colors.white),
+                ),
               ),
           ]),
         ),
-        const SizedBox(height: 8),
-        Text(book.name, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13, height: 1.3)),
-        const SizedBox(height: 2),
-        Text(_progressText(book), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant)),
+        const SizedBox(height: 10),
+        Text(book.name,
+            maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5, height: 1.3)),
+        const SizedBox(height: 6),
+        if (book.durChapterTitle.isEmpty)
+          Text('未讀', style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant))
+        else
+          Row(children: [
+            Expanded(child: ThinProgress(pct)),
+            const SizedBox(width: 6),
+            Text(_pctText(pct), style: TextStyle(fontSize: 10.5, color: cs.onSurfaceVariant, fontWeight: FontWeight.w600)),
+          ]),
       ]),
     );
   }
@@ -300,31 +379,33 @@ class _ListItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    return InkWell(
-      onTap: () => continueReading(context, book),
-      onLongPress: () => _bookMenu(context, book),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
-        child: Row(children: [
-          BookCover(book: book, width: 60),
-          const SizedBox(width: 16),
-          Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Row(children: [
-                Expanded(child: Text(book.name, style: Theme.of(context).textTheme.titleMedium, maxLines: 1, overflow: TextOverflow.ellipsis)),
-                if (newCount > 0) _Badge(newCount),
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () => continueReading(context, book),
+        onLongPress: () => _bookMenu(context, book),
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Row(children: [
+            BookCover(book: book, width: 56),
+            const SizedBox(width: 16),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Row(children: [
+                  Expanded(child: Text(book.name, style: Theme.of(context).textTheme.titleMedium, maxLines: 1, overflow: TextOverflow.ellipsis)),
+                  if (newCount > 0) _Badge(newCount),
+                ]),
+                const SizedBox(height: 3),
+                Text(book.author, style: TextStyle(color: cs.onSurfaceVariant, fontSize: 12.5)),
+                const SizedBox(height: 10),
+                Text(book.durChapterTitle.isEmpty ? '尚未開始' : book.durChapterTitle,
+                    maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5)),
+                const SizedBox(height: 6),
+                ThinProgress(_pct(book)),
               ]),
-              const SizedBox(height: 4),
-              Text(book.author, style: TextStyle(color: cs.onSurfaceVariant, fontSize: 13)),
-              const SizedBox(height: 6),
-              Text('讀到：${book.durChapterTitle.isEmpty ? '尚未開始' : book.durChapterTitle}',
-                  maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant)),
-              if (book.lastChapter.isNotEmpty)
-                Text('最新：${book.lastChapter}',
-                    maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant)),
-            ]),
-          ),
-        ]),
+            ),
+          ]),
+        ),
       ),
     );
   }

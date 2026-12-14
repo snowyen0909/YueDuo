@@ -401,16 +401,19 @@ class _ReaderPageState extends State<ReaderPage> {
     return AnimatedPositioned(
       duration: const Duration(milliseconds: 220),
       curve: Curves.easeOutCubic,
-      top: _menu ? 0 : -140,
-      left: 0,
-      right: 0,
+      top: _menu ? MediaQuery.of(context).padding.top + 8 : -140,
+      left: 12,
+      right: 12,
       child: Material(
         color: cs.surfaceContainerLow,
-        elevation: 2,
+        elevation: 6,
+        shadowColor: Colors.black26,
+        borderRadius: BorderRadius.circular(22),
         child: SafeArea(
+          top: false,
           bottom: false,
           child: SizedBox(
-            height: 56,
+            height: 60,
             child: Row(children: [
               const BackButton(),
               Expanded(
@@ -435,15 +438,17 @@ class _ReaderPageState extends State<ReaderPage> {
     return AnimatedPositioned(
       duration: const Duration(milliseconds: 220),
       curve: Curves.easeOutCubic,
-      bottom: _menu ? 0 : -260,
-      left: 0,
-      right: 0,
+      bottom: _menu ? MediaQuery.of(context).padding.bottom + 12 : -300,
+      left: 12,
+      right: 12,
       child: Material(
         color: cs.surfaceContainerLow,
         elevation: 8,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+        shadowColor: Colors.black26,
+        borderRadius: BorderRadius.circular(26),
         child: SafeArea(
           top: false,
+          bottom: false,
           child: Padding(
             padding: const EdgeInsets.fromLTRB(8, 8, 8, 4),
             child: Column(mainAxisSize: MainAxisSize.min, children: [

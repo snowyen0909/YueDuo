@@ -83,10 +83,10 @@ class _SettingsPageState extends State<SettingsPage> {
     return ListenableBuilder(
       listenable: store,
       builder: (context, _) => Scaffold(
-        appBar: AppBar(title: const Text('我的'), bottom: _busy ? const PreferredSize(preferredSize: Size.fromHeight(3), child: LinearProgressIndicator(minHeight: 3)) : null),
-        body: ListView(children: [
+        appBar: AppBar(toolbarHeight: 64, title: Text('我的', style: Theme.of(context).textTheme.headlineSmall), bottom: _busy ? const PreferredSize(preferredSize: Size.fromHeight(3), child: LinearProgressIndicator(minHeight: 3)) : null),
+        body: ListView(padding: EdgeInsets.only(bottom: MediaQuery.of(context).padding.bottom + 24), children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
+            padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
             child: Row(children: [
               _Stat(label: '書架', value: '${store.shelf.length}'),
               _Stat(label: '書源', value: '${store.sources.length}'),
@@ -95,78 +95,90 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
           const SectionTitle('外觀'),
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 20),
+            padding: const EdgeInsets.symmetric(horizontal: 16),
             child: SegmentedButton<String>(
+              showSelectedIcon: false,
               segments: const [
-                ButtonSegment(value: 'system', label: Text('跟隨系統'), icon: Icon(Icons.brightness_auto_outlined)),
-                ButtonSegment(value: 'light', label: Text('淺色'), icon: Icon(Icons.light_mode_outlined)),
-                ButtonSegment(value: 'dark', label: Text('深色'), icon: Icon(Icons.dark_mode_outlined)),
+                ButtonSegment(value: 'system', label: Text('跟隨系統')),
+                ButtonSegment(value: 'light', label: Text('日間')),
+                ButtonSegment(value: 'dark', label: Text('夜間')),
               ],
               selected: {store.getS('themeMode')},
               onSelectionChanged: (v) => store.set('themeMode', v.first),
             ),
           ),
           const SectionTitle('WebDAV 同步'),
-          ListTile(
-            leading: const Icon(Icons.cloud_outlined),
-            title: const Text('伺服器設定'),
-            subtitle: Text(store.getS('webdavUrl').isEmpty ? '尚未設定（例如堅果雲、Nextcloud）' : store.getS('webdavUrl')),
-            onTap: _webdavDialog,
-          ),
-          ListTile(
-            leading: const Icon(Icons.backup_outlined),
-            title: const Text('備份到雲端'),
-            subtitle: const Text('書源、書架與設定'),
-            onTap: _busy ? null : () => _davJob((d) async {
-                  await d.backup();
-                  return '備份完成';
-                }),
-          ),
-          ListTile(
-            leading: const Icon(Icons.settings_backup_restore),
-            title: const Text('從雲端還原'),
-            subtitle: const Text('與目前資料合併，不會刪除現有內容'),
-            onTap: _busy ? null : () => _davJob((d) async {
-                  final (s, b) = await d.restore();
-                  return '還原 $s 個書源、$b 本書';
-                }),
-          ),
-          SwitchListTile(
-            secondary: const Icon(Icons.sync),
-            title: const Text('同步閱讀進度'),
-            subtitle: const Text('翻頁後自動上傳，開書時取用較新的進度'),
-            value: store.getB('syncProgress'),
-            onChanged: (v) => store.set('syncProgress', v),
-          ),
+          GroupCard(children: [
+            ListTile(
+              leading: const Icon(Icons.cloud_outlined),
+              title: const Text('伺服器'),
+              subtitle: Text(store.getS('webdavUrl').isEmpty ? '尚未設定（堅果雲、Nextcloud…）' : store.getS('webdavUrl'),
+                  maxLines: 1, overflow: TextOverflow.ellipsis),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: _webdavDialog,
+            ),
+            ListTile(
+              leading: const Icon(Icons.backup_outlined),
+              title: const Text('備份到雲端'),
+              subtitle: const Text('書源、書架與設定'),
+              onTap: _busy
+                  ? null
+                  : () => _davJob((d) async {
+                        await d.backup();
+                        return '備份完成';
+                      }),
+            ),
+            ListTile(
+              leading: const Icon(Icons.settings_backup_restore),
+              title: const Text('從雲端還原'),
+              subtitle: const Text('與目前資料合併'),
+              onTap: _busy
+                  ? null
+                  : () => _davJob((d) async {
+                        final (s, b) = await d.restore();
+                        return '還原 $s 個書源、$b 本書';
+                      }),
+            ),
+            SwitchListTile(
+              secondary: const Icon(Icons.sync),
+              title: const Text('同步閱讀進度'),
+              value: store.getB('syncProgress'),
+              onChanged: (v) => store.set('syncProgress', v),
+            ),
+          ]),
           const SectionTitle('資料'),
-          ListTile(
-            leading: const Icon(Icons.cookie_outlined),
-            title: const Text('Cookie 管理'),
-            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const CookiePage())),
-          ),
-          ListTile(
-            leading: const Icon(Icons.cleaning_services_outlined),
-            title: const Text('清除所有離線快取'),
-            subtitle: Text(_cacheBytes == null ? '' : '目前 ${_size(_cacheBytes!)}'),
-            onTap: () async {
-              await BookCache.clearAll();
-              setState(() => _cacheBytes = 0);
-              if (context.mounted) toast(context, '已清除');
-            },
-          ),
-          ListTile(
-            leading: const Icon(Icons.bug_report_outlined),
-            title: const Text('JS 除錯日誌'),
-            subtitle: Text('${JsEngine.instance.logs.length} 筆'),
-            onTap: _showLogs,
-          ),
+          GroupCard(children: [
+            ListTile(
+              leading: const Icon(Icons.cookie_outlined),
+              title: const Text('Cookie 管理'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const CookiePage())),
+            ),
+            ListTile(
+              leading: const Icon(Icons.cleaning_services_outlined),
+              title: const Text('清除離線快取'),
+              trailing: Text(_cacheBytes == null ? '' : _size(_cacheBytes!), style: TextStyle(color: cs.onSurfaceVariant)),
+              onTap: () async {
+                await BookCache.clearAll();
+                setState(() => _cacheBytes = 0);
+                if (context.mounted) toast(context, '已清除');
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.bug_report_outlined),
+              title: const Text('JS 除錯日誌'),
+              trailing: Text('${JsEngine.instance.logs.length}', style: TextStyle(color: cs.onSurfaceVariant)),
+              onTap: _showLogs,
+            ),
+          ]),
           const SectionTitle('關於'),
-          ListTile(
-            leading: Icon(Icons.auto_stories, color: cs.primary),
-            title: const Text('閱讀 · Flutter 版'),
-            subtitle: const Text('相容 Legado（開源閱讀）書源 · GPL-3.0'),
-          ),
-          const SizedBox(height: 32),
+          GroupCard(children: [
+            ListTile(
+              leading: Icon(Icons.auto_stories, color: cs.primary),
+              title: const Text('閱讀 · Flutter 版'),
+              subtitle: const Text('相容 Legado（開源閱讀）書源 · GPL-3.0'),
+            ),
+          ]),
         ]),
       ),
     );
@@ -204,9 +216,9 @@ class _Stat extends StatelessWidget {
       child: Card(
         margin: const EdgeInsets.symmetric(horizontal: 4),
         child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 16),
+          padding: const EdgeInsets.symmetric(vertical: 18),
           child: Column(children: [
-            Text(value, style: Theme.of(context).textTheme.titleLarge?.copyWith(color: cs.primary)),
+            Text(value, style: Theme.of(context).textTheme.headlineSmall),
             const SizedBox(height: 2),
             Text(label, style: TextStyle(color: cs.onSurfaceVariant, fontSize: 12)),
           ]),

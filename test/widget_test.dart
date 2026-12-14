@@ -28,11 +28,11 @@ void main() {
     expect(find.text('繼續閱讀'), findsOneWidget);
     expect(find.text('範例書'), findsWidgets);
 
-    await tester.tap(find.text('發現'));
+    await tester.tap(find.byIcon(Icons.explore_outlined));
     await tester.pumpAndSettle();
     expect(find.text('沒有可用的發現頁'), findsOneWidget);
 
-    await tester.tap(find.text('書源').last);
+    await tester.tap(find.byIcon(Icons.hub_outlined));
     await tester.pumpAndSettle();
     expect(find.text('測試源'), findsOneWidget);
     expect(find.text('需登入'), findsOneWidget);
@@ -43,7 +43,7 @@ void main() {
     await tester.tapAt(const Offset(10, 10));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('我的'));
+    await tester.tap(find.byIcon(Icons.person_outline));
     await tester.pumpAndSettle();
     expect(find.text('WebDAV 同步'), findsOneWidget);
     expect(tester.takeException(), isNull);

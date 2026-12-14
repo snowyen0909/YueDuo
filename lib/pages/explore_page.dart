@@ -196,7 +196,8 @@ class _ExplorePageState extends State<ExplorePage> {
                     child: CustomScrollView(slivers: [
                       SliverAppBar(
                         floating: true,
-                        title: const Text('發現'),
+                        toolbarHeight: 64,
+                        title: Text('發現', style: Theme.of(context).textTheme.headlineSmall),
                         actions: [
                           IconButton(
                             icon: const Icon(Icons.search),
@@ -407,6 +408,7 @@ class _ExplorePageState extends State<ExplorePage> {
         const SliverToBoxAdapter(
           child: Padding(padding: EdgeInsets.only(bottom: 32), child: Center(child: CircularProgressIndicator(strokeWidth: 2))),
         ),
+      SliverToBoxAdapter(child: SizedBox(height: MediaQuery.of(context).padding.bottom + 16)),
     ];
   }
 }

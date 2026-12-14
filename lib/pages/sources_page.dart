@@ -212,7 +212,8 @@ class _SourcesPageState extends State<SourcesPage> {
         final enabled = store.sources.where((s) => s.enabled).length;
         return Scaffold(
           appBar: AppBar(
-            title: const Text('書源'),
+            toolbarHeight: 64,
+            title: Text('書源', style: Theme.of(context).textTheme.headlineSmall),
             actions: [
               PopupMenuButton<String>(
                 icon: const Icon(Icons.more_vert),
@@ -244,10 +245,16 @@ class _SourcesPageState extends State<SourcesPage> {
               ),
             ],
           ),
-          floatingActionButton: FloatingActionButton.extended(
-            onPressed: _importMenu,
-            icon: const Icon(Icons.add),
-            label: const Text('匯入書源'),
+          floatingActionButton: Padding(
+            padding: EdgeInsets.only(bottom: MediaQuery.of(context).padding.bottom),
+            child: FloatingActionButton.extended(
+              backgroundColor: cs.inverseSurface,
+              foregroundColor: cs.onInverseSurface,
+              elevation: 2,
+              onPressed: _importMenu,
+              icon: const Icon(Icons.add),
+              label: const Text('匯入書源'),
+            ),
           ),
           body: store.sources.isEmpty
               ? EmptyHint(
@@ -280,6 +287,7 @@ class _SourcesPageState extends State<SourcesPage> {
                             child: ChoiceChip(
                               label: Text(g.isEmpty ? '全部' : (g == '__off' ? '已停用' : g)),
                               selected: _group == g,
+                              showCheckmark: false,
                               onSelected: (_) => setState(() => _group = g),
                             ),
                           ),
@@ -287,36 +295,37 @@ class _SourcesPageState extends State<SourcesPage> {
                     ),
                   ),
                   Expanded(
-                    child: ListView.separated(
-                      padding: const EdgeInsets.only(bottom: 96),
-                      itemCount: list.length,
-                      separatorBuilder: (_, __) => const Divider(indent: 20),
-                      itemBuilder: (_, i) {
-                        final s = list[i];
-                        final kind = loginKindOf(s);
-                        return ListTile(
-                          onTap: () => _sourceMenu(s),
-                          title: Text(s.name.isEmpty ? s.url : s.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-                          subtitle: Padding(
-                            padding: const EdgeInsets.only(top: 4),
-                            child: Wrap(spacing: 4, runSpacing: 4, children: [
-                              if (s.group.isNotEmpty) Tag(_groupLabel(s.group)),
-                              if (s.type == 1 && !s.group.contains('有聲')) const Tag('有聲'),
-                              if (s.type == 2 && !s.group.contains('漫畫')) const Tag('漫畫'),
-                              if (s.type == 3) Tag('檔案（不支援）', color: cs.errorContainer),
-                              if (s.exploreUrl.isNotEmpty) Tag('發現', color: cs.tertiaryContainer),
-                              if (kind != LoginKind.none) Tag('需登入', color: cs.primaryContainer),
-                            ]),
-                          ),
-                          trailing: Switch(
-                            value: s.enabled,
-                            onChanged: (v) {
-                              s.enabled = v;
-                              store.saveSources();
-                            },
-                          ),
-                        );
-                      },
+                    child: ListView(
+                      padding: EdgeInsets.fromLTRB(0, 8, 0, MediaQuery.of(context).padding.bottom + 90),
+                      children: [
+                        if (list.isNotEmpty)
+                          GroupCard(children: [
+                            for (final s in list)
+                              ListTile(
+                                onTap: () => _sourceMenu(s),
+                                contentPadding: const EdgeInsets.fromLTRB(18, 6, 10, 6),
+                                title: Text(s.name.isEmpty ? s.url : s.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                                subtitle: Padding(
+                                  padding: const EdgeInsets.only(top: 6),
+                                  child: Wrap(spacing: 4, runSpacing: 4, children: [
+                                    if (s.group.isNotEmpty) Tag(_groupLabel(s.group)),
+                                    if (s.type == 1 && !s.group.contains('有聲')) const Tag('有聲'),
+                                    if (s.type == 2 && !s.group.contains('漫畫')) const Tag('漫畫'),
+                                    if (s.type == 3) const Tag('檔案（不支援）'),
+                                    if (s.exploreUrl.isNotEmpty) const Tag('發現'),
+                                    if (loginKindOf(s) != LoginKind.none) Tag('需登入', color: cs.primaryContainer),
+                                  ]),
+                                ),
+                                trailing: Switch(
+                                  value: s.enabled,
+                                  onChanged: (v) {
+                                    s.enabled = v;
+                                    store.saveSources();
+                                  },
+                                ),
+                              ),
+                          ]),
+                      ],
                     ),
                   ),
                 ]),

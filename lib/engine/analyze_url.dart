@@ -137,7 +137,8 @@ class AnalyzeUrl {
     }
   }
 
-  Future<StrResponse> getStrResponse({Duration timeout = const Duration(seconds: 15)}) async {
+  /// [throwOnHttpError] 為 false 時 4xx/5xx 也回傳內容（java.ajax 的行為，與 Legado 相同：書源自己判斷）。
+  Future<StrResponse> getStrResponse({Duration timeout = const Duration(seconds: 15), bool throwOnHttpError = true}) async {
     // data: 網址不連網：Legado 把解出來的位元組轉成十六進位字串交給規則（書源再用 java.hexDecodeToString 還原）
     if (url.startsWith('data:')) {
       final m = RegExp(r'^data:[^,]*?;base64,([^,]*)').firstMatch(url);
@@ -181,7 +182,7 @@ class AnalyzeUrl {
         continue;
       }
       final bytes = await streamed.stream.toBytes().timeout(timeout);
-      if (code >= 400) throw Exception('HTTP $code  $uri');
+      if (code >= 400 && throwOnHttpError) throw Exception('HTTP $code  $uri');
       final cs = charset ?? _charsetFrom(streamed.headers['content-type'], bytes);
       return StrResponse(uri.toString(), decodeBytes(bytes, cs), code: code, headers: streamed.headers);
     }

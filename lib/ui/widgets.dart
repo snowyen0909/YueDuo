@@ -3,104 +3,148 @@ import 'package:flutter/material.dart';
 import '../models/book.dart';
 import '../store.dart';
 
-/// 書封：有圖用圖，沒有就依書名產生一張有質感的漸層封面。
+/// 書封：有圖用圖，沒有就生成一張「線裝書」風格的封面（直排書名籤）。
 class BookCover extends StatelessWidget {
   final Book book;
   final double width;
   final double radius;
-  const BookCover({super.key, required this.book, this.width = 72, this.radius = 8});
+  const BookCover({super.key, required this.book, this.width = 72, this.radius = 6});
+
+  /// 測試用：把網址換成本機圖片
+  static ImageProvider? Function(String url)? imageOverride;
 
   @override
   Widget build(BuildContext context) {
-    final h = width * 1.42;
-    final placeholder = _GeneratedCover(name: book.name, author: book.author, width: width, height: h);
+    final h = width * 1.38;
+    final placeholder = _ThreadBoundCover(name: book.name, author: book.author, width: width, height: h);
     final url = book.coverUrl;
     final headers = AppStore.instance.sourceOf(book.origin)?.headers ?? const {};
-    return Container(
-      width: width,
-      height: h,
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(radius),
-        boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.18), blurRadius: 8, offset: const Offset(0, 3))],
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: url.startsWith('http')
-          ? Image.network(
+    Widget image = placeholder;
+    if (url.startsWith('http')) {
+      final override = imageOverride?.call(url);
+      image = override != null
+          ? Image(image: override, fit: BoxFit.cover, errorBuilder: (_, __, ___) => placeholder)
+          : Image.network(
               url,
               headers: {...headers, 'Referer': book.bookUrl},
               fit: BoxFit.cover,
               errorBuilder: (_, __, ___) => placeholder,
               loadingBuilder: (_, child, p) => p == null ? child : placeholder,
-            )
-          : placeholder,
+            );
+    }
+    return Container(
+      width: width,
+      height: h,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(radius),
+        boxShadow: [
+          BoxShadow(color: Colors.black.withValues(alpha: 0.16), blurRadius: width * 0.12, offset: Offset(0, width * 0.05)),
+        ],
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Stack(fit: StackFit.expand, children: [
+        image,
+        // 書脊的光影，讓封面有立體感
+        Positioned(
+          left: 0,
+          top: 0,
+          bottom: 0,
+          width: width * 0.07,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(colors: [
+                Colors.black.withValues(alpha: 0.18),
+                Colors.white.withValues(alpha: 0.10),
+                Colors.transparent,
+              ]),
+            ),
+          ),
+        ),
+      ]),
     );
   }
 }
 
-class _GeneratedCover extends StatelessWidget {
+class _ThreadBoundCover extends StatelessWidget {
   final String name;
   final String author;
   final double width;
   final double height;
-  const _GeneratedCover({required this.name, required this.author, required this.width, required this.height});
+  const _ThreadBoundCover({required this.name, required this.author, required this.width, required this.height});
+
+  static const _palette = [
+    Color(0xFF3E5468), // 靛
+    Color(0xFF6B3A30), // 赭
+    Color(0xFF465843), // 松
+    Color(0xFF5C4867), // 紫
+    Color(0xFF7D6440), // 秋香
+    Color(0xFF2F5552), // 青
+    Color(0xFF7A3440), // 胭脂
+    Color(0xFF45484D), // 墨灰
+  ];
 
   @override
   Widget build(BuildContext context) {
-    const palette = [
-      (Color(0xFF8E4B32), Color(0xFF4A2418)), // 赤陶
-      (Color(0xFF35506B), Color(0xFF1C2B3B)), // 靛藍
-      (Color(0xFF4F6B4A), Color(0xFF263524)), // 松綠
-      (Color(0xFF6B4E71), Color(0xFF34243A)), // 紫藤
-      (Color(0xFF9A7B4F), Color(0xFF4D3B22)), // 琥珀
-      (Color(0xFF3F6A68), Color(0xFF1D3332)), // 青瓷
-      (Color(0xFF7A3E48), Color(0xFF3B1C22)), // 胭脂
-      (Color(0xFF55595F), Color(0xFF2A2C30)), // 石墨
-    ];
     final h = name.codeUnits.fold<int>(7, (a, b) => (a * 31 + b) & 0x7fffffff);
-    final (c1, c2) = palette[h % palette.length];
-    final small = width < 60;
+    final c = _palette[h % _palette.length];
+    final small = width < 56;
+    final title = name.replaceAll(RegExp(r'[\s（(].*$'), '');
+    final chars = title.characters.take(small ? 4 : 7).toList();
+    final labelW = width * 0.26;
     return Container(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [c1, c2]),
-      ),
-      padding: EdgeInsets.all(width * 0.1),
-      child: Stack(
-        children: [
+      color: c,
+      child: Stack(children: [
+        // 縫線
+        if (!small)
           Positioned(
-            left: 0,
-            top: 0,
-            bottom: 0,
-            child: Container(width: 2, color: Colors.white.withValues(alpha: 0.25)),
-          ),
-          Padding(
-            padding: EdgeInsets.only(left: width * 0.08),
+            left: width * 0.09,
+            top: height * 0.06,
+            bottom: height * 0.06,
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+              children: List.generate(
+                  4,
+                  (_) => Container(
+                      width: 3, height: 3, decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.35), shape: BoxShape.circle))),
+            ),
+          ),
+        // 直排書名籤
+        Positioned(
+          right: width * 0.12,
+          top: height * 0.08,
+          child: Container(
+            width: labelW,
+            padding: EdgeInsets.symmetric(vertical: labelW * 0.25),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF4EDE0),
+              border: Border.all(color: Colors.black.withValues(alpha: 0.25), width: 0.6),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
               children: [
-                Text(
-                  name,
-                  maxLines: 4,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontWeight: FontWeight.w800,
-                    fontSize: small ? 9 : width * 0.15,
-                    height: 1.25,
-                  ),
-                ),
-                const Spacer(),
-                if (!small && author.isNotEmpty)
-                  Text(
-                    author,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(color: Colors.white70, fontSize: width * 0.1),
-                  ),
+                for (final ch in chars)
+                  Text(ch,
+                      style: TextStyle(
+                        fontSize: labelW * 0.62,
+                        height: 1.15,
+                        fontWeight: FontWeight.w700,
+                        color: const Color(0xFF2A241E),
+                      )),
               ],
             ),
           ),
-        ],
-      ),
+        ),
+        if (!small && author.isNotEmpty)
+          Positioned(
+            left: width * 0.2,
+            right: width * 0.08,
+            bottom: height * 0.06,
+            child: Text(author,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: Colors.white.withValues(alpha: 0.7), fontSize: width * 0.085, letterSpacing: 1)),
+          ),
+      ]),
     );
   }
 }
@@ -122,16 +166,12 @@ class EmptyHint extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Container(
-              padding: const EdgeInsets.all(20),
-              decoration: BoxDecoration(color: cs.primaryContainer.withValues(alpha: 0.5), shape: BoxShape.circle),
-              child: Icon(icon, size: 40, color: cs.primary),
-            ),
+            Icon(icon, size: 44, color: cs.onSurfaceVariant.withValues(alpha: 0.6)),
             const SizedBox(height: 16),
             Text(title, style: Theme.of(context).textTheme.titleMedium),
             if (message != null) ...[
               const SizedBox(height: 8),
-              Text(message!, textAlign: TextAlign.center, style: TextStyle(color: cs.onSurfaceVariant)),
+              Text(message!, textAlign: TextAlign.center, style: TextStyle(color: cs.onSurfaceVariant, height: 1.5)),
             ],
             if (action != null) ...[const SizedBox(height: 20), action!],
           ],
@@ -141,7 +181,14 @@ class EmptyHint extends StatelessWidget {
   }
 }
 
-/// 區塊標題
+TextStyle sectionLabelOf(BuildContext context) => TextStyle(
+      fontSize: 12,
+      fontWeight: FontWeight.w700,
+      letterSpacing: 2.4,
+      color: Theme.of(context).colorScheme.onSurfaceVariant,
+    );
+
+/// 區塊標題：小字、字距拉開
 class SectionTitle extends StatelessWidget {
   final String text;
   final Widget? trailing;
@@ -150,17 +197,36 @@ class SectionTitle extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 20, 12, 8),
+      padding: const EdgeInsets.fromLTRB(22, 24, 12, 8),
       child: Row(
         children: [
-          Text(text,
-              style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                    color: Theme.of(context).colorScheme.primary,
-                    fontWeight: FontWeight.w700,
-                  )),
+          Text(text, style: sectionLabelOf(context)),
           const Spacer(),
           if (trailing != null) trailing!,
         ],
+      ),
+    );
+  }
+}
+
+/// 分組卡片（像 iOS 設定頁）：子項目之間自動加分隔線
+class GroupCard extends StatelessWidget {
+  final List<Widget> children;
+  final EdgeInsets margin;
+  const GroupCard({super.key, required this.children, this.margin = const EdgeInsets.symmetric(horizontal: 16)});
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: margin,
+      child: Card(
+        clipBehavior: Clip.antiAlias,
+        child: Column(children: [
+          for (var i = 0; i < children.length; i++) ...[
+            if (i > 0) const Divider(indent: 56),
+            children[i],
+          ],
+        ]),
       ),
     );
   }
@@ -176,12 +242,34 @@ class Tag extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
       decoration: BoxDecoration(
-        color: (color ?? cs.secondaryContainer).withValues(alpha: 0.7),
+        color: color ?? cs.surfaceContainerHigh,
         borderRadius: BorderRadius.circular(6),
       ),
-      child: Text(text, style: TextStyle(fontSize: 11, color: cs.onSecondaryContainer)),
+      child: Text(text, style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant, fontWeight: FontWeight.w600)),
+    );
+  }
+}
+
+/// 細進度條
+class ThinProgress extends StatelessWidget {
+  final double value;
+  final Color? color;
+  final Color? track;
+  const ThinProgress(this.value, {super.key, this.color, this.track});
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(2),
+      child: LinearProgressIndicator(
+        value: value.clamp(0, 1),
+        minHeight: 3,
+        color: color ?? cs.primary,
+        backgroundColor: track ?? cs.surfaceContainerHigh,
+      ),
     );
   }
 }
@@ -191,4 +279,3 @@ void toast(BuildContext context, String msg) {
     ..hideCurrentSnackBar()
     ..showSnackBar(SnackBar(content: Text(msg)));
 }
-

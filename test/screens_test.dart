@@ -17,7 +17,9 @@ import 'package:legado_flutter/pages/book_detail_page.dart';
 import 'package:legado_flutter/pages/login_page.dart';
 import 'package:legado_flutter/pages/reader/reader_page.dart';
 import 'package:legado_flutter/pages/search_page.dart';
+import 'package:legado_flutter/services/book_cache.dart';
 import 'package:legado_flutter/store.dart';
+import 'package:legado_flutter/ui/widgets.dart';
 import 'package:legado_flutter/ui/app_host.dart';
 import 'package:legado_flutter/ui/theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -43,6 +45,25 @@ http.Response j(Object o) => http.Response(jsonEncode(o), 200, headers: {'conten
 
 final names = ['十日終焉', '詭秘之主', '道詭異仙', '我在精神病院學斬神', '宿命之環', '凡人修仙傳', '劍來', '雪中悍刀行'];
 
+/// 真實資料（由本機一次性抓取，存在 /tmp；沒有就用假資料）
+List<Book> fixtureBooks() {
+  final f = File('/tmp/fixture_books.json');
+  if (!f.existsSync()) {
+    return [for (var i = 0; i < names.length; i++) Book(name: names[i], author: '作者$i', bookUrl: 'https://a.com/b/$i', origin: 'https://a.com')];
+  }
+  return (jsonDecode(f.readAsStringSync()) as List).map((e) => Book.fromJson(Map<String, dynamic>.from(e))).toList();
+}
+
+List<String> fixtureToc() {
+  final f = File('/tmp/fixture_toc.json');
+  return f.existsSync() ? (jsonDecode(f.readAsStringSync()) as List).cast<String>() : [for (var i = 1; i <= 40; i++) '第$i章 夜色'];
+}
+
+String fixtureContent() {
+  final f = File('/tmp/fixture_content.txt');
+  return f.existsSync() ? f.readAsStringSync() : List.generate(30, (i) => '　　夜色深沉，城市的燈火像一條流動的河。').join('\n');
+}
+
 http.Client server() => MockClient((req) async {
       final p = req.url.path;
       if (p == '/static/source_config/config.json') {
@@ -55,14 +76,21 @@ http.Client server() => MockClient((req) async {
         ]});
       }
       if (p == '/discover' || p == '/search') {
+        final fb = fixtureBooks();
+        final from = p == '/discover' ? (fb.length > 12 ? 12 : 0) : 0;
         return j({'data': [
-          for (var i = 0; i < names.length; i++)
-            {'book_name': names[i], 'author': '作者$i', 'book_id': 'b$i', 'source': '番茄', 'tab': '小说',
-             'abstract': '這是一段簡介，講述主角在一個奇異的世界裡，面對各種謎團與挑戰的故事。' * 2, 'tags': '玄幻,懸疑', 'last_chapter_title': '第${100 + i}章 終局'}
+          for (final b in fb.skip(from).take(18))
+            {'book_name': b.name, 'author': b.author, 'book_id': b.bookUrl.hashCode.toString(), 'source': '番茄', 'tab': '小说',
+             'abstract': b.intro, 'tags': b.kind, 'thumb_url': b.coverUrl, 'last_chapter_title': b.lastChapter}
         ]});
       }
+      if (p.startsWith('/b/')) {
+        final toc = fixtureToc();
+        return http.Response('<ul>${[for (var i = 0; i < toc.length; i++) '<li><a href="/c/$i">${toc[i]}</a></li>'].join()}</ul>', 200,
+            headers: {'content-type': 'text/html; charset=utf-8'});
+      }
       if (p.startsWith('/c/')) {
-        final body = List.generate(30, (i) => '<p>第$i段　夜色深沉，城市的燈火像一條流動的河。他站在窗前，看著遠方的霓虹一盞一盞亮起，心裡卻是一片空白。</p>').join();
+        final body = fixtureContent().split('\n').map((l) => '<p>$l</p>').join();
         return http.Response('<div id="c">$body</div>', 200, headers: {'content-type': 'text/html; charset=utf-8'});
       }
       return http.Response('', 404);
@@ -97,17 +125,29 @@ void main() {
       ..addAll([
         if (realPath != null && File(realPath).existsSync()) ...BookSource.parseList(File(realPath).readAsStringSync()),
         BookSource({'bookSourceUrl': 'https://a.com', 'bookSourceName': '筆趣閣', 'bookSourceGroup': '小說', 'searchUrl': '/s?q={{key}}',
+          'ruleToc': {'chapterList': 'tag.li', 'chapterName': 'tag.a@text', 'chapterUrl': 'tag.a@href'},
           'ruleContent': {'content': 'id.c@html'}}),
         BookSource({'bookSourceUrl': 'https://b.com', 'bookSourceName': '有聲小說吧', 'bookSourceGroup': '有聲', 'bookSourceType': 1}),
       ]);
+    final fb = fixtureBooks();
+    final toc = fixtureToc();
     store.shelf
       ..clear()
       ..addAll([
-        for (var i = 0; i < 7; i++)
-          Book(name: names[i], author: '作者$i', bookUrl: 'https://a.com/b/$i', origin: 'https://a.com', originName: '筆趣閣',
-              durChapterIndex: i * 37, durChapterTitle: i == 3 ? '' : '第${i * 37 + 1}章 夜色', totalChapters: 300,
-              lastChapter: '第300章 終局', intro: '這是一段簡介。' * 6, kind: '玄幻,懸疑,完結', type: i == 5 ? 1 : 0),
+        for (var i = 0; i < 8 && i < fb.length; i++)
+          fb[i].copy()
+            ..bookUrl = 'https://a.com/b/$i'
+            ..origin = 'https://a.com'
+            ..originName = '番茄'
+            ..durChapterIndex = [6, 120, 3, 0, 410, 33, 77, 250][i]
+            ..durChapterTitle = i == 3 ? '' : toc[[6, 20, 3, 0, 30, 33, 17, 25][i] % toc.length]
+            ..totalChapters = [1496, 300, 820, 500, 960, 150, 1200, 400][i]
+            ..type = i == 5 ? 1 : 0,
       ]);
+    BookCover.imageOverride = (url) {
+      final f = File('/tmp/covers/${md5Key(url)}.img');
+      return f.existsSync() ? FileImage(f) : null;
+    };
     addTearDown(t.view.reset);
   }
 
@@ -120,15 +160,22 @@ void main() {
     await t.pumpWidget(const MyApp());
     await settle(t);
     await shot(t, '01_bookshelf');
-    await t.tap(find.byIcon(Icons.view_list_outlined));
+    await t.tap(find.byIcon(Icons.view_agenda_outlined));
     await settle(t);
     await shot(t, '02_bookshelf_list');
+  }, skip: !enabled);
+
+  testWidgets('書架（夜間）', (t) async {
+    await prepare(t, dark: true);
+    await t.pumpWidget(const MyApp());
+    await settle(t);
+    await shot(t, '01b_bookshelf_dark');
   }, skip: !enabled);
 
   testWidgets('發現', (t) async {
     await prepare(t);
     await t.pumpWidget(const MyApp());
-    await t.tap(find.text('發現'));
+    await t.tap(find.byIcon(Icons.explore_outlined));
     await settle(t);
     await settle(t);
     await shot(t, '03_explore');
@@ -137,17 +184,17 @@ void main() {
   testWidgets('書源、我的', (t) async {
     await prepare(t);
     await t.pumpWidget(const MyApp());
-    await t.tap(find.text('書源'));
+    await t.tap(find.byIcon(Icons.hub_outlined));
     await settle(t);
     await shot(t, '04_sources');
-    await t.tap(find.text('我的'));
+    await t.tap(find.byIcon(Icons.person_outline));
     await settle(t);
     await shot(t, '05_settings');
   }, skip: !enabled);
 
   testWidgets('搜尋', (t) async {
     await prepare(t);
-    await t.pumpWidget(MaterialApp(theme: AppTheme.light(), home: const SearchPage(initial: '詭秘')));
+    await t.pumpWidget(MaterialApp(debugShowCheckedModeBanner: false, theme: AppTheme.light(), home: const SearchPage(initial: '十日终焉')));
     await settle(t);
     await settle(t);
     await shot(t, '06_search');
@@ -155,17 +202,18 @@ void main() {
 
   testWidgets('詳情', (t) async {
     await prepare(t);
-    final b = AppStore.instance.shelf[1];
-    await t.pumpWidget(MaterialApp(theme: AppTheme.light(), home: BookDetailPage(book: b)));
+    final b = AppStore.instance.shelf[0];
+    await t.pumpWidget(MaterialApp(debugShowCheckedModeBanner: false, theme: AppTheme.light(), home: BookDetailPage(book: b)));
     await settle(t);
     await shot(t, '07_detail');
   }, skip: !enabled);
 
   testWidgets('閱讀', (t) async {
     await prepare(t);
-    final b = AppStore.instance.shelf[0];
-    final chapters = [for (var i = 0; i < 5; i++) BookChapter('第${i + 1}章 夜色', 'https://a.com/c/$i', i)];
-    await t.pumpWidget(MaterialApp(theme: AppTheme.light(), home: ReaderPage(book: b, chapters: chapters, index: 0)));
+    final b = AppStore.instance.shelf[0]..durChapterPos = 0;
+    final toc = fixtureToc();
+    final chapters = [for (var i = 0; i < toc.length; i++) BookChapter(toc[i], 'https://a.com/c/$i', i)];
+    await t.pumpWidget(MaterialApp(debugShowCheckedModeBanner: false, theme: AppTheme.light(), home: ReaderPage(book: b, chapters: chapters, index: 6)));
     await settle(t);
     await shot(t, '08_reader');
     await t.tapAt(const Offset(196, 420));
@@ -176,7 +224,7 @@ void main() {
   testWidgets('登入', (t) async {
     await prepare(t);
     final s = AppStore.instance.sources.first;
-    await t.pumpWidget(MaterialApp(theme: AppTheme.light(), home: FormLoginPage(source: s)));
+    await t.pumpWidget(MaterialApp(debugShowCheckedModeBanner: false, theme: AppTheme.light(), home: FormLoginPage(source: s)));
     await settle(t);
     await shot(t, '10_login');
   }, skip: !enabled || realPath == null);

@@ -294,7 +294,7 @@ class JsEngine {
               baseUrl: p.baseUrl,
               headers: p.source?.headers ?? const {},
               source: p.source,
-            ).getStrResponse());
+            ).getStrResponse(throwOnHttpError: false));
         cache[p.spec] = res;
       } catch (err) {
         _log('ajax 失敗 ${p.spec}：$err');
