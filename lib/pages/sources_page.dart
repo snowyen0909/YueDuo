@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
+import 'aidoku_page.dart';
 import 'source_editor_page.dart';
 import 'package:flutter/services.dart';
 
@@ -211,6 +212,15 @@ class _SourcesPageState extends State<SourcesPage> {
               _importClipboard();
             },
           ),
+          ListTile(
+            leading: const Icon(Icons.extension_outlined),
+            title: const Text('Aidoku 漫畫源'),
+            subtitle: const Text('安裝 Aidoku 社群書源（.aix）'),
+            onTap: () {
+              Navigator.pop(c);
+              Navigator.push(context, MaterialPageRoute(builder: (_) => const AidokuSourcesPage()));
+            },
+          ),
           const Divider(),
           ListTile(
             leading: const Icon(Icons.post_add),
@@ -340,6 +350,11 @@ class _SourcesPageState extends State<SourcesPage> {
                   toolbarHeight: 64,
                   title: Text('書源', style: Theme.of(context).textTheme.headlineSmall),
                   actions: [
+                    IconButton(
+                      tooltip: 'Aidoku 漫畫源',
+                      icon: const Icon(Icons.extension_outlined),
+                      onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AidokuSourcesPage())),
+                    ),
                     IconButton(
                       tooltip: '多選整理',
                       icon: const Icon(Icons.checklist),

@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
 
+import '../aidoku/aidoku_manager.dart';
 import '../services/book_cache.dart';
 
 import '../models/book.dart';
@@ -23,8 +24,10 @@ class BookCover extends StatelessWidget {
     final placeholder = _ThreadBoundCover(
         name: book.name, author: book.author, width: width, height: h);
     final url = book.coverUrl;
-    final headers =
-        AppStore.instance.sourceOf(book.origin)?.headers ?? const {};
+    final aidoku = AidokuManager.instance.byOrigin(book.origin);
+    final headers = aidoku != null
+        ? {if (aidoku.urls.isNotEmpty) 'Referer': '${aidoku.urls.first}/'}
+        : AppStore.instance.sourceOf(book.origin)?.headers ?? const {};
     Widget image = placeholder;
     if (url.startsWith('localfile:')) {
       final path = BookCache.localFile(book, url.substring(10));
@@ -41,7 +44,7 @@ class BookCover extends StatelessWidget {
               errorBuilder: (_, __, ___) => placeholder)
           : Image.network(
               url,
-              headers: {...headers, 'Referer': book.bookUrl},
+              headers: aidoku != null ? headers : {...headers, 'Referer': book.bookUrl},
               fit: BoxFit.cover,
               errorBuilder: (_, __, ___) => placeholder,
               loadingBuilder: (_, child, p) => p == null ? child : placeholder,

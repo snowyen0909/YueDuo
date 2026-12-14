@@ -126,6 +126,9 @@ class JsEngine {
   /// 最近的 JS 錯誤與 java.log 輸出（除錯用）
   final List<String> logs = [];
 
+  /// 給其他模組（例如 Aidoku 書源）寫除錯日誌
+  void log(String s) => _log(s);
+
   void _log(String s) {
     logs.add(s);
     if (logs.length > 200) logs.removeAt(0);

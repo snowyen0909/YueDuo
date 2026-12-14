@@ -19,6 +19,8 @@ import 'package:legado_flutter/pages/reader/reader_page.dart';
 import 'package:legado_flutter/pages/search_page.dart';
 import 'package:legado_flutter/services/book_cache.dart';
 import 'package:legado_flutter/store.dart';
+import 'package:legado_flutter/pages/aidoku_page.dart';
+import 'package:legado_flutter/aidoku/aidoku_manager.dart';
 import 'package:legado_flutter/pages/source_editor_page.dart';
 import 'package:legado_flutter/pages/palette_editor_page.dart';
 import 'package:legado_flutter/ui/widgets.dart';
@@ -68,6 +70,29 @@ String fixtureContent() {
 
 http.Client server() => MockClient((req) async {
       final p = req.url.path;
+      if (req.url.host == 'aidoku-community.github.io') {
+        return http.Response.bytes(File('test/fixtures/aidoku/index.min.json').readAsBytesSync(), 200,
+            headers: {'content-type': 'application/json; charset=utf-8'});
+      }
+      if (req.url.host.contains('webmota')) {
+        final fb = fixtureBooks();
+        String body;
+        if (p == '/search') {
+          body = [for (var i = 0; i < fb.length && i < 12; i++) '<div class="comics-card"><a class="comics-card__poster" href="/comic/m$i"><amp-img noloading src="${fb[i].coverUrl}"></amp-img></a><h3>${fb[i].name}</h3></div>'].join();
+        } else if (p.startsWith('/api/')) {
+          return j({'items': [for (var i = 0; i < fb.length && i < 12; i++) {'comic_id': 'm$i', 'topic_img': 'x.jpg', 'name': fb[i].name}], 'next': null});
+        } else if (p.startsWith('/comic/')) {
+          final b = fb.first;
+          body = '<html><head><meta name="og:image" content="${b.coverUrl}"><meta name="og:novel:book_name" content="${b.name}">'
+              '<meta name="og:novel:author" content="${b.author}"><meta name="og:description" content="《${b.name}》全集，${b.intro}">'
+              '<meta name="og:novel:status" content="連載中"></head><body><span class="tag">連載中</span><span class="tag">國漫</span><span class="tag">懸疑</span>'
+              '<div><div class="section-title">章節目錄</div><div class="pure-g" id="x">'
+              '${[for (var i = 1; i <= 24; i++) '<a class="comics-chapters__item" href="/user/page_direct?comic_id=m0&chapter_slot=$i"><span>第$i話</span></a>'].join()}</div></div></body></html>';
+        } else {
+          body = '';
+        }
+        return http.Response.bytes(utf8.encode('<html><body>$body</body></html>'), 200, headers: {'content-type': 'text/html; charset=utf-8'});
+      }
       if (p == '/static/source_config/config.json') {
         return j({'version': '5', 'hosts': [host, 'https://v2.qingtian618.com'], '小说': ['番茄', '七猫', '书旗', '塔读', 'QQ阅读']});
       }
@@ -255,6 +280,31 @@ void main() {
       await settle(t);
     }
     await shot(t, '22_source_debug');
+  }, skip: !enabled);
+
+  testWidgets('Aidoku 漫畫源', (t) async {
+    await prepare(t);
+    AidokuManager.rootOverride = Directory.systemTemp.createTempSync('aidoku_shot').path;
+    final s = await t.runAsync(() => AidokuManager.instance.installBytes(File('test/fixtures/aidoku/zh.baozimanhua-v7.aix').readAsBytesSync()));
+    await t.pumpWidget(MaterialApp(debugShowCheckedModeBanner: false, theme: AppTheme.light(), home: const AidokuSourcesPage()));
+    await settle(t);
+    await shot(t, '25_aidoku_installed');
+    await t.tap(find.text('可安裝'));
+    for (var i = 0; i < 4; i++) {
+      await settle(t);
+    }
+    await shot(t, '26_aidoku_available');
+    await t.pumpWidget(MaterialApp(debugShowCheckedModeBanner: false, theme: AppTheme.light(), home: AidokuBrowsePage(source: s!)));
+    for (var i = 0; i < 6; i++) {
+      await settle(t);
+    }
+    await shot(t, '27_aidoku_browse');
+    final (books, _) = (await t.runAsync(() => AidokuManager.instance.search(s, '', 1)))!;
+    await t.pumpWidget(MaterialApp(debugShowCheckedModeBanner: false, theme: AppTheme.light(), home: BookDetailPage(book: books.first)));
+    for (var i = 0; i < 8; i++) {
+      await settle(t);
+    }
+    await shot(t, '28_aidoku_detail');
   }, skip: !enabled);
 
   testWidgets('書架（夜間）', (t) async {

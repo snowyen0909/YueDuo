@@ -105,3 +105,10 @@
 - 搜尋可限定 小說／漫畫／有聲
 - 書架「繼續閱讀」卡片可在設定關閉
 - 新 App 圖示（支援 iOS 18 深色、染色圖示）
+
+## v0.8.0：Aidoku 漫畫源（試作）
+- 自帶純 Dart 的 WebAssembly 直譯器（lib/aidoku/wasm.dart），可以執行 Aidoku 0.7+ 新版書源（.aix）
+- 與 wasmtime 對照的差異測試（test/wasm_test.dart）、真實書源「包子漫畫」端對端測試（test/aidoku_test.dart）
+- 書源頁右上角「Aidoku 漫畫源」：從社群清單安裝／更新／移除、從檔案安裝 .aix、書源設定
+- 搜尋頁選「漫畫」或「全部」時一起搜 Aidoku 書源；可加入書架、用漫畫閱讀器閱讀
+- 尚未支援：舊版（0.6 以前）書源、需要 WebView 或圖片重組（canvas）的書源、首頁（get_home）與篩選器

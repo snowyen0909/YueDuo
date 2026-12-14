@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../engine/web_book.dart';
 import '../models/book.dart';
+import '../aidoku/aidoku_manager.dart';
 import '../models/book_source.dart';
 import '../store.dart';
 import '../ui/theme.dart';
@@ -94,14 +95,24 @@ class _SearchPageState extends State<SearchPage> {
       _groups.clear();
       _errors.clear();
       _done = 0;
-      _total = sources.length;
     });
+    // Aidoku 漫畫源：搜「全部」或「漫畫」、沒有指定書源時一起搜
+    final aidoku = AidokuManager.instance;
+    aidoku.load();
+    final aidokuSources = only == null && _picked.isEmpty && (_kind == 'all' || _kind == 'comic') && (_group.isEmpty || _group == 'Aidoku')
+        ? aidoku.installed.where((s) => s.enabled).toList()
+        : const <InstalledAidoku>[];
+    final jobs = <(String, Future<List<Book>> Function())>[
+      if (_group != 'Aidoku') for (final s in sources) (s.name, () => WebBook(s).search(key)),
+      for (final s in aidokuSources) (s.name, () async => (await aidoku.search(s, key, 1)).$1),
+    ];
+    setState(() => _total = jobs.length);
     var next = 0;
     Future<void> worker() async {
-      while (next < sources.length && id == _searchId) {
-        final s = sources[next++];
+      while (next < jobs.length && id == _searchId) {
+        final (name, job) = jobs[next++];
         try {
-          final list = await WebBook(s).search(key);
+          final list = await job();
           if (id != _searchId || !mounted) return;
           setState(() {
             for (final b in list) {
@@ -109,7 +120,7 @@ class _SearchPageState extends State<SearchPage> {
             }
           });
         } catch (e) {
-          _errors[s.name] = friendlyError(e);
+          _errors[name] = friendlyError(e);
         }
         if (id == _searchId && mounted) setState(() => _done++);
       }
@@ -130,7 +141,7 @@ class _SearchPageState extends State<SearchPage> {
         if (ea != eb) return ea - eb;
         return b.books.length - a.books.length;
       });
-    final allGroups = AppStore.instance.groups;
+    final allGroups = [...AppStore.instance.groups, if (AidokuManager.instance.installed.isNotEmpty) 'Aidoku'];
     return Scaffold(
       appBar: AppBar(
         titleSpacing: 0,

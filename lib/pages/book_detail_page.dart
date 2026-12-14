@@ -308,7 +308,7 @@ class _BookDetailPageState extends State<BookDetailPage> {
                   },
                 ),
                 action(Icons.swap_horiz, '換源', _changeSource),
-                if (book.origin != 'local')
+                if (book.origin != 'local' && !book.origin.startsWith('aidoku:'))
                   ValueListenableBuilder(
                     valueListenable: CacheDownloader.instance.progress,
                     builder: (_, p, __) {

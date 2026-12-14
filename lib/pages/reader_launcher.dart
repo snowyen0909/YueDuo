@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../aidoku/aidoku_manager.dart';
 import '../engine/analyze_url.dart';
 import '../engine/web_book.dart';
 import '../models/book.dart';
@@ -15,6 +16,22 @@ import 'reader/reader_page.dart';
 /// 回傳 (目錄, 詳情頁回應)。
 Future<(List<BookChapter>, StrResponse?)> loadToc(Book book,
     {bool preferCache = false}) async {
+  if (book.origin.startsWith(aidokuOriginPrefix)) {
+    if (preferCache) {
+      final cached = await BookCache.loadToc(book);
+      if (cached != null && cached.isNotEmpty) return (cached, null);
+    }
+    try {
+      final toc = await AidokuManager.instance.toc(book);
+      if (toc.isNotEmpty) await BookCache.saveToc(book, toc);
+      if (AppStore.instance.inShelf(book)) AppStore.instance.saveShelf();
+      return (toc, null);
+    } catch (e) {
+      final cached = await BookCache.loadToc(book);
+      if (cached != null && cached.isNotEmpty) return (cached, null);
+      rethrow;
+    }
+  }
   if (book.origin == 'local') {
     final cached = await BookCache.loadToc(book);
     if (cached == null || cached.isEmpty) throw Exception('本機書籍的檔案不見了，請重新匯入');

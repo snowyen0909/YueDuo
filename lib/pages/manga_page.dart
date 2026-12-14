@@ -1,7 +1,10 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../engine/web_book.dart';
+import '../aidoku/aidoku_manager.dart';
 import '../models/book.dart';
 import '../services/book_cache.dart';
 import '../store.dart';
@@ -65,9 +68,16 @@ class _MangaPageState extends State<MangaPage> {
     pc.animateToPage((pc.page ?? 0).round() + dir, duration: const Duration(milliseconds: 220), curve: Curves.easeOut);
   }
 
+  /// 個別圖片的請求標頭（Aidoku 書源會指定）
+  final _imgHeaders = <String, Map<String, String>>{};
+
   Future<List<String>> _images(int i) async {
     final ch = widget.chapters[i];
     var raw = await BookCache.getContent(book, ch);
+    if (raw == null && book.origin.startsWith(aidokuOriginPrefix)) {
+      raw = await AidokuManager.instance.pages(book, ch);
+      BookCache.putContent(book, ch, raw);
+    }
     if (raw == null) {
       final source = AppStore.instance.sourceOf(book.origin);
       if (source == null) throw Exception('找不到書源');
@@ -75,7 +85,19 @@ class _MangaPageState extends State<MangaPage> {
       raw = await WebBook(source).getContentRaw(ch, book: book, nextChapterUrl: next);
       BookCache.putContent(book, ch, raw);
     }
-    return raw.split('\n').map((s) => s.trim()).where((s) => s.startsWith('http')).toList();
+    final out = <String>[];
+    for (final line in raw.split('\n')) {
+      final parts = line.trim().split('\t');
+      if (!parts.first.startsWith('http')) continue;
+      out.add(parts.first);
+      if (book.origin.startsWith(aidokuOriginPrefix)) _imgHeaders.putIfAbsent(parts.first, () => {});
+      if (parts.length > 1) {
+        try {
+          _imgHeaders[parts.first] = Map<String, String>.from(jsonDecode(parts[1]) as Map);
+        } catch (_) {}
+      }
+    }
+    return out;
   }
 
   Future<void> _append(int i) async {
@@ -143,7 +165,7 @@ class _MangaPageState extends State<MangaPage> {
                     if (i == 0) WidgetsBinding.instance.addPostFrameCallback((_) => _setCurrent(seg.chapter));
                     return Image.network(
                       seg.images[i],
-                      headers: {...headers, 'Referer': widget.chapters[seg.chapter].url},
+                      headers: _imgHeaders[seg.images[i]] ?? {...headers, 'Referer': widget.chapters[seg.chapter].url},
                       fit: BoxFit.fitWidth,
                       loadingBuilder: (_, child, p) => p == null
                           ? child
@@ -283,7 +305,7 @@ class _MangaPageState extends State<MangaPage> {
               child: Center(
                 child: Image.network(
                   url,
-                  headers: {...headers, 'Referer': widget.chapters[ch].url},
+                  headers: _imgHeaders[url] ?? {...headers, 'Referer': widget.chapters[ch].url},
                   fit: BoxFit.contain,
                   loadingBuilder: (_, child, p) => p == null ? child : const Center(child: CircularProgressIndicator(color: Colors.white38)),
                   errorBuilder: (_, __, ___) => const Center(child: Text('圖片載入失敗', style: TextStyle(color: Colors.white38))),
