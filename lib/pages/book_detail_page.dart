@@ -88,7 +88,9 @@ class _BookDetailPageState extends State<BookDetailPage> {
       context: context,
       builder: (c) => SafeArea(
         child: Column(mainAxisSize: MainAxisSize.min, children: [
-          ListTile(title: Text('離線快取（已快取 ${chapters.where((x) => _cached.contains(_key(x))).length}/${chapters.length} 章）')),
+          ListTile(
+              title: Text(
+                  '離線快取（已快取 ${chapters.where((x) => _cached.contains(_key(x))).length}/${chapters.length} 章）')),
           if (dl.isRunning(book))
             ListTile(
               leading: const Icon(Icons.stop_circle_outlined),
@@ -102,12 +104,14 @@ class _BookDetailPageState extends State<BookDetailPage> {
             ListTile(
               leading: const Icon(Icons.download_outlined),
               title: const Text('從目前章節往後 50 章'),
-              onTap: () => _startDownload(c, source, chapters, book.durChapterIndex, 50),
+              onTap: () =>
+                  _startDownload(c, source, chapters, book.durChapterIndex, 50),
             ),
             ListTile(
               leading: const Icon(Icons.download_for_offline_outlined),
               title: const Text('從目前章節到最後'),
-              onTap: () => _startDownload(c, source, chapters, book.durChapterIndex, null),
+              onTap: () => _startDownload(
+                  c, source, chapters, book.durChapterIndex, null),
             ),
             ListTile(
               leading: const Icon(Icons.library_books_outlined),
@@ -133,10 +137,13 @@ class _BookDetailPageState extends State<BookDetailPage> {
 
   String _key(BookChapter c) => md5Key(c.url);
 
-  void _startDownload(BuildContext sheet, source, List<BookChapter> chapters, int from, int? count) {
+  void _startDownload(BuildContext sheet, source, List<BookChapter> chapters,
+      int from, int? count) {
     Navigator.pop(sheet);
     if (!AppStore.instance.inShelf(book)) AppStore.instance.addToShelf(book);
-    CacheDownloader.instance.download(book, source, chapters, from: from, count: count).then((_) async {
+    CacheDownloader.instance
+        .download(book, source, chapters, from: from, count: count)
+        .then((_) async {
       _cached = await BookCache.cachedKeys(book);
       if (mounted) setState(() {});
     });
@@ -149,19 +156,36 @@ class _BookDetailPageState extends State<BookDetailPage> {
     final chapters = _chapters;
     final cs = Theme.of(context).colorScheme;
     final t = Theme.of(context).textTheme;
-    final list = chapters == null ? <BookChapter>[] : (_reversed ? chapters.reversed.toList() : chapters);
-    final kinds = book.kind.split(RegExp(r'[,，\s]+')).where((k) => k.isNotEmpty && !k.contains(':')).take(4).toList();
-    final cached = chapters == null ? 0 : chapters.where((c) => _cached.contains(_key(c))).length;
+    final list = chapters == null
+        ? <BookChapter>[]
+        : (_reversed ? chapters.reversed.toList() : chapters);
+    final kinds = book.kind
+        .split(RegExp(r'[,，\s]+'))
+        .where((k) => k.isNotEmpty && !k.contains(':'))
+        .take(4)
+        .toList();
+    final cached = chapters == null
+        ? 0
+        : chapters.where((c) => _cached.contains(_key(c))).length;
 
     Widget stat(String value, String label) => Expanded(
           child: Column(children: [
-            Text(value, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleMedium),
+            Text(value,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: t.titleMedium),
             const SizedBox(height: 2),
-            Text(label, style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant, letterSpacing: 1)),
+            Text(label,
+                style: TextStyle(
+                    fontSize: 11.5,
+                    color: cs.onSurfaceVariant,
+                    letterSpacing: 1)),
           ]),
         );
 
-    Widget action(IconData icon, String label, VoidCallback? onTap, {Widget? iconWidget}) => Expanded(
+    Widget action(IconData icon, String label, VoidCallback? onTap,
+            {Widget? iconWidget}) =>
+        Expanded(
           child: InkWell(
             borderRadius: BorderRadius.circular(14),
             onTap: onTap,
@@ -170,7 +194,8 @@ class _BookDetailPageState extends State<BookDetailPage> {
               child: Column(children: [
                 iconWidget ?? Icon(icon, size: 22, color: cs.onSurface),
                 const SizedBox(height: 6),
-                Text(label, style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant)),
+                Text(label,
+                    style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant)),
               ]),
             ),
           ),
@@ -181,8 +206,16 @@ class _BookDetailPageState extends State<BookDetailPage> {
         SliverAppBar(
           pinned: true,
           backgroundColor: cs.surface,
-          title: AnimatedOpacity(opacity: 1, duration: Duration.zero, child: Text(book.name, style: t.titleMedium)),
-          actions: [IconButton(tooltip: '重新整理', icon: const Icon(Icons.refresh), onPressed: _load)],
+          title: AnimatedOpacity(
+              opacity: 1,
+              duration: Duration.zero,
+              child: Text(book.name, style: t.titleMedium)),
+          actions: [
+            IconButton(
+                tooltip: '重新整理',
+                icon: const Icon(Icons.refresh),
+                onPressed: _load)
+          ],
         ),
         SliverToBoxAdapter(
           child: Column(children: [
@@ -191,13 +224,20 @@ class _BookDetailPageState extends State<BookDetailPage> {
             const SizedBox(height: 22),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 32),
-              child: Text(book.name, textAlign: TextAlign.center, style: t.headlineSmall),
+              child: Text(book.name,
+                  textAlign: TextAlign.center, style: t.headlineSmall),
             ),
             const SizedBox(height: 6),
-            Text(book.author.isEmpty ? '佚名' : book.author, style: TextStyle(color: cs.primary, fontWeight: FontWeight.w700)),
+            Text(book.author.isEmpty ? '佚名' : book.author,
+                style:
+                    TextStyle(color: cs.primary, fontWeight: FontWeight.w700)),
             if (kinds.isNotEmpty) ...[
               const SizedBox(height: 12),
-              Wrap(spacing: 6, runSpacing: 6, alignment: WrapAlignment.center, children: kinds.map((k) => Tag(k)).toList()),
+              Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  alignment: WrapAlignment.center,
+                  children: kinds.map((k) => Tag(k)).toList()),
             ],
             const SizedBox(height: 22),
             Padding(
@@ -208,9 +248,13 @@ class _BookDetailPageState extends State<BookDetailPage> {
                   child: Row(children: [
                     stat(chapters == null ? '—' : '${chapters.length}', '章節'),
                     Container(width: 0.6, height: 30, color: cs.outlineVariant),
-                    stat(book.durChapterTitle.isEmpty || chapters == null || chapters.isEmpty
-                        ? '未讀'
-                        : '${((book.durChapterIndex + 1) / chapters.length * 100).round()}%', '進度'),
+                    stat(
+                        book.durChapterTitle.isEmpty ||
+                                chapters == null ||
+                                chapters.isEmpty
+                            ? '未讀'
+                            : '${((book.durChapterIndex + 1) / chapters.length * 100).round()}%',
+                        '進度'),
                     Container(width: 0.6, height: 30, color: cs.outlineVariant),
                     stat(book.originName.isEmpty ? '—' : book.originName, '來源'),
                   ]),
@@ -224,14 +268,25 @@ class _BookDetailPageState extends State<BookDetailPage> {
                 width: double.infinity,
                 height: 54,
                 child: FilledButton(
-                  style: FilledButton.styleFrom(shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16))),
-                  onPressed: chapters == null || chapters.isEmpty ? null : () => _read(book.durChapterIndex),
-                  child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-                    Text(book.durChapterTitle.isNotEmpty ? '繼續閱讀' : (book.type == 1 ? '開始收聽' : '開始閱讀')),
-                    if (book.durChapterTitle.isNotEmpty)
-                      Text(book.durChapterTitle,
-                          maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w400)),
-                  ]),
+                  style: FilledButton.styleFrom(
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(16))),
+                  onPressed: chapters == null || chapters.isEmpty
+                      ? null
+                      : () => _read(book.durChapterIndex),
+                  child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Text(book.durChapterTitle.isNotEmpty
+                            ? '繼續閱讀'
+                            : (book.type == 1 ? '開始收聽' : '開始閱讀')),
+                        if (book.durChapterTitle.isNotEmpty)
+                          Text(book.durChapterTitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                  fontSize: 11.5, fontWeight: FontWeight.w400)),
+                      ]),
                 ),
               ),
             ),
@@ -246,25 +301,35 @@ class _BookDetailPageState extends State<BookDetailPage> {
                     return action(
                       inShelf ? Icons.bookmark : Icons.bookmark_add_outlined,
                       inShelf ? '已在書架' : '加入書架',
-                      () => inShelf ? store.removeFromShelf(book) : store.addToShelf(book),
+                      () => inShelf
+                          ? store.removeFromShelf(book)
+                          : store.addToShelf(book),
                     );
                   },
                 ),
                 action(Icons.swap_horiz, '換源', _changeSource),
-                ValueListenableBuilder(
-                  valueListenable: CacheDownloader.instance.progress,
-                  builder: (_, p, __) {
-                    final v = p[book.bookUrl];
-                    return action(
-                      Icons.download_outlined,
-                      v == null ? (cached > 0 ? '已存 $cached' : '離線') : '${v.$1}/${v.$2}',
-                      _cacheMenu,
-                      iconWidget: v == null
-                          ? null
-                          : SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5, value: v.$2 == 0 ? null : v.$1 / v.$2)),
-                    );
-                  },
-                ),
+                if (book.origin != 'local')
+                  ValueListenableBuilder(
+                    valueListenable: CacheDownloader.instance.progress,
+                    builder: (_, p, __) {
+                      final v = p[book.bookUrl];
+                      return action(
+                        Icons.download_outlined,
+                        v == null
+                            ? (cached > 0 ? '已存 $cached' : '離線')
+                            : '${v.$1}/${v.$2}',
+                        _cacheMenu,
+                        iconWidget: v == null
+                            ? null
+                            : SizedBox(
+                                width: 22,
+                                height: 22,
+                                child: CircularProgressIndicator(
+                                    strokeWidth: 2.5,
+                                    value: v.$2 == 0 ? null : v.$1 / v.$2)),
+                      );
+                    },
+                  ),
               ]),
             ),
             if (book.intro.isNotEmpty)
@@ -276,20 +341,23 @@ class _BookDetailPageState extends State<BookDetailPage> {
                     onTap: () => setState(() => _introOpen = !_introOpen),
                     child: Padding(
                       padding: const EdgeInsets.all(18),
-                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        Text('簡介', style: sectionLabelOf(context)),
-                        const SizedBox(height: 10),
-                        AnimatedSize(
-                          duration: const Duration(milliseconds: 200),
-                          alignment: Alignment.topCenter,
-                          child: Text(
-                            book.intro.trim(),
-                            maxLines: _introOpen ? null : 4,
-                            overflow: _introOpen ? null : TextOverflow.ellipsis,
-                            style: t.bodyMedium?.copyWith(height: 1.7),
-                          ),
-                        ),
-                      ]),
+                      child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('簡介', style: sectionLabelOf(context)),
+                            const SizedBox(height: 10),
+                            AnimatedSize(
+                              duration: const Duration(milliseconds: 200),
+                              alignment: Alignment.topCenter,
+                              child: Text(
+                                book.intro.trim(),
+                                maxLines: _introOpen ? null : 4,
+                                overflow:
+                                    _introOpen ? null : TextOverflow.ellipsis,
+                                style: t.bodyMedium?.copyWith(height: 1.7),
+                              ),
+                            ),
+                          ]),
                     ),
                   ),
                 ),
@@ -304,8 +372,12 @@ class _BookDetailPageState extends State<BookDetailPage> {
                     child: Row(children: [
                       Icon(Icons.error_outline, color: cs.primary),
                       const SizedBox(width: 10),
-                      Expanded(child: Text(_error!, style: TextStyle(color: cs.onPrimaryContainer, fontSize: 13))),
-                      TextButton(onPressed: _changeSource, child: const Text('換源')),
+                      Expanded(
+                          child: Text(_error!,
+                              style: TextStyle(
+                                  color: cs.onPrimaryContainer, fontSize: 13))),
+                      TextButton(
+                          onPressed: _changeSource, child: const Text('換源')),
                     ]),
                   ),
                 ),
@@ -317,29 +389,39 @@ class _BookDetailPageState extends State<BookDetailPage> {
             chapters == null ? '目錄載入中' : '目錄　${chapters.length} 章',
             trailing: IconButton(
               tooltip: '反轉排序',
-              icon: Icon(_reversed ? Icons.arrow_upward : Icons.arrow_downward, size: 18),
+              icon: Icon(_reversed ? Icons.arrow_upward : Icons.arrow_downward,
+                  size: 18),
               onPressed: () => setState(() => _reversed = !_reversed),
             ),
           ),
         ),
         if (chapters == null && _error == null)
-          const SliverToBoxAdapter(child: Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator()))),
+          const SliverToBoxAdapter(
+              child: Padding(
+                  padding: EdgeInsets.all(32),
+                  child: Center(child: CircularProgressIndicator()))),
         SliverPadding(
           padding: const EdgeInsets.symmetric(horizontal: 16),
           sliver: SliverList.builder(
             itemCount: list.length,
             itemBuilder: (_, i) {
               final c = list[i];
-              final current = c.index == book.durChapterIndex && book.durChapterTitle.isNotEmpty;
+              final current = c.index == book.durChapterIndex &&
+                  book.durChapterTitle.isNotEmpty;
               return InkWell(
                 borderRadius: BorderRadius.circular(10),
                 onTap: () => _read(c.index),
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
                   child: Row(children: [
                     SizedBox(
                       width: 44,
-                      child: Text('${c.index + 1}', style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant.withValues(alpha: 0.7))),
+                      child: Text('${c.index + 1}',
+                          style: TextStyle(
+                              fontSize: 12,
+                              color:
+                                  cs.onSurfaceVariant.withValues(alpha: 0.7))),
                     ),
                     Expanded(
                       child: Text(c.title,
@@ -348,10 +430,14 @@ class _BookDetailPageState extends State<BookDetailPage> {
                           style: TextStyle(
                             fontSize: 14.5,
                             color: current ? cs.primary : null,
-                            fontWeight: current ? FontWeight.w800 : FontWeight.w500,
+                            fontWeight:
+                                current ? FontWeight.w800 : FontWeight.w500,
                           )),
                     ),
-                    if (_cached.contains(_key(c))) Icon(Icons.offline_pin, size: 15, color: cs.onSurfaceVariant.withValues(alpha: 0.6)),
+                    if (_cached.contains(_key(c)))
+                      Icon(Icons.offline_pin,
+                          size: 15,
+                          color: cs.onSurfaceVariant.withValues(alpha: 0.6)),
                   ]),
                 ),
               );

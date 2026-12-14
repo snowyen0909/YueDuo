@@ -4,6 +4,7 @@ import 'pages/bookshelf_page.dart';
 import 'pages/explore_page.dart';
 import 'pages/settings_page.dart';
 import 'pages/sources_page.dart';
+import 'services/book_cache.dart';
 import 'store.dart';
 import 'ui/app_host.dart';
 import 'ui/theme.dart';
@@ -11,6 +12,9 @@ import 'ui/theme.dart';
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await AppStore.instance.load();
+  try {
+    await BookCache.localRoot();
+  } catch (_) {}
   AppJsHost.install();
   runApp(const MyApp());
 }

@@ -13,7 +13,13 @@ import 'reader/reader_page.dart';
 
 /// 取得目錄：先上網抓，失敗時用離線快取；成功就更新快取。
 /// 回傳 (目錄, 詳情頁回應)。
-Future<(List<BookChapter>, StrResponse?)> loadToc(Book book, {bool preferCache = false}) async {
+Future<(List<BookChapter>, StrResponse?)> loadToc(Book book,
+    {bool preferCache = false}) async {
+  if (book.origin == 'local') {
+    final cached = await BookCache.loadToc(book);
+    if (cached == null || cached.isEmpty) throw Exception('本機書籍的檔案不見了，請重新匯入');
+    return (cached, null);
+  }
   final source = AppStore.instance.sourceOf(book.origin);
   if (preferCache) {
     final cached = await BookCache.loadToc(book);
@@ -42,7 +48,8 @@ Future<(List<BookChapter>, StrResponse?)> loadToc(Book book, {bool preferCache =
 }
 
 /// 依書的類型開啟閱讀器
-Future<void> openReader(BuildContext context, Book book, List<BookChapter> chapters, int index) {
+Future<void> openReader(
+    BuildContext context, Book book, List<BookChapter> chapters, int index) {
   final i = index.clamp(0, chapters.isEmpty ? 0 : chapters.length - 1);
   final Widget page = switch (book.type) {
     1 => AudioPage(book: book, chapters: chapters, index: i),
@@ -64,20 +71,25 @@ Future<void> continueReading(BuildContext context, Book book) async {
     // WebDAV 上有較新的進度就套用
     if (AppStore.instance.getB('syncProgress')) {
       try {
-        if (await WebDav.fromSettings()?.pullProgress(book) == true) AppStore.instance.saveShelf();
+        if (await WebDav.fromSettings()?.pullProgress(book) == true) {
+          AppStore.instance.saveShelf();
+        }
       } catch (_) {}
     }
     final (toc, _) = await loadToc(book, preferCache: true);
     nav.pop();
     if (toc.isEmpty) throw Exception('目錄是空的');
-    if (context.mounted) await openReader(context, book, toc, book.durChapterIndex);
+    if (context.mounted) {
+      await openReader(context, book, toc, book.durChapterIndex);
+    }
   } catch (e) {
     nav.pop();
     if (context.mounted) toast(context, '開啟失敗：$e');
   }
 }
 
-String _norm(String t) => t.replaceAll(RegExp(r'[\s\p{P}]', unicode: true), '').toLowerCase();
+String _norm(String t) =>
+    t.replaceAll(RegExp(r'[\s\p{P}]', unicode: true), '').toLowerCase();
 
 /// 換源：取得新來源的詳情與目錄，依章名對應目前進度，並取代書架上的舊書。
 Future<(Book, List<BookChapter>)> switchSource(Book old, Book picked) async {
@@ -91,9 +103,12 @@ Future<(Book, List<BookChapter>)> switchSource(Book old, Book picked) async {
   if (toc.isEmpty) throw Exception('新書源的目錄是空的');
   // 依章名找對應章節，找不到就用相同序號
   final target = _norm(old.durChapterTitle);
-  var idx = target.isEmpty ? -1 : toc.indexWhere((c) => _norm(c.title) == target);
+  var idx =
+      target.isEmpty ? -1 : toc.indexWhere((c) => _norm(c.title) == target);
   if (idx < 0 && target.isNotEmpty) {
-    final num = RegExp(r'第[\d零一二三四五六七八九十百千萬两]+[章节節回]').firstMatch(old.durChapterTitle)?.group(0);
+    final num = RegExp(r'第[\d零一二三四五六七八九十百千萬两]+[章节節回]')
+        .firstMatch(old.durChapterTitle)
+        ?.group(0);
     if (num != null) idx = toc.indexWhere((c) => c.title.contains(num));
   }
   if (idx < 0) idx = old.durChapterIndex.clamp(0, toc.length - 1);

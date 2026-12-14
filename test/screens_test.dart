@@ -70,9 +70,12 @@ http.Client server() => MockClient((req) async {
         return j({'version': '5', 'hosts': [host, 'https://v2.qingtian618.com'], '小说': ['番茄', '七猫', '书旗', '塔读', 'QQ阅读']});
       }
       if (p == '/discovestyle') {
+        Map h(String t) => {'title': '°・*.☆ $t ☆.*・°', 'url': '', 'style': {'layout_flexGrow': 1, 'layout_flexBasisPercent': 1}};
+        Map k(String t) => {'title': t, 'url': '$host/discover?t=$t&page={{page}}', 'style': {'layout_flexGrow': 1, 'layout_flexBasisPercent': 0.29}};
         return j({'data': [
-          for (final t in ['熱門標籤', '玄幻', '都市', '仙俠', '歷史', '科幻', '懸疑', '遊戲', '輕小說', '完本精品', '新書榜', '巔峰榜'])
-            {'title': t, 'url': '$host/discover?t=$t&page={{page}}', 'style': {'layout_flexGrow': 1, 'layout_flexBasisPercent': 0.25}}
+          h('排行榜'), for (final t in ['巔峰榜', '黑馬榜', '追更榜', '閱讀榜', '推薦榜', '月票榜', '完本榜', '書友榜', '禮物榜']) k(t),
+          h('熱門標籤'), for (final t in ['玄幻', '穿越', '系統', '都市', '重生', '仙俠', '同人', '末日求生', '懸疑靈異', '空間', '多女主', '都市腦洞']) k(t),
+          h('主題'), for (final t in ['都市生活', '搞笑輕鬆', '武俠', '懸疑', '遊戲動漫', '都市種田', '西方奇幻', '東方玄幻', '架空']) k(t),
         ]});
       }
       if (p == '/discover' || p == '/search') {
@@ -194,7 +197,8 @@ void main() {
     await t.tap(find.byIcon(Icons.explore_outlined));
     await settle(t);
     await settle(t);
-    await t.drag(find.byType(CustomScrollView).last, const Offset(0, -900));
+    await t.tap(find.text('巔峰榜').first);
+    await settle(t);
     await settle(t);
     await shot(t, '14_explore_list');
     await AppStore.instance.set('exploreLayout', 'grid');
@@ -223,6 +227,9 @@ void main() {
     await settle(t);
     await settle(t);
     await shot(t, '03_explore');
+    await t.drag(find.byType(CustomScrollView).last, const Offset(0, -1500));
+    await settle(t);
+    await shot(t, '03b_explore_scrolled');
   }, skip: !enabled);
 
   testWidgets('書源、我的', (t) async {

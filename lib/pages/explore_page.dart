@@ -32,7 +32,7 @@ class _ExplorePageState extends State<ExplorePage> {
   bool _loadingKinds = false;
   bool _loadingBooks = false;
   bool _end = false;
-  bool _allCategories = false;
+  bool _kindsOpen = true;
   String? _error;
   int _req = 0;
 
@@ -215,8 +215,7 @@ class _ExplorePageState extends State<ExplorePage> {
                           child: _SourcePicker(sources: sources, current: _source, onPick: _selectSource, loading: _loadingKinds),
                         ),
                       ),
-                      ..._controls(cs),
-                      ..._categories(cs),
+                      ..._kindsPanel(cs),
                       ..._bookGrid(cs),
                     ]),
                   ),
@@ -226,34 +225,116 @@ class _ExplorePageState extends State<ExplorePage> {
     );
   }
 
-  /// 工具列：下拉選單、輸入框、按鈕、{{js}} 連結、分隔標題
-  List<Widget> _controls(ColorScheme cs) {
-    final items = _kinds.where((k) => !_isCategory(k) && k.title.trim() != '--' && k.title.trim().isNotEmpty).toList();
+  /// 發現項目依書源原本的順序排列（和 Legado 一樣）：
+  /// 分隔標題佔滿一行，分類依 layout_flexBasisPercent 排成幾欄，下拉／輸入／按鈕夾在其中。
+  List<Widget> _kindsPanel(ColorScheme cs) {
+    final items = _kinds.where((k) => k.title.trim().isNotEmpty && k.title.trim() != '--').toList();
     if (items.isEmpty) return const [];
+    if (!_kindsOpen) {
+      return [
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 6, 16, 2),
+            child: Material(
+              color: cs.surfaceContainerHigh,
+              borderRadius: BorderRadius.circular(22),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(22),
+                onTap: () => setState(() => _kindsOpen = true),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 12, 14, 12),
+                  child: Row(children: [
+                    Icon(Icons.category_outlined, size: 18, color: cs.onSurfaceVariant),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(_kind?.title ?? '選擇分類',
+                          maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700)),
+                    ),
+                    Text('全部分類', style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant)),
+                    Icon(Icons.expand_more, color: cs.onSurfaceVariant),
+                  ]),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ];
+    }
     return [
       SliverToBoxAdapter(
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
-          child: Card(
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: LayoutBuilder(builder: (context, c) {
-                const gap = 8.0;
-                double widthOf(ExploreKind k, double natural) {
-                  if (k.basis <= 0) return natural;
-                  final cols = (1 / k.basis).floor().clamp(1, 4);
-                  return (c.maxWidth - gap * (cols - 1)) / cols;
-                }
+          padding: const EdgeInsets.fromLTRB(16, 6, 16, 4),
+          child: LayoutBuilder(builder: (context, c) {
+            const gap = 10.0;
+            final full = c.maxWidth;
+            double cols(double basis) {
+              final n = (1 / basis).floor().clamp(1, 5);
+              return ((full - gap * (n - 1)) / n).floorToDouble();
+            }
 
-                return Wrap(spacing: gap, runSpacing: gap, children: [
-                  for (final k in items) SizedBox(width: widthOf(k, k.type == 'button' || k.isScriptLink ? (c.maxWidth - gap) / 2 : c.maxWidth), child: _control(k, cs)),
-                ]);
-              }),
+            Widget sized(ExploreKind k, Widget child) {
+              if (k.basis > 0 && k.basis < 1) return SizedBox(width: cols(k.basis), child: child);
+              if (k.basis >= 1) return SizedBox(width: full, child: child);
+              return switch (k.type) {
+                'select' || 'text' => SizedBox(width: full, child: child),
+                'button' || 'toggle' => SizedBox(width: cols(0.5), child: child),
+                _ when k.isScriptLink => SizedBox(width: cols(0.5), child: child),
+                _ when !_isCategory(k) => SizedBox(width: full, child: child), // 分隔標題
+                _ => child, // 沒指定寬度的分類：依文字寬度
+              };
+            }
+
+            return Wrap(spacing: gap, runSpacing: gap, children: [
+              for (final k in items) sized(k, _isCategory(k) ? _pill(k, cs) : _control(k, cs)),
+            ]);
+          }),
+        ),
+      ),
+      if (_kind != null)
+        SliverToBoxAdapter(
+          child: Center(
+            child: TextButton.icon(
+              icon: const Icon(Icons.expand_less),
+              label: const Text('收起分類'),
+              onPressed: () => setState(() => _kindsOpen = false),
+            ),
+          ),
+        ),
+    ];
+  }
+
+  /// 分類按鈕／分隔標題共用的膠囊外觀
+  Widget _pill(ExploreKind k, ColorScheme cs, {bool header = false}) {
+    final selected = !header && _kind?.title == k.title && _kind?.url == k.url;
+    return Material(
+      color: selected ? cs.primary : cs.surfaceContainerHighest.withValues(alpha: header ? 0.75 : 1),
+      borderRadius: BorderRadius.circular(22),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(22),
+        onTap: header
+            ? null
+            : () {
+                _selectKind(k);
+                setState(() => _kindsOpen = false);
+              },
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 42),
+          alignment: Alignment.center,
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          child: Text(
+            k.title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 15,
+              fontWeight: header ? FontWeight.w700 : FontWeight.w500,
+              color: selected ? cs.onPrimary : (header ? cs.onSurfaceVariant : cs.onSurface),
             ),
           ),
         ),
       ),
-    ];
+    );
   }
 
   Widget _control(ExploreKind k, ColorScheme cs) {
@@ -307,45 +388,12 @@ class _ExplorePageState extends State<ExplorePage> {
             onPressed: () => _run(k.url),
           );
         }
-        // 沒有網址的項目當作小標題
-        return Padding(
-          padding: const EdgeInsets.only(top: 4),
-          child: Text(k.title, style: TextStyle(fontWeight: FontWeight.w700, color: cs.primary)),
-        );
+        // 沒有網址的項目是分隔標題
+        return _pill(k, cs, header: true);
     }
   }
 
-  /// 分類（可點選的書單連結）
-  List<Widget> _categories(ColorScheme cs) {
-    final cats = _kinds.where(_isCategory).toList();
-    if (cats.isEmpty) return const [];
-    const limit = 18;
-    final shown = _allCategories || cats.length <= limit ? cats : cats.take(limit).toList();
-    return [
-      SliverToBoxAdapter(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-          child: Wrap(spacing: 8, runSpacing: 8, children: [
-            for (final k in shown)
-              ChoiceChip(
-                label: Text(k.title),
-                selected: _kind?.title == k.title && _kind?.url == k.url,
-                showCheckmark: false,
-                visualDensity: VisualDensity.compact,
-                onSelected: (_) => _selectKind(k),
-              ),
-            if (cats.length > limit)
-              ActionChip(
-                avatar: Icon(_allCategories ? Icons.expand_less : Icons.expand_more, size: 18),
-                label: Text(_allCategories ? '收起' : '全部 ${cats.length} 個'),
-                visualDensity: VisualDensity.compact,
-                onPressed: () => setState(() => _allCategories = !_allCategories),
-              ),
-          ]),
-        ),
-      ),
-    ];
-  }
+
 
   List<Widget> _bookGrid(ColorScheme cs) {
     if (_error != null && _books.isEmpty) {

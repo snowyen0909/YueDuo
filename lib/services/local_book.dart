@@ -1,0 +1,364 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:archive/archive.dart';
+import 'package:fast_gbk/fast_gbk.dart';
+import 'package:html/dom.dart' as dom;
+import 'package:html/parser.dart' as html;
+
+import '../models/book.dart';
+import 'book_cache.dart';
+
+/// 本機書籍的書源標記
+const localOrigin = 'local';
+
+/// 匯入的結果：書與拆好的章節（標題 + 內文）
+class ParsedBook {
+  final String name;
+  final String author;
+  final String intro;
+  final List<(String, String)> chapters;
+  final Uint8List? cover;
+  final String coverExt;
+  ParsedBook(this.name, this.author, this.chapters,
+      {this.intro = '', this.cover, this.coverExt = 'jpg'});
+}
+
+/// 匯入 TXT / EPUB，拆章後存進本機書庫，回傳可加入書架的 [Book]。
+class LocalBook {
+  static Future<Book> import(String fileName, Uint8List bytes) async {
+    final lower = fileName.toLowerCase();
+    final parsed = lower.endsWith('.epub')
+        ? parseEpub(bytes, fileName)
+        : parseTxt(bytes, fileName);
+    if (parsed.chapters.isEmpty) throw Exception('讀不到內容');
+    final book = Book(
+      name: parsed.name,
+      author: parsed.author,
+      intro: parsed.intro,
+      bookUrl:
+          'local://${md5Key('$fileName|${bytes.length}|${parsed.name}')}/$fileName',
+      origin: localOrigin,
+      originName: lower.endsWith('.epub') ? '本機 EPUB' : '本機 TXT',
+      totalChapters: parsed.chapters.length,
+      lastChapter: parsed.chapters.last.$1,
+    );
+    final toc = <BookChapter>[];
+    for (var i = 0; i < parsed.chapters.length; i++) {
+      final ch = BookChapter(parsed.chapters[i].$1, '${book.bookUrl}#$i', i);
+      toc.add(ch);
+      await BookCache.putContent(book, ch, parsed.chapters[i].$2);
+    }
+    await BookCache.saveToc(book, toc);
+    if (parsed.cover != null) {
+      final name = 'cover.${parsed.coverExt}';
+      await File('${(await BookCache.dirOf(book)).path}/$name')
+          .writeAsBytes(parsed.cover!);
+      book.coverUrl = 'localfile:$name';
+    }
+    return book;
+  }
+
+  // ───────────────────────── TXT ─────────────────────────
+
+  static String decodeText(Uint8List b) {
+    if (b.length >= 3 && b[0] == 0xEF && b[1] == 0xBB && b[2] == 0xBF) {
+      return utf8.decode(b.sublist(3), allowMalformed: true);
+    }
+    if (b.length >= 2 && b[0] == 0xFF && b[1] == 0xFE) {
+      return _utf16(b.sublist(2), little: true);
+    }
+    if (b.length >= 2 && b[0] == 0xFE && b[1] == 0xFF) {
+      return _utf16(b.sublist(2), little: false);
+    }
+    try {
+      return utf8.decode(b);
+    } catch (_) {
+      return gbk.decode(b);
+    }
+  }
+
+  static String _utf16(Uint8List b, {required bool little}) {
+    final units = <int>[];
+    for (var i = 0; i + 1 < b.length; i += 2) {
+      units.add(little ? b[i] | (b[i + 1] << 8) : (b[i] << 8) | b[i + 1]);
+    }
+    return String.fromCharCodes(units);
+  }
+
+  static final _chapterLine = RegExp(
+    r'^[ \t　]*('
+    r'第[0-9０-９零〇一二两兩三四五六七八九十百千万萬]+[章节節回卷集部篇話话幕][^\n]{0,30}'
+    r'|(?:chapter|Chapter|CHAPTER)\s*\d+[^\n]{0,30}'
+    r'|(?:序章|序言|序|楔子|引子|前言|尾声|尾聲|后记|後記|终章|終章|番外)[^\n]{0,24}'
+    r')[ \t　]*$',
+    multiLine: true,
+  );
+
+  static ParsedBook parseTxt(Uint8List bytes, String fileName) {
+    final text =
+        decodeText(bytes).replaceAll('\r\n', '\n').replaceAll('\r', '\n');
+    var (name, author) = _nameFromFile(fileName);
+    final head = text.length > 3000 ? text.substring(0, 3000) : text;
+    final a =
+        RegExp(r'作\s*者\s*[:：]\s*([^\s\n]{1,20})').firstMatch(head)?.group(1);
+    if (a != null && author.isEmpty) author = a;
+
+    final matches = _chapterLine
+        .allMatches(text)
+        .where((m) => m.group(0)!.trim().length <= 40)
+        .toList();
+    final chapters = <(String, String)>[];
+    if (matches.length >= 2) {
+      final pre = text.substring(0, matches.first.start).trim();
+      if (pre.length > 30) chapters.add(('前言', pre));
+      for (var i = 0; i < matches.length; i++) {
+        final m = matches[i];
+        final end = i + 1 < matches.length ? matches[i + 1].start : text.length;
+        final body = text.substring(m.end, end).trim();
+        if (body.isEmpty && i + 1 < matches.length) continue; // 卷名之類的空章
+        chapters.add((m.group(0)!.trim(), body));
+      }
+    } else {
+      // 沒有章節標題：每 6000 字左右切一段，盡量切在換行
+      var start = 0, n = 1;
+      while (start < text.length) {
+        var end = (start + 6000).clamp(0, text.length);
+        if (end < text.length) {
+          final nl = text.indexOf('\n', end);
+          if (nl > 0 && nl - end < 1500) end = nl;
+        }
+        final body = text.substring(start, end).trim();
+        if (body.isNotEmpty) chapters.add(('第 ${n++} 段', body));
+        start = end;
+      }
+    }
+    return ParsedBook(name, author, chapters);
+  }
+
+  static (String, String) _nameFromFile(String fileName) {
+    var base = fileName.split(RegExp(r'[/\\]')).last;
+    final dot = base.lastIndexOf('.');
+    if (dot > 0) base = base.substring(0, dot);
+    final quoted = RegExp(r'《(.+?)》').firstMatch(base)?.group(1);
+    final author =
+        RegExp(r'作者\s*[:：]?\s*([^\s\]】)）]+)').firstMatch(base)?.group(1) ?? '';
+    var name = quoted ??
+        base
+            .replaceAll(RegExp(r'[（(\[【].*?[)）\]】]'), '')
+            .split(RegExp(r'\s*作者'))
+            .first
+            .trim();
+    if (name.isEmpty) name = base;
+    return (name, author);
+  }
+
+  // ───────────────────────── EPUB ─────────────────────────
+
+  static ParsedBook parseEpub(Uint8List bytes, String fileName) {
+    final zip = ZipDecoder().decodeBytes(bytes);
+    ArchiveFile? file(String path) {
+      final p = _normalize(path);
+      return zip.findFile(p) ??
+          zip.files
+              .where((f) => f.name.toLowerCase() == p.toLowerCase())
+              .firstOrNull;
+    }
+
+    String read(ArchiveFile f) => decodeText(f.content);
+
+    final container = file('META-INF/container.xml');
+    if (container == null) throw Exception('不是有效的 EPUB（缺少 container.xml）');
+    final opfPath =
+        RegExp(r'full-path="([^"]+)"').firstMatch(read(container))?.group(1);
+    final opfFile = opfPath == null ? null : file(opfPath);
+    if (opfFile == null) throw Exception('不是有效的 EPUB（找不到 OPF）');
+    final base = opfPath!.contains('/')
+        ? opfPath.substring(0, opfPath.lastIndexOf('/') + 1)
+        : '';
+    final opf = html.parse(read(opfFile));
+
+    String meta(String tag) =>
+        opf.getElementsByTagName(tag).firstOrNull?.text.trim() ?? '';
+    var (name, author) = _nameFromFile(fileName);
+    if (meta('dc:title').isNotEmpty) name = meta('dc:title');
+    if (meta('dc:creator').isNotEmpty) author = meta('dc:creator');
+    final intro = html.parse(meta('dc:description')).body?.text.trim() ?? '';
+
+    final manifest = <String,
+        (String, String, String)>{}; // id → (href, media-type, properties)
+    for (final it in opf.getElementsByTagName('item')) {
+      manifest[it.attributes['id'] ?? ''] = (
+        Uri.decodeFull(it.attributes['href'] ?? ''),
+        it.attributes['media-type'] ?? '',
+        it.attributes['properties'] ?? ''
+      );
+    }
+
+    // 封面
+    Uint8List? cover;
+    var coverExt = 'jpg';
+    var coverId = opf
+        .getElementsByTagName('meta')
+        .where((m) => m.attributes['name'] == 'cover')
+        .firstOrNull
+        ?.attributes['content'];
+    coverId ??= manifest.entries
+        .where((e) => e.value.$3.contains('cover-image'))
+        .firstOrNull
+        ?.key;
+    final coverItem = manifest[coverId];
+    if (coverItem != null && coverItem.$2.startsWith('image/')) {
+      final f = file(base + coverItem.$1);
+      if (f != null) {
+        cover = f.content;
+        coverExt = coverItem.$1.split('.').last.toLowerCase();
+      }
+    }
+
+    // 目錄標題：EPUB3 nav 或 EPUB2 ncx
+    final titles = <String, String>{};
+    void addTitle(String dirOfToc, String href, String title) {
+      final path = _normalize(dirOfToc + Uri.decodeFull(href.split('#').first));
+      if (title.trim().isNotEmpty) titles.putIfAbsent(path, () => title.trim());
+    }
+
+    final navItem = manifest.values
+        .where((v) => v.$3.split(' ').contains('nav'))
+        .firstOrNull;
+    final ncxItem = manifest.values
+        .where((v) => v.$2 == 'application/x-dtbncx+xml')
+        .firstOrNull;
+    if (ncxItem != null) {
+      final path = base + ncxItem.$1;
+      final f = file(path);
+      if (f != null) {
+        final dir = path.contains('/')
+            ? path.substring(0, path.lastIndexOf('/') + 1)
+            : '';
+        for (final np in html.parse(read(f)).getElementsByTagName('navpoint')) {
+          final label = np.getElementsByTagName('text').firstOrNull?.text ?? '';
+          final src = np
+                  .getElementsByTagName('content')
+                  .firstOrNull
+                  ?.attributes['src'] ??
+              '';
+          addTitle(dir, src, label);
+        }
+      }
+    }
+    if (navItem != null && titles.isEmpty) {
+      final path = base + navItem.$1;
+      final f = file(path);
+      if (f != null) {
+        final dir = path.contains('/')
+            ? path.substring(0, path.lastIndexOf('/') + 1)
+            : '';
+        for (final a in html.parse(read(f)).querySelectorAll('nav a')) {
+          addTitle(dir, a.attributes['href'] ?? '', a.text);
+        }
+      }
+    }
+
+    final chapters = <(String, String)>[];
+    final navPath = navItem == null ? null : _normalize(base + navItem.$1);
+    for (final ref in opf.getElementsByTagName('itemref')) {
+      final item = manifest[ref.attributes['idref']];
+      if (item == null || !item.$2.contains('html')) continue;
+      final path = _normalize(base + item.$1);
+      if (path == navPath) continue;
+      final f = file(path);
+      if (f == null) continue;
+      final doc = html.parse(read(f));
+      final body = htmlToText(doc.body);
+      final title = titles[path] ??
+          doc.querySelector('h1, h2, h3')?.text.trim() ??
+          doc.getElementsByTagName('title').firstOrNull?.text.trim() ??
+          '';
+      if (body.trim().isEmpty) continue;
+      if (titles[path] == null && chapters.isNotEmpty && title.isEmpty) {
+        // 沒有目錄標題的續頁，併進上一章
+        final last = chapters.removeLast();
+        chapters.add((last.$1, '${last.$2}\n$body'));
+        continue;
+      }
+      chapters.add((
+        title.isEmpty ? '第 ${chapters.length + 1} 節' : title,
+        _dropLeadingTitle(body, title)
+      ));
+    }
+    return ParsedBook(name, author, chapters,
+        intro: intro, cover: cover, coverExt: coverExt);
+  }
+
+  static String _dropLeadingTitle(String body, String title) {
+    final t = title.trim();
+    if (t.isEmpty) return body;
+    final lines = body.split('\n');
+    if (lines.isNotEmpty && lines.first.trim() == t) {
+      return lines.skip(1).join('\n').trim();
+    }
+    return body;
+  }
+
+  static String _normalize(String path) {
+    final out = <String>[];
+    for (final seg in path.split('/')) {
+      if (seg.isEmpty || seg == '.') continue;
+      if (seg == '..') {
+        if (out.isNotEmpty) out.removeLast();
+      } else {
+        out.add(seg);
+      }
+    }
+    return out.join('/');
+  }
+
+  static const _blocks = {
+    'p',
+    'div',
+    'br',
+    'h1',
+    'h2',
+    'h3',
+    'h4',
+    'h5',
+    'h6',
+    'li',
+    'tr',
+    'blockquote',
+    'section',
+    'article',
+    'pre',
+    'hr',
+  };
+
+  /// 把 HTML 轉成一段一行的純文字
+  static String htmlToText(dom.Element? root) {
+    if (root == null) return '';
+    final buf = StringBuffer();
+    void walk(dom.Node n) {
+      if (n is dom.Text) {
+        buf.write(n.text.replaceAll(RegExp(r'[ \t\r\n]+'), ' '));
+      } else if (n is dom.Element) {
+        final tag = n.localName ?? '';
+        if (tag == 'script' || tag == 'style') return;
+        final block = _blocks.contains(tag);
+        if (block) buf.write('\n');
+        for (final c in n.nodes) {
+          walk(c);
+        }
+        if (block) buf.write('\n');
+      }
+    }
+
+    walk(root);
+    return buf
+        .toString()
+        .split('\n')
+        .map((l) => l.replaceAll(RegExp(r'^[\s　]+|[\s　]+$'), ''))
+        .where((l) => l.isNotEmpty)
+        .join('\n');
+  }
+}

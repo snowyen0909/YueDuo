@@ -25,9 +25,30 @@ class BookCache {
     return _root = d;
   }
 
+  static String? localRootPath;
+
+  /// 本機書籍放在另一個資料夾，清除快取時不會被刪掉
+  static Future<Directory> localRoot() async {
+    final p = localRootPath;
+    if (p != null) return Directory(p);
+    final base = await getApplicationSupportDirectory();
+    final d = Directory('${base.path}/local_books');
+    await d.create(recursive: true);
+    localRootPath = d.path;
+    return d;
+  }
+
+  /// 本機書籍檔案（例如封面）的實際路徑；需先呼叫過 [localRoot]
+  static String? localFile(Book b, String name) {
+    final r = localRootPath;
+    return r == null ? null : '$r/${md5Key(b.bookUrl)}/$name';
+  }
+
+  static Future<Directory> dirOf(Book b) => _dir(b);
 
   static Future<Directory> _dir(Book b) async {
-    final d = Directory('${(await root()).path}/${md5Key(b.bookUrl)}');
+    final r = b.origin == 'local' ? await localRoot() : await root();
+    final d = Directory('${r.path}/${md5Key(b.bookUrl)}');
     await d.create(recursive: true);
     return d;
   }
@@ -35,7 +56,8 @@ class BookCache {
   static Future<void> saveToc(Book b, List<BookChapter> chapters) async {
     try {
       final f = File('${(await _dir(b)).path}/toc.json');
-      await f.writeAsString(jsonEncode(chapters.map((c) => c.toJson()).toList()));
+      await f
+          .writeAsString(jsonEncode(chapters.map((c) => c.toJson()).toList()));
     } catch (_) {}
   }
 
@@ -44,7 +66,10 @@ class BookCache {
       final f = File('${(await _dir(b)).path}/toc.json');
       if (!await f.exists()) return null;
       final list = jsonDecode(await f.readAsString()) as List;
-      return [for (var i = 0; i < list.length; i++) BookChapter.fromJson(list[i] as Map, i)];
+      return [
+        for (var i = 0; i < list.length; i++)
+          BookChapter.fromJson(list[i] as Map, i)
+      ];
     } catch (_) {
       return null;
     }
@@ -61,7 +86,8 @@ class BookCache {
   static Future<void> putContent(Book b, BookChapter c, String text) async {
     if (text.trim().isEmpty) return;
     try {
-      await File('${(await _dir(b)).path}/${md5Key(c.url)}.txt').writeAsString(text);
+      await File('${(await _dir(b)).path}/${md5Key(c.url)}.txt')
+          .writeAsString(text);
     } catch (_) {}
   }
 
@@ -86,7 +112,9 @@ class BookCache {
     return chapters.where((c) => keys.contains(md5Key(c.url))).length;
   }
 
-  static Future<void> clear(Book b) async {
+  /// 清除快取；本機書籍只有 [removeLocal] 為 true 才會刪
+  static Future<void> clear(Book b, {bool removeLocal = false}) async {
+    if (b.origin == 'local' && !removeLocal) return;
     try {
       await (await _dir(b)).delete(recursive: true);
     } catch (_) {}
@@ -125,16 +153,21 @@ class CacheDownloader {
 
   void cancel(Book b) => _cancel.add(b.bookUrl);
 
-  Future<void> download(Book book, BookSource source, List<BookChapter> chapters, {int from = 0, int? count}) async {
+  Future<void> download(
+      Book book, BookSource source, List<BookChapter> chapters,
+      {int from = 0, int? count}) async {
     if (isRunning(book)) return;
-    final end = count == null ? chapters.length : (from + count).clamp(0, chapters.length);
+    final end = count == null
+        ? chapters.length
+        : (from + count).clamp(0, chapters.length);
     final keys = await BookCache.cachedKeys(book);
     final todo = [
       for (var i = from; i < end; i++)
         if (!keys.contains(md5Key(chapters[i].url))) i
     ];
     var done = 0;
-    void report() => progress.value = {...progress.value, book.bookUrl: (done, todo.length)};
+    void report() =>
+        progress.value = {...progress.value, book.bookUrl: (done, todo.length)};
     report();
     final wb = WebBook(source);
     var next = 0;

@@ -1,4 +1,7 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
+
+import '../services/book_cache.dart';
 
 import '../models/book.dart';
 import '../store.dart';
@@ -8,7 +11,8 @@ class BookCover extends StatelessWidget {
   final Book book;
   final double width;
   final double radius;
-  const BookCover({super.key, required this.book, this.width = 72, this.radius = 6});
+  const BookCover(
+      {super.key, required this.book, this.width = 72, this.radius = 6});
 
   /// 測試用：把網址換成本機圖片
   static ImageProvider? Function(String url)? imageOverride;
@@ -16,14 +20,25 @@ class BookCover extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final h = width * 1.38;
-    final placeholder = _ThreadBoundCover(name: book.name, author: book.author, width: width, height: h);
+    final placeholder = _ThreadBoundCover(
+        name: book.name, author: book.author, width: width, height: h);
     final url = book.coverUrl;
-    final headers = AppStore.instance.sourceOf(book.origin)?.headers ?? const {};
+    final headers =
+        AppStore.instance.sourceOf(book.origin)?.headers ?? const {};
     Widget image = placeholder;
-    if (url.startsWith('http')) {
+    if (url.startsWith('localfile:')) {
+      final path = BookCache.localFile(book, url.substring(10));
+      if (path != null) {
+        image = Image.file(File(path),
+            fit: BoxFit.cover, errorBuilder: (_, __, ___) => placeholder);
+      }
+    } else if (url.startsWith('http')) {
       final override = imageOverride?.call(url);
       image = override != null
-          ? Image(image: override, fit: BoxFit.cover, errorBuilder: (_, __, ___) => placeholder)
+          ? Image(
+              image: override,
+              fit: BoxFit.cover,
+              errorBuilder: (_, __, ___) => placeholder)
           : Image.network(
               url,
               headers: {...headers, 'Referer': book.bookUrl},
@@ -38,7 +53,10 @@ class BookCover extends StatelessWidget {
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(radius),
         boxShadow: [
-          BoxShadow(color: Colors.black.withValues(alpha: 0.16), blurRadius: width * 0.12, offset: Offset(0, width * 0.05)),
+          BoxShadow(
+              color: Colors.black.withValues(alpha: 0.16),
+              blurRadius: width * 0.12,
+              offset: Offset(0, width * 0.05)),
         ],
       ),
       clipBehavior: Clip.antiAlias,
@@ -70,7 +88,11 @@ class _ThreadBoundCover extends StatelessWidget {
   final String author;
   final double width;
   final double height;
-  const _ThreadBoundCover({required this.name, required this.author, required this.width, required this.height});
+  const _ThreadBoundCover(
+      {required this.name,
+      required this.author,
+      required this.width,
+      required this.height});
 
   static const _palette = [
     Color(0xFF3E5468), // 靛
@@ -105,7 +127,11 @@ class _ThreadBoundCover extends StatelessWidget {
               children: List.generate(
                   4,
                   (_) => Container(
-                      width: 3, height: 3, decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.35), shape: BoxShape.circle))),
+                      width: 3,
+                      height: 3,
+                      decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.35),
+                          shape: BoxShape.circle))),
             ),
           ),
         // 直排書名籤
@@ -117,7 +143,8 @@ class _ThreadBoundCover extends StatelessWidget {
             padding: EdgeInsets.symmetric(vertical: labelW * 0.25),
             decoration: BoxDecoration(
               color: const Color(0xFFF4EDE0),
-              border: Border.all(color: Colors.black.withValues(alpha: 0.25), width: 0.6),
+              border: Border.all(
+                  color: Colors.black.withValues(alpha: 0.25), width: 0.6),
             ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -142,7 +169,10 @@ class _ThreadBoundCover extends StatelessWidget {
             child: Text(author,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: Colors.white.withValues(alpha: 0.7), fontSize: width * 0.085, letterSpacing: 1)),
+                style: TextStyle(
+                    color: Colors.white.withValues(alpha: 0.7),
+                    fontSize: width * 0.085,
+                    letterSpacing: 1)),
           ),
       ]),
     );
@@ -155,7 +185,12 @@ class EmptyHint extends StatelessWidget {
   final String title;
   final String? message;
   final Widget? action;
-  const EmptyHint({super.key, required this.icon, required this.title, this.message, this.action});
+  const EmptyHint(
+      {super.key,
+      required this.icon,
+      required this.title,
+      this.message,
+      this.action});
 
   @override
   Widget build(BuildContext context) {
@@ -166,12 +201,15 @@ class EmptyHint extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 44, color: cs.onSurfaceVariant.withValues(alpha: 0.6)),
+            Icon(icon,
+                size: 44, color: cs.onSurfaceVariant.withValues(alpha: 0.6)),
             const SizedBox(height: 16),
             Text(title, style: Theme.of(context).textTheme.titleMedium),
             if (message != null) ...[
               const SizedBox(height: 8),
-              Text(message!, textAlign: TextAlign.center, style: TextStyle(color: cs.onSurfaceVariant, height: 1.5)),
+              Text(message!,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: cs.onSurfaceVariant, height: 1.5)),
             ],
             if (action != null) ...[const SizedBox(height: 20), action!],
           ],
@@ -213,7 +251,10 @@ class SectionTitle extends StatelessWidget {
 class GroupCard extends StatelessWidget {
   final List<Widget> children;
   final EdgeInsets margin;
-  const GroupCard({super.key, required this.children, this.margin = const EdgeInsets.symmetric(horizontal: 16)});
+  const GroupCard(
+      {super.key,
+      required this.children,
+      this.margin = const EdgeInsets.symmetric(horizontal: 16)});
 
   @override
   Widget build(BuildContext context) {
@@ -247,7 +288,11 @@ class Tag extends StatelessWidget {
         color: color ?? cs.surfaceContainerHigh,
         borderRadius: BorderRadius.circular(6),
       ),
-      child: Text(text, style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant, fontWeight: FontWeight.w600)),
+      child: Text(text,
+          style: TextStyle(
+              fontSize: 11,
+              color: cs.onSurfaceVariant,
+              fontWeight: FontWeight.w600)),
     );
   }
 }

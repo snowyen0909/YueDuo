@@ -9,6 +9,7 @@ import 'engine/analyze_url.dart';
 import 'engine/cookie_store.dart';
 import 'engine/kv_store.dart';
 import 'models/book.dart';
+import 'services/book_cache.dart';
 import 'models/book_source.dart';
 import 'services/webdav.dart';
 
@@ -54,7 +55,8 @@ class AppStore extends ChangeNotifier {
 
   Future<void> setFontSize(double v) => set('fontSize', v);
 
-  Map<String, dynamic> exportSettings() => Map.of(settings)..remove('webdavPass');
+  Map<String, dynamic> exportSettings() =>
+      Map.of(settings)..remove('webdavPass');
 
   void importSettings(Map<String, dynamic> m) {
     m.remove('webdavPass');
@@ -65,6 +67,7 @@ class AppStore extends ChangeNotifier {
   }
 
   Future<void> load() async {
+
     await CookieStore.instance.load();
     await KvStore.instance.load();
     final p = await SharedPreferences.getInstance();
@@ -73,26 +76,32 @@ class AppStore extends ChangeNotifier {
     } catch (_) {}
     try {
       final list = jsonDecode(p.getString('shelf') ?? '[]') as List;
-      shelf = list.map((e) => Book.fromJson(Map<String, dynamic>.from(e))).toList();
+      shelf =
+          list.map((e) => Book.fromJson(Map<String, dynamic>.from(e))).toList();
     } catch (_) {}
     try {
-      settings = Map<String, dynamic>.from(jsonDecode(p.getString('settings') ?? '{}'));
+      settings = Map<String, dynamic>.from(
+          jsonDecode(p.getString('settings') ?? '{}'));
     } catch (_) {}
     // 舊版只存了字體大小
     final fs = p.getDouble('fontSize');
-    if (fs != null && !settings.containsKey('fontSize')) settings['fontSize'] = fs;
+    if (fs != null && !settings.containsKey('fontSize')) {
+      settings['fontSize'] = fs;
+    }
     notifyListeners();
   }
 
   Future<void> saveSources() async {
     final p = await SharedPreferences.getInstance();
-    await p.setString('sources', jsonEncode(sources.map((s) => s.toJson()).toList()));
+    await p.setString(
+        'sources', jsonEncode(sources.map((s) => s.toJson()).toList()));
     notifyListeners();
   }
 
   Future<void> saveShelf() async {
     final p = await SharedPreferences.getInstance();
-    await p.setString('shelf', jsonEncode(shelf.map((b) => b.toJson()).toList()));
+    await p.setString(
+        'shelf', jsonEncode(shelf.map((b) => b.toJson()).toList()));
     notifyListeners();
   }
 
@@ -118,24 +127,27 @@ class AppStore extends ChangeNotifier {
   /// 匯入書源：可以是 JSON 文字、網址或 legado:// 匯入連結。回傳新增/更新的數量。
   Future<int> importSources(String input) async {
     var text = input.trim();
-    final legado = RegExp(r'^(legado|yuedu)://import/\w+\?src=(.+)$').firstMatch(text);
+    final legado =
+        RegExp(r'^(legado|yuedu)://import/\w+\?src=(.+)$').firstMatch(text);
     if (legado != null) text = Uri.decodeComponent(legado.group(2)!);
     if (text.startsWith('http://') || text.startsWith('https://')) {
-      final res = await http
-          .get(Uri.parse(text), headers: {'User-Agent': AnalyzeUrl.defaultUA})
-          .timeout(const Duration(seconds: 30));
+      final res = await http.get(Uri.parse(text), headers: {
+        'User-Agent': AnalyzeUrl.defaultUA
+      }).timeout(const Duration(seconds: 30));
       text = utf8.decode(res.bodyBytes, allowMalformed: true);
     }
     return importSourceText(text);
   }
 
   /// 從本機檔案內容匯入（.json / .txt，可含 BOM）。
-  Future<int> importSourceBytes(List<int> bytes) =>
-      importSourceText(utf8.decode(bytes, allowMalformed: true).replaceFirst('﻿', ''));
+  Future<int> importSourceBytes(List<int> bytes) => importSourceText(
+      utf8.decode(bytes, allowMalformed: true).replaceFirst('﻿', ''));
 
   Future<int> importSourceText(String text) async {
     final list = BookSource.parseList(text);
-    if (list.isEmpty) throw const FormatException('檔案裡沒有找到書源（需要 Legado 書源 JSON）');
+    if (list.isEmpty) {
+      throw const FormatException('檔案裡沒有找到書源（需要 Legado 書源 JSON）');
+    }
     for (final s in list) {
       final i = sources.indexWhere((e) => e.url == s.url);
       i >= 0 ? sources[i] = s : sources.add(s);
@@ -159,7 +171,8 @@ class AppStore extends ChangeNotifier {
     return out;
   }
 
-  List<Book> booksIn(String folder) => shelf.where((b) => b.group == folder).toList();
+  List<Book> booksIn(String folder) =>
+      shelf.where((b) => b.group == folder).toList();
 
   Future<void> moveToFolder(Book b, String folder) async {
     for (final e in shelf) {
@@ -185,6 +198,7 @@ class AppStore extends ChangeNotifier {
   }
 
   Future<void> removeFromShelf(Book b) async {
+    if (b.origin == 'local') BookCache.clear(b, removeLocal: true);
     shelf.removeWhere((e) => e.bookUrl == b.bookUrl);
     await saveShelf();
   }
