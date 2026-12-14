@@ -15,6 +15,7 @@ class Book {
   int type; // 0 文字 1 有聲 2 圖片(漫畫) 3 檔案
   int totalChapters;
   int lastReadTime;
+  String group; // 書架資料夾，空字串 = 不在資料夾裡
 
   Book({
     required this.name,
@@ -33,6 +34,7 @@ class Book {
     this.type = 0,
     this.totalChapters = 0,
     this.lastReadTime = 0,
+    this.group = '',
   });
 
   /// 用書名+作者辨識同一本書（換源、WebDAV 進度同步用）
@@ -55,6 +57,7 @@ class Book {
         'type': type,
         'totalChapters': totalChapters,
         'lastReadTime': lastReadTime,
+        'group': group,
       };
 
   factory Book.fromJson(Map<String, dynamic> j) => Book(
@@ -74,6 +77,7 @@ class Book {
         type: (j['type'] as num?)?.toInt() ?? 0,
         totalChapters: (j['totalChapters'] as num?)?.toInt() ?? 0,
         lastReadTime: (j['lastReadTime'] as num?)?.toInt() ?? 0,
+        group: j['group'] ?? '',
       );
 
   Book copy() => Book.fromJson(toJson());

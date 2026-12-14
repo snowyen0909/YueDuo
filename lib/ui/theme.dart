@@ -1,45 +1,53 @@
 import 'package:flutter/material.dart';
 
-/// 「墨與紙」：紙張底色、墨色文字、朱砂紅點綴。
+/// 一組配色（日間、夜間各一套）
+class Palette {
+  final String name;
+  final Color bg, card, deep, ink, inkSoft, accent;
+  final Color nBg, nCard, nDeep, nInk, nInkSoft, nAccent;
+  const Palette(this.name, this.bg, this.card, this.deep, this.ink, this.inkSoft, this.accent, this.nBg, this.nCard, this.nDeep,
+      this.nInk, this.nInkSoft, this.nAccent);
+}
+
+const palettes = <Palette>[
+  Palette('簡白', Color(0xFFF7F8FA), Color(0xFFFFFFFF), Color(0xFFECEEF2), Color(0xFF15181E), Color(0xFF6B7280), Color(0xFF2F6FED),
+      Color(0xFF0E1014), Color(0xFF181B21), Color(0xFF23272F), Color(0xFFE8EAED), Color(0xFF9AA0A8), Color(0xFF6C9CFF)),
+  Palette('松綠', Color(0xFFF4F6F2), Color(0xFFFFFFFF), Color(0xFFE5EBE2), Color(0xFF18221C), Color(0xFF5F6B5F), Color(0xFF2E7D5B),
+      Color(0xFF0D120F), Color(0xFF161D18), Color(0xFF212A23), Color(0xFFE3EBE4), Color(0xFF93A397), Color(0xFF5CC293)),
+  Palette('櫻粉', Color(0xFFFFF6F7), Color(0xFFFFFFFF), Color(0xFFF7E6EA), Color(0xFF2A1E21), Color(0xFF86696F), Color(0xFFDC5A7A),
+      Color(0xFF140E10), Color(0xFF1F171A), Color(0xFF2B2024), Color(0xFFF1E3E6), Color(0xFFAE9298), Color(0xFFF08AA3)),
+  Palette('暮紫', Color(0xFFF6F4FB), Color(0xFFFFFFFF), Color(0xFFEAE6F4), Color(0xFF1D1928), Color(0xFF6C6680), Color(0xFF6E56CF),
+      Color(0xFF0F0D15), Color(0xFF18151F), Color(0xFF231F2D), Color(0xFFE7E3F2), Color(0xFF9E97B4), Color(0xFF9F8AF0)),
+  Palette('墨與紙', Color(0xFFF3EEE5), Color(0xFFFBF8F2), Color(0xFFE9E2D6), Color(0xFF1F1B17), Color(0xFF6F665B), Color(0xFFB5452F),
+      Color(0xFF121110), Color(0xFF1C1A17), Color(0xFF26231F), Color(0xFFECE4D6), Color(0xFFA0968A), Color(0xFFE07A5F)),
+];
+
 class AppTheme {
   /// 只有截圖測試會設定（載入思源黑體）；正式 App 用系統字型
   static String? fontFamily;
 
-  // 紙
-  static const paper = Color(0xFFF3EEE5);
-  static const paperCard = Color(0xFFFBF8F2);
-  static const paperDeep = Color(0xFFE9E2D6);
-  // 墨
-  static const ink = Color(0xFF1F1B17);
-  static const inkSoft = Color(0xFF6F665B);
-  // 朱砂
-  static const cinnabar = Color(0xFFB5452F);
-
-  // 夜
-  static const night = Color(0xFF121110);
-  static const nightCard = Color(0xFF1C1A17);
-  static const nightDeep = Color(0xFF26231F);
-  static const moon = Color(0xFFECE4D6);
-  static const moonSoft = Color(0xFFA0968A);
-  static const ember = Color(0xFFE07A5F);
+  /// 目前的配色（由設定決定）
+  static int paletteIndex = 0;
+  static Palette get palette => palettes[paletteIndex.clamp(0, palettes.length - 1)];
 
   static ThemeData light() => _build(Brightness.light);
   static ThemeData dark() => _build(Brightness.dark);
 
   static ThemeData _build(Brightness b) {
     final d = b == Brightness.dark;
-    final bg = d ? night : paper;
-    final card = d ? nightCard : paperCard;
-    final deep = d ? nightDeep : paperDeep;
-    final fg = d ? moon : ink;
-    final fgSoft = d ? moonSoft : inkSoft;
-    final accent = d ? ember : cinnabar;
+    final p = palette;
+    final bg = d ? p.nBg : p.bg;
+    final card = d ? p.nCard : p.card;
+    final deep = d ? p.nDeep : p.deep;
+    final fg = d ? p.nInk : p.ink;
+    final fgSoft = d ? p.nInkSoft : p.inkSoft;
+    final accent = d ? p.nAccent : p.accent;
 
-    final scheme = ColorScheme.fromSeed(seedColor: cinnabar, brightness: b).copyWith(
+    final scheme = ColorScheme.fromSeed(seedColor: p.accent, brightness: b).copyWith(
       primary: accent,
       onPrimary: Colors.white,
       primaryContainer: accent.withValues(alpha: d ? 0.25 : 0.12),
-      onPrimaryContainer: d ? const Color(0xFFFFD9CE) : const Color(0xFF5A1C10),
+      onPrimaryContainer: d ? Color.lerp(accent, Colors.white, 0.7)! : Color.lerp(accent, Colors.black, 0.55)!,
       secondaryContainer: deep,
       onSecondaryContainer: fg,
       tertiaryContainer: d ? const Color(0xFF2C3329) : const Color(0xFFE2E6D8),
@@ -50,11 +58,11 @@ class AppTheme {
       surfaceContainerLow: card,
       surfaceContainer: card,
       surfaceContainerHigh: deep,
-      surfaceContainerHighest: d ? const Color(0xFF302C27) : const Color(0xFFDFD6C8),
+      surfaceContainerHighest: Color.lerp(deep, fg, 0.06),
       outline: fgSoft.withValues(alpha: 0.6),
-      outlineVariant: d ? const Color(0xFF34302A) : const Color(0xFFDDD4C6),
-      inverseSurface: d ? moon : ink,
-      onInverseSurface: d ? ink : moon,
+      outlineVariant: Color.lerp(deep, fg, d ? 0.08 : 0.05),
+      inverseSurface: fg,
+      onInverseSurface: bg,
     );
     final base = ThemeData(colorScheme: scheme, useMaterial3: true, brightness: b, fontFamily: fontFamily);
     final t = base.textTheme.apply(bodyColor: fg, displayColor: fg);
@@ -143,8 +151,8 @@ class AppTheme {
       ),
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
-        backgroundColor: d ? moon : ink,
-        contentTextStyle: TextStyle(color: d ? ink : moon, fontSize: 14, fontFamily: fontFamily),
+        backgroundColor: fg,
+        contentTextStyle: TextStyle(color: bg, fontSize: 14, fontFamily: fontFamily),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       ),
       segmentedButtonTheme: SegmentedButtonThemeData(

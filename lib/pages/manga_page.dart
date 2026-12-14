@@ -26,6 +26,8 @@ class _Segment {
 class _MangaPageState extends State<MangaPage> {
   final _segments = <_Segment>[];
   final _scroll = ScrollController();
+  PageController? _pc;
+  int _flatIndex = 0;
   bool _loading = false;
   bool _menu = false;
   String? _error;
@@ -44,7 +46,23 @@ class _MangaPageState extends State<MangaPage> {
   void dispose() {
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     _scroll.dispose();
+    _pc?.dispose();
     super.dispose();
+  }
+
+  /// scroll：上下捲動；ltr：左→右翻頁；rtl：右→左翻頁（日漫）
+  String get _mode => AppStore.instance.getS('mangaMode').isEmpty ? 'scroll' : AppStore.instance.getS('mangaMode');
+
+  /// 所有已載入圖片攤平成一串（翻頁模式用）
+  List<(int, int, String)> get _flat => [
+        for (final seg in _segments)
+          for (var i = 0; i < seg.images.length; i++) (seg.chapter, i, seg.images[i]),
+      ];
+
+  void _turn(int dir) {
+    final pc = _pc;
+    if (pc == null || !pc.hasClients) return;
+    pc.animateToPage((pc.page ?? 0).round() + dir, duration: const Duration(milliseconds: 220), curve: Curves.easeOut);
   }
 
   Future<List<String>> _images(int i) async {
@@ -80,6 +98,8 @@ class _MangaPageState extends State<MangaPage> {
   void _jump(int i) {
     _segments.clear();
     if (_scroll.hasClients) _scroll.jumpTo(0);
+    _flatIndex = 0;
+    if (_pc?.hasClients == true) _pc!.jumpToPage(0);
     _append(i);
   }
 
@@ -99,7 +119,7 @@ class _MangaPageState extends State<MangaPage> {
     return Scaffold(
       backgroundColor: Colors.black,
       body: Stack(children: [
-        GestureDetector(
+        if (_mode != 'scroll') _pagedView(headers) else GestureDetector(
           onTap: () => setState(() => _menu = !_menu),
           child: NotificationListener<ScrollNotification>(
             onNotification: (n) {
@@ -180,7 +200,26 @@ class _MangaPageState extends State<MangaPage> {
               color: cs.surfaceContainerLow,
               child: SafeArea(
                 top: false,
-                child: Row(children: [
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
+                  child: SegmentedButton<String>(
+                    showSelectedIcon: false,
+                    segments: const [
+                      ButtonSegment(value: 'scroll', label: Text('上下捲動'), icon: Icon(Icons.swap_vert)),
+                      ButtonSegment(value: 'ltr', label: Text('左→右'), icon: Icon(Icons.arrow_forward)),
+                      ButtonSegment(value: 'rtl', label: Text('右→左'), icon: Icon(Icons.arrow_back)),
+                    ],
+                    selected: {_mode},
+                    onSelectionChanged: (v) {
+                      AppStore.instance.set('mangaMode', v.first);
+                      _pc?.dispose();
+                      _pc = null;
+                      setState(() {});
+                    },
+                  ),
+                ),
+                Row(children: [
                   TextButton(onPressed: _current > 0 ? () => _jump(_current - 1) : null, child: const Text('上一話')),
                   Expanded(
                     child: Slider(
@@ -195,6 +234,74 @@ class _MangaPageState extends State<MangaPage> {
                     child: const Text('下一話'),
                   ),
                 ]),
+                ]),
+              ),
+            ),
+          ),
+      ]),
+    );
+  }
+
+  Widget _pagedView(Map<String, String> headers) {
+    final flat = _flat;
+    final rtl = _mode == 'rtl';
+    _pc ??= PageController(initialPage: _flatIndex.clamp(0, flat.isEmpty ? 0 : flat.length - 1));
+    return GestureDetector(
+      onTapUp: (d) {
+        final w = MediaQuery.of(context).size.width;
+        final x = d.globalPosition.dx;
+        if (x > w * 0.3 && x < w * 0.7) {
+          setState(() => _menu = !_menu);
+        } else {
+          // 點右側：左→右模式往後翻；右→左模式往前翻
+          final right = x >= w * 0.7;
+          _turn(right == !rtl ? 1 : -1);
+        }
+      },
+      child: Stack(children: [
+        PageView.builder(
+          controller: _pc,
+          reverse: rtl,
+          itemCount: flat.length + 1,
+          onPageChanged: (i) {
+            _flatIndex = i;
+            if (i < flat.length) _setCurrent(flat[i].$1);
+            if (i >= flat.length - 3 && flat.isNotEmpty) _append(flat.last.$1 + 1);
+            setState(() {});
+          },
+          itemBuilder: (_, i) {
+            if (i >= flat.length) {
+              return Center(
+                child: _loading
+                    ? const CircularProgressIndicator(color: Colors.white54)
+                    : Text(_error ?? '已經是最後一話', style: const TextStyle(color: Colors.white54)),
+              );
+            }
+            final (ch, _, url) = flat[i];
+            return InteractiveViewer(
+              maxScale: 3,
+              child: Center(
+                child: Image.network(
+                  url,
+                  headers: {...headers, 'Referer': widget.chapters[ch].url},
+                  fit: BoxFit.contain,
+                  loadingBuilder: (_, child, p) => p == null ? child : const Center(child: CircularProgressIndicator(color: Colors.white38)),
+                  errorBuilder: (_, __, ___) => const Center(child: Text('圖片載入失敗', style: TextStyle(color: Colors.white38))),
+                ),
+              ),
+            );
+          },
+        ),
+        if (flat.isNotEmpty && _flatIndex < flat.length)
+          Positioned(
+            right: 14,
+            bottom: MediaQuery.of(context).padding.bottom + 10,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(10)),
+              child: Text(
+                '${widget.chapters[flat[_flatIndex].$1].title}  ${flat[_flatIndex].$2 + 1}/${_segments.firstWhere((s) => s.chapter == flat[_flatIndex].$1).images.length}',
+                style: const TextStyle(color: Colors.white70, fontSize: 12),
               ),
             ),
           ),

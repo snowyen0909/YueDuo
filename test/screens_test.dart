@@ -110,7 +110,7 @@ void main() {
     AppTheme.fontFamily = 'Noto';
   });
 
-  Future<void> prepare(WidgetTester t, {bool dark = false}) async {
+  Future<void> prepare(WidgetTester t, {bool dark = false, int palette = 0}) async {
     t.view.physicalSize = const Size(1179, 2556); // iPhone 15
     t.view.devicePixelRatio = 3;
     t.platformDispatcher.platformBrightnessTestValue = dark ? Brightness.dark : Brightness.light;
@@ -142,8 +142,10 @@ void main() {
             ..durChapterIndex = [6, 120, 3, 0, 410, 33, 77, 250][i]
             ..durChapterTitle = i == 3 ? '' : toc[[6, 20, 3, 0, 30, 33, 17, 25][i] % toc.length]
             ..totalChapters = [1496, 300, 820, 500, 960, 150, 1200, 400][i]
-            ..type = i == 5 ? 1 : 0,
+            ..type = i == 5 ? 1 : 0
+            ..group = i >= 5 ? '追更中' : '',
       ]);
+    store.settings['palette'] = palette;
     BookCover.imageOverride = (url) {
       final f = File('/tmp/covers/${md5Key(url)}.img');
       return f.existsSync() ? FileImage(f) : null;
@@ -163,6 +165,48 @@ void main() {
     await t.tap(find.byIcon(Icons.view_agenda_outlined));
     await settle(t);
     await shot(t, '02_bookshelf_list');
+  }, skip: !enabled);
+
+  for (var p = 0; p < palettes.length; p++) {
+    testWidgets('配色 $p', (t) async {
+      await prepare(t, palette: p);
+      await t.pumpWidget(const MyApp());
+      await settle(t);
+      await shot(t, 'palette_$p');
+    }, skip: !enabled);
+  }
+
+  testWidgets('搜尋紀錄與指定書源', (t) async {
+    await prepare(t);
+    await AppStore.instance.set('searchHistory', ['十日终焉', '诡秘之主', '道诡异仙', '我在精神病院学斩神', '宿命之环', '凡人修仙传']);
+    await t.pumpWidget(MaterialApp(debugShowCheckedModeBanner: false, theme: AppTheme.light(), home: const SearchPage()));
+    await settle(t);
+    await shot(t, '12_search_history');
+    await t.tap(find.text('指定書源'));
+    await settle(t);
+    await shot(t, '13_pick_sources');
+  }, skip: !enabled);
+
+  testWidgets('發現（清單）', (t) async {
+    await prepare(t);
+    await AppStore.instance.set('exploreLayout', 'list');
+    await t.pumpWidget(const MyApp());
+    await t.tap(find.byIcon(Icons.explore_outlined));
+    await settle(t);
+    await settle(t);
+    await t.drag(find.byType(CustomScrollView).last, const Offset(0, -900));
+    await settle(t);
+    await shot(t, '14_explore_list');
+    await AppStore.instance.set('exploreLayout', 'grid');
+  }, skip: !enabled);
+
+  testWidgets('資料夾', (t) async {
+    await prepare(t);
+    await t.pumpWidget(const MyApp());
+    await settle(t);
+    await t.tap(find.text('追更中'));
+    await settle(t);
+    await shot(t, '15_folder');
   }, skip: !enabled);
 
   testWidgets('書架（夜間）', (t) async {
@@ -219,6 +263,27 @@ void main() {
     await t.tapAt(const Offset(196, 420));
     await settle(t);
     await shot(t, '09_reader_menu');
+  }, skip: !enabled);
+
+  testWidgets('仿真翻頁', (t) async {
+    await prepare(t);
+    await AppStore.instance.set('pageMode', 'curl');
+    final b = AppStore.instance.shelf[0]..durChapterPos = 0;
+    final toc = fixtureToc();
+    final chapters = [for (var i = 0; i < toc.length; i++) BookChapter(toc[i], 'https://a.com/c/$i', i)];
+    await t.pumpWidget(MaterialApp(debugShowCheckedModeBanner: false, theme: AppTheme.light(), home: ReaderPage(book: b, chapters: chapters, index: 6)));
+    await settle(t);
+    final g = await t.startGesture(const Offset(370, 600));
+    for (var i = 0; i < 12; i++) {
+      await g.moveBy(const Offset(-18, -6));
+      await t.pump(const Duration(milliseconds: 16));
+    }
+    await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 200)));
+    await t.pump();
+    await shot(t, '11_curl');
+    await g.up();
+    await settle(t);
+    await AppStore.instance.set('pageMode', 'slide');
   }, skip: !enabled);
 
   testWidgets('登入', (t) async {

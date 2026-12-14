@@ -23,7 +23,9 @@ class MyApp extends StatelessWidget {
     final store = AppStore.instance;
     return ListenableBuilder(
       listenable: store,
-      builder: (_, __) => MaterialApp(
+      builder: (_, __) {
+        AppTheme.paletteIndex = store.get<int?>('palette') ?? 0;
+        return MaterialApp(
         title: '閱讀',
         navigatorKey: navigatorKey,
         scaffoldMessengerKey: messengerKey,
@@ -36,7 +38,8 @@ class MyApp extends StatelessWidget {
           _ => ThemeMode.system,
         },
         home: const HomePage(),
-      ),
+      );
+      },
     );
   }
 }

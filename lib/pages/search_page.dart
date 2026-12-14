@@ -33,6 +33,17 @@ class _SearchPageState extends State<SearchPage> {
   int _searchId = 0;
   String _group = '';
 
+  /// 使用者指定只搜這些書源（網址）；空 = 不限
+  Set<String> _picked = {};
+
+  List<String> get _history => (AppStore.instance.get<List?>('searchHistory') ?? const []).map((e) => '$e').toList();
+
+  void _remember(String key) {
+    final h = _history..remove(key);
+    h.insert(0, key);
+    AppStore.instance.set('searchHistory', h.take(30).toList());
+  }
+
   @override
   void initState() {
     super.initState();
@@ -50,11 +61,14 @@ class _SearchPageState extends State<SearchPage> {
     if (key.isEmpty) return;
     FocusScope.of(context).unfocus();
     final id = ++_searchId;
+    _remember(key);
     final only = widget.onlySource;
     final sources = AppStore.instance.sources
         .where((s) => only != null
             ? s.url == only
-            : s.enabled && s.searchUrl.isNotEmpty && (_group.isEmpty || s.group.contains(_group)))
+            : _picked.isNotEmpty
+                ? _picked.contains(s.url)
+                : s.enabled && s.searchUrl.isNotEmpty && (_group.isEmpty || s.group.contains(_group)))
         .toList();
     setState(() {
       _groups.clear();
@@ -123,20 +137,34 @@ class _SearchPageState extends State<SearchPage> {
         ),
       ),
       body: Column(children: [
-        if (allGroups.isNotEmpty && widget.onlySource == null)
+        if (widget.onlySource == null)
           SizedBox(
-            height: 48,
+            height: 50,
             child: ListView(
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
               children: [
+                Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: ChoiceChip(
+                    avatar: Icon(Icons.tune, size: 16, color: _picked.isNotEmpty ? cs.surface : cs.onSurface),
+                    label: Text(_picked.isEmpty ? '指定書源' : '已選 ${_picked.length} 個'),
+                    selected: _picked.isNotEmpty,
+                    showCheckmark: false,
+                    onSelected: (_) => _pickSources(),
+                  ),
+                ),
                 for (final g in ['', ...allGroups])
                   Padding(
                     padding: const EdgeInsets.only(right: 8),
                     child: ChoiceChip(
                       label: Text(g.isEmpty ? '全部書源' : g),
-                      selected: _group == g,
-                      onSelected: (_) => setState(() => _group = g),
+                      selected: _picked.isEmpty && _group == g,
+                      showCheckmark: false,
+                      onSelected: (_) => setState(() {
+                        _group = g;
+                        _picked = {};
+                      }),
                     ),
                   ),
               ],
@@ -159,7 +187,7 @@ class _SearchPageState extends State<SearchPage> {
         Expanded(
           child: groups.isEmpty && !searching
               ? (_total == 0
-                  ? const EmptyHint(icon: Icons.travel_explore, title: '輸入書名或作者開始搜尋')
+                  ? _historyView(cs)
                   : const EmptyHint(icon: Icons.search_off, title: '沒有找到', message: '試試別的關鍵字，或到書源頁啟用更多書源'))
               : ListView.separated(
                   padding: const EdgeInsets.only(bottom: 24),
@@ -170,6 +198,86 @@ class _SearchPageState extends State<SearchPage> {
         ),
       ]),
     );
+  }
+
+  Widget _historyView(ColorScheme cs) {
+    final h = _history;
+    if (h.isEmpty) return const EmptyHint(icon: Icons.travel_explore, title: '輸入書名或作者開始搜尋');
+    return ListView(padding: const EdgeInsets.fromLTRB(20, 8, 20, 24), children: [
+      Row(children: [
+        Text('搜尋紀錄', style: sectionLabelOf(context)),
+        const Spacer(),
+        TextButton(onPressed: () => setState(() => AppStore.instance.set('searchHistory', <String>[])), child: const Text('清除')),
+      ]),
+      const SizedBox(height: 4),
+      Wrap(spacing: 8, runSpacing: 8, children: [
+        for (final k in h)
+          InputChip(
+            label: Text(k),
+            onPressed: () {
+              _ctrl.text = k;
+              _search();
+            },
+            onDeleted: () {
+              AppStore.instance.set('searchHistory', h..remove(k));
+              setState(() {});
+            },
+            deleteIconColor: cs.onSurfaceVariant,
+          ),
+      ]),
+    ]);
+  }
+
+  Future<void> _pickSources() async {
+    final all = AppStore.instance.sources.where((s) => s.searchUrl.isNotEmpty).toList();
+    final picked = Set<String>.of(_picked);
+    var q = '';
+    final ok = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      builder: (c) => StatefulBuilder(
+        builder: (c, set) {
+          final list = all.where((s) => q.isEmpty || s.name.toLowerCase().contains(q.toLowerCase())).toList();
+          return SizedBox(
+            height: MediaQuery.of(context).size.height * 0.75,
+            child: Column(children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 12, 8),
+                child: Row(children: [
+                  Text('只搜這些書源', style: Theme.of(context).textTheme.titleMedium),
+                  const Spacer(),
+                  TextButton(onPressed: () => set(() => picked.clear()), child: const Text('清除')),
+                  FilledButton(onPressed: () => Navigator.pop(c, true), child: Text(picked.isEmpty ? '全部' : '確定 (${picked.length})')),
+                ]),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: TextField(
+                  decoration: const InputDecoration(hintText: '搜尋書源名稱', prefixIcon: Icon(Icons.search), isDense: true),
+                  onChanged: (v) => set(() => q = v.trim()),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Expanded(
+                child: ListView.builder(
+                  itemCount: list.length,
+                  itemBuilder: (_, i) {
+                    final s = list[i];
+                    return CheckboxListTile(
+                      value: picked.contains(s.url),
+                      title: Text(s.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                      subtitle: Text([if (!s.enabled) '已停用', if (s.group.isNotEmpty) s.group].join(' · '), maxLines: 1),
+                      onChanged: (v) => set(() => v == true ? picked.add(s.url) : picked.remove(s.url)),
+                    );
+                  },
+                ),
+              ),
+            ]),
+          );
+        },
+      ),
+    );
+    if (ok == true) setState(() => _picked = picked);
   }
 
   void _showErrors() {

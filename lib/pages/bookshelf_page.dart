@@ -132,36 +132,271 @@ class _BookshelfPageState extends State<BookshelfPage> {
                       ]),
                     ),
                   ),
-                  if (grid)
-                    SliverPadding(
-                      padding: const EdgeInsets.fromLTRB(22, 4, 22, 0),
-                      sliver: SliverGrid(
-                        gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                          maxCrossAxisExtent: 124,
-                          mainAxisSpacing: 22,
-                          crossAxisSpacing: 18,
-                          childAspectRatio: 0.48,
-                        ),
-                        delegate: SliverChildBuilderDelegate(
-                          (_, i) => _GridItem(book: shelf[i], newCount: _newChapters[shelf[i].bookUrl] ?? 0),
-                          childCount: shelf.length,
-                        ),
-                      ),
-                    )
-                  else
-                    SliverPadding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      sliver: SliverList.separated(
-                        itemCount: shelf.length,
-                        separatorBuilder: (_, __) => const SizedBox(height: 10),
-                        itemBuilder: (_, i) => _ListItem(book: shelf[i], newCount: _newChapters[shelf[i].bookUrl] ?? 0),
-                      ),
-                    ),
+                  ...shelfSlivers(context, store.folders, shelf.where((b) => b.group.isEmpty).toList(), grid, _newChapters),
                 ],
                 SliverToBoxAdapter(child: SizedBox(height: MediaQuery.of(context).padding.bottom + 24)),
               ],
             ),
           ),
+        );
+      },
+    );
+  }
+}
+
+/// 書架（或資料夾內）的書：格狀或清單，前面先列資料夾
+List<Widget> shelfSlivers(BuildContext context, List<String> folders, List<Book> books, bool grid, Map<String, int> newChapters) {
+  final store = AppStore.instance;
+  final count = folders.length + books.length;
+  Widget entry(int i, {required bool asGrid}) {
+    if (i < folders.length) {
+      final f = folders[i];
+      return asGrid ? _FolderTile(name: f, books: store.booksIn(f)) : _FolderRow(name: f, books: store.booksIn(f));
+    }
+    final b = books[i - folders.length];
+    final n = newChapters[b.bookUrl] ?? 0;
+    return _DragBook(book: b, child: asGrid ? _GridItem(book: b, newCount: n) : _ListItem(book: b, newCount: n));
+  }
+
+  if (grid) {
+    return [
+      SliverPadding(
+        padding: const EdgeInsets.fromLTRB(22, 4, 22, 0),
+        sliver: SliverGrid(
+          gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+            maxCrossAxisExtent: 124,
+            mainAxisSpacing: 22,
+            crossAxisSpacing: 18,
+            childAspectRatio: 0.48,
+          ),
+          delegate: SliverChildBuilderDelegate((_, i) => entry(i, asGrid: true), childCount: count),
+        ),
+      ),
+    ];
+  }
+  return [
+    SliverPadding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      sliver: SliverList.separated(
+        itemCount: count,
+        separatorBuilder: (_, __) => const SizedBox(height: 10),
+        itemBuilder: (_, i) => entry(i, asGrid: false),
+      ),
+    ),
+  ];
+}
+
+/// 長按拖曳書本：拖到資料夾 = 放進去；拖到另一本書 = 兩本合成新資料夾；原地放開 = 開選單
+class _DragBook extends StatefulWidget {
+  final Book book;
+  final Widget child;
+  const _DragBook({required this.book, required this.child});
+
+  @override
+  State<_DragBook> createState() => _DragBookState();
+}
+
+class _DragBookState extends State<_DragBook> {
+  Offset _down = Offset.zero;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final b = widget.book;
+    return Listener(
+      onPointerDown: (e) => _down = e.position,
+      child: DragTarget<Book>(
+        onWillAcceptWithDetails: (d) => d.data.bookUrl != b.bookUrl && b.group.isEmpty,
+        onAcceptWithDetails: (d) async {
+          final name = await askFolderName(context, '新資料夾');
+          if (name == null) return;
+          await AppStore.instance.moveToFolder(b, name);
+          await AppStore.instance.moveToFolder(d.data, name);
+        },
+        builder: (context, candidates, _) => LongPressDraggable<Book>(
+          data: b,
+          dragAnchorStrategy: pointerDragAnchorStrategy,
+          hapticFeedbackOnStart: true,
+          feedback: Transform.translate(
+            offset: const Offset(-40, -60),
+            child: Opacity(opacity: 0.9, child: Material(color: Colors.transparent, child: BookCover(book: b, width: 80))),
+          ),
+          childWhenDragging: Opacity(opacity: 0.25, child: widget.child),
+          onDraggableCanceled: (_, offset) {
+            if ((offset - _down).distance < 24) _bookMenu(context, b);
+          },
+          child: AnimatedScale(
+            scale: candidates.isNotEmpty ? 1.06 : 1,
+            duration: const Duration(milliseconds: 150),
+            child: candidates.isNotEmpty
+                ? DecoratedBox(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(10),
+                      boxShadow: [BoxShadow(color: cs.primary.withValues(alpha: 0.35), blurRadius: 18)],
+                    ),
+                    child: widget.child,
+                  )
+                : widget.child,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+Future<String?> askFolderName(BuildContext context, String initial) {
+  final ctrl = TextEditingController(text: initial);
+  return showDialog<String>(
+    context: context,
+    builder: (c) => AlertDialog(
+      title: const Text('資料夾名稱'),
+      content: TextField(controller: ctrl, autofocus: true, onSubmitted: (v) => Navigator.pop(c, v.trim().isEmpty ? null : v.trim())),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(c), child: const Text('取消')),
+        FilledButton(onPressed: () => Navigator.pop(c, ctrl.text.trim().isEmpty ? null : ctrl.text.trim()), child: const Text('確定')),
+      ],
+    ),
+  );
+}
+
+/// 資料夾（格狀）：四格小封面拼成一張
+class _FolderTile extends StatelessWidget {
+  final String name;
+  final List<Book> books;
+  const _FolderTile({required this.name, required this.books});
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return DragTarget<Book>(
+      onWillAcceptWithDetails: (d) => d.data.group != name,
+      onAcceptWithDetails: (d) => AppStore.instance.moveToFolder(d.data, name),
+      builder: (context, candidates, _) => GestureDetector(
+        onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => FolderPage(name: name))),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          LayoutBuilder(builder: (_, c) {
+            final w = c.maxWidth;
+            final cell = ((w - 16 - 6) / 2).floorToDouble();
+            Widget at(int i) => i < books.length ? BookCover(book: books[i], width: cell, radius: 4) : SizedBox(width: cell, height: cell * 1.38);
+            return AnimatedContainer(
+              duration: const Duration(milliseconds: 150),
+              width: w,
+              height: w * 1.38,
+              padding: const EdgeInsets.all(6),
+              decoration: BoxDecoration(
+                color: candidates.isNotEmpty ? cs.primaryContainer : cs.surfaceContainerHigh,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: candidates.isNotEmpty ? cs.primary : Colors.transparent, width: 2),
+              ),
+              child: Column(children: [
+                Row(children: [at(0), const SizedBox(width: 6), at(1)]),
+                const SizedBox(height: 6),
+                Row(children: [at(2), const SizedBox(width: 6), at(3)]),
+              ]),
+            );
+          }),
+          const SizedBox(height: 10),
+          Row(children: [
+            Icon(Icons.folder_outlined, size: 15, color: cs.onSurfaceVariant),
+            const SizedBox(width: 4),
+            Expanded(child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5))),
+          ]),
+          const SizedBox(height: 4),
+          Text('${books.length} 本', style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant)),
+        ]),
+      ),
+    );
+  }
+}
+
+/// 資料夾（清單）
+class _FolderRow extends StatelessWidget {
+  final String name;
+  final List<Book> books;
+  const _FolderRow({required this.name, required this.books});
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return DragTarget<Book>(
+      onWillAcceptWithDetails: (d) => d.data.group != name,
+      onAcceptWithDetails: (d) => AppStore.instance.moveToFolder(d.data, name),
+      builder: (context, candidates, _) => Card(
+        color: candidates.isNotEmpty ? cs.primaryContainer : null,
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => FolderPage(name: name))),
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Row(children: [
+              SizedBox(
+                width: 56 + 16.0 * (books.take(3).length - 1).clamp(0, 2),
+                height: 78,
+                child: Stack(children: [
+                  for (var i = books.take(3).length - 1; i >= 0; i--)
+                    Positioned(left: i * 16.0, top: i * 2.0, child: BookCover(book: books[i], width: 52, radius: 4)),
+                ]),
+              ),
+              const SizedBox(width: 16),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(name, style: Theme.of(context).textTheme.titleMedium),
+                  const SizedBox(height: 4),
+                  Text('${books.length} 本書', style: TextStyle(color: cs.onSurfaceVariant, fontSize: 12.5)),
+                ]),
+              ),
+              const Icon(Icons.chevron_right),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 資料夾內容
+class FolderPage extends StatelessWidget {
+  final String name;
+  const FolderPage({super.key, required this.name});
+
+  @override
+  Widget build(BuildContext context) {
+    final store = AppStore.instance;
+    return ListenableBuilder(
+      listenable: store,
+      builder: (context, _) {
+        final books = store.booksIn(name);
+        final grid = store.getS('shelfLayout') == 'grid';
+        return Scaffold(
+          appBar: AppBar(
+            title: Text(name),
+            actions: [
+              PopupMenuButton<String>(
+                onSelected: (v) async {
+                  if (v == 'rename') {
+                    final to = await askFolderName(context, name);
+                    if (to != null && to != name) {
+                      await store.renameFolder(name, to);
+                      if (context.mounted) Navigator.pop(context);
+                    }
+                  } else if (v == 'dissolve') {
+                    await store.dissolveFolder(name);
+                    if (context.mounted) Navigator.pop(context);
+                  }
+                },
+                itemBuilder: (_) => const [
+                  PopupMenuItem(value: 'rename', child: Text('重新命名')),
+                  PopupMenuItem(value: 'dissolve', child: Text('解散資料夾（書回到書架）')),
+                ],
+              ),
+            ],
+          ),
+          body: books.isEmpty
+              ? const EmptyHint(icon: Icons.folder_open_outlined, title: '資料夾是空的')
+              : CustomScrollView(slivers: [
+                  ...shelfSlivers(context, const [], books, grid, const {}),
+                  const SliverToBoxAdapter(child: SizedBox(height: 40)),
+                ]),
         );
       },
     );
@@ -215,6 +450,41 @@ Future<void> _bookMenu(BuildContext context, Book b) async {
             _openDetail(context, b);
           },
         ),
+        ListTile(
+          leading: const Icon(Icons.drive_file_move_outline),
+          title: const Text('移到資料夾…'),
+          onTap: () async {
+            Navigator.pop(c);
+            final folders = store.folders.where((f) => f != b.group).toList();
+            final picked = await showModalBottomSheet<String>(
+              context: context,
+              builder: (c2) => SafeArea(
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  for (final f in folders)
+                    ListTile(leading: const Icon(Icons.folder_outlined), title: Text(f), onTap: () => Navigator.pop(c2, f)),
+                  ListTile(
+                    leading: const Icon(Icons.create_new_folder_outlined),
+                    title: const Text('新資料夾'),
+                    onTap: () async {
+                      final name = await askFolderName(c2, '新資料夾');
+                      if (c2.mounted) Navigator.pop(c2, name);
+                    },
+                  ),
+                ]),
+              ),
+            );
+            if (picked != null) await store.moveToFolder(b, picked);
+          },
+        ),
+        if (b.group.isNotEmpty)
+          ListTile(
+            leading: const Icon(Icons.outbox_outlined),
+            title: Text('移出「${b.group}」'),
+            onTap: () {
+              store.moveToFolder(b, '');
+              Navigator.pop(c);
+            },
+          ),
         ListTile(
           leading: const Icon(Icons.vertical_align_top),
           title: const Text('移到最前面'),
@@ -336,7 +606,6 @@ class _GridItem extends StatelessWidget {
     final pct = _pct(book);
     return GestureDetector(
       onTap: () => continueReading(context, book),
-      onLongPress: () => _bookMenu(context, book),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         LayoutBuilder(
           builder: (_, c) => Stack(clipBehavior: Clip.none, children: [
@@ -383,7 +652,6 @@ class _ListItem extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: () => continueReading(context, book),
-        onLongPress: () => _bookMenu(context, book),
         child: Padding(
           padding: const EdgeInsets.all(14),
           child: Row(children: [

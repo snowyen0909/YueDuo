@@ -148,6 +148,37 @@ class AppStore extends ChangeNotifier {
 
   bool inShelf(Book b) => shelf.any((e) => e.bookUrl == b.bookUrl);
 
+  // ───────────────────────── 資料夾 ─────────────────────────
+
+  /// 書架上的資料夾（依書架順序，最近讀的資料夾在前）
+  List<String> get folders {
+    final out = <String>[];
+    for (final b in shelf) {
+      if (b.group.isNotEmpty && !out.contains(b.group)) out.add(b.group);
+    }
+    return out;
+  }
+
+  List<Book> booksIn(String folder) => shelf.where((b) => b.group == folder).toList();
+
+  Future<void> moveToFolder(Book b, String folder) async {
+    for (final e in shelf) {
+      if (e.bookUrl == b.bookUrl) e.group = folder;
+    }
+    b.group = folder;
+    await saveShelf();
+  }
+
+  Future<void> renameFolder(String from, String to) async {
+    for (final e in shelf) {
+      if (e.group == from) e.group = to;
+    }
+    await saveShelf();
+  }
+
+  /// 解散資料夾：書回到書架
+  Future<void> dissolveFolder(String folder) => renameFolder(folder, '');
+
   Future<void> addToShelf(Book b) async {
     if (!inShelf(b)) shelf.insert(0, b);
     await saveShelf();

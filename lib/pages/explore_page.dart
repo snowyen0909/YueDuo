@@ -200,6 +200,12 @@ class _ExplorePageState extends State<ExplorePage> {
                         title: Text('發現', style: Theme.of(context).textTheme.headlineSmall),
                         actions: [
                           IconButton(
+                            tooltip: '切換版面',
+                            icon: Icon(AppStore.instance.getS('exploreLayout') == 'list' ? Icons.grid_view_outlined : Icons.view_agenda_outlined),
+                            onPressed: () => AppStore.instance
+                                .set('exploreLayout', AppStore.instance.getS('exploreLayout') == 'list' ? 'grid' : 'list'),
+                          ),
+                          IconButton(
                             icon: const Icon(Icons.search),
                             onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SearchPage())),
                           ),
@@ -377,6 +383,48 @@ class _ExplorePageState extends State<ExplorePage> {
             child: Text(_kind!.title, style: Theme.of(context).textTheme.titleMedium),
           ),
         ),
+      if (AppStore.instance.getS('exploreLayout') == 'list')
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+          sliver: SliverList.separated(
+            itemCount: _books.length,
+            separatorBuilder: (_, __) => const SizedBox(height: 10),
+            itemBuilder: (_, i) {
+              final b = _books[i];
+              final kinds = b.kind.split(RegExp(r'[,，\s]+')).where((k) => k.isNotEmpty).take(3);
+              return Card(
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => BookDetailPage(book: b))),
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      BookCover(book: b, width: 70),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          Text(b.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.titleMedium),
+                          const SizedBox(height: 3),
+                          Text(b.author, maxLines: 1, style: TextStyle(fontSize: 12.5, color: cs.primary, fontWeight: FontWeight.w600)),
+                          if (kinds.isNotEmpty) ...[
+                            const SizedBox(height: 6),
+                            Wrap(spacing: 4, runSpacing: 4, children: kinds.map((k) => Tag(k)).toList()),
+                          ],
+                          if (b.intro.isNotEmpty) ...[
+                            const SizedBox(height: 6),
+                            Text(b.intro.replaceAll(RegExp(r'\s+'), ' '),
+                                maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12.5, height: 1.45, color: cs.onSurfaceVariant)),
+                          ],
+                        ]),
+                      ),
+                    ]),
+                  ),
+                ),
+              );
+            },
+          ),
+        )
+      else
       SliverPadding(
         padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
         sliver: SliverGrid(

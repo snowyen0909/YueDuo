@@ -4,6 +4,7 @@ import '../engine/js_engine.dart';
 import '../services/book_cache.dart';
 import '../services/webdav.dart';
 import '../store.dart';
+import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'cookie_page.dart';
 
@@ -94,6 +95,23 @@ class _SettingsPageState extends State<SettingsPage> {
             ]),
           ),
           const SectionTitle('外觀'),
+          SizedBox(
+            height: 92,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              children: [
+                for (var i = 0; i < palettes.length; i++)
+                  _PaletteSwatch(
+                    palette: palettes[i],
+                    selected: (store.get<int?>('palette') ?? 0) == i,
+                    dark: Theme.of(context).brightness == Brightness.dark,
+                    onTap: () => store.set('palette', i),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: SegmentedButton<String>(
@@ -223,6 +241,48 @@ class _Stat extends StatelessWidget {
             Text(label, style: TextStyle(color: cs.onSurfaceVariant, fontSize: 12)),
           ]),
         ),
+      ),
+    );
+  }
+}
+
+class _PaletteSwatch extends StatelessWidget {
+  final Palette palette;
+  final bool selected;
+  final bool dark;
+  final VoidCallback onTap;
+  const _PaletteSwatch({required this.palette, required this.selected, required this.dark, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    final bg = dark ? p.nBg : p.bg, card = dark ? p.nCard : p.card, ink = dark ? p.nInk : p.ink, accent = dark ? p.nAccent : p.accent;
+    final cs = Theme.of(context).colorScheme;
+    return GestureDetector(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.only(right: 12),
+        child: Column(children: [
+          Container(
+            width: 64,
+            height: 60,
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              color: bg,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: selected ? cs.primary : cs.outlineVariant, width: selected ? 2.5 : 1),
+            ),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Container(height: 8, width: 34, decoration: BoxDecoration(color: ink, borderRadius: BorderRadius.circular(4))),
+              const SizedBox(height: 5),
+              Expanded(child: Container(decoration: BoxDecoration(color: card, borderRadius: BorderRadius.circular(6)))),
+              const SizedBox(height: 5),
+              Container(height: 8, width: 20, decoration: BoxDecoration(color: accent, borderRadius: BorderRadius.circular(4))),
+            ]),
+          ),
+          const SizedBox(height: 6),
+          Text(p.name, style: TextStyle(fontSize: 12, fontWeight: selected ? FontWeight.w800 : FontWeight.w500)),
+        ]),
       ),
     );
   }

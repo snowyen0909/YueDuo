@@ -12,6 +12,7 @@ import '../../ui/theme.dart';
 import '../../ui/widgets.dart';
 import '../change_source_sheet.dart';
 import '../reader_launcher.dart';
+import 'curl_pager.dart';
 import 'paginator.dart';
 
 /// 文字閱讀器：滑動 / 覆蓋 / 無動畫 三種翻頁，或上下捲動；含目錄、外觀設定、朗讀。
@@ -42,6 +43,7 @@ class _ReaderPageState extends State<ReaderPage> {
   bool _toLast = false;
   String _layoutKey = '';
   PageController? _pc;
+  GlobalKey<CurlPagerState> _curlKey = GlobalKey();
   final _scroll = ScrollController();
 
   bool _menu = false;
@@ -139,14 +141,14 @@ class _ReaderPageState extends State<ReaderPage> {
       if (_ci > 0) {
         _open(_ci - 1, toLast: true);
       } else {
-        _pc?.animateToPage(1, duration: const Duration(milliseconds: 200), curve: Curves.easeOut);
+        _jumpPage(1);
         toast(context, '已經是第一章');
       }
     } else if (i == _pages.length + 1) {
       if (_ci + 1 < _chapters.length) {
         _open(_ci + 1);
       } else {
-        _pc?.animateToPage(_pages.length, duration: const Duration(milliseconds: 200), curve: Curves.easeOut);
+        _jumpPage(_pages.length);
         toast(context, '已經是最後一章');
       }
     } else {
@@ -157,7 +159,21 @@ class _ReaderPageState extends State<ReaderPage> {
     }
   }
 
+  /// 跳到 PageView / 仿真翻頁的第 i 頁（含前後的過渡頁）
+  void _jumpPage(int i) {
+    if (_mode == 'curl') {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _curlKey.currentState?.jumpTo(i));
+    } else {
+      _pc?.animateToPage(i, duration: const Duration(milliseconds: 200), curve: Curves.easeOut);
+    }
+  }
+
   void _turn(int dir) {
+    if (_mode == 'curl') {
+      final st = _curlKey.currentState;
+      dir > 0 ? st?.next() : st?.previous();
+      return;
+    }
     if (_paged) {
       final pc = _pc;
       if (pc == null || !pc.hasClients) return;
@@ -205,6 +221,7 @@ class _ReaderPageState extends State<ReaderPage> {
       _pi = _pages.indexWhere((p) => _pos < p.end);
       if (_pi < 0) _pi = _pages.length - 1;
     }
+    _curlKey = GlobalKey();
     final old = _pc;
     _pc = PageController(initialPage: _pi + 1);
     if (old != null) WidgetsBinding.instance.addPostFrameCallback((_) => old.dispose());
@@ -274,26 +291,36 @@ class _ReaderPageState extends State<ReaderPage> {
           ? LayoutBuilder(builder: (context, c) {
               final size = Size(c.maxWidth - pad * 2, c.maxHeight - top - bottom);
               _relayout(size, style);
+              Widget itemAt(int i) {
+                if (i == 0 || i == _pages.length + 1) {
+                  return Container(
+                    color: bg,
+                    alignment: Alignment.center,
+                    child: Text(i == 0 ? (_ci > 0 ? '上一章' : '已經是第一章') : (_ci + 1 < _chapters.length ? '下一章' : '已經是最後一章'),
+                        style: TextStyle(color: fg.withValues(alpha: 0.5))),
+                  );
+                }
+                return _pageFrame(_pages[i - 1], i - 1, bg, fg, pad, top, bottom, style);
+              }
+
               return Stack(children: [
-                PageView.builder(
-                  key: ValueKey(_layoutKey),
-                  controller: _pc,
-                  physics: _mode == 'none' ? const NeverScrollableScrollPhysics() : const PageScrollPhysics(),
-                  itemCount: _pages.length + 2,
-                  onPageChanged: _onPageChanged,
-                  itemBuilder: (_, i) {
-                    if (i == 0 || i == _pages.length + 1) {
-                      return Container(
-                        color: bg,
-                        alignment: Alignment.center,
-                        child: Text(i == 0 ? (_ci > 0 ? '上一章' : '已經是第一章') : (_ci + 1 < _chapters.length ? '下一章' : '已經是最後一章'),
-                            style: TextStyle(color: fg.withValues(alpha: 0.5))),
-                      );
-                    }
-                    final page = _pageFrame(_pages[i - 1], i - 1, bg, fg, pad, top, bottom, style);
-                    return _mode == 'cover' ? _coverEffect(i, page, c.maxWidth) : page;
-                  },
-                ),
+                if (_mode == 'curl')
+                  CurlPager(
+                    key: _curlKey,
+                    itemCount: _pages.length + 2,
+                    initialPage: _pi + 1,
+                    onPageChanged: _onPageChanged,
+                    itemBuilder: (_, i) => itemAt(i),
+                  )
+                else
+                  PageView.builder(
+                    key: ValueKey(_layoutKey),
+                    controller: _pc,
+                    physics: _mode == 'none' ? const NeverScrollableScrollPhysics() : const PageScrollPhysics(),
+                    itemCount: _pages.length + 2,
+                    onPageChanged: _onPageChanged,
+                    itemBuilder: (_, i) => _mode == 'cover' ? _coverEffect(i, itemAt(i), c.maxWidth) : itemAt(i),
+                  ),
                 if (_loading) const Positioned(top: 0, left: 0, right: 0, child: LinearProgressIndicator(minHeight: 2)),
               ]);
             })
@@ -605,9 +632,11 @@ class _ReaderPageState extends State<ReaderPage> {
                 SizedBox(
                   width: double.infinity,
                   child: SegmentedButton<String>(
+                    showSelectedIcon: false,
                     segments: const [
                       ButtonSegment(value: 'slide', label: Text('滑動')),
                       ButtonSegment(value: 'cover', label: Text('覆蓋')),
+                      ButtonSegment(value: 'curl', label: Text('仿真')),
                       ButtonSegment(value: 'scroll', label: Text('捲動')),
                       ButtonSegment(value: 'none', label: Text('無')),
                     ],
@@ -687,7 +716,9 @@ class _ReaderPageState extends State<ReaderPage> {
     // 自動翻到朗讀中的段落
     if (_paged && _pages.isNotEmpty && off >= _pages[_pi].end) {
       final target = _pages.indexWhere((p) => off < p.end);
-      if (target >= 0) _pc?.jumpToPage(target + 1);
+      if (target >= 0) {
+        _mode == 'curl' ? _curlKey.currentState?.jumpTo(target + 1) : _pc?.jumpToPage(target + 1);
+      }
     }
     await _tts?.speak(text);
   }
