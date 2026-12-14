@@ -1,0 +1,16 @@
+.dart_tool/
+.packages
+build/
+.flutter-plugins
+.flutter-plugins-dependencies
+pubspec.lock
+*.iml
+.idea/
+.vscode/
+# 平台資料夾由 flutter create 產生，不必提交（要客製時再提交）
+ios/
+android/
+windows/
+macos/
+linux/
+web/

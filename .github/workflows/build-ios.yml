@@ -1,0 +1,57 @@
+name: Build iOS IPA
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      # repo 裡只放 lib/ 與 test/，iOS 專案檔在這裡自動產生，不會覆蓋既有檔案
+      - name: Generate iOS project
+        run: flutter create --platforms=ios --org com.legado.flutter --project-name legado_flutter .
+
+      # 很多書源網站是 http，需要允許明文連線；順便把桌面名稱改成「閱讀」
+      - name: Patch Info.plist
+        run: |
+          PLIST=ios/Runner/Info.plist
+          /usr/libexec/PlistBuddy -c "Delete :NSAppTransportSecurity" $PLIST || true
+          /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity dict" $PLIST
+          /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity:NSAllowsArbitraryLoads bool true" $PLIST
+          /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName 閱讀" $PLIST
+
+      - run: flutter pub get
+
+      - name: 單元測試（規則引擎、介面）
+        run: flutter test test/analyze_rule_test.dart test/widget_test.dart
+
+      # macOS 上 flutter_js 會用 JavaScriptCore（與 iPhone 相同的引擎），順便驗證 JS 相容性。
+      # 失敗不會擋住打包，但請到這一步的紀錄看哪裡不相容。
+      - name: JS / Cookie 測試（JavaScriptCore）
+        continue-on-error: true
+        run: flutter test test/js_cookie_test.dart
+
+      - name: Build (unsigned)
+        run: flutter build ios --release --no-codesign
+
+      - name: Package IPA
+        run: |
+          mkdir -p Payload
+          cp -R build/ios/iphoneos/Runner.app Payload/
+          zip -qr legado_flutter.ipa Payload
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: legado_flutter-ipa
+          path: legado_flutter.ipa
+          retention-days: 14

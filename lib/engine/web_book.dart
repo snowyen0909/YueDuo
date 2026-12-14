@@ -1,0 +1,208 @@
+import '../models/book.dart';
+import '../models/book_source.dart';
+import 'analyze_rule.dart';
+import 'analyze_url.dart';
+import 'js_engine.dart';
+
+/// 對應 Legado 的 WebBook：搜尋 → 詳情 → 目錄 → 正文。
+///
+/// 每個解析步驟都包在 [JsEngine.run] 裡：JS 規則呼叫 java.ajax() 遇到還沒下載的網址時，
+/// 會先下載再重跑該步驟。
+class WebBook {
+  final BookSource source;
+  WebBook(this.source);
+
+  Future<StrResponse> _fetch(String url, {String? key, int page = 1, String base = '', Book? book}) async {
+    final au = await JsEngine.run(() => AnalyzeUrl(
+          url,
+          baseUrl: base.isEmpty ? source.url : base,
+          key: key,
+          page: page,
+          headers: source.headers,
+          source: source,
+        ));
+    return au.getStrResponse();
+  }
+
+  AnalyzeRule _rule(dynamic content, String baseUrl, {Book? book, BookChapter? chapter, String? key}) =>
+      AnalyzeRule(content, baseUrl: baseUrl, source: source, book: book, chapter: chapter, key: key);
+
+  // ───────────────────────── 搜尋 ─────────────────────────
+
+  Future<List<Book>> search(String key, {int page = 1}) async {
+    if (source.searchUrl.isEmpty) return [];
+    final res = await _fetch(source.searchUrl, key: key, page: page);
+    final r = source.ruleSearch;
+    return JsEngine.run(() {
+      final ar = _rule(res.body, res.url, key: key);
+      final list = ar.getElements(r['bookList'] ?? '');
+      final out = <Book>[];
+      for (final e in list) {
+        final a = ar.child(e, baseUrl: res.url);
+        final name = _clean(a.getString(r['name'] ?? ''));
+        if (name.isEmpty) continue;
+        var bookUrl = a.getString(r['bookUrl'] ?? '', isUrl: true);
+        if (bookUrl.isEmpty) bookUrl = res.url;
+        out.add(Book(
+          name: name,
+          author: _cleanAuthor(a.getString(r['author'] ?? '')),
+          bookUrl: bookUrl,
+          coverUrl: a.getString(r['coverUrl'] ?? '', isUrl: true),
+          intro: a.getString(r['intro'] ?? ''),
+          kind: a.getString(r['kind'] ?? '').replaceAll('\n', ','),
+          lastChapter: a.getString(r['lastChapter'] ?? ''),
+          origin: source.url,
+          originName: source.name,
+        ));
+      }
+      return out;
+    });
+  }
+
+  // ───────────────────────── 詳情 ─────────────────────────
+
+  /// 回傳詳情頁的原始內容，若目錄網址等於詳情網址就能省一次請求。
+  Future<StrResponse> getBookInfo(Book book) async {
+    final res = await _fetch(book.bookUrl, book: book);
+    final r = source.ruleBookInfo;
+    await JsEngine.run(() {
+      final ar = _rule(res.body, res.url, book: book);
+      final init = r['init'] ?? '';
+      if (init.isNotEmpty) {
+        final e = ar.getElements(init);
+        if (e.isNotEmpty) ar.setContent(e.first);
+      }
+      String pick(String key) => ar.getString(r[key] ?? '');
+      final name = _clean(pick('name'));
+      final author = _cleanAuthor(pick('author'));
+      final intro = pick('intro');
+      final kind = pick('kind');
+      final last = pick('lastChapter');
+      final cover = ar.getString(r['coverUrl'] ?? '', isUrl: true);
+      final toc = ar.getString(r['tocUrl'] ?? '', isUrl: true);
+      // 全部成功後才寫回，避免重跑時寫一半
+      if (name.isNotEmpty) book.name = name;
+      if (author.isNotEmpty) book.author = author;
+      if (intro.isNotEmpty) book.intro = intro;
+      if (kind.isNotEmpty) book.kind = kind.replaceAll('\n', ',');
+      if (last.isNotEmpty) book.lastChapter = last;
+      if (cover.isNotEmpty) book.coverUrl = cover;
+      book.tocUrl = toc.isNotEmpty ? toc : res.url;
+    });
+    return res;
+  }
+
+  // ───────────────────────── 目錄 ─────────────────────────
+
+  Future<List<BookChapter>> getToc(Book book, {StrResponse? preloaded}) async {
+    final r = source.ruleToc;
+    final chapters = <BookChapter>[];
+    final visited = <String>{};
+    var res = preloaded != null && preloaded.url == book.tocUrl
+        ? preloaded
+        : await _fetch(book.tocUrl.isEmpty ? book.bookUrl : book.tocUrl, book: book);
+    var listRule = r['chapterList'] ?? '';
+    final reverse = listRule.startsWith('-');
+    if (reverse) listRule = listRule.substring(1);
+
+    Future<List<String>> parse(StrResponse page) => JsEngine.run(() {
+          final ar = _rule(page.body, page.url, book: book);
+          final found = <BookChapter>[];
+          for (final e in ar.getElements(listRule)) {
+            final a = ar.child(e, baseUrl: page.url);
+            final title = a.getString(r['chapterName'] ?? '');
+            if (title.isEmpty) continue;
+            var url = a.getString(r['chapterUrl'] ?? '', isUrl: true);
+            if (url.isEmpty) url = page.url;
+            found.add(BookChapter(title, url, 0));
+          }
+          final nextRule = r['nextTocUrl'] ?? '';
+          final next = nextRule.isEmpty ? <String>[] : ar.getStringList(nextRule, isUrl: true);
+          chapters.addAll(found);
+          return next;
+        });
+
+    for (var i = 0; i < 100; i++) {
+      visited.add(res.url);
+      final next = (await parse(res)).where((u) => !visited.contains(u)).toList();
+      if (next.isEmpty) break;
+      if (next.length > 1) {
+        // 一次給出所有分頁網址
+        final pages = await Future.wait(next.map((u) => _fetch(u, book: book)));
+        for (final p in pages) {
+          await parse(p);
+        }
+        break;
+      }
+      res = await _fetch(next.first, book: book);
+    }
+
+    final ordered = reverse ? chapters.reversed.toList() : chapters;
+    final seen = <String>{};
+    final out = <BookChapter>[];
+    for (final c in ordered) {
+      if (seen.add('${c.url}|${c.title}')) out.add(BookChapter(c.title, c.url, out.length));
+    }
+    return out;
+  }
+
+  // ───────────────────────── 正文 ─────────────────────────
+
+  Future<String> getContent(BookChapter chapter, {Book? book, String? nextChapterUrl}) async {
+    final r = source.ruleContent;
+    final parts = <String>[];
+    final visited = <String>{};
+    var url = chapter.url;
+    for (var i = 0; i < 30; i++) {
+      visited.add(url);
+      final res = await _fetch(url, book: book);
+      final (text, next) = await JsEngine.run(() {
+        final ar = _rule(res.body, res.url, book: book, chapter: chapter);
+        var t = ar.getString(r['content'] ?? '');
+        t = t.contains('<') ? HtmlFormatter.format(t) : _formatPlain(t);
+        final nextRule = r['nextContentUrl'] ?? '';
+        final n = nextRule.isEmpty ? '' : ar.getString(nextRule, isUrl: true);
+        return (t, n);
+      });
+      parts.add(text);
+      if (next.isEmpty || visited.contains(next) || next == nextChapterUrl) break;
+      url = next;
+    }
+    var content = parts.join('\n');
+    final replace = r['replaceRegex'] ?? '';
+    if (replace.isNotEmpty) {
+      content = await JsEngine.run(() => _applyReplace(content, replace, book, chapter));
+    }
+    return content;
+  }
+
+  String _applyReplace(String content, String rule, Book? book, BookChapter chapter) {
+    // JS 形式：直接交給規則引擎，result 為正文
+    if (AnalyzeRule.splitJs(rule) != null) {
+      final ar = _rule(content, chapter.url, book: book, chapter: chapter);
+      return ar.getString(rule);
+    }
+    // 一般形式：##正則##替換（只處理第一組）
+    final s = rule.startsWith('##') ? rule.substring(2) : rule;
+    final i = s.indexOf('##');
+    final pattern = i < 0 ? s : s.substring(0, i);
+    final repl = i < 0 ? '' : s.substring(i + 2).replaceAll(RegExp(r'#+$'), '');
+    try {
+      return content.replaceAll(RegExp(pattern, multiLine: true), repl);
+    } catch (_) {
+      return content;
+    }
+  }
+
+  static String _formatPlain(String s) => s
+      .split('\n')
+      .map((l) => l.trim().replaceAll(RegExp(r'^[　 ]+'), ''))
+      .where((l) => l.isNotEmpty)
+      .map((l) => '　　$l')
+      .join('\n');
+
+  static String _clean(String s) => s.replaceAll(RegExp(r'\s+'), ' ').trim();
+
+  static String _cleanAuthor(String s) =>
+      _clean(s).replaceFirst(RegExp(r'^(作\s*者|author)\s*[:：]\s*', caseSensitive: false), '');
+}

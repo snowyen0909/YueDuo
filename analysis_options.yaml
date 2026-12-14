@@ -1,0 +1,8 @@
+include: package:flutter_lints/flutter.yaml
+
+analyzer:
+  errors:
+    # Flutter 3.47+ 把 material 拆成獨立套件；為了相容舊版 SDK 暫時保留原本的 import
+    deprecated_member_use: ignore
+  exclude:
+    - build/**
