@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../services/backup.dart';
 import '../version.dart';
 import 'palette_editor_page.dart';
 
@@ -104,21 +105,20 @@ class _SettingsPageState extends State<SettingsPage> {
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.symmetric(horizontal: 16),
               children: [
-                for (var i = 0; i < palettes.length; i++)
-                  _PaletteSwatch(
-                    palette: palettes[i],
-                    selected: (store.get<int?>('palette') ?? 0) == i,
-                    dark: Theme.of(context).brightness == Brightness.dark,
-                    onTap: () => store.set('palette', i),
-                  ),
+                _PaletteSwatch(
+                  palette: palettes.first,
+                  selected: !AppTheme.useCustom,
+                  dark: Theme.of(context).brightness == Brightness.dark,
+                  onTap: () => store.set('useCustomPalette', false),
+                ),
                 if (store.get<Map?>('customPalette') != null)
                   _PaletteSwatch(
                     palette: paletteFromMap(store.get<Map?>('customPalette')),
-                    selected: (store.get<int?>('palette') ?? 0) == palettes.length,
+                    selected: AppTheme.useCustom,
                     dark: Theme.of(context).brightness == Brightness.dark,
-                    onTap: () => (store.get<int?>('palette') ?? 0) == palettes.length
+                    onTap: () => AppTheme.useCustom
                         ? Navigator.push(context, MaterialPageRoute(builder: (_) => const PaletteEditorPage()))
-                        : store.set('palette', palettes.length),
+                        : store.set('useCustomPalette', true),
                   ),
                 GestureDetector(
                   onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const PaletteEditorPage())),
@@ -153,6 +153,46 @@ class _SettingsPageState extends State<SettingsPage> {
               onSelectionChanged: (v) => store.set('themeMode', v.first),
             ),
           ),
+          const SizedBox(height: 12),
+          GroupCard(children: [
+            SwitchListTile(
+              secondary: const Icon(Icons.play_circle_outline),
+              title: const Text('書架顯示「繼續閱讀」卡片'),
+              subtitle: const Text('書架最上方的大卡片'),
+              value: store.getB('showContinueCard'),
+              onChanged: (v) => store.set('showContinueCard', v),
+            ),
+          ]),
+          const SectionTitle('iCloud 雲碟／檔案'),
+          GroupCard(children: [
+            ListTile(
+              leading: const Icon(Icons.cloud_upload_outlined),
+              title: const Text('備份到 iCloud 雲碟'),
+              subtitle: const Text('跳出「儲存到檔案」後選 iCloud 雲碟'),
+              onTap: _busy ? null : () => _fileJob(() async => await Backup.saveToFiles() ? '已儲存備份' : null),
+            ),
+            ListTile(
+              leading: const Icon(Icons.cloud_download_outlined),
+              title: const Text('從 iCloud 雲碟還原'),
+              subtitle: const Text('選擇備份檔，與目前資料合併'),
+              onTap: _busy
+                  ? null
+                  : () => _fileJob(() async {
+                        final r = await Backup.restoreFromFiles();
+                        return r == null ? null : '還原 ${r.$1} 個書源、${r.$2} 本書';
+                      }),
+            ),
+            SwitchListTile(
+              secondary: const Icon(Icons.save_outlined),
+              title: const Text('自動備份'),
+              subtitle: const Text('有變動就存一份到 檔案 App →「我的 iPhone」→「閱讀」'),
+              value: store.getB('autoBackup'),
+              onChanged: (v) async {
+                await store.set('autoBackup', v);
+                if (v) await Backup.writeAuto();
+              },
+            ),
+          ]),
           const SectionTitle('WebDAV 同步'),
           GroupCard(children: [
             ListTile(
@@ -233,6 +273,18 @@ class _SettingsPageState extends State<SettingsPage> {
         ]),
       ),
     );
+  }
+
+  Future<void> _fileJob(Future<String?> Function() job) async {
+    setState(() => _busy = true);
+    try {
+      final msg = await job();
+      if (msg != null && mounted) toast(context, msg);
+    } catch (e) {
+      if (mounted) toast(context, '失敗：${friendlyError(e)}');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   void _showLogs() {

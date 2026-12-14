@@ -1,0 +1,108 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:file_picker/file_picker.dart';
+import 'package:path_provider/path_provider.dart';
+
+import '../models/book.dart';
+import '../models/book_source.dart';
+import '../store.dart';
+
+/// 備份檔（書源、書架、設定）。WebDAV、iCloud 雲碟／檔案 App 共用同一種格式。
+class Backup {
+  static Map<String, dynamic> data() {
+    final s = AppStore.instance;
+    return {
+      'app': 'legado_flutter',
+      'version': 1,
+      'time': DateTime.now().millisecondsSinceEpoch,
+      'sources': s.sources.map((e) => e.toJson()).toList(),
+      'shelf': s.shelf.map((e) => e.toJson()).toList(),
+      'settings': s.exportSettings(),
+    };
+  }
+
+  static String encode() => jsonEncode(data());
+
+  /// 合併還原；回傳 (書源數, 書架數)
+  static Future<(int, int)> restore(String text) async {
+    final data = jsonDecode(text);
+    if (data is! Map || (data['sources'] == null && data['shelf'] == null)) {
+      throw Exception('這不是「閱讀」的備份檔');
+    }
+    final s = AppStore.instance;
+    final sources = (data['sources'] as List? ?? []).whereType<Map>().map((m) => BookSource(Map<String, dynamic>.from(m))).toList();
+    for (final src in sources) {
+      final i = s.sources.indexWhere((e) => e.url == src.url);
+      i >= 0 ? s.sources[i] = src : s.sources.add(src);
+    }
+    final books = (data['shelf'] as List? ?? []).whereType<Map>().map((m) => Book.fromJson(Map<String, dynamic>.from(m))).toList();
+    for (final b in books) {
+      final i = s.shelf.indexWhere((e) => e.bookUrl == b.bookUrl);
+      if (i < 0) {
+        s.shelf.add(b);
+      } else if (b.lastReadTime > s.shelf[i].lastReadTime) {
+        s.shelf[i] = b;
+      }
+    }
+    if (data['settings'] is Map) s.importSettings(Map<String, dynamic>.from(data['settings']));
+    await s.saveSources();
+    await s.saveShelf();
+    return (sources.length, books.length);
+  }
+
+  static String fileName() {
+    final n = DateTime.now();
+    String two(int v) => v.toString().padLeft(2, '0');
+    return '閱讀備份_${n.year}${two(n.month)}${two(n.day)}_${two(n.hour)}${two(n.minute)}.json';
+  }
+
+  /// 存到使用者選的位置（iPhone 會跳出「儲存到檔案」，可以選 iCloud 雲碟）。回傳 false 代表取消。
+  static Future<bool> saveToFiles() async {
+    final bytes = Uint8List.fromList(utf8.encode(encode()));
+    final path = await FilePicker.saveFile(
+      dialogTitle: '儲存備份',
+      fileName: fileName(),
+      type: FileType.custom,
+      allowedExtensions: const ['json'],
+      bytes: bytes,
+    );
+    if (path == null) return false;
+    // 桌面平台只回傳路徑、不會自己寫檔
+    if (!Platform.isIOS && !Platform.isAndroid) await File(path).writeAsBytes(bytes);
+    return true;
+  }
+
+  /// 從檔案 App／iCloud 雲碟選備份檔還原；取消回傳 null
+  static Future<(int, int)?> restoreFromFiles() async {
+    final res = await FilePicker.pickFiles(type: FileType.custom, allowedExtensions: const ['json'], withData: true);
+    final f = res?.files.firstOrNull;
+    if (f == null) return null;
+    final bytes = f.bytes ?? (f.path != null ? await File(f.path!).readAsBytes() : null);
+    if (bytes == null) throw Exception('讀不到檔案');
+    return restore(utf8.decode(bytes, allowMalformed: true));
+  }
+
+  // ───────── 自動備份：寫到 App 的「文件」資料夾（檔案 App →「我的 iPhone」→「閱讀」） ─────────
+
+  static const autoName = '閱讀自動備份.json';
+  static Timer? _timer;
+
+  static Future<File> autoFile() async => File('${(await getApplicationDocumentsDirectory()).path}/$autoName');
+
+  /// 資料有變動時呼叫；2 秒內的變動合併成一次寫入
+  static void schedule() {
+    if (!AppStore.instance.getB('autoBackup')) return;
+    _timer?.cancel();
+    _timer = Timer(const Duration(seconds: 2), writeAuto);
+  }
+
+  static Future<void> writeAuto() async {
+    try {
+      await (await autoFile()).writeAsString(encode());
+      AppStore.instance.settings['autoBackupTime'] = DateTime.now().millisecondsSinceEpoch;
+    } catch (_) {}
+  }
+}

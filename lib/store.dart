@@ -12,6 +12,8 @@ import 'models/book.dart';
 import 'services/book_cache.dart';
 import 'models/book_source.dart';
 import 'services/webdav.dart';
+import 'services/backup.dart';
+import 'ui/theme.dart';
 
 /// 全域狀態：書源、書架、設定，存在 SharedPreferences。
 class AppStore extends ChangeNotifier {
@@ -23,6 +25,7 @@ class AppStore extends ChangeNotifier {
   Map<String, dynamic> settings = {};
 
   static const defaults = <String, dynamic>{
+    'showContinueCard': true,
     'fontSize': 19.0,
     'lineHeight': 1.8,
     'paraSpacing': 0.6, // 段距（字高倍數）
@@ -88,10 +91,32 @@ class AppStore extends ChangeNotifier {
     if (fs != null && !settings.containsKey('fontSize')) {
       settings['fontSize'] = fs;
     }
+    _migratePalette();
     notifyListeners();
   }
 
+  /// 舊版有 5 套預設配色（palette = 0..4，5 = 自訂）。
+  /// 新版只有「簡白」與「自訂」：選過其他預設配色的人，轉成同色系的自訂配色，看起來不會突然變掉。
+  void _migratePalette() {
+    if (settings.containsKey('useCustomPalette')) return;
+    final old = (settings['palette'] as num?)?.toInt() ?? 0;
+    if (old == 5) {
+      settings['useCustomPalette'] = true;
+    } else if (old >= 1 && old <= 4 && old < palettes.length) {
+      final pal = palettes[old];
+      settings['customPalette'] ??= {
+        'accent': pal.accent.toARGB32(),
+        'bg': pal.bg.toARGB32(),
+        'card': pal.card.toARGB32(),
+        'ink': pal.ink.toARGB32(),
+      };
+      settings['useCustomPalette'] = true;
+    }
+    settings.remove('palette');
+  }
+
   Future<void> saveSources() async {
+    Backup.schedule();
     final p = await SharedPreferences.getInstance();
     await p.setString(
         'sources', jsonEncode(sources.map((s) => s.toJson()).toList()));
@@ -99,6 +124,7 @@ class AppStore extends ChangeNotifier {
   }
 
   Future<void> saveShelf() async {
+    Backup.schedule();
     final p = await SharedPreferences.getInstance();
     await p.setString(
         'shelf', jsonEncode(shelf.map((b) => b.toJson()).toList()));

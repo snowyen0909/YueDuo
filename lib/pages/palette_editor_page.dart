@@ -27,7 +27,7 @@ class _PaletteEditorPageState extends State<PaletteEditorPage> {
     if (saved != null) {
       _m = saved.map((k, v) => MapEntry('$k', (v as num).toInt()));
     } else {
-      _startFrom(AppTheme.paletteIndex < palettes.length ? palettes[AppTheme.paletteIndex] : palettes.first);
+      _startFrom(palettes.first);
     }
   }
 
@@ -61,7 +61,7 @@ class _PaletteEditorPageState extends State<PaletteEditorPage> {
   Future<void> _save() async {
     final store = AppStore.instance;
     await store.set('customPalette', Map<String, int>.of(_m));
-    await store.set('palette', palettes.length);
+    await store.set('useCustomPalette', true);
     if (mounted) Navigator.pop(context);
   }
 
@@ -122,7 +122,7 @@ class _PaletteEditorPageState extends State<PaletteEditorPage> {
           ]),
         ),
         const SizedBox(height: 20),
-        Text('從現有配色開始', style: sectionLabelStyle(context)),
+        Text('從範本開始', style: sectionLabelStyle(context)),
         const SizedBox(height: 10),
         Wrap(spacing: 8, runSpacing: 8, children: [
           for (final pal in palettes)

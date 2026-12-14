@@ -151,7 +151,10 @@ void main() {
             ..type = i == 5 ? 1 : 0
             ..group = i >= 5 ? '追更中' : '',
       ]);
-    store.settings['palette'] = palette;
+    if (palette > 0) {
+      store.settings['useCustomPalette'] = true;
+      store.settings['customPalette'] = {'accent': palettes[palette].accent.toARGB32(), 'bg': palettes[palette].bg.toARGB32(), 'card': palettes[palette].card.toARGB32(), 'ink': palettes[palette].ink.toARGB32()};
+    }
     BookCover.imageOverride = (url) {
       final f = File('/tmp/covers/${md5Key(url)}.img');
       return f.existsSync() ? FileImage(f) : null;
@@ -226,7 +229,7 @@ void main() {
     await t.tap(find.text('主色'));
     await settle(t);
     await shot(t, '17_color_picker');
-    await AppStore.instance.set('palette', palettes.length);
+    await AppStore.instance.set('useCustomPalette', true);
     await t.pumpWidget(const MyApp());
     await settle(t);
     await shot(t, '18_custom_shelf');
@@ -311,6 +314,25 @@ void main() {
     await t.tapAt(const Offset(196, 420));
     await settle(t);
     await shot(t, '09_reader_menu');
+    await AppStore.instance.set('readerCustomBg', 0xFFFDF6E3);
+    await AppStore.instance.set('readerCustomFg', 0xFF00563F);
+    final ctx = t.element(find.byType(ReaderPage));
+    editReaderColors(ctx);
+    await settle(t);
+    await shot(t, '23_reader_custom');
+  }, skip: !enabled);
+
+  testWidgets('書源多選', (t) async {
+    await prepare(t);
+    await t.pumpWidget(const MyApp());
+    await t.tap(find.byIcon(Icons.hub_outlined));
+    await settle(t);
+    await t.tap(find.byIcon(Icons.checklist));
+    await settle(t);
+    await t.tap(find.byType(Checkbox).at(1));
+    await t.tap(find.byType(Checkbox).at(2));
+    await settle(t);
+    await shot(t, '24_sources_multi');
   }, skip: !enabled);
 
   testWidgets('仿真翻頁', (t) async {

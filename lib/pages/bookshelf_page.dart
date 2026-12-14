@@ -140,7 +140,7 @@ class _BookshelfPageState extends State<BookshelfPage> {
                     ),
                   )
                 else ...[
-                  SliverToBoxAdapter(child: _ContinueCard(book: shelf.first)),
+                  if (store.getB('showContinueCard')) SliverToBoxAdapter(child: _ContinueCard(book: shelf.first)),
                   SliverToBoxAdapter(
                     child: SectionTitle(
                       '我的書架　${shelf.length}',

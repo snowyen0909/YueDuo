@@ -5,8 +5,8 @@ import 'package:http/http.dart' as http;
 
 import '../engine/analyze_url.dart';
 import '../models/book.dart';
-import '../models/book_source.dart';
 import '../store.dart';
+import 'backup.dart';
 
 /// WebDAV 備份與進度同步（例如堅果雲：https://dav.jianguoyun.com/dav/ ，密碼用「應用密碼」）。
 ///
@@ -80,42 +80,14 @@ class WebDav {
 
   Future<void> backup() async {
     await _mkdirs();
-    final s = AppStore.instance;
-    final data = {
-      'app': 'legado_flutter',
-      'version': 1,
-      'time': DateTime.now().millisecondsSinceEpoch,
-      'sources': s.sources.map((e) => e.toJson()).toList(),
-      'shelf': s.shelf.map((e) => e.toJson()).toList(),
-      'settings': s.exportSettings(),
-    };
-    await _put('${dir}backup.json', jsonEncode(data));
+    await _put('${dir}backup.json', Backup.encode());
   }
 
   /// 回傳 (書源數, 書架數)
   Future<(int, int)> restore() async {
     final text = await _get('${dir}backup.json');
     if (text == null) throw Exception('伺服器上還沒有備份');
-    final data = jsonDecode(text) as Map;
-    final s = AppStore.instance;
-    final sources = (data['sources'] as List? ?? []).whereType<Map>().map((m) => BookSource(Map<String, dynamic>.from(m)));
-    for (final src in sources) {
-      final i = s.sources.indexWhere((e) => e.url == src.url);
-      i >= 0 ? s.sources[i] = src : s.sources.add(src);
-    }
-    final books = (data['shelf'] as List? ?? []).whereType<Map>().map((m) => Book.fromJson(Map<String, dynamic>.from(m)));
-    for (final b in books) {
-      final i = s.shelf.indexWhere((e) => e.bookUrl == b.bookUrl);
-      if (i < 0) {
-        s.shelf.add(b);
-      } else if (b.lastReadTime > s.shelf[i].lastReadTime) {
-        s.shelf[i] = b;
-      }
-    }
-    if (data['settings'] is Map) s.importSettings(Map<String, dynamic>.from(data['settings']));
-    await s.saveSources();
-    await s.saveShelf();
-    return (sources.length, books.length);
+    return Backup.restore(text);
   }
 
   // ───────────────────────── 進度同步 ─────────────────────────

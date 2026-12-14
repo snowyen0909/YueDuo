@@ -8,6 +8,8 @@ import 'package:legado_flutter/engine/analyze_url.dart';
 import 'package:legado_flutter/models/book_source.dart';
 import 'package:legado_flutter/pages/palette_editor_page.dart';
 import 'package:legado_flutter/pages/source_editor_page.dart';
+import 'package:legado_flutter/pages/search_page.dart';
+import 'package:legado_flutter/services/backup.dart';
 import 'package:legado_flutter/store.dart';
 import 'package:legado_flutter/ui/theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -28,13 +30,46 @@ void main() {
     expect(q.nBg, const Color(0xFF000000));
   });
 
+  test('舊版選了「松綠」會轉成同色的自訂配色；選了自訂的維持自訂', () async {
+    SharedPreferences.setMockInitialValues({'settings': '{"palette":1}'});
+    await AppStore.instance.load();
+    expect(AppStore.instance.getB('useCustomPalette'), isTrue);
+    expect((AppStore.instance.get<Map?>('customPalette')!)['accent'], palettes[1].accent.toARGB32());
+    SharedPreferences.setMockInitialValues({'settings': '{"palette":0}'});
+    await AppStore.instance.load();
+    expect(AppStore.instance.getB('useCustomPalette'), isFalse);
+  });
+
+  test('搜尋類型：依書源類型、分組關鍵字判斷，聚合書源都算', () {
+    BookSource src(int type, String group, [String name = 'x']) =>
+        BookSource({'bookSourceUrl': 'u', 'bookSourceName': name, 'bookSourceType': type, 'bookSourceGroup': group});
+    expect(SearchPageKinds.matches(src(2, ''), 'comic'), isTrue);
+    expect(SearchPageKinds.matches(src(0, '漫画'), 'comic'), isTrue);
+    expect(SearchPageKinds.matches(src(0, '小说'), 'comic'), isFalse);
+    expect(SearchPageKinds.matches(src(0, '聚合,番茄'), 'comic'), isTrue);
+    expect(SearchPageKinds.matches(src(1, ''), 'text'), isFalse);
+    expect(SearchPageKinds.matches(src(1, ''), 'audio'), isTrue);
+    expect(SearchPageKinds.matches(src(1, ''), 'all'), isTrue);
+  });
+
+  test('備份檔：匯出再還原，書源與書架會合併回來', () async {
+    final store = AppStore.instance;
+    store.sources.add(BookSource({'bookSourceUrl': 'https://a.com', 'bookSourceName': 'A'}));
+    final text = Backup.encode();
+    store.sources.clear();
+    final (n, _) = await Backup.restore(text);
+    expect(n, 1);
+    expect(store.sources.single.name, 'A');
+    expect(() => Backup.restore('{"foo":1}'), throwsA(isA<Exception>()));
+  });
+
   testWidgets('自訂配色頁：套用後切換到自訂配色', (t) async {
     t.view.physicalSize = const Size(1179, 2556);
     t.view.devicePixelRatio = 3;
     await t.pumpWidget(MaterialApp(theme: AppTheme.light(), home: const PaletteEditorPage()));
     await t.tap(find.text('套用'));
     await t.pumpAndSettle();
-    expect(AppStore.instance.get<int?>('palette'), palettes.length);
+    expect(AppStore.instance.getB('useCustomPalette'), isTrue);
     expect(AppStore.instance.get<Map?>('customPalette'), isNotNull);
   });
 

@@ -9,6 +9,7 @@ class Palette {
       this.nInk, this.nInkSoft, this.nAccent);
 }
 
+/// 第一套「簡白」是預設外觀；其餘只當作自訂配色的起點範本。
 const palettes = <Palette>[
   Palette('簡白', Color(0xFFF7F8FA), Color(0xFFFFFFFF), Color(0xFFECEEF2), Color(0xFF15181E), Color(0xFF6B7280), Color(0xFF2F6FED),
       Color(0xFF0E1014), Color(0xFF181B21), Color(0xFF23272F), Color(0xFFE8EAED), Color(0xFF9AA0A8), Color(0xFF6C9CFF)),
@@ -52,11 +53,10 @@ class AppTheme {
   static String? fontFamily;
 
   /// 目前的配色（由設定決定）
-  static int paletteIndex = 0;
-
-  /// paletteIndex == palettes.length 時用自訂配色
+  /// true = 用自訂配色，false = 預設「簡白」
+  static bool useCustom = false;
   static Palette custom = paletteFromMap(null);
-  static Palette get palette => paletteIndex == palettes.length ? custom : palettes[paletteIndex.clamp(0, palettes.length - 1)];
+  static Palette get palette => useCustom ? custom : palettes.first;
 
   static ThemeData light() => _build(Brightness.light);
   static ThemeData dark() => _build(Brightness.dark);
@@ -216,3 +216,18 @@ const readerThemes = <(String, Color, Color)>[
   ('檀褐', Color(0xFF3A322A), Color(0xFFD9CDBA)),
   ('夜墨', Color(0xFF111110), Color(0xFF8F8A82)),
 ];
+
+/// 閱讀器「自訂」主題的編號（存在 readerTheme 設定裡）
+const customReaderTheme = 100;
+
+/// 目前閱讀器的 (名稱, 背景, 文字)；自訂主題的顏色存在 readerCustomBg / readerCustomFg
+(String, Color, Color) readerThemeOf(int index, Map<String, dynamic> settings) {
+  if (index == customReaderTheme) {
+    return (
+      '自訂',
+      Color((settings['readerCustomBg'] as num?)?.toInt() ?? 0xFFF2EBDD),
+      Color((settings['readerCustomFg'] as num?)?.toInt() ?? 0xFF2E2620),
+    );
+  }
+  return readerThemes[index.clamp(0, readerThemes.length - 1)];
+}

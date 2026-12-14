@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../engine/web_book.dart';
 import '../models/book.dart';
+import '../models/book_source.dart';
 import '../store.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
@@ -36,6 +37,25 @@ class _SearchPageState extends State<SearchPage> {
   /// 使用者指定只搜這些書源（網址）；空 = 不限
   Set<String> _picked = {};
 
+  /// 搜尋類型：all / text / comic / audio
+  String get _kind => AppStore.instance.getS('searchKind').isEmpty ? 'all' : AppStore.instance.getS('searchKind');
+
+  static const _kindWords = {
+    'text': ['小說', '小说', '文字', '轻小说', '輕小說'],
+    'comic': ['漫畫', '漫画', 'comic', 'manga'],
+    'audio': ['有聲', '有声', '听书', '聽書', '音頻', '音频'],
+  };
+
+  /// 書源是否符合目前的類型（書源類型相符，或分組／名稱有對應關鍵字；「聚合」書源全部都算）
+  static bool kindMatches(BookSource s, String kind) {
+    if (kind == 'all') return true;
+    final type = switch (kind) { 'comic' => 2, 'audio' => 1, _ => 0 };
+    if (s.type == type) return true;
+    final text = '${s.group} ${s.name}'.toLowerCase();
+    if (text.contains('聚合')) return true;
+    return _kindWords[kind]!.any((w) => text.contains(w.toLowerCase()));
+  }
+
   List<String> get _history => (AppStore.instance.get<List?>('searchHistory') ?? const []).map((e) => '$e').toList();
 
   void _remember(String key) {
@@ -68,7 +88,7 @@ class _SearchPageState extends State<SearchPage> {
             ? s.url == only
             : _picked.isNotEmpty
                 ? _picked.contains(s.url)
-                : s.enabled && s.searchUrl.isNotEmpty && (_group.isEmpty || s.group.contains(_group)))
+                : s.enabled && s.searchUrl.isNotEmpty && (_group.isEmpty || s.group.contains(_group)) && kindMatches(s, _kind))
         .toList();
     setState(() {
       _groups.clear();
@@ -137,6 +157,29 @@ class _SearchPageState extends State<SearchPage> {
         ),
       ),
       body: Column(children: [
+        if (widget.onlySource == null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
+            child: SizedBox(
+              width: double.infinity,
+              child: SegmentedButton<String>(
+                showSelectedIcon: false,
+                style: const ButtonStyle(visualDensity: VisualDensity.compact),
+                segments: const [
+                  ButtonSegment(value: 'all', label: Text('全部')),
+                  ButtonSegment(value: 'text', icon: Icon(Icons.menu_book_outlined, size: 16), label: Text('小說')),
+                  ButtonSegment(value: 'comic', icon: Icon(Icons.photo_library_outlined, size: 16), label: Text('漫畫')),
+                  ButtonSegment(value: 'audio', icon: Icon(Icons.headphones_outlined, size: 16), label: Text('有聲')),
+                ],
+                selected: {_kind},
+                onSelectionChanged: (v) async {
+                  await AppStore.instance.set('searchKind', v.first);
+                  if (mounted) setState(() {});
+                  if (_ctrl.text.trim().isNotEmpty) _search();
+                },
+              ),
+            ),
+          ),
         if (widget.onlySource == null)
           SizedBox(
             height: 50,
@@ -229,7 +272,8 @@ class _SearchPageState extends State<SearchPage> {
   }
 
   Future<void> _pickSources() async {
-    final all = AppStore.instance.sources.where((s) => s.searchUrl.isNotEmpty).toList();
+    final all = AppStore.instance.sources.where((s) => s.searchUrl.isNotEmpty).toList()
+      ..sort((a, b) => (kindMatches(b, _kind) ? 1 : 0) - (kindMatches(a, _kind) ? 1 : 0));
     final picked = Set<String>.of(_picked);
     var q = '';
     final ok = await showModalBottomSheet<bool>(
@@ -345,4 +389,9 @@ class _ResultTile extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 給測試用的公開入口
+class SearchPageKinds {
+  static bool matches(BookSource s, String kind) => _SearchPageState.kindMatches(s, kind);
 }

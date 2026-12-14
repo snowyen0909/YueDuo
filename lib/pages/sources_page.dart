@@ -23,6 +23,84 @@ class _SourcesPageState extends State<SourcesPage> {
   String _query = '';
   String _group = '';
 
+  /// 多選模式：選到的書源網址（null = 沒有在多選）
+  Set<String>? _sel;
+
+  void _toggle(BookSource s) => setState(() {
+        final sel = _sel ??= {};
+        sel.contains(s.url) ? sel.remove(s.url) : sel.add(s.url);
+      });
+
+  List<BookSource> get _selected => store.sources.where((s) => _sel?.contains(s.url) ?? false).toList();
+
+  Future<void> _bulk(String action) async {
+    final targets = _selected;
+    if (targets.isEmpty) {
+      toast(context, '還沒有選書源');
+      return;
+    }
+    switch (action) {
+      case 'on':
+      case 'off':
+        for (final s in targets) {
+          s.enabled = action == 'on';
+        }
+      case 'group':
+        final name = await _askGroup(targets);
+        if (name == null) return;
+        for (final s in targets) {
+          s.raw['bookSourceGroup'] = name;
+        }
+      case 'export':
+        await Clipboard.setData(ClipboardData(text: const JsonEncoder.withIndent('  ').convert(targets.map((e) => e.toJson()).toList())));
+        if (mounted) toast(context, '已複製 ${targets.length} 個書源的 JSON');
+        return;
+      case 'delete':
+        final ok = await showDialog<bool>(
+          context: context,
+          builder: (c) => AlertDialog(
+            title: Text('刪除 ${targets.length} 個書源？'),
+            content: const Text('刪除後無法復原（可以重新匯入）。'),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('取消')),
+              FilledButton(
+                style: FilledButton.styleFrom(backgroundColor: Theme.of(c).colorScheme.error),
+                onPressed: () => Navigator.pop(c, true),
+                child: const Text('刪除'),
+              ),
+            ],
+          ),
+        );
+        if (ok != true) return;
+        final urls = targets.map((e) => e.url).toSet();
+        store.sources.removeWhere((e) => urls.contains(e.url));
+        _sel = {};
+    }
+    await store.saveSources();
+    if (mounted) toast(context, '已處理 ${targets.length} 個書源');
+  }
+
+  Future<String?> _askGroup(List<BookSource> targets) {
+    final c = TextEditingController(text: targets.first.group);
+    return showDialog<String>(
+      context: context,
+      builder: (d) => AlertDialog(
+        title: Text('設定 ${targets.length} 個書源的分組'),
+        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          TextField(controller: c, autofocus: true, decoration: const InputDecoration(hintText: '多個分組用逗號分隔，留空＝不分組')),
+          const SizedBox(height: 12),
+          Wrap(spacing: 6, runSpacing: 6, children: [
+            for (final g in store.groups) ActionChip(label: Text(g), onPressed: () => c.text = g),
+          ]),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(d), child: const Text('取消')),
+          FilledButton(onPressed: () => Navigator.pop(d, c.text.trim()), child: const Text('確定')),
+        ],
+      ),
+    );
+  }
+
   AppStore get store => AppStore.instance;
 
   List<BookSource> get _filtered => store.sources.where((s) {
@@ -231,51 +309,99 @@ class _SourcesPageState extends State<SourcesPage> {
         final list = _filtered;
         final enabled = store.sources.where((s) => s.enabled).length;
         return Scaffold(
-          appBar: AppBar(
-            toolbarHeight: 64,
-            title: Text('書源', style: Theme.of(context).textTheme.headlineSmall),
-            actions: [
-              PopupMenuButton<String>(
-                icon: const Icon(Icons.more_vert),
-                onSelected: (v) async {
-                  final targets = list;
-                  switch (v) {
-                    case 'on':
-                      for (final s in targets) {
-                        s.enabled = true;
-                      }
-                    case 'off':
-                      for (final s in targets) {
-                        s.enabled = false;
-                      }
-                    case 'delOff':
-                      store.sources.removeWhere((s) => !s.enabled);
-                    case 'clear':
-                      store.sources.clear();
-                  }
-                  await store.saveSources();
-                },
-                itemBuilder: (_) => const [
-                  PopupMenuItem(value: 'on', child: Text('啟用目前清單')),
-                  PopupMenuItem(value: 'off', child: Text('停用目前清單')),
-                  PopupMenuDivider(),
-                  PopupMenuItem(value: 'delOff', child: Text('刪除所有停用的書源')),
-                  PopupMenuItem(value: 'clear', child: Text('清空所有書源')),
-                ],
-              ),
-            ],
-          ),
-          floatingActionButton: Padding(
-            padding: EdgeInsets.only(bottom: MediaQuery.of(context).padding.bottom),
-            child: FloatingActionButton.extended(
-              backgroundColor: cs.inverseSurface,
-              foregroundColor: cs.onInverseSurface,
-              elevation: 2,
-              onPressed: _importMenu,
-              icon: const Icon(Icons.add),
-              label: const Text('匯入書源'),
-            ),
-          ),
+          appBar: _sel != null
+              ? AppBar(
+                  toolbarHeight: 64,
+                  leading: IconButton(icon: const Icon(Icons.close), onPressed: () => setState(() => _sel = null)),
+                  title: Text('已選 ${_sel!.length}'),
+                  actions: [
+                    IconButton(
+                      tooltip: '全選／取消全選',
+                      icon: const Icon(Icons.select_all),
+                      onPressed: () => setState(() {
+                        final urls = list.map((e) => e.url).toSet();
+                        _sel!.containsAll(urls) ? _sel!.removeAll(urls) : _sel!.addAll(urls);
+                      }),
+                    ),
+                    IconButton(tooltip: '刪除', icon: Icon(Icons.delete_outline, color: cs.error), onPressed: () => _bulk('delete')),
+                    PopupMenuButton<String>(
+                      icon: const Icon(Icons.more_vert),
+                      onSelected: _bulk,
+                      itemBuilder: (_) => const [
+                        PopupMenuItem(value: 'on', child: ListTile(leading: Icon(Icons.toggle_on_outlined), title: Text('啟用'))),
+                        PopupMenuItem(value: 'off', child: ListTile(leading: Icon(Icons.toggle_off_outlined), title: Text('停用'))),
+                        PopupMenuItem(value: 'group', child: ListTile(leading: Icon(Icons.label_outline), title: Text('設定分組'))),
+                        PopupMenuItem(value: 'export', child: ListTile(leading: Icon(Icons.copy), title: Text('複製 JSON'))),
+                      ],
+                    ),
+                  ],
+                )
+              : AppBar(
+                  toolbarHeight: 64,
+                  title: Text('書源', style: Theme.of(context).textTheme.headlineSmall),
+                  actions: [
+                    IconButton(
+                      tooltip: '多選整理',
+                      icon: const Icon(Icons.checklist),
+                      onPressed: store.sources.isEmpty ? null : () => setState(() => _sel = {}),
+                    ),
+                    PopupMenuButton<String>(
+                      icon: const Icon(Icons.more_vert),
+                      onSelected: (v) async {
+                        final targets = list;
+                        if (v == 'delOff' || v == 'clear') {
+                          final n = v == 'clear' ? store.sources.length : store.sources.where((s) => !s.enabled).length;
+                          final ok = await showDialog<bool>(
+                            context: context,
+                            builder: (c) => AlertDialog(
+                              title: Text('刪除 $n 個書源？'),
+                              actions: [
+                                TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('取消')),
+                                FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('刪除')),
+                              ],
+                            ),
+                          );
+                          if (ok != true) return;
+                        }
+                        switch (v) {
+                          case 'on':
+                            for (final s in targets) {
+                              s.enabled = true;
+                            }
+                          case 'off':
+                            for (final s in targets) {
+                              s.enabled = false;
+                            }
+                          case 'delOff':
+                            store.sources.removeWhere((s) => !s.enabled);
+                          case 'clear':
+                            store.sources.clear();
+                        }
+                        await store.saveSources();
+                      },
+                      itemBuilder: (_) => const [
+                        PopupMenuItem(value: 'on', child: Text('啟用目前清單')),
+                        PopupMenuItem(value: 'off', child: Text('停用目前清單')),
+                        PopupMenuDivider(),
+                        PopupMenuItem(value: 'delOff', child: Text('刪除所有停用的書源')),
+                        PopupMenuItem(value: 'clear', child: Text('清空所有書源')),
+                      ],
+                    ),
+                  ],
+                ),
+          floatingActionButton: _sel != null
+              ? null
+              : Padding(
+                  padding: EdgeInsets.only(bottom: MediaQuery.of(context).padding.bottom),
+                  child: FloatingActionButton.extended(
+                    backgroundColor: cs.inverseSurface,
+                    foregroundColor: cs.onInverseSurface,
+                    elevation: 2,
+                    onPressed: _importMenu,
+                    icon: const Icon(Icons.add),
+                    label: const Text('匯入書源'),
+                  ),
+                ),
           body: store.sources.isEmpty
               ? EmptyHint(
                   icon: Icons.hub_outlined,
@@ -322,7 +448,9 @@ class _SourcesPageState extends State<SourcesPage> {
                           GroupCard(children: [
                             for (final s in list)
                               ListTile(
-                                onTap: () => _sourceMenu(s),
+                                onTap: () => _sel != null ? _toggle(s) : _sourceMenu(s),
+                                onLongPress: () => _toggle(s),
+                                leading: _sel == null ? null : Checkbox(value: _sel!.contains(s.url), onChanged: (_) => _toggle(s)),
                                 contentPadding: const EdgeInsets.fromLTRB(18, 6, 10, 6),
                                 title: Text(s.name.isEmpty ? s.url : s.name, maxLines: 1, overflow: TextOverflow.ellipsis),
                                 subtitle: Padding(
@@ -336,13 +464,15 @@ class _SourcesPageState extends State<SourcesPage> {
                                     if (loginKindOf(s) != LoginKind.none) Tag('需登入', color: cs.primaryContainer),
                                   ]),
                                 ),
-                                trailing: Switch(
-                                  value: s.enabled,
-                                  onChanged: (v) {
-                                    s.enabled = v;
-                                    store.saveSources();
-                                  },
-                                ),
+                                trailing: _sel != null
+                                    ? null
+                                    : Switch(
+                                        value: s.enabled,
+                                        onChanged: (v) {
+                                          s.enabled = v;
+                                          store.saveSources();
+                                        },
+                                      ),
                               ),
                           ]),
                       ],

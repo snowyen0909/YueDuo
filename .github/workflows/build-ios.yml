@@ -21,6 +21,12 @@ jobs:
       - name: Generate iOS project
         run: flutter create --platforms=ios --org com.legado.flutter --project-name legado_flutter .
 
+      # App 圖示：一般、深色、染色三種外觀（iOS 18 起深色模式會用深色版）
+      - name: App icon
+        run: |
+          rm -rf ios/Runner/Assets.xcassets/AppIcon.appiconset
+          cp -R ios_assets/AppIcon.appiconset ios/Runner/Assets.xcassets/AppIcon.appiconset
+
       # 很多書源網站是 http，需要允許明文連線；順便把桌面名稱改成「閱讀」
       - name: Patch Info.plist
         run: |

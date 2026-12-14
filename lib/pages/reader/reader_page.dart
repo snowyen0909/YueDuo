@@ -9,6 +9,7 @@ import '../../models/book.dart';
 import '../../services/book_cache.dart';
 import '../../store.dart';
 import '../../ui/theme.dart';
+import '../palette_editor_page.dart' show showColorPicker, hexOf;
 import '../../ui/widgets.dart';
 import '../change_source_sheet.dart';
 import '../reader_launcher.dart';
@@ -215,9 +216,7 @@ class _ReaderPageState extends State<ReaderPage> {
         fontSize: store.getD('fontSize'),
         lineHeight: store.getD('lineHeight'),
         paraSpacing: store.getD('paraSpacing'),
-        color: readerThemes[
-                store.get<int>('readerTheme').clamp(0, readerThemes.length - 1)]
-            .$3,
+        color: readerThemeOf(store.get<int>('readerTheme'), store.settings).$3,
         fontFamily: Theme.of(context).textTheme.bodyMedium?.fontFamily,
       );
 
@@ -244,13 +243,40 @@ class _ReaderPageState extends State<ReaderPage> {
     }
   }
 
+  /// 自訂閱讀背景／文字顏色：選取它；已選取時再點一下可以改顏色
+  Widget _customThemeChip(ColorScheme cs) {
+    final selected = store.get<int>('readerTheme') == customReaderTheme;
+    final t = readerThemeOf(customReaderTheme, store.settings);
+    return GestureDetector(
+      onTap: () {
+        if (selected || !store.settings.containsKey('readerCustomBg')) {
+          editReaderColors(context);
+        } else {
+          store.set('readerTheme', customReaderTheme);
+        }
+      },
+      child: Container(
+        width: 56,
+        margin: const EdgeInsets.only(right: 10),
+        decoration: BoxDecoration(
+          color: t.$2,
+          shape: BoxShape.circle,
+          border: Border.all(color: selected ? cs.primary : cs.outlineVariant, width: selected ? 3 : 1),
+        ),
+        alignment: Alignment.center,
+        child: store.settings.containsKey('readerCustomBg')
+            ? Icon(Icons.edit, size: 18, color: t.$3)
+            : Icon(Icons.add, color: cs.onSurfaceVariant),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
       listenable: store,
       builder: (context, _) {
-        final theme = readerThemes[
-            store.get<int>('readerTheme').clamp(0, readerThemes.length - 1)];
+        final theme = readerThemeOf(store.get<int>('readerTheme'), store.settings);
         final bg = theme.$2, fg = theme.$3;
         return AnnotatedRegion<SystemUiOverlayStyle>(
           value: bg.computeLuminance() > 0.5
@@ -738,6 +764,7 @@ class _ReaderPageState extends State<ReaderPage> {
                                   fontWeight: FontWeight.w700)),
                         ),
                       ),
+                    _customThemeChip(cs),
                   ]),
                 ),
                 const SizedBox(height: 12),
@@ -918,4 +945,57 @@ class _MenuButton extends StatelessWidget {
       ),
     );
   }
+}
+
+
+/// 編輯閱讀器的自訂背景與文字顏色（有即時預覽）
+Future<void> editReaderColors(BuildContext context) async {
+  final store = AppStore.instance;
+  if (!store.settings.containsKey('readerCustomBg')) {
+    final cur = readerThemeOf(store.get<int>('readerTheme'), store.settings);
+    await store.set('readerCustomBg', cur.$2.toARGB32());
+    await store.set('readerCustomFg', cur.$3.toARGB32());
+  }
+  await store.set('readerTheme', customReaderTheme);
+  if (!context.mounted) return;
+  await showModalBottomSheet(
+    context: context,
+    showDragHandle: true,
+    builder: (c) => ListenableBuilder(
+      listenable: store,
+      builder: (c, _) {
+        final t = readerThemeOf(customReaderTheme, store.settings);
+        Widget row(String label, String key, Color color) => ListTile(
+              leading: Container(
+                width: 30,
+                height: 30,
+                decoration: BoxDecoration(color: color, shape: BoxShape.circle, border: Border.all(color: Colors.black26)),
+              ),
+              title: Text(label),
+              trailing: Row(mainAxisSize: MainAxisSize.min, children: [Text(hexOf(color)), const Icon(Icons.chevron_right)]),
+              onTap: () async {
+                final picked = await showColorPicker(c, color, title: label);
+                if (picked != null) await store.set(key, picked.toARGB32());
+              },
+            );
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(color: t.$2, borderRadius: BorderRadius.circular(16)),
+                child: Text('　　天色漸暗，街燈一盞一盞亮起來。他翻開書，紙頁發出細微的聲響。',
+                    style: TextStyle(color: t.$3, fontSize: 17, height: 1.8)),
+              ),
+              const SizedBox(height: 8),
+              row('背景顏色', 'readerCustomBg', t.$2),
+              row('文字顏色', 'readerCustomFg', t.$3),
+            ]),
+          ),
+        );
+      },
+    ),
+  );
 }
