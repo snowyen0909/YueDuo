@@ -1,8 +1,14 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:legado_flutter/engine/analyze_url.dart';
 import 'package:legado_flutter/tts/edge_tts.dart';
+
+class _DirectHttpOverrides extends HttpOverrides {}
 
 Uint8List _makeBinaryFrame(String header, List<int> payload) {
   final hBytes = utf8.encode(header);
@@ -122,5 +128,165 @@ void main() {
         throwsFormatException,
       );
     });
+  });
+
+  group('EdgeTts 網路層', () {
+    tearDown(() {
+      EdgeDrm.resetClockSkew();
+      AnalyzeUrl.client = http.Client();
+    });
+
+    test('voices() 帶驗證參數、過濾中文並在 403 時依 Date 標頭校時重試', () async {
+      EdgeDrm.clockSkewSeconds = -600;
+      var attempts = 0;
+      late http.Request lastReq;
+      AnalyzeUrl.client = MockClient((r) async {
+        attempts++;
+        lastReq = r;
+        if (attempts == 1) {
+          return http.Response(
+            '',
+            403,
+            headers: {'Date': HttpDate.format(DateTime.now().toUtc())},
+          );
+        }
+        return http.Response.bytes(
+          utf8.encode(jsonEncode([
+            {'ShortName': 'zh-TW-HsiaoChenNeural', 'Locale': 'zh-TW', 'Gender': 'Female'},
+            {'ShortName': 'zh-CN-liaoning-XiaobeiNeural', 'Locale': 'zh-CN-liaoning', 'Gender': 'Female'},
+            {'ShortName': 'en-US-AvaNeural', 'Locale': 'en-US', 'Gender': 'Female'},
+          ])),
+          200,
+        );
+      });
+
+      final voices = await EdgeTts.voices();
+      expect(attempts, 2);
+      expect(EdgeDrm.clockSkewSeconds.abs(), lessThan(5));
+      expect(lastReq.url.queryParameters['Sec-MS-GEC-Version'], EdgeTts.secMsGecVersion);
+      expect(
+        RegExp(r'^[0-9A-F]{16}-[0-9A-F]{64}$').hasMatch(lastReq.url.queryParameters['Sec-MS-GEC'] ?? ''),
+        isTrue,
+      );
+      expect(RegExp(r'^muid=[0-9A-F]{32};$').hasMatch(lastReq.headers['Cookie'] ?? ''), isTrue);
+      expect(voices.map((v) => v.shortName), ['zh-TW-HsiaoChenNeural', 'zh-CN-liaoning-XiaobeiNeural']);
+      expect(voices.first.localName, '曉臻');
+      expect(voices.last.localName, '曉北');
+    });
+
+    test('synthesize() 完整 WebSocket 握手、組裝 MP3 與 403 校時重試', () => HttpOverrides.runWithHttpOverrides(() async {
+      EdgeDrm.clockSkewSeconds = -600;
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+
+      var wsAttempts = 0;
+      final receivedTexts = <String>[];
+      String? seenOrigin;
+      String? seenCookie;
+      String? seenSecVersion;
+
+      server.listen((req) async {
+        if (req.uri.path == '/sync') {
+          req.response.statusCode = 403;
+          req.response.headers.set(HttpHeaders.dateHeader, HttpDate.format(DateTime.now().toUtc()));
+          await req.response.close();
+          return;
+        }
+        wsAttempts++;
+        if (wsAttempts == 1) {
+          req.response.statusCode = 403;
+          await req.response.close();
+          return;
+        }
+        seenOrigin = req.headers.value('origin');
+        seenCookie = req.headers.value('cookie');
+        seenSecVersion = req.uri.queryParameters['Sec-MS-GEC-Version'];
+        final ws = await WebSocketTransformer.upgrade(req);
+        ws.listen((msg) {
+          if (msg is String) {
+            receivedTexts.add(msg);
+            if (msg.contains('Path:ssml')) {
+              ws.add(_makeBinaryFrame('X-RequestId:1\r\nContent-Type:audio/mpeg\r\nPath:audio\r\n', [0x49, 0x44, 0x33]));
+              ws.add(_makeBinaryFrame('X-RequestId:1\r\nContent-Type:audio/mpeg\r\nPath:audio\r\n', [0x01, 0x02]));
+              ws.add(_makeBinaryFrame('X-RequestId:1\r\nPath:audio\r\n', const []));
+              ws.add('X-RequestId:1\r\nContent-Type:application/json\r\nPath:turn.end\r\n\r\n{}');
+            }
+          }
+        });
+      });
+
+      final mp3 = await EdgeTts.synthesize(
+        '你好，世界',
+        'zh-TW-HsiaoChenNeural',
+        speed: 1.2,
+        pitch: 1.0,
+        wsBaseUri: Uri.parse('ws://127.0.0.1:${server.port}/edge/v1?TrustedClientToken=${EdgeTts.trustedClientToken}'),
+        timeSyncUri: Uri.parse('http://127.0.0.1:${server.port}/sync'),
+      );
+
+      expect(wsAttempts, 2);
+      expect(EdgeDrm.clockSkewSeconds.abs(), lessThan(5));
+      expect(seenOrigin, EdgeTts.wssHeaders['Origin']);
+      expect(RegExp(r'^muid=[0-9A-F]{32};$').hasMatch(seenCookie ?? ''), isTrue);
+      expect(seenSecVersion, EdgeTts.secMsGecVersion);
+      expect(receivedTexts.any((m) => m.contains('Path:speech.config')), isTrue);
+      expect(receivedTexts.any((m) => m.contains('你好，世界') && m.contains("rate='+20%'")), isTrue);
+      expect(mp3, [0x49, 0x44, 0x33, 0x01, 0x02]);
+    }, _DirectHttpOverrides()));
+
+    test('synthesize() 未收音訊前斷線會重試；部分音訊中斷或無音訊則拋錯', () => HttpOverrides.runWithHttpOverrides(() async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+
+      var mode = 'retry_then_ok';
+      var attempts = 0;
+
+      server.listen((req) async {
+        attempts++;
+        final ws = await WebSocketTransformer.upgrade(req);
+        ws.listen((msg) {
+          if (msg is String && msg.contains('Path:ssml')) {
+            if (mode == 'retry_then_ok') {
+              if (attempts == 1) {
+                ws.close();
+                return;
+              }
+              ws.add(_makeBinaryFrame('Content-Type:audio/mpeg\r\nPath:audio\r\n', [0xAA, 0xBB]));
+              ws.add('Path:turn.end\r\n\r\n{}');
+            } else if (mode == 'partial_cut') {
+              ws.add(_makeBinaryFrame('Content-Type:audio/mpeg\r\nPath:audio\r\n', [0xAA]));
+              ws.close();
+            } else if (mode == 'empty_audio') {
+              ws.add('Path:turn.end\r\n\r\n{}');
+            }
+          }
+        });
+      });
+
+      final wsUri = Uri.parse('ws://127.0.0.1:${server.port}/edge/v1');
+
+      final ok = await EdgeTts.synthesize(
+        '重試測試',
+        'zh-CN-XiaoxiaoNeural',
+        wsBaseUri: wsUri,
+        retryDelay: const Duration(milliseconds: 10),
+      );
+      expect(attempts, 2);
+      expect(ok, [0xAA, 0xBB]);
+
+      mode = 'partial_cut';
+      attempts = 0;
+      await expectLater(
+        EdgeTts.synthesize('中斷測試', 'zh-CN-XiaoxiaoNeural', wsBaseUri: wsUri, retryDelay: const Duration(milliseconds: 10)),
+        throwsA(predicate((e) => '$e'.contains('不完整'))),
+      );
+      expect(attempts, 1);
+
+      mode = 'empty_audio';
+      await expectLater(
+        EdgeTts.synthesize('無音訊測試', 'zh-CN-XiaoxiaoNeural', wsBaseUri: wsUri),
+        throwsA(predicate((e) => '$e'.contains('沒有回傳任何音訊'))),
+      );
+    }, _DirectHttpOverrides()));
   });
 }

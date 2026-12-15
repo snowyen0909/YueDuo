@@ -1,10 +1,14 @@
 // 微軟 Edge 線上神經語音（移植自 rany2/edge-tts v7.3+ 協定，含 Sec-MS-GEC v2 驗證）。
 // 免 Azure 金鑰；屬非官方介面，微軟若調整握手驗證可能需要更新。
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
+
+import '../engine/analyze_url.dart';
+import 'azure_tts.dart';
 
 const int _winEpoch = 11644473600;
 const int _u32Mask = 0xFFFFFFFF;
@@ -479,4 +483,240 @@ class EdgeTts {
     }
     return payload;
   }
+
+  static final Uri _defaultWssUri =
+      Uri.parse('wss://$baseHost$basePath/edge/v1?TrustedClientToken=$trustedClientToken');
+
+  static final Uri _defaultVoiceListUri =
+      Uri.parse('https://$baseHost$basePath/voices/list?trustedclienttoken=$trustedClientToken');
+
+  static const Map<String, String> _localNames = {
+    'zh-CN-XiaoxiaoNeural': '曉曉',
+    'zh-CN-XiaoyiNeural': '曉伊',
+    'zh-CN-YunxiNeural': '雲希',
+    'zh-CN-YunjianNeural': '雲健',
+    'zh-CN-YunyangNeural': '雲揚',
+    'zh-CN-YunxiaNeural': '雲夏',
+    'zh-CN-liaoning-XiaobeiNeural': '曉北',
+    'zh-CN-shaanxi-XiaoniNeural': '曉妮',
+    'zh-TW-HsiaoChenNeural': '曉臻',
+    'zh-TW-HsiaoYuNeural': '曉雨',
+    'zh-TW-YunJheNeural': '雲哲',
+    'zh-HK-HiuMaanNeural': '曉曼',
+    'zh-HK-HiuGaaiNeural': '曉佳',
+    'zh-HK-WanLungNeural': '雲龍',
+  };
+
+  static const List<String> _weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  static const List<String> _months = [
+    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+  ];
+
+  static String _dateToString([DateTime? now]) {
+    final t = (now ?? DateTime.now()).toUtc();
+    String p2(int n) => n.toString().padLeft(2, '0');
+    return '${_weekdays[t.weekday - 1]} ${_months[t.month - 1]} ${p2(t.day)} ${t.year} '
+        '${p2(t.hour)}:${p2(t.minute)}:${p2(t.second)} GMT+0000 (Coordinated Universal Time)';
+  }
+
+  static String _connectId() => EdgeDrm.generateMuid().toLowerCase();
+
+  static Uri _withSecParams(Uri base, {String? connectionId}) => base.replace(
+        queryParameters: {
+          ...base.queryParameters,
+          if (connectionId != null) 'ConnectionId': connectionId,
+          'Sec-MS-GEC': EdgeDrm.generateSecMsGecV2(),
+          'Sec-MS-GEC-Version': secMsGecVersion,
+        },
+      );
+
+  static String? _parseTextPath(String msg) {
+    final sep = msg.indexOf('\r\n\r\n');
+    final headerPart = sep == -1 ? msg : msg.substring(0, sep);
+    for (final line in headerPart.split('\r\n')) {
+      final idx = line.indexOf(':');
+      if (idx <= 0) continue;
+      if (line.substring(0, idx).trim() == 'Path') {
+        return line.substring(idx + 1).trim();
+      }
+    }
+    return null;
+  }
+
+  static String _friendlyName(Map j) {
+    final shortName = '${j['ShortName'] ?? ''}';
+    final mapped = _localNames[shortName];
+    if (mapped != null) return mapped;
+    final raw = j['LocalName'] ?? j['DisplayName'];
+    if (raw != null && '$raw'.trim().isNotEmpty) return '$raw';
+    final parts = shortName.split('-');
+    if (parts.length >= 3) {
+      return parts.last.replaceFirst(RegExp(r'Neural$'), '');
+    }
+    return shortName;
+  }
+
+  static Exception _httpError(int code, String body) => Exception(switch (code) {
+        403 => 'Edge 語音驗證被拒絕（HTTP 403，可能是系統時間偏差或微軟改版）',
+        429 => 'Edge 語音請求過於頻繁，請稍後再試（HTTP 429）',
+        _ => 'Edge 語音服務錯誤（HTTP $code）${body.length > 120 ? body.substring(0, 120) : body}',
+      });
+
+  static String? _headerIgnoreCase(Map<String, String> headers, String name) {
+    final target = name.toLowerCase();
+    for (final e in headers.entries) {
+      if (e.key.toLowerCase() == target) return e.value;
+    }
+    return null;
+  }
+
+  static Future<bool> _syncClockSkew(Uri syncUri) async {
+    try {
+      final resp = await AnalyzeUrl.client
+          .get(
+            _withSecParams(syncUri),
+            headers: EdgeDrm.headersWithMuid(voiceHeaders),
+          )
+          .timeout(const Duration(seconds: 10));
+      return EdgeDrm.adjustFromDateHeader(_headerIgnoreCase(resp.headers, 'date'));
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// 取得微軟 Edge 可用的中文語音清單。
+  static Future<List<AzureVoice>> voices({Uri? endpoint}) async {
+    final base = endpoint ?? _defaultVoiceListUri;
+    var drmRetried = false;
+    while (true) {
+      final resp = await AnalyzeUrl.client
+          .get(
+            _withSecParams(base),
+            headers: EdgeDrm.headersWithMuid(voiceHeaders),
+          )
+          .timeout(const Duration(seconds: 20));
+      if (resp.statusCode == 403 && !drmRetried) {
+        drmRetried = true;
+        if (EdgeDrm.adjustFromDateHeader(_headerIgnoreCase(resp.headers, 'date'))) continue;
+      }
+      if (resp.statusCode != 200) {
+        throw _httpError(resp.statusCode, resp.body);
+      }
+      final list = (jsonDecode(utf8.decode(resp.bodyBytes)) as List)
+          .whereType<Map>()
+          .where((j) {
+            final loc = '${j['Locale'] ?? ''}';
+            return loc.startsWith('zh') || loc.startsWith('wuu') || loc.startsWith('yue');
+          })
+          .map((j) => AzureVoice(
+                '${j['ShortName']}',
+                _friendlyName(j),
+                '${j['Locale']}',
+                '${j['Gender'] ?? 'Female'}',
+                const [],
+              ))
+          .toList();
+      return list;
+    }
+  }
+
+  /// 透過 Edge WebSocket 合成語音，回傳 MP3 位元組。
+  static Future<Uint8List> synthesize(
+    String text,
+    String voice, {
+    double speed = 1.0,
+    double pitch = 1.0,
+    Uri? wsBaseUri,
+    Uri? timeSyncUri,
+    int maxRetries = 2,
+    Duration retryDelay = const Duration(milliseconds: 500),
+  }) async {
+    final ssmlBody = ssml(text, voice, speed: speed, pitch: pitch);
+    final wsBase = wsBaseUri ?? _defaultWssUri;
+    final syncBase = timeSyncUri ?? _defaultVoiceListUri;
+
+    var drmRetried = false;
+    var retries = 0;
+
+    while (true) {
+      WebSocket? ws;
+      final audio = BytesBuilder(copy: false);
+      var turnEnded = false;
+      try {
+        final connId = _connectId();
+        final uri = _withSecParams(wsBase, connectionId: connId);
+        ws = await WebSocket.connect(
+          uri.toString(),
+          headers: EdgeDrm.headersWithMuid(wssHeaders),
+        ).timeout(const Duration(seconds: 15));
+
+        final ts = _dateToString();
+        ws.add(
+          'X-Timestamp:$ts\r\n'
+          'Content-Type:application/json; charset=utf-8\r\n'
+          'Path:speech.config\r\n\r\n'
+          '{"context":{"synthesis":{"audio":{"metadataoptions":{'
+          '"sentenceBoundaryEnabled":"true","wordBoundaryEnabled":"false"'
+          '},'
+          '"outputFormat":"audio-24khz-48kbitrate-mono-mp3"'
+          '}}}}\r\n',
+        );
+        ws.add(
+          'X-RequestId:${_connectId()}\r\n'
+          'Content-Type:application/ssml+xml\r\n'
+          'X-Timestamp:${ts}Z\r\n'
+          'Path:ssml\r\n\r\n'
+          '$ssmlBody',
+        );
+
+        await for (final msg in ws.timeout(const Duration(seconds: 30))) {
+          if (msg is String) {
+            final path = _parseTextPath(msg);
+            if (path == 'turn.end') {
+              turnEnded = true;
+              break;
+            }
+          } else if (msg is List<int>) {
+            final frame = msg is Uint8List ? msg : Uint8List.fromList(msg);
+            final chunk = parseAudioFrame(frame);
+            if (chunk != null) audio.add(chunk);
+          }
+        }
+
+        if (!turnEnded) {
+          if (audio.isNotEmpty) {
+            throw Exception('Edge 語音連線提早中斷，音訊不完整');
+          }
+          throw const _ClosedBeforeAudioException();
+        }
+        if (audio.isEmpty) {
+          throw Exception('Edge 語音沒有回傳任何音訊（可能是文字無法朗讀或暫時不可用）');
+        }
+        return audio.takeBytes();
+      } on WebSocketException catch (e) {
+        if (!drmRetried) {
+          drmRetried = true;
+          final adjusted = await _syncClockSkew(syncBase);
+          if (adjusted) continue;
+        }
+        throw Exception('Edge 語音連線被拒絕（可能是系統時間偏差或微軟調整了驗證）：$e');
+      } on _ClosedBeforeAudioException {
+        if (retries < maxRetries) {
+          await Future<void>.delayed(retryDelay * (1 << retries));
+          retries++;
+          continue;
+        }
+        throw Exception('Edge 語音連線在送出音訊前中斷，請稍後再試');
+      } finally {
+        try {
+          await ws?.close();
+        } catch (_) {}
+      }
+    }
+  }
+}
+
+class _ClosedBeforeAudioException implements Exception {
+  const _ClosedBeforeAudioException();
 }
