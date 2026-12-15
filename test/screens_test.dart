@@ -323,6 +323,21 @@ void main() {
     await t.pumpWidget(MaterialApp(debugShowCheckedModeBanner: false, theme: AppTheme.light(), home: const TtsVoicesPage()));
     await settle(t);
     await shot(t, '29_tts_voices');
+    await AppStore.instance.set('azureKey', 'demo');
+    await AppStore.instance.set('azureRegion', 'eastasia');
+    await AppStore.instance.set('ttsVoice', 'azure:zh-TW-HsiaoChenNeural');
+    await t.pumpWidget(MaterialApp(debugShowCheckedModeBanner: false, theme: AppTheme.light(), home: const TtsVoicesPage()));
+    await settle(t);
+    await t.scrollUntilVisible(find.text('選擇微軟聲音'), 200, scrollable: find.byType(Scrollable).first);
+    await settle(t);
+    await shot(t, '33_azure_voices');
+    await t.tap(find.text('選擇微軟聲音'));
+    for (var i = 0; i < 6; i++) {
+      await settle(t);
+    }
+    await shot(t, '34_azure_picker');
+    await AppStore.instance.set('azureKey', '');
+    await AppStore.instance.set('ttsVoice', '');
     mgr.voices.clear();
   }, skip: !enabled);
 

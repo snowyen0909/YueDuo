@@ -172,6 +172,7 @@ class _SettingsPageState extends State<SettingsPage> {
               title: const Text('朗讀聲音'),
               subtitle: Text(() {
                 final id = store.getS('ttsVoice');
+                if (id.startsWith('azure:')) return '微軟：${id.substring(6)}';
                 final v = id.isEmpty ? null : OfflineVoiceManager.instance.byId(id);
                 return v == null ? '系統語音' : '離線：${v.name}';
               }()),

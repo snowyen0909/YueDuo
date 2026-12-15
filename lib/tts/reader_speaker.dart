@@ -9,6 +9,7 @@ import 'package:just_audio/just_audio.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../store.dart';
+import 'azure_tts.dart';
 import 'offline_voices.dart';
 
 abstract class ReaderSpeaker {
@@ -32,6 +33,7 @@ abstract class ReaderSpeaker {
   /// 依設定建立：ttsVoice 為空＝系統語音，否則為離線聲音 ID
   static ReaderSpeaker create() {
     final id = AppStore.instance.getS('ttsVoice');
+    if (id.startsWith('azure:') && AzureTts.configured) return AzureSpeaker(id.substring(6));
     if (id.isNotEmpty) {
       final v = OfflineVoiceManager.instance.byId(id);
       if (v != null) return OfflineSpeaker(v, sid: AppStore.instance.get<int?>('ttsSpeaker') ?? 0);
@@ -102,31 +104,83 @@ List<String> splitSentences(String text, {int max = 80}) {
   return merged.where((s) => RegExp(r'[\p{L}\p{N}]', unicode: true).hasMatch(s)).toList();
 }
 
-class OfflineSpeaker extends ReaderSpeaker {
-  final OfflineVoice voice;
-  final int sid;
-  double _speed;
+/// 播放一個音檔直到播完（可替換，方便測試）
+abstract class ClipPlayer {
+  /// 播完回傳 true；被 [stop] 打斷回傳 false
+  Future<bool> playToEnd(String path);
+  Future<void> stop();
+  void dispose();
+}
+
+class JustAudioClipPlayer implements ClipPlayer {
   final _player = AudioPlayer();
+
+  @override
+  Future<bool> playToEnd(String path) async {
+    await _player.setFilePath(path);
+    // 注意：just_audio 播完後 playing 仍是 true，再呼叫 play() 會立刻返回（這就是之前「唸兩句就停」的原因），
+    // 所以改成等 processingState 變成 completed（或被 stop 變成 idle）
+    final done = _player.processingStateStream
+        .firstWhere((s) => s == ProcessingState.completed || s == ProcessingState.idle);
+    _player.play();
+    final state = await done;
+    if (state == ProcessingState.completed) await _player.pause();
+    return state == ProcessingState.completed;
+  }
+
+  @override
+  Future<void> stop() => _player.stop();
+
+  @override
+  void dispose() => _player.dispose();
+}
+
+/// 先把文字合成成音檔、再用播放器播放的朗讀引擎（離線語音、微軟線上語音共用）
+abstract class ClipSpeaker extends ReaderSpeaker {
+  double _speed;
+
+  /// 測試時可以換成假的播放器
+  static ClipPlayer Function() playerFactory = JustAudioClipPlayer.new;
+  final ClipPlayer _player = playerFactory();
   final _cache = <String, Future<File>>{};
   int _token = 0;
   int _seq = 0;
 
-  OfflineSpeaker(this.voice, {this.sid = 0}) : _speed = _toSpeed(AppStore.instance.getD('ttsRate'));
+  ClipSpeaker() : _speed = _toSpeed(AppStore.instance.getD('ttsRate'));
 
   static double _toSpeed(double rate) => (rate / 0.5).clamp(0.5, 2.5);
 
-  Future<File> _synth(String text) => _cache.putIfAbsent('$_speed|$text', () async {
-        final (samples, rate) = await OfflineVoiceManager.instance.synthesize(voice, text, sid: sid, speed: _speed);
-        final f = File('${(await getTemporaryDirectory()).path}/tts_${identityHashCode(this)}_${_seq++}.wav');
-        await f.writeAsBytes(wavBytes(samples, rate));
+  double get speed => _speed;
+
+  /// 合成一小段，回傳音檔（副檔名決定格式）
+  Future<(Uint8List, String)> makeClip(String text, double speed);
+
+  Future<File> _synth(String text) {
+    final key = '$_speed|$text';
+    return _cache.putIfAbsent(key, () async {
+      try {
+        final (bytes, ext) = await makeClip(text, _speed);
+        final f = File('${(await getTemporaryDirectory()).path}/tts_${identityHashCode(this)}_${_seq++}.$ext');
+        await f.writeAsBytes(bytes);
         return f;
-      });
+      } catch (e) {
+        _cache.remove(key); // 失敗的不要留著，下次重試
+        rethrow;
+      }
+    });
+  }
 
   @override
   void prepare(String text) {
     for (final p in splitSentences(text, max: 60)) {
       _synth(p).ignore();
     }
+  }
+
+  /// 播放一個音檔，播完回傳 true；被停止或換段回傳 false
+  Future<bool> _playFile(File f, int token) async {
+    final ok = await _player.playToEnd(f.path);
+    return ok && token == _token;
   }
 
   @override
@@ -139,11 +193,7 @@ class OfflineSpeaker extends ReaderSpeaker {
           final f = await _synth(parts[i]);
           if (i + 1 < parts.length) _synth(parts[i + 1]).ignore();
           if (token != _token) return;
-          await _player.setFilePath(f.path);
-          if (token != _token) return;
-          await _player.play();
-          // play() 在播完、暫停或停止時結束
-          if (token != _token || _player.processingState != ProcessingState.completed) return;
+          if (!await _playFile(f, token)) return;
           _cache.remove('$_speed|${parts[i]}');
           f.delete().ignore();
         }
@@ -173,6 +223,27 @@ class OfflineSpeaker extends ReaderSpeaker {
       f.then((x) => x.delete()).ignore();
     }
   }
+}
+
+class OfflineSpeaker extends ClipSpeaker {
+  final OfflineVoice voice;
+  final int sid;
+  OfflineSpeaker(this.voice, {this.sid = 0});
+
+  @override
+  Future<(Uint8List, String)> makeClip(String text, double speed) async {
+    final (samples, rate) = await OfflineVoiceManager.instance.synthesize(voice, text, sid: sid, speed: speed);
+    return (wavBytes(samples, rate), 'wav');
+  }
+}
+
+class AzureSpeaker extends ClipSpeaker {
+  final String voice;
+  AzureSpeaker(this.voice);
+
+  @override
+  Future<(Uint8List, String)> makeClip(String text, double speed) async =>
+      (await AzureTts.synthesize(text, voice, speed: speed), 'mp3');
 }
 
 /// 把正文切成朗讀用的小段（到逗號為止），回傳 (在正文中的位置, 文字)；位置精確對應正文，用來高亮。

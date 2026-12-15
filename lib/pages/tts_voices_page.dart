@@ -6,6 +6,7 @@ import 'package:just_audio/just_audio.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../store.dart';
+import '../tts/azure_tts.dart';
 import '../tts/offline_voices.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
@@ -84,6 +85,135 @@ class _TtsVoicesPageState extends State<TtsVoicesPage> {
     }
   }
 
+  List<AzureVoice> _azureVoices = builtinAzureVoices;
+
+  String _azureName(String shortName) {
+    for (final v in _azureVoices) {
+      if (v.shortName == shortName) return '${v.localName}（${v.localeLabel}）';
+    }
+    return shortName;
+  }
+
+  Future<void> _previewAzure(String voice) async {
+    try {
+      final mp3 = await AzureTts.synthesize('天色漸暗，街燈一盞一盞亮起來。他翻開書，紙頁發出細微的聲響。', voice);
+      final f = File('${(await getTemporaryDirectory()).path}/azure_preview.mp3');
+      await f.writeAsBytes(mp3);
+      await _player.setFilePath(f.path);
+      await _player.play();
+    } catch (e) {
+      if (mounted) toast(context, '試聽失敗：${friendlyError(e)}');
+    }
+  }
+
+  Future<void> _editAzure() async {
+    final key = TextEditingController(text: AzureTts.key);
+    final region = TextEditingController(text: AzureTts.region.isEmpty ? 'eastasia' : AzureTts.region);
+    String? error;
+    var testing = false;
+    await showDialog<void>(
+      context: context,
+      builder: (d) => StatefulBuilder(
+        builder: (d, setD) => AlertDialog(
+          title: const Text('Azure 語音服務'),
+          content: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text(
+                '申請步驟：\n'
+                '1. 到 portal.azure.com 註冊（可用免費帳戶）\n'
+                '2. 建立資源，搜尋「語音服務」（Speech），定價層選「Free F0」\n'
+                '3. 建好後到「金鑰與端點」，複製「金鑰 1」和「位置／區域」',
+                style: TextStyle(fontSize: 13, height: 1.5),
+              ),
+              const SizedBox(height: 12),
+              TextField(controller: key, decoration: const InputDecoration(labelText: '金鑰'), autocorrect: false),
+              const SizedBox(height: 8),
+              TextField(controller: region, decoration: const InputDecoration(labelText: '區域（例如 eastasia、japaneast）'), autocorrect: false),
+              if (error != null) ...[
+                const SizedBox(height: 8),
+                Text(error!, style: TextStyle(color: Theme.of(d).colorScheme.error, fontSize: 13)),
+              ],
+            ]),
+          ),
+          actions: [
+            if (AzureTts.configured)
+              TextButton(
+                onPressed: () async {
+                  await store.set('azureKey', '');
+                  if (store.getS('ttsVoice').startsWith('azure:')) await store.set('ttsVoice', '');
+                  if (d.mounted) Navigator.pop(d);
+                },
+                child: const Text('清除'),
+              ),
+            TextButton(onPressed: () => Navigator.pop(d), child: const Text('取消')),
+            FilledButton(
+              onPressed: testing
+                  ? null
+                  : () async {
+                      setD(() {
+                        testing = true;
+                        error = null;
+                      });
+                      try {
+                        final list = await AzureTts.voices(key: key.text.trim(), region: region.text.trim().toLowerCase());
+                        await store.set('azureKey', key.text.trim());
+                        await store.set('azureRegion', region.text.trim().toLowerCase());
+                        _azureVoices = list.isEmpty ? builtinAzureVoices : list;
+                        if (d.mounted) Navigator.pop(d);
+                      } catch (e) {
+                        setD(() {
+                          testing = false;
+                          error = friendlyError(e);
+                        });
+                      }
+                    },
+              child: Text(testing ? '測試中…' : '儲存'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _pickAzureVoice() async {
+    try {
+      final list = await AzureTts.voices();
+      if (list.isNotEmpty) _azureVoices = list;
+    } catch (_) {}
+    if (!mounted) return;
+    final groups = <String, List<AzureVoice>>{};
+    for (final v in _azureVoices) {
+      groups.putIfAbsent(v.localeLabel, () => []).add(v);
+    }
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (c) => FractionallySizedBox(
+        heightFactor: 0.8,
+        child: ListenableBuilder(
+          listenable: store,
+          builder: (c, _) => ListView(children: [
+            for (final g in groups.entries) ...[
+              SectionTitle(g.key),
+              for (final v in g.value)
+                RadioListTile<String>(
+                  value: 'azure:${v.shortName}',
+                  groupValue: store.getS('ttsVoice'),
+                  onChanged: (x) => store.set('ttsVoice', x),
+                  title: Text('${v.localName}　${v.gender == 'Female' ? '女聲' : '男聲'}'),
+                  subtitle: Text(v.styles.isEmpty ? v.shortName : '${v.shortName}・${v.styles.length} 種情緒風格',
+                      style: const TextStyle(fontSize: 12)),
+                  secondary: IconButton(icon: const Icon(Icons.play_arrow), onPressed: () => _previewAzure(v.shortName)),
+                ),
+            ],
+          ]),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
@@ -118,7 +248,44 @@ class _TtsVoicesPageState extends State<TtsVoicesPage> {
                 title: const Text('系統語音'),
                 subtitle: const Text('iPhone 內建，可到「設定 → 輔助使用 → 朗讀內容 → 聲音」下載更好的聲音'),
               ),
+              if (current.startsWith('azure:'))
+                RadioListTile<String>(
+                  value: current,
+                  groupValue: current,
+                  onChanged: (_) {},
+                  title: Text('微軟 ${_azureName(current.substring(6))}'),
+                  subtitle: const Text('Azure 線上神經語音'),
+                  secondary: IconButton(
+                    icon: const Icon(Icons.play_arrow),
+                    onPressed: () => _previewAzure(current.substring(6)),
+                  ),
+                ),
               for (final v in mgr.voices) _voiceTile(v, current == v.id, cs),
+            ]),
+            const SectionTitle('微軟神經語音（線上）'),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
+              child: Text(
+                '曉曉、雲希、曉臻等微軟神經語音，透過微軟官方的 Azure 語音服務。'
+                '需要網路和你自己的 Azure 金鑰：免費方案每月可合成 50 萬字。',
+                style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant, height: 1.5),
+              ),
+            ),
+            GroupCard(children: [
+              ListTile(
+                leading: const Icon(Icons.key_outlined),
+                title: Text(AzureTts.configured ? 'Azure 金鑰已設定（${AzureTts.region}）' : '設定 Azure 金鑰'),
+                subtitle: AzureTts.configured ? null : const Text('沒有金鑰？點這裡看申請步驟'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: _editAzure,
+              ),
+              if (AzureTts.configured)
+                ListTile(
+                  leading: const Icon(Icons.record_voice_over_outlined),
+                  title: const Text('選擇微軟聲音'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: _pickAzureVoice,
+                ),
             ]),
             const SectionTitle('離線神經語音'),
             Padding(
