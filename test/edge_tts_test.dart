@@ -162,6 +162,12 @@ void main() {
         throwsFormatException,
       );
     });
+
+    test('splitEscapedUtf8 不切斷多位元組 UTF-8 字元與 XML 實體', () {
+      expect(EdgeTts.splitEscapedUtf8('中文字', maxBytes: 4), ['中', '文', '字']);
+      expect(EdgeTts.splitEscapedUtf8('ab&amp;cd', maxBytes: 5), ['ab', '&amp;', 'cd']);
+      expect(EdgeTts.splitEscapedUtf8('hello world', maxBytes: 7), ['hello', 'world']);
+    });
   });
 
   group('EdgeTts 網路層', () {
@@ -209,6 +215,7 @@ void main() {
     });
 
     test('synthesize() 完整 WebSocket 握手、組裝 MP3 與 403 校時重試', () => HttpOverrides.runWithHttpOverrides(() async {
+      AnalyzeUrl.client = http.Client();
       EdgeDrm.clockSkewSeconds = -600;
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       addTearDown(() => server.close(force: true));
@@ -269,6 +276,7 @@ void main() {
     }, _DirectHttpOverrides()));
 
     test('synthesize() 未收音訊前斷線會重試；部分音訊中斷或無音訊則拋錯', () => HttpOverrides.runWithHttpOverrides(() async {
+      AnalyzeUrl.client = http.Client();
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       addTearDown(() => server.close(force: true));
 

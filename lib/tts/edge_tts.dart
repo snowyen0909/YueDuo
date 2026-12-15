@@ -1,7 +1,6 @@
 // 微軟 Edge 線上神經語音（移植自 rany2/edge-tts v7.3+ 協定，含 Sec-MS-GEC v2 驗證）。
 // 免 Azure 金鑰；屬非官方介面，微軟若調整握手驗證可能需要更新。
 
-import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -442,11 +441,76 @@ class EdgeTts {
   static String ssml(String text, String voice, {double speed = 1.0, double pitch = 1.0}) {
     final fullVoice = normalizeVoice(voice);
     final escaped = _escapeXml(cleanText(text));
-    return "<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='en-US'>"
-        "<voice name='$fullVoice'>"
-        "<prosody pitch='${_formatPitchHz(pitch)}' rate='${_formatRate(speed)}' volume='+0%'>"
-        '$escaped'
-        '</prosody></voice></speak>';
+    return _buildSsmlFromEscaped(escaped, fullVoice, speed: speed, pitch: pitch);
+  }
+
+  static String _buildSsmlFromEscaped(
+    String escaped,
+    String fullVoice, {
+    double speed = 1.0,
+    double pitch = 1.0,
+  }) =>
+      "<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='en-US'>"
+      "<voice name='$fullVoice'>"
+      "<prosody pitch='${_formatPitchHz(pitch)}' rate='${_formatRate(speed)}' volume='+0%'>"
+      '$escaped'
+      '</prosody></voice></speak>';
+
+  /// 依 UTF-8 位元組上限切分已 XML 跳脫的文字，不切斷多位元組字元與 XML 實體（如 `&amp;`）。
+  static List<String> splitEscapedUtf8(String escaped, {int maxBytes = 4096}) {
+    if (maxBytes <= 0) throw ArgumentError('maxBytes must be positive');
+    var remaining = Uint8List.fromList(utf8.encode(escaped));
+    final chunks = <String>[];
+    while (remaining.length > maxBytes) {
+      var splitAt = -1;
+      for (var i = maxBytes - 1; i >= 0; i--) {
+        if (remaining[i] == 0x0A) {
+          splitAt = i;
+          break;
+        }
+      }
+      if (splitAt < 0) {
+        for (var i = maxBytes - 1; i >= 0; i--) {
+          if (remaining[i] == 0x20) {
+            splitAt = i;
+            break;
+          }
+        }
+      }
+      if (splitAt < 0) {
+        splitAt = maxBytes;
+        while (splitAt > 0 && (remaining[splitAt] & 0xC0) == 0x80) {
+          splitAt--;
+        }
+      }
+      while (splitAt > 0) {
+        var amp = -1;
+        for (var i = splitAt - 1; i >= 0; i--) {
+          if (remaining[i] == 0x26) {
+            amp = i;
+            break;
+          }
+          if (remaining[i] == 0x3B) {
+            break;
+          }
+        }
+        if (amp < 0) break;
+        splitAt = amp;
+      }
+      if (splitAt <= 0) {
+        if (remaining[0] == 0x20 || remaining[0] == 0x0A || remaining[0] == 0x0D || remaining[0] == 0x09) {
+          remaining = Uint8List.sublistView(remaining, 1);
+          continue;
+        }
+        throw ArgumentError('無法在 $maxBytes 位元組內安全切分文字');
+      }
+      final chunk = utf8.decode(Uint8List.sublistView(remaining, 0, splitAt)).trim();
+      if (chunk.isNotEmpty) chunks.add(chunk);
+      remaining = Uint8List.sublistView(remaining, splitAt);
+    }
+    final tail = utf8.decode(remaining).trim();
+    if (tail.isNotEmpty) chunks.add(tail);
+    return chunks;
   }
 
   /// 解析 WebSocket 二進位音訊幀：
@@ -622,6 +686,7 @@ class EdgeTts {
   }
 
   /// 透過 Edge WebSocket 合成語音，回傳 MP3 位元組。
+  /// 長文會自動依 4096 位元組安全分段合成並合併。
   static Future<Uint8List> synthesize(
     String text,
     String voice, {
@@ -632,10 +697,36 @@ class EdgeTts {
     int maxRetries = 2,
     Duration retryDelay = const Duration(milliseconds: 500),
   }) async {
-    final ssmlBody = ssml(text, voice, speed: speed, pitch: pitch);
+    final fullVoice = normalizeVoice(voice);
+    final chunks = splitEscapedUtf8(_escapeXml(cleanText(text)));
+    if (chunks.isEmpty) {
+      throw Exception('Edge 語音沒有可朗讀的文字');
+    }
     final wsBase = wsBaseUri ?? _defaultWssUri;
     final syncBase = timeSyncUri ?? _defaultVoiceListUri;
+    final total = BytesBuilder(copy: false);
 
+    for (final escapedChunk in chunks) {
+      final ssmlBody = _buildSsmlFromEscaped(escapedChunk, fullVoice, speed: speed, pitch: pitch);
+      final part = await _synthesizeChunk(
+        ssmlBody,
+        wsBase: wsBase,
+        syncBase: syncBase,
+        maxRetries: maxRetries,
+        retryDelay: retryDelay,
+      );
+      total.add(part);
+    }
+    return total.takeBytes();
+  }
+
+  static Future<Uint8List> _synthesizeChunk(
+    String ssmlBody, {
+    required Uri wsBase,
+    required Uri syncBase,
+    required int maxRetries,
+    required Duration retryDelay,
+  }) async {
     var drmRetried = false;
     var retries = 0;
 
@@ -710,7 +801,7 @@ class EdgeTts {
         throw Exception('Edge 語音連線在送出音訊前中斷，請稍後再試');
       } finally {
         try {
-          await ws?.close();
+          await ws?.close().timeout(const Duration(seconds: 2));
         } catch (_) {}
       }
     }
