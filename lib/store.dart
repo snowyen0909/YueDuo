@@ -34,6 +34,7 @@ class AppStore extends ChangeNotifier {
     'pageMode': 'slide', // slide / cover / scroll / none
     'ttsRate': 0.5,
     'ttsPitch': 1.0,
+    'ttsVolume': 1.0,
     'themeMode': 'system', // system / light / dark
     'shelfLayout': 'grid', // grid / list
     'webdavUrl': '',

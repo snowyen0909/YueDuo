@@ -25,8 +25,17 @@ abstract class ReaderSpeaker {
   /// 系統語速 0.2~1.0（0.5 為正常）
   Future<void> setRate(double rate);
 
+  /// 音量 0~1
+  Future<void> setVolume(double volume) async {}
+
+  /// 音調倍率 0.5~2.0（1 為正常）
+  Future<void> setPitch(double pitch) async {}
+
   /// 預先準備下一段（離線語音會先合成）
   void prepare(String text) {}
+
+  /// 換章載入時先撐住聲音（播靜音），避免在背景被 iOS 暫停
+  Future<void> hold() async {}
 
   void dispose() {}
 
@@ -46,34 +55,65 @@ class SystemSpeaker extends ReaderSpeaker {
   final _tts = FlutterTts();
   bool _ready = false;
 
+  /// 已經交給系統、還沒唸完的句子（依序）。
+  /// 先把下一兩句排進系統的佇列，句子之間就沒有空檔：
+  /// 在背景或鎖定螢幕時，App 只要一停下聲音就可能被 iOS 暫停，排好佇列才能一直唸下去。
+  final _queued = <String>[];
+
   Future<void> _init() async {
     if (_ready) return;
     _ready = true;
     try {
       await _tts.setSharedInstance(true);
       await _tts.setIosAudioCategory(IosTextToSpeechAudioCategory.playback, [
-        IosTextToSpeechAudioCategoryOptions.mixWithOthers,
         IosTextToSpeechAudioCategoryOptions.duckOthers,
-      ]);
+        IosTextToSpeechAudioCategoryOptions.interruptSpokenAudioAndMixWithOthers,
+      ], IosTextToSpeechAudioMode.spokenAudio);
       await _tts.setLanguage('zh-TW');
       await _tts.setSpeechRate(AppStore.instance.getD('ttsRate'));
       await _tts.setPitch(AppStore.instance.getD('ttsPitch'));
+      await _tts.setVolume(AppStore.instance.getD('ttsVolume'));
     } catch (_) {}
-    _tts.setCompletionHandler(() => onDone?.call());
+    _tts.setCompletionHandler(() {
+      if (_queued.isNotEmpty) _queued.removeAt(0);
+      onDone?.call();
+    });
     _tts.setErrorHandler((m) => onError?.call(m));
   }
 
   @override
   Future<void> speak(String text) async {
     await _init();
+    if (_queued.isNotEmpty && _queued.first == text) return; // 已經在唸
+    if (_queued.isNotEmpty) {
+      _queued.clear();
+      await _tts.stop();
+    }
+    _queued.add(text);
     await _tts.speak(text);
   }
 
   @override
-  Future<void> stop() async => _tts.stop();
+  void prepare(String text) {
+    if (!_ready || _queued.isEmpty || _queued.contains(text) || _queued.length >= 3) return;
+    _queued.add(text);
+    _tts.speak(text).ignore();
+  }
+
+  @override
+  Future<void> stop() async {
+    _queued.clear();
+    await _tts.stop();
+  }
 
   @override
   Future<void> setRate(double rate) async => _tts.setSpeechRate(rate);
+
+  @override
+  Future<void> setVolume(double volume) async => _tts.setVolume(volume);
+
+  @override
+  Future<void> setPitch(double pitch) async => _tts.setPitch(pitch);
 }
 
 /// 把一段文字切成短句（離線合成時一次合成整段會等太久）
@@ -110,15 +150,37 @@ abstract class ClipPlayer {
   Future<bool> playToEnd(String path);
   Future<void> stop();
   void dispose();
+
+  /// 等下一段合成時先播靜音，讓 iOS 不會在背景把 App 暫停
+  Future<void> keepAlive() async {}
+  Future<void> setVolume(double v) async {}
 }
 
 class JustAudioClipPlayer implements ClipPlayer {
   final _player = AudioPlayer();
   Completer<bool>? _cur;
 
+  static String? _silence;
+
+  @override
+  Future<void> keepAlive() async {
+    _silence ??= await () async {
+      final f = File('${(await getTemporaryDirectory()).path}/tts_silence.wav');
+      await f.writeAsBytes(wavBytes(Float32List(8000), 16000));
+      return f.path;
+    }();
+    await _player.setLoopMode(LoopMode.one);
+    await _player.setFilePath(_silence!);
+    _player.play();
+  }
+
+  @override
+  Future<void> setVolume(double v) => _player.setVolume(v);
+
   @override
   Future<bool> playToEnd(String path) async {
     final c = _cur = Completer<bool>();
+    await _player.setLoopMode(LoopMode.off);
     final duration = await _player.setFilePath(path);
     if (c.isCompleted) return c.future;
     // 只認這次 play() 之後的「播完」：播放器的狀態串流會先送出上一段留下的舊狀態
@@ -169,20 +231,27 @@ abstract class ClipSpeaker extends ReaderSpeaker {
   int _token = 0;
   int _seq = 0;
 
-  ClipSpeaker() : _speed = _toSpeed(AppStore.instance.getD('ttsRate'));
+  double _pitch = AppStore.instance.getD('ttsPitch');
+
+  ClipSpeaker() : _speed = _toSpeed(AppStore.instance.getD('ttsRate')) {
+    _player.setVolume(AppStore.instance.getD('ttsVolume')).ignore();
+  }
 
   static double _toSpeed(double rate) => (rate / 0.5).clamp(0.5, 2.5);
 
   double get speed => _speed;
 
   /// 合成一小段，回傳音檔（副檔名決定格式）
-  Future<(Uint8List, String)> makeClip(String text, double speed);
+  Future<(Uint8List, String)> makeClip(String text, double speed, double pitch);
+
+  String _key(String text) => '$_speed|$_pitch|$text';
 
   Future<File> _synth(String text) {
-    final key = '$_speed|$text';
+    final key = _key(text);
+    final speed = _speed, pitch = _pitch;
     return _cache.putIfAbsent(key, () async {
       try {
-        final (bytes, ext) = await makeClip(text, _speed);
+        final (bytes, ext) = await makeClip(text, speed, pitch);
         final f = File('${(await getTemporaryDirectory()).path}/tts_${identityHashCode(this)}_${_seq++}.$ext');
         await f.writeAsBytes(bytes);
         return f;
@@ -213,11 +282,18 @@ abstract class ClipSpeaker extends ReaderSpeaker {
     unawaited(() async {
       try {
         for (var i = 0; i < parts.length; i++) {
-          final f = await _synth(parts[i]);
+          final pending = _synth(parts[i]);
+          // 還沒合成好就先播靜音撐著（背景時不能讓聲音中斷）
+          var f = await Future.any<File?>([pending, Future.delayed(const Duration(milliseconds: 120), () => null)]);
+          if (f == null) {
+            if (token != _token) return;
+            await _player.keepAlive();
+            f = await pending;
+          }
           if (i + 1 < parts.length) _synth(parts[i + 1]).ignore();
           if (token != _token) return;
           if (!await _playFile(f, token)) return;
-          _cache.remove('$_speed|${parts[i]}');
+          _cache.remove(_key(parts[i]));
           f.delete().ignore();
         }
         if (token == _token) onDone?.call();
@@ -239,6 +315,17 @@ abstract class ClipSpeaker extends ReaderSpeaker {
   }
 
   @override
+  Future<void> setPitch(double pitch) async {
+    _pitch = pitch;
+  }
+
+  @override
+  Future<void> hold() => _player.keepAlive();
+
+  @override
+  Future<void> setVolume(double volume) => _player.setVolume(volume);
+
+  @override
   void dispose() {
     _token++;
     _player.dispose();
@@ -254,9 +341,13 @@ class OfflineSpeaker extends ClipSpeaker {
   OfflineSpeaker(this.voice, {this.sid = 0});
 
   @override
-  Future<(Uint8List, String)> makeClip(String text, double speed) async {
-    final (samples, rate) = await OfflineVoiceManager.instance.synthesize(voice, text, sid: sid, speed: speed);
-    return (wavBytes(samples, rate), 'wav');
+  Future<(Uint8List, String)> makeClip(String text, double speed, double pitch) async {
+    // 模型本身不能調音調：用較慢的語速合成，再把取樣率標高播放，
+    // 聲音變高、速度剛好抵銷回原本的語速（降低音調則相反）
+    final p = pitch.clamp(0.6, 1.6);
+    final (samples, rate) = await OfflineVoiceManager.instance
+        .synthesize(voice, text, sid: sid, speed: (speed / p).clamp(0.3, 3.0));
+    return (wavBytes(samples, (rate * p).round()), 'wav');
   }
 }
 
@@ -265,8 +356,8 @@ class AzureSpeaker extends ClipSpeaker {
   AzureSpeaker(this.voice);
 
   @override
-  Future<(Uint8List, String)> makeClip(String text, double speed) async =>
-      (await AzureTts.synthesize(text, voice, speed: speed), 'mp3');
+  Future<(Uint8List, String)> makeClip(String text, double speed, double pitch) async =>
+      (await AzureTts.synthesize(text, voice, speed: speed, pitch: pitch), 'mp3');
 }
 
 /// 把正文切成朗讀用的小段（到逗號為止），回傳 (在正文中的位置, 文字)；位置精確對應正文，用來高亮。

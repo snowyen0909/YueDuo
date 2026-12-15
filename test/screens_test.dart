@@ -426,6 +426,9 @@ void main() {
     state.debugTtsNext();
     await settle(t);
     await shot(t, '31_tts_highlight_next');
+    await t.tap(find.text('語速・音量・音調'));
+    await settle(t);
+    await shot(t, '35_tts_sliders');
     t.binding.defaultBinaryMessenger.setMockMethodCallHandler(const MethodChannel('flutter_tts'), null);
   }, skip: !enabled);
 

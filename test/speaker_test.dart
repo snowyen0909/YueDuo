@@ -1,11 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:legado_flutter/engine/analyze_url.dart';
+import 'package:legado_flutter/pages/audio_page.dart';
 import 'package:legado_flutter/store.dart';
 import 'package:legado_flutter/tts/azure_tts.dart';
 import 'package:legado_flutter/tts/reader_speaker.dart';
@@ -40,11 +41,17 @@ class _FakePlayer implements ClipPlayer {
 
   @override
   void dispose() {}
+
+  @override
+  Future<void> keepAlive() async {}
+
+  @override
+  Future<void> setVolume(double v) async {}
 }
 
 class _TextSpeaker extends ClipSpeaker {
   @override
-  Future<(Uint8List, String)> makeClip(String text, double speed) async => (Uint8List.fromList(utf8.encode(text)), 'txt');
+  Future<(Uint8List, String)> makeClip(String text, double speed, double pitch) async => (Uint8List.fromList(utf8.encode(text)), 'txt');
 }
 
 void main() {
@@ -89,6 +96,48 @@ void main() {
     expect(done, 0);
   });
 
+  test('有聲書：從書源結果找出音訊網址', () {
+    expect(resolveAudioUrl('https://cdn.x.com/a.mp3?sign=1&amp;t=2', '').$1.toString(), 'https://cdn.x.com/a.mp3?sign=1&t=2');
+    final (u, h) = resolveAudioUrl('https://cdn.x.com/a.m4a,{"headers":{"Referer":"https://x.com/"}}', '');
+    expect(u.toString(), 'https://cdn.x.com/a.m4a');
+    expect(h['Referer'], 'https://x.com/');
+    expect(resolveAudioUrl("https://cdn.x.com/b.mp3,{'headers':{'User-Agent':'abc'}}", '').$2['User-Agent'], 'abc');
+    expect(resolveAudioUrl('/audio/1.mp3', 'https://api.x.com/ch/9').$1.toString(), 'https://api.x.com/audio/1.mp3');
+    expect(resolveAudioUrl('//cdn.x.com/c.mp3', '').$1.toString(), 'https://cdn.x.com/c.mp3');
+    expect(resolveAudioUrl('播放直鏈：\n<audio src="https://cdn.x.com/d.mp3"></audio>', '').$1.toString(), 'https://cdn.x.com/d.mp3');
+    expect(() => resolveAudioUrl('本章內容是文字', ''), throwsFormatException);
+  });
+
+  test('系統語音：先把下一兩句排進佇列，唸完依序回報', () async {
+    final calls = <String>[];
+    TestWidgetsFlutterBinding.ensureInitialized();
+    const ch = MethodChannel('flutter_tts');
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(ch, (c) async {
+      if (c.method == 'speak') calls.add(c.arguments as String);
+      if (c.method == 'stop') calls.add('<stop>');
+      return 1;
+    });
+    final sp = SystemSpeaker();
+    var done = 0;
+    sp.onDone = () => done++;
+    await sp.speak('甲');
+    sp.prepare('乙');
+    sp.prepare('丙');
+    sp.prepare('丁'); // 最多排三句
+    expect(calls, ['甲', '乙', '丙']);
+    // 系統唸完「甲」
+    await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.handlePlatformMessage(
+        'flutter_tts', const StandardMethodCodec().encodeMethodCall(const MethodCall('speak.onComplete')), (_) {});
+    expect(done, 1);
+    await sp.speak('乙'); // 已經在佇列裡，不會重唸
+    sp.prepare('丙');
+    sp.prepare('丁');
+    expect(calls, ['甲', '乙', '丙', '丁']);
+    await sp.speak('戊'); // 跳到別句：清掉佇列重新開始
+    expect(calls.sublist(4), ['<stop>', '戊']);
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(ch, null);
+  });
+
   test('Azure：送出的 SSML、標頭與錯誤訊息', () async {
     late http.Request req;
     AnalyzeUrl.client = MockClient((r) async {
@@ -110,6 +159,7 @@ void main() {
     expect(req.headers['X-Microsoft-OutputFormat'], 'audio-24khz-48kbitrate-mono-mp3');
     expect(req.body, contains("xml:lang='zh-TW'"));
     expect(req.body, contains("rate='+50%'"));
+    expect(req.body, contains("pitch='+0%'"));
     expect(req.body, contains('&lt;你好&gt; &amp; 再見'));
     await expectLater(AzureTts.synthesize('x', 'v', key: 'bad', region: 'eastasia'), throwsA(predicate((e) => '$e'.contains('金鑰'))));
     final voices = await AzureTts.voices(key: 'good', region: 'eastasia');

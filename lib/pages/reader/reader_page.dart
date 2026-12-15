@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -851,7 +852,7 @@ class _ReaderPageState extends State<ReaderPage> {
     }
     _ttsVoice = want;
     final t = await _engine();
-    await t.setRate(store.getD('ttsRate'));
+    await _applyTtsSettings(t);
     _buildParas();
     // 從目前頁面（或捲動位置）的第一句開始
     final from = _paged && _pages.isNotEmpty ? _pages[_pi.clamp(0, _pages.length - 1)].start : _pos;
@@ -868,6 +869,7 @@ class _ReaderPageState extends State<ReaderPage> {
     if (!_speaking || _paused) return;
     if (_ttsIndex >= _paras.length) {
       if (_ci + 1 >= _chapters.length) return _stopTts();
+      _tts?.hold().ignore();
       await _open(_ci + 1);
       _buildParas();
       _ttsIndex = 0;
@@ -892,6 +894,10 @@ class _ReaderPageState extends State<ReaderPage> {
     await _tts?.speak(text);
     for (var k = 1; k <= 2 && _ttsIndex + k < _paras.length; k++) {
       _tts?.prepare(_paras[_ttsIndex + k].$2);
+    }
+    // 快唸完這章時先把下一章抓下來，換章時才不會停太久
+    if (_ttsIndex + 5 >= _paras.length && _ci + 1 < _chapters.length) {
+      _fetch(_ci + 1).then((_) {}, onError: (_) {});
     }
   }
 
@@ -942,8 +948,50 @@ class _ReaderPageState extends State<ReaderPage> {
     }
   }
 
+  bool _ttsSliders = false;
+
+  /// 朗讀設定的三條滑桿：語速、音量、音調（0~100）
+  Widget _ttsSlider(IconData icon, double value, ValueChanged<double> onChanged, ValueChanged<double> onEnd, Color fg) {
+    return SizedBox(
+      height: 40,
+      child: Row(children: [
+        Expanded(
+          child: SliderTheme(
+            data: SliderTheme.of(context).copyWith(
+              trackHeight: 3,
+              activeTrackColor: fg,
+              inactiveTrackColor: fg.withValues(alpha: 0.18),
+              thumbColor: fg,
+              overlayShape: const RoundSliderOverlayShape(overlayRadius: 16),
+            ),
+            child: Slider(value: value.clamp(0, 100), max: 100, onChanged: onChanged, onChangeEnd: onEnd),
+          ),
+        ),
+        Icon(icon, size: 22, color: fg),
+        SizedBox(
+          width: 40,
+          child: Text('${value.round()}', textAlign: TextAlign.right, style: TextStyle(color: fg, fontSize: 16, fontFeatures: const [FontFeature.tabularFigures()])),
+        ),
+        const SizedBox(width: 8),
+      ]),
+    );
+  }
+
+  // 語速：ttsRate 0.2~1.0（0.5 正常）↔ 20~100
+  // 音調：ttsPitch 0.5~2.0（1 正常）↔ 0~100（50 正常）
+  static double _pitchToUi(double p) => (50 + 50 * (log(p) / ln2)).clamp(0, 100);
+  static double _uiToPitch(double v) => pow(2, (v - 50) / 50).toDouble();
+
+  Future<void> _resumeAfterSetting() async {
+    // 改了語速或音調：從目前這句重新唸，讓設定馬上生效
+    if (!_speaking || _paused) return;
+    await _tts?.stop();
+    _speakCurrent();
+  }
+
   Widget _buildTtsBar() {
     final cs = Theme.of(context).colorScheme;
+    final fg = cs.onInverseSurface;
     return Positioned(
       left: 16,
       right: 16,
@@ -954,58 +1002,88 @@ class _ReaderPageState extends State<ReaderPage> {
         elevation: 6,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 8),
-          child: Row(children: [
-            IconButton(
-              color: cs.onInverseSurface,
-              icon: Icon(_paused ? Icons.play_arrow : Icons.pause),
-              onPressed: () async {
-                if (_paused) {
-                  setState(() => _paused = false);
-                  _speakCurrent();
-                } else {
-                  setState(() => _paused = true);
-                  await _tts?.stop();
-                }
-              },
-            ),
-            Icon(Icons.speed, size: 18, color: cs.onInverseSurface),
-            Expanded(
-              child: Slider(
-                value: store.getD('ttsRate'),
-                min: 0.2,
-                max: 1.0,
-                onChanged: (v) => store.set('ttsRate', v),
-                onChangeEnd: (v) => _tts?.setRate(v),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            if (_ttsSliders) ...[
+              const SizedBox(height: 10),
+              _ttsSlider(Icons.speed, store.getD('ttsRate') * 100, (v) => store.set('ttsRate', (v / 100).clamp(0.2, 1.0)),
+                  (v) async {
+                await _tts?.setRate(store.getD('ttsRate'));
+                _resumeAfterSetting();
+              }, fg),
+              _ttsSlider(Icons.volume_up_outlined, store.getD('ttsVolume') * 100, (v) {
+                store.set('ttsVolume', v / 100);
+                _tts?.setVolume(v / 100);
+              }, (_) {}, fg),
+              _ttsSlider(Icons.music_note_outlined, _pitchToUi(store.getD('ttsPitch')), (v) => store.set('ttsPitch', _uiToPitch(v)),
+                  (v) async {
+                await _tts?.setPitch(store.getD('ttsPitch'));
+                _resumeAfterSetting();
+              }, fg),
+              TextButton(
+                onPressed: () async {
+                  await store.set('ttsRate', 0.5);
+                  await store.set('ttsVolume', 1.0);
+                  await store.set('ttsPitch', 1.0);
+                  await _tts?.setRate(0.5);
+                  await _tts?.setVolume(1.0);
+                  await _tts?.setPitch(1.0);
+                  _resumeAfterSetting();
+                },
+                child: Text('恢復預設', style: TextStyle(color: fg.withValues(alpha: 0.8))),
               ),
-            ),
-            IconButton(
-              color: cs.onInverseSurface,
-              tooltip: '朗讀聲音',
-              icon: const Icon(Icons.record_voice_over_outlined),
-              onPressed: () async {
-                await _tts?.stop();
-                if (!mounted) return;
-                await Navigator.push(context, MaterialPageRoute(builder: (_) => const TtsVoicesPage()));
-                if (!mounted || !_speaking) return;
-                // 回來後用新的聲音從目前段落繼續
-                {
+              Divider(height: 1, color: fg.withValues(alpha: 0.15)),
+            ],
+            Row(children: [
+              IconButton(
+                color: fg,
+                icon: Icon(_paused ? Icons.play_arrow : Icons.pause),
+                onPressed: () async {
+                  if (_paused) {
+                    setState(() => _paused = false);
+                    _speakCurrent();
+                  } else {
+                    setState(() => _paused = true);
+                    await _tts?.stop();
+                  }
+                },
+              ),
+              const Spacer(),
+              TextButton.icon(
+                style: TextButton.styleFrom(foregroundColor: fg),
+                onPressed: () => setState(() => _ttsSliders = !_ttsSliders),
+                icon: Icon(_ttsSliders ? Icons.expand_more : Icons.tune, size: 20),
+                label: const Text('語速・音量・音調'),
+              ),
+              const Spacer(),
+              IconButton(
+                color: fg,
+                tooltip: '朗讀聲音',
+                icon: const Icon(Icons.record_voice_over_outlined),
+                onPressed: () async {
+                  await _tts?.stop();
+                  if (!mounted) return;
+                  await Navigator.push(context, MaterialPageRoute(builder: (_) => const TtsVoicesPage()));
+                  if (!mounted || !_speaking) return;
+                  // 回來後用新的聲音從目前段落繼續
                   _tts?.dispose();
                   _tts = null;
                   _ttsVoice = store.getS('ttsVoice');
-                  final t = await _engine();
-                  await t.setRate(store.getD('ttsRate'));
-                }
-                if (!_paused) _speakCurrent();
-              },
-            ),
-            IconButton(
-                color: cs.onInverseSurface,
-                icon: const Icon(Icons.close),
-                onPressed: _stopTts),
+                  await _applyTtsSettings(await _engine());
+                  if (!_paused) _speakCurrent();
+                },
+              ),
+              IconButton(color: fg, icon: const Icon(Icons.close), onPressed: _stopTts),
+            ]),
           ]),
         ),
       ),
     );
+  }
+
+  Future<void> _applyTtsSettings(ReaderSpeaker t) async {
+    await t.setRate(store.getD('ttsRate'));
+    await t.setVolume(store.getD('ttsVolume'));
+    await t.setPitch(store.getD('ttsPitch'));
   }
 }
 

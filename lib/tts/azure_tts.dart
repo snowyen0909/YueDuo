@@ -62,11 +62,14 @@ class AzureTts {
       .replaceAll('"', '&quot;')
       .replaceAll("'", '&apos;');
 
-  static String ssml(String text, String voice, double speed) {
+  static String ssml(String text, String voice, double speed, [double pitch = 1.0]) {
     final lang = voice.split('-').take(2).join('-');
-    final rate = ((speed - 1) * 100).round();
+    String pct(double x) {
+      final v = ((x - 1) * 100).round();
+      return '${v >= 0 ? '+' : ''}$v%';
+    }
     return "<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='$lang'>"
-        "<voice name='$voice'><prosody rate='${rate >= 0 ? '+' : ''}$rate%'>${_escape(text)}</prosody></voice></speak>";
+        "<voice name='$voice'><prosody rate='${pct(speed)}' pitch='${pct(pitch.clamp(0.5, 1.5))}'>${_escape(text)}</prosody></voice></speak>";
   }
 
   static Exception _error(int code, String body) => Exception(switch (code) {
@@ -77,7 +80,7 @@ class AzureTts {
       });
 
   /// 合成，回傳 MP3
-  static Future<Uint8List> synthesize(String text, String voice, {double speed = 1.0, String? key, String? region}) async {
+  static Future<Uint8List> synthesize(String text, String voice, {double speed = 1.0, double pitch = 1.0, String? key, String? region}) async {
     final k = key ?? AzureTts.key, r = region ?? AzureTts.region;
     if (k.isEmpty || r.isEmpty) throw Exception('還沒有設定 Azure 金鑰');
     final resp = await AnalyzeUrl.client
@@ -89,7 +92,7 @@ class AzureTts {
             'X-Microsoft-OutputFormat': 'audio-24khz-48kbitrate-mono-mp3',
             'User-Agent': 'legado-flutter',
           },
-          body: utf8.encode(ssml(text, voice, speed)),
+          body: utf8.encode(ssml(text, voice, speed, pitch)),
         )
         .timeout(const Duration(seconds: 30));
     if (resp.statusCode != 200) throw _error(resp.statusCode, resp.body);
