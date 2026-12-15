@@ -16,6 +16,8 @@ import 'package:legado_flutter/models/book_source.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class FakeHost implements JsHost {
+  @override
+  Future<String?> verificationCode(String imageUrl) async => null;
   final toasts = <String>[];
   final opened = <String>[];
   String? Function(String html)? onAwait;

@@ -6,6 +6,10 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:legado_flutter/pages/video_page.dart';
+import 'package:video_player_platform_interface/video_player_platform_interface.dart';
+
+import 'fake_video.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:legado_flutter/engine/analyze_url.dart';
@@ -462,6 +466,25 @@ void main() {
       t.binding.defaultBinaryMessenger.setMockMethodCallHandler(const MethodChannel('flutter_tts'), null);
     });
   }
+
+  testWidgets('影片播放頁', (t) async {
+    await prepare(t);
+    VideoPlayerPlatform.instance = FakeVideoPlatform();
+    AppStore.instance.sources.add(BookSource({
+      'bookSourceUrl': 'https://m.v.com', 'bookSourceName': 'Y5影院', 'bookSourceType': 4,
+      'ruleContent': {'content': "<js>'https://cdn.v.com/1/index.m3u8'</js>"},
+    }));
+    final book = Book(name: '武动乾坤 第七季', bookUrl: 'https://m.v.com/detail/1', origin: 'https://m.v.com', originName: 'Y5影院', type: 4);
+    final chapters = [for (var i = 1; i <= 26; i++) BookChapter('第$i集', 'https://a.com/c/$i', i - 1)];
+    await t.pumpWidget(MaterialApp(debugShowCheckedModeBanner: false, theme: AppTheme.light(), home: VideoPage(book: book, chapters: chapters, index: 2)));
+    for (var i = 0; i < 8; i++) {
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+      await t.pump(const Duration(milliseconds: 50));
+    }
+    await shot(t, '36_video');
+    await t.pumpWidget(const SizedBox());
+    await t.pump(const Duration(seconds: 4));
+  }, skip: !enabled);
 
   testWidgets('仿真翻頁：右→左（鏡像）', (t) async {
     await prepare(t);

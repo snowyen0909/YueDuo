@@ -6,6 +6,7 @@ import 'package:json_path/json_path.dart';
 import 'package:xpath_selector/xpath_selector.dart';
 import 'package:xpath_selector_html_parser/xpath_selector_html_parser.dart';
 
+import '../aidoku/selector.dart';
 import '../models/book.dart';
 import '../models/book_source.dart';
 import 'js_engine.dart';
@@ -379,7 +380,10 @@ class AnalyzeRule {
     var exclude = false;
     String? rangeSpec;
 
-    if (seg.endsWith(']') && seg.contains('[')) {
+    // 只有 [0]、[1:3]、[!0,2]、[-1] 這類才是索引；[property=og:title] 這種是 CSS 屬性選擇器
+    if (seg.endsWith(']') &&
+        seg.contains('[') &&
+        RegExp(r'^!?[\s\d:,\-]+$').hasMatch(seg.substring(seg.lastIndexOf('[') + 1, seg.length - 1))) {
       final i = seg.lastIndexOf('[');
       base = seg.substring(0, i);
       var spec = seg.substring(i + 1, seg.length - 1).trim();
@@ -507,10 +511,25 @@ class AnalyzeRule {
       s.replaceAllMapped(RegExp(r'([^\w-])'), (m) => '\\${m.group(1)}');
 
   List<Node> _cssSelect(dynamic node, String selector) {
+    List<Node> run(String sel) {
+      if (node is Document) return node.querySelectorAll(sel);
+      if (node is Element) return node.querySelectorAll(sel);
+      if (node is DocumentFragment) return node.querySelectorAll(sel);
+      return [];
+    }
+
     try {
-      if (node is Document) return node.querySelectorAll(selector);
-      if (node is Element) return node.querySelectorAll(selector);
-      if (node is DocumentFragment) return node.querySelectorAll(selector);
+      return run(selector);
+    } catch (_) {}
+    // jsoup 允許屬性值不加引號（例如 meta[property=og:title]），package:html 不允許：補上引號再試
+    try {
+      final quoted = selector.replaceAllMapped(
+          RegExp(r'''\[\s*([^\]\s~|^$*!=]+)\s*([~|^$*!]?=)\s*([^\]"']+?)\s*\]'''), (m) => '[${m[1]}${m[2]}"${m[3]}"]');
+      if (quoted != selector) return run(quoted);
+    } catch (_) {}
+    // 最後用相容 jsoup 語法的選擇器
+    try {
+      if (node is Node) return jsoupSelect(node, selector);
     } catch (_) {}
     return [];
   }

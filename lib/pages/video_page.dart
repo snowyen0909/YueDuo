@@ -1,0 +1,383 @@
+// 影視書源（bookSourceType 4）的播放頁：上方影片、下方選集。
+
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:video_player/video_player.dart';
+
+import '../engine/web_book.dart';
+import '../models/book.dart';
+import '../services/book_cache.dart';
+import '../services/debug_log.dart';
+import '../store.dart';
+import 'audio_page.dart' show resolveAudioUrl;
+
+class VideoPage extends StatefulWidget {
+  final Book book;
+  final List<BookChapter> chapters;
+  final int index;
+  const VideoPage({super.key, required this.book, required this.chapters, required this.index});
+
+  @override
+  State<VideoPage> createState() => _VideoPageState();
+}
+
+class _VideoPageState extends State<VideoPage> {
+  VideoPlayerController? _ctl;
+  late int _ci = widget.index;
+  bool _loading = false;
+  String? _error;
+  bool _controls = true;
+  Timer? _hide;
+  Timer? _save;
+  double _speed = 1.0;
+  final _detail = StringBuffer();
+  bool _ended = false;
+
+  /// 全螢幕頁面不在這個頁面的 build 裡，狀態改變時用它通知
+  final _ui = ValueNotifier(0);
+
+  @override
+  void setState(VoidCallback fn) {
+    super.setState(fn);
+    _ui.value++;
+  }
+
+  Book get book => widget.book;
+
+  @override
+  void initState() {
+    super.initState();
+    _play(_ci, resume: _ci == book.durChapterIndex);
+    _save = Timer.periodic(const Duration(seconds: 5), (_) => _saveProgress());
+  }
+
+  @override
+  void dispose() {
+    _saveProgress();
+    _hide?.cancel();
+    _save?.cancel();
+    _ctl?.removeListener(_onTick);
+    _ctl?.dispose();
+    _ui.dispose();
+    SystemChrome.setPreferredOrientations(const []);
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    super.dispose();
+  }
+
+  void _log(String m) {
+    _detail.writeln(m);
+    DebugLog.add('影片', m);
+  }
+
+  void _saveProgress() {
+    final c = _ctl;
+    if (c == null || !c.value.isInitialized) return;
+    book.durChapterIndex = _ci;
+    book.durChapterTitle = widget.chapters[_ci].title;
+    book.durChapterPos = c.value.position.inMilliseconds;
+    book.totalChapters = widget.chapters.length;
+    AppStore.instance.saveProgress(book);
+  }
+
+  void _onTick() {
+    final c = _ctl;
+    if (c == null || !mounted) return;
+    final v = c.value;
+    if (v.hasError && _error == null) {
+      _log('播放錯誤：${v.errorDescription}');
+      setState(() => _error = '播放失敗：${v.errorDescription}');
+      return;
+    }
+    // 播完自動下一集
+    if (v.isInitialized && !_ended && v.duration > Duration.zero && v.position >= v.duration - const Duration(milliseconds: 300) && !v.isPlaying) {
+      _ended = true;
+      if (_ci + 1 < widget.chapters.length) {
+        _play(_ci + 1);
+        return;
+      }
+    }
+    setState(() {});
+  }
+
+  Future<void> _play(int i, {bool resume = false}) async {
+    _saveProgress();
+    final old = _ctl;
+    setState(() {
+      _ci = i;
+      _loading = true;
+      _error = null;
+      _ctl = null;
+      _ended = false;
+    });
+    old?.removeListener(_onTick);
+    old?.dispose();
+    _detail.clear();
+    final ch = widget.chapters[i];
+    try {
+      final source = AppStore.instance.sourceOf(book.origin);
+      _log('第 ${i + 1} 集：${ch.title}');
+      String? raw;
+      Object? fetchError;
+      if (source != null) {
+        try {
+          raw = await WebBook(source).getContentRaw(ch, book: book);
+        } catch (e) {
+          fetchError = e;
+          _log('向書源取得內容失敗：$e');
+        }
+      }
+      if (raw == null || raw.trim().isEmpty) raw = await BookCache.getContent(book, ch);
+      if (raw == null || raw.trim().isEmpty) throw fetchError ?? Exception(source == null ? '找不到書源' : '書源沒有回傳播放網址');
+      _log('書源回傳：${raw.length > 300 ? '${raw.substring(0, 300)}…' : raw}');
+      final (uri, headers) = resolveAudioUrl(raw, ch.url.startsWith('http') ? ch.url : (source?.url ?? ''));
+      _log('播放網址：$uri');
+      BookCache.putContent(book, ch, uri.toString());
+      final h = {...?source?.headers, ...headers}..remove('Accept');
+      final c = VideoPlayerController.networkUrl(uri, httpHeaders: h,
+          formatHint: uri.path.endsWith('.m3u8') ? VideoFormat.hls : null);
+      await c.initialize().timeout(const Duration(seconds: 40));
+      if (!mounted || _ci != i) {
+        c.dispose();
+        return;
+      }
+      _log('影片長度 ${c.value.duration}，尺寸 ${c.value.size}');
+      if (resume && book.durChapterPos > 0 && book.durChapterPos < c.value.duration.inMilliseconds - 5000) {
+        await c.seekTo(Duration(milliseconds: book.durChapterPos));
+      }
+      await c.setPlaybackSpeed(_speed);
+      c.addListener(_onTick);
+      _ctl = c;
+      _saveProgress();
+      await c.play();
+      _autoHide();
+    } catch (e) {
+      _log('錯誤：$e');
+      _error = '$e'.replaceFirst('Exception: ', '').replaceFirst('FormatException: ', '');
+    }
+    if (mounted) setState(() => _loading = false);
+  }
+
+  void _autoHide() {
+    _hide?.cancel();
+    _hide = Timer(const Duration(seconds: 3), () {
+      if (mounted && (_ctl?.value.isPlaying ?? false)) setState(() => _controls = false);
+    });
+  }
+
+  void _tap() {
+    setState(() => _controls = !_controls);
+    if (_controls) _autoHide();
+  }
+
+  String _fmt(Duration d) {
+    final m = d.inMinutes.remainder(60).toString().padLeft(2, '0');
+    final s = d.inSeconds.remainder(60).toString().padLeft(2, '0');
+    return d.inHours > 0 ? '${d.inHours}:$m:$s' : '$m:$s';
+  }
+
+  Future<void> _fullscreen() async {
+    await SystemChrome.setPreferredOrientations([DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]);
+    await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    if (!mounted) return;
+    await Navigator.push(
+      context,
+      PageRouteBuilder(
+        opaque: true,
+        pageBuilder: (_, __, ___) => Scaffold(
+          backgroundColor: Colors.black,
+          body: Builder(builder: (c) => _player(fullscreen: true, onExit: () => Navigator.pop(c))),
+        ),
+      ),
+    );
+    await SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
+    await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    await SystemChrome.setPreferredOrientations(const []);
+  }
+
+  Widget _player({bool fullscreen = false, VoidCallback? onExit}) {
+    return ValueListenableBuilder(
+      valueListenable: _ui,
+      builder: (context, _, __) => ListenableBuilder(
+        listenable: _ctl ?? _ui,
+        builder: (context, _) => _playerBody(context, fullscreen, onExit),
+      ),
+    );
+  }
+
+  Widget _playerBody(BuildContext context, bool fullscreen, VoidCallback? onExit) {
+    final c = _ctl;
+    final ready = c != null && c.value.isInitialized;
+    {
+      {
+        final v = c?.value;
+        return GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: _tap,
+          onDoubleTap: () => v?.isPlaying == true ? c!.pause() : c?.play(),
+          child: Container(
+            color: Colors.black,
+            child: Stack(alignment: Alignment.center, children: [
+              if (ready) Center(child: AspectRatio(aspectRatio: v!.aspectRatio, child: VideoPlayer(c))),
+              if (_loading || (ready && v!.isBuffering)) const CircularProgressIndicator(color: Colors.white),
+              if (_error != null && !ready)
+                Padding(
+                  padding: const EdgeInsets.all(20),
+                  child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    Text(_error!, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white70, fontSize: 13)),
+                    const SizedBox(height: 8),
+                    Row(mainAxisSize: MainAxisSize.min, children: [
+                      TextButton(onPressed: () => _play(_ci), child: const Text('重試')),
+                      TextButton(onPressed: _showDetail, child: const Text('詳細資訊')),
+                    ]),
+                  ]),
+                ),
+              if (_controls && ready) ...[
+                Positioned.fill(child: IgnorePointer(child: Container(color: Colors.black26))),
+                IconButton(
+                  iconSize: 56,
+                  color: Colors.white,
+                  icon: Icon(v!.isPlaying ? Icons.pause_circle_filled : Icons.play_circle_fill),
+                  onPressed: () {
+                    v.isPlaying ? c.pause() : c.play();
+                    _autoHide();
+                  },
+                ),
+                Positioned(
+                  left: 8,
+                  right: 8,
+                  bottom: 0,
+                  child: Row(children: [
+                    Text(_fmt(v.position), style: const TextStyle(color: Colors.white, fontSize: 12)),
+                    Expanded(
+                      child: SliderTheme(
+                        data: SliderTheme.of(context).copyWith(
+                          trackHeight: 2,
+                          thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
+                          activeTrackColor: Colors.white,
+                          inactiveTrackColor: Colors.white24,
+                          thumbColor: Colors.white,
+                        ),
+                        child: Slider(
+                          max: v.duration.inMilliseconds.toDouble().clamp(1, double.infinity),
+                          value: v.position.inMilliseconds.toDouble().clamp(0, v.duration.inMilliseconds.toDouble().clamp(1, double.infinity)),
+                          onChanged: (x) {
+                            c.seekTo(Duration(milliseconds: x.round()));
+                            _autoHide();
+                          },
+                        ),
+                      ),
+                    ),
+                    Text(_fmt(v.duration), style: const TextStyle(color: Colors.white, fontSize: 12)),
+                    IconButton(
+                      color: Colors.white,
+                      icon: Icon(fullscreen ? Icons.fullscreen_exit : Icons.fullscreen),
+                      onPressed: fullscreen ? onExit : _fullscreen,
+                    ),
+                  ]),
+                ),
+                if (fullscreen)
+                  Positioned(
+                    left: 8,
+                    top: 8,
+                    child: IconButton(color: Colors.white, icon: const Icon(Icons.arrow_back), onPressed: onExit),
+                  ),
+              ],
+            ]),
+          ),
+        );
+      }
+    }
+  }
+
+  void _showDetail() {
+    final text = _detail.toString();
+    showDialog<void>(
+      context: context,
+      builder: (d) => AlertDialog(
+        title: const Text('詳細資訊'),
+        content: SingleChildScrollView(child: SelectableText(text, style: const TextStyle(fontSize: 12))),
+        actions: [
+          TextButton(onPressed: () => Clipboard.setData(ClipboardData(text: text)), child: const Text('複製')),
+          TextButton(onPressed: () => Navigator.pop(d), child: const Text('關閉')),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final chapters = widget.chapters;
+    return Scaffold(
+      appBar: AppBar(title: Text(book.name)),
+      body: Column(children: [
+        SizedBox(
+          width: double.infinity,
+          height: (MediaQuery.of(context).size.width * 9 / 16).clamp(0, MediaQuery.of(context).size.height * 0.45),
+          child: _player(),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 8, 4),
+          child: Row(children: [
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(chapters[_ci].title, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+                const SizedBox(height: 2),
+                Text('${book.originName}・共 ${chapters.length} 集', style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant)),
+              ]),
+            ),
+            PopupMenuButton<double>(
+              tooltip: '倍速',
+              initialValue: _speed,
+              onSelected: (s) {
+                setState(() => _speed = s);
+                _ctl?.setPlaybackSpeed(s);
+              },
+              itemBuilder: (_) => [for (final s in [0.75, 1.0, 1.25, 1.5, 2.0]) PopupMenuItem(value: s, child: Text('${s}x'))],
+              child: Padding(
+                padding: const EdgeInsets.all(8),
+                child: Row(children: [const Icon(Icons.speed, size: 20), const SizedBox(width: 4), Text('${_speed}x')]),
+              ),
+            ),
+            IconButton(
+              tooltip: '下一集',
+              onPressed: _ci + 1 < chapters.length ? () => _play(_ci + 1) : null,
+              icon: const Icon(Icons.skip_next),
+            ),
+          ]),
+        ),
+        const Divider(height: 16),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+          child: Align(alignment: Alignment.centerLeft, child: Text('選集', style: TextStyle(fontWeight: FontWeight.w600, color: cs.onSurfaceVariant))),
+        ),
+        Expanded(
+          child: GridView.builder(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+            gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(maxCrossAxisExtent: 110, mainAxisExtent: 44, crossAxisSpacing: 8, mainAxisSpacing: 8),
+            itemCount: chapters.length,
+            itemBuilder: (_, i) {
+              final sel = i == _ci;
+              return Material(
+                color: sel ? cs.primaryContainer : cs.surfaceContainerHighest,
+                borderRadius: BorderRadius.circular(10),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(10),
+                  onTap: sel ? null : () => _play(i),
+                  child: Center(
+                    child: Text(chapters[i].title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 13, color: sel ? cs.onPrimaryContainer : cs.onSurface, fontWeight: sel ? FontWeight.w600 : null)),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ]),
+    );
+  }
+}

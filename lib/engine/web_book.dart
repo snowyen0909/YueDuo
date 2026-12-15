@@ -14,7 +14,7 @@ class WebBook {
   final BookSource source;
   WebBook(this.source);
 
-  Future<StrResponse> _fetch(String url, {String? key, int page = 1, String base = '', Book? book}) async {
+  Future<StrResponse> _fetch(String url, {String? key, int page = 1, String base = '', Book? book, bool throwOnHttpError = true}) async {
     final au = await JsEngine.run(() => AnalyzeUrl(
           url,
           baseUrl: base.isEmpty ? source.url : base,
@@ -23,7 +23,7 @@ class WebBook {
           headers: source.headers,
           source: source,
         ));
-    return au.getStrResponse();
+    return au.getStrResponse(throwOnHttpError: throwOnHttpError);
   }
 
   AnalyzeRule _rule(dynamic content, String baseUrl, {Book? book, BookChapter? chapter, String? key}) =>
@@ -215,7 +215,10 @@ class WebBook {
     var url = chapter.url;
     for (var i = 0; i < 30; i++) {
       visited.add(url);
-      final res = await _fetch(url, book: book);
+      // 正文規則是 JS 時（常自己再呼叫 API），網頁回 4xx 也照樣交給規則處理，跟閱讀一樣
+      final ruleText = r['content'] ?? '';
+      final jsRule = ruleText.contains('<js>') || ruleText.trimLeft().startsWith('@js:');
+      final res = await _fetch(url, book: book, throwOnHttpError: !jsRule);
       final (text, next) = await JsEngine.run(() {
         final ar = _rule(res.body, res.url, book: book, chapter: chapter);
         var t = ar.getString(r['content'] ?? '');
@@ -244,14 +247,17 @@ class WebBook {
     var url = chapter.url;
     for (var i = 0; i < 50; i++) {
       visited.add(url);
-      final res = await _fetch(url, book: book);
+      // 正文規則是 JS 時（常自己再呼叫 API），網頁回 4xx 也照樣交給規則處理，跟閱讀一樣
+      final ruleText = r['content'] ?? '';
+      final jsRule = ruleText.contains('<js>') || ruleText.trimLeft().startsWith('@js:');
+      final res = await _fetch(url, book: book, throwOnHttpError: !jsRule);
       final (text, next) = await JsEngine.run(() {
         final ar = _rule(res.body, res.url, book: book, chapter: chapter);
-        final t = source.type == 1
+        final t = (source.type == 1 || source.type == 4)
             ? ar.getString(r['content'] ?? '', isUrl: true)
             : _absolutizeImages(ar.getString(r['content'] ?? ''), res.url);
         final nextRule = r['nextContentUrl'] ?? '';
-        final n = nextRule.isEmpty || source.type == 1 ? '' : ar.getString(nextRule, isUrl: true);
+        final n = nextRule.isEmpty || source.type == 1 || source.type == 4 ? '' : ar.getString(nextRule, isUrl: true);
         return (t, n);
       });
       parts.add(text);

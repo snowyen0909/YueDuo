@@ -45,12 +45,13 @@ class _SearchPageState extends State<SearchPage> {
     'text': ['小說', '小说', '文字', '轻小说', '輕小說'],
     'comic': ['漫畫', '漫画', 'comic', 'manga'],
     'audio': ['有聲', '有声', '听书', '聽書', '音頻', '音频'],
+    'video': ['影視', '影视', '影院', '視頻', '视频', '電影', '电影', '短劇', '短剧'],
   };
 
   /// 書源是否符合目前的類型（書源類型相符，或分組／名稱有對應關鍵字；「聚合」書源全部都算）
   static bool kindMatches(BookSource s, String kind) {
     if (kind == 'all') return true;
-    final type = switch (kind) { 'comic' => 2, 'audio' => 1, _ => 0 };
+    final type = switch (kind) { 'comic' => 2, 'audio' => 1, 'video' => 4, _ => 0 };
     if (s.type == type) return true;
     final text = '${s.group} ${s.name}'.toLowerCase();
     if (text.contains('聚合')) return true;
@@ -178,9 +179,10 @@ class _SearchPageState extends State<SearchPage> {
                 style: const ButtonStyle(visualDensity: VisualDensity.compact),
                 segments: const [
                   ButtonSegment(value: 'all', label: Text('全部')),
-                  ButtonSegment(value: 'text', icon: Icon(Icons.menu_book_outlined, size: 16), label: Text('小說')),
-                  ButtonSegment(value: 'comic', icon: Icon(Icons.photo_library_outlined, size: 16), label: Text('漫畫')),
-                  ButtonSegment(value: 'audio', icon: Icon(Icons.headphones_outlined, size: 16), label: Text('有聲')),
+                  ButtonSegment(value: 'text', label: Text('小說')),
+                  ButtonSegment(value: 'comic', label: Text('漫畫')),
+                  ButtonSegment(value: 'audio', label: Text('有聲')),
+                  ButtonSegment(value: 'video', label: Text('影片')),
                 ],
                 selected: {_kind},
                 onSelectionChanged: (v) async {
@@ -380,6 +382,7 @@ class _ResultTile extends StatelessWidget {
                 Tag('${group.books.length} 個來源'),
                 if (b.type == 1) ...[const SizedBox(width: 4), const Tag('有聲')],
                 if (b.type == 2) ...[const SizedBox(width: 4), const Tag('漫畫')],
+                if (b.type == 4) ...[const SizedBox(width: 4), const Tag('影片')],
               ]),
               if (kinds.isNotEmpty) ...[
                 const SizedBox(height: 6),

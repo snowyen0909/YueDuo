@@ -11,6 +11,7 @@ import '../ui/widgets.dart';
 import 'audio_page.dart';
 import 'manga_page.dart';
 import 'reader/reader_page.dart';
+import 'video_page.dart';
 
 /// 取得目錄：先上網抓，失敗時用離線快取；成功就更新快取。
 /// 回傳 (目錄, 詳情頁回應)。
@@ -71,6 +72,7 @@ Future<void> openReader(
   final Widget page = switch (book.type) {
     1 => AudioPage(book: book, chapters: chapters, index: i),
     2 => MangaPage(book: book, chapters: chapters, index: i),
+    4 => VideoPage(book: book, chapters: chapters, index: i),
     _ => ReaderPage(book: book, chapters: chapters, index: i),
   };
   return Navigator.push(context, MaterialPageRoute(builder: (_) => page));

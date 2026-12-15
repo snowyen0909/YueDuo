@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 
 import '../engine/js_engine.dart';
@@ -51,6 +53,54 @@ class AppJsHost implements JsHost {
     if (nav == null) return null;
     return nav.push<String>(
       MaterialPageRoute(builder: (_) => BrowserPage(url: url, html: html, title: title, awaitResult: true)),
+    );
+  }
+
+  @override
+  Future<String?> verificationCode(String imageUrl) async {
+    final ctx = navigatorKey.currentContext;
+    if (ctx == null) return null;
+    Widget image;
+    if (imageUrl.startsWith('data:')) {
+      final comma = imageUrl.indexOf(',');
+      try {
+        image = Image.memory(base64Decode(imageUrl.substring(comma + 1).trim()), fit: BoxFit.contain);
+      } catch (_) {
+        image = const Text('驗證碼圖片無法顯示');
+      }
+    } else {
+      image = Image.network(imageUrl, fit: BoxFit.contain, errorBuilder: (_, __, ___) => const Text('驗證碼圖片載入失敗'));
+    }
+    final ctl = TextEditingController();
+    return showDialog<String>(
+      context: ctx,
+      barrierDismissible: false,
+      builder: (c) => AlertDialog(
+        title: const Text('輸入驗證碼'),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          Container(
+            height: 72,
+            width: double.infinity,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(8)),
+            child: image,
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: ctl,
+            autofocus: true,
+            autocorrect: false,
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontSize: 20, letterSpacing: 4),
+            decoration: const InputDecoration(hintText: '圖片中的文字'),
+            onSubmitted: (v) => Navigator.pop(c, v.trim()),
+          ),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c), child: const Text('取消')),
+          FilledButton(onPressed: () => Navigator.pop(c, ctl.text.trim()), child: const Text('確定')),
+        ],
+      ),
     );
   }
 

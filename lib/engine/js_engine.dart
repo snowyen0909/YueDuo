@@ -46,6 +46,9 @@ abstract class JsHost {
   /// 開啟內建瀏覽器並等使用者按 ✓，回傳頁面最後的 HTML；取消回傳 null。
   Future<String?> browserAwait(String url, String title, {String? html});
 
+  /// 顯示驗證碼圖片讓使用者輸入（java.getVerificationCode）；取消回傳 null
+  Future<String?> verificationCode(String imageUrl) async => null;
+
   /// 發現頁需要重新整理
   void refreshExplore(String sourceUrl);
 
@@ -54,6 +57,8 @@ abstract class JsHost {
 }
 
 class _LogHost implements JsHost {
+  @override
+  Future<String?> verificationCode(String imageUrl) async => null;
   @override
   void toast(String msg, {bool long = false}) => JsEngine.instance.logs.add('[toast] $msg');
   @override
@@ -181,7 +186,7 @@ class JsEngine {
     final bookJson = book == null ? null : _bookJson(book);
 
     final bind = StringBuffer()
-      ..write('result=${_lit(result)};')
+      ..write('result=__mapify(${_lit(result)});')
       ..write('baseUrl=${jsonEncode(baseUrl)};')
       ..write('key=${jsonEncode(key ?? '')};')
       ..write('page=${page ?? 1};')
@@ -284,6 +289,11 @@ class JsEngine {
     final seen = <String>{};
     final cache = _scopes[scope] ?? _scopes.putIfAbsent(0, () => {});
     await Future.wait(list.where((p) => seen.add('${p.kind}|${p.spec}')).map((p) async {
+      if (p.kind == 'captcha') {
+        final code = await host.verificationCode(p.spec);
+        cache['captcha|${p.spec}'] = code == null ? StrResponse(p.spec, '', code: -1) : StrResponse(p.spec, code, code: 200);
+        return;
+      }
       if (p.kind == 'browser') {
         final html = _dataHtml(p.spec);
         final body = await host.browserAwait(html == null ? p.spec : 'about:blank', p.title, html: html);
@@ -460,6 +470,13 @@ class JsEngine {
         final url = _s(a, 0), title = _s(a, 1);
         _effect((h) => h.openBrowser(url, title, html: _dataHtml(url)));
         return null;
+      case 'getVerificationCode':
+        final img = _s(a, 0);
+        final got = _getCache('captcha|$img');
+        if (got != null) return got.code == -1 ? '' : got.body;
+        if (!_tainted) _pending.add(PendingFetch(img, _baseUrl, _source, kind: 'captcha'));
+        _tainted = true;
+        throw NeedFetchException(List.of(_pending));
       case 'startBrowserAwait':
         final url = _s(a, 0), title = _s(a, 1);
         final hit = _getCache('browser|$url|$title');
@@ -765,6 +782,21 @@ class JsEngine {
 
   static const _prelude = r'''
 var result, baseUrl, key, page, source, book, chapter, title, src, nextChapterUrl;
+// 閱讀裡 result、getLoginInfoMap() 等是 Java 的 Map，書源會用 .get(k)／.put(k, v)：
+// 在一般物件上補這些方法（不可列舉，不影響 JSON.stringify 與 for-in）
+function __mapify(o) {
+  if (!o || typeof o !== 'object' || Array.isArray(o)) return o;
+  var def = function (n, f) { if (!(n in o)) { try { Object.defineProperty(o, n, { value: f, enumerable: false, configurable: true, writable: true }); } catch (e) {} } };
+  def('get', function (k) { var v = o[k]; return v === undefined ? null : v; });
+  def('put', function (k, v) { var old = o[k]; o[k] = v; return old === undefined ? null : old; });
+  def('containsKey', function (k) { return Object.prototype.hasOwnProperty.call(o, k); });
+  def('remove', function (k) { var old = o[k]; delete o[k]; return old === undefined ? null : old; });
+  def('keySet', function () { return Object.keys(o); });
+  def('size', function () { return Object.keys(o).length; });
+  def('isEmpty', function () { return Object.keys(o).length === 0; });
+  def('getOrDefault', function (k, d) { return Object.prototype.hasOwnProperty.call(o, k) ? o[k] : d; });
+  return o;
+}
 var __legado = (function () {
   function call(n, a) {
     var r = sendMessage('legado', JSON.stringify({ n: n, a: a || [] }));
@@ -836,6 +868,7 @@ var java = {
   toast: function (m) { __legado.call('toast', [String(m), false]); },
   longToast: function (m) { __legado.call('toast', [String(m), true]); },
   startBrowser: function (u, t) { __legado.call('startBrowser', [String(u), String(t || '')]); },
+  getVerificationCode: function (u) { return __legado.call('getVerificationCode', [String(u)]); },
   startBrowserAwait: function (u, t) { return __legado.resp(__legado.call('startBrowserAwait', [String(u), String(t || '')])); },
   showReadingBrowser: function (u, t) { __legado.call('startBrowser', [String(u), String(t || '')]); },
   startBrowserDp: function (u, t) { __legado.call('startBrowser', [String(u), String(t || '')]); },
@@ -874,7 +907,7 @@ function __mkSource(o) {
   o.putLoginHeader = function (h) { __legado.call('loginHeaderPut', [u, String(h)]); };
   o.getLoginInfo = function () { return __legado.call('loginInfoGet', [u]); };
   o.putLoginInfo = function (h) { __legado.call('loginInfoPut', [u, String(h)]); };
-  o.getLoginInfoMap = function () { try { return JSON.parse(o.getLoginInfo() || '{}'); } catch (e) { return {}; } };
+  o.getLoginInfoMap = function () { try { return __mapify(JSON.parse(o.getLoginInfo() || '{}')); } catch (e) { return __mapify({}); } };
   return o;
 }
 function __mkInfo(o) {

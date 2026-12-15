@@ -365,7 +365,7 @@ class _SourceEditorPageState extends State<SourceEditorPage> with SingleTickerPr
           ListTile(
             title: const Text('書源類型'),
             trailing: DropdownButton<int>(
-              value: type.clamp(0, 3),
+              value: type.clamp(0, 4),
               underline: const SizedBox(),
               borderRadius: BorderRadius.circular(12),
               items: const [
@@ -373,6 +373,7 @@ class _SourceEditorPageState extends State<SourceEditorPage> with SingleTickerPr
                 DropdownMenuItem(value: 1, child: Text('有聲')),
                 DropdownMenuItem(value: 2, child: Text('圖片／漫畫')),
                 DropdownMenuItem(value: 3, child: Text('檔案')),
+                DropdownMenuItem(value: 4, child: Text('影片')),
               ],
               onChanged: (v) => setState(() {
                 _dirty = true;
