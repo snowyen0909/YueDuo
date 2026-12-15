@@ -899,8 +899,15 @@ class _ReaderPageState extends State<ReaderPage> {
   }
 
   void _buildParas() {
-    // 一句一句唸，方便高亮目前的句子
-    _paras = sentenceRanges(_content ?? '');
+    final id = store.getS('ttsVoice');
+    final online = id.startsWith('edge:') || id.startsWith('azure:');
+    // 線上神經語音（Edge／Azure）按完整句號切分，讓語音模型自然處理逗號停頓，
+    // 避免每個逗號都開新連線與停頓；離線語音維持逗號切分以降低單句合成延遲。
+    _paras = sentenceRanges(
+      _content ?? '',
+      minLen: online ? 12 : 4,
+      splitComma: !online,
+    );
   }
 
   Future<void> _activateBackgroundAudio() async {
@@ -972,7 +979,7 @@ class _ReaderPageState extends State<ReaderPage> {
     setState(() => _hl = (off, off + text.length));
     if (!_paged) WidgetsBinding.instance.addPostFrameCallback((_) => _followScroll(off));
     await _tts?.speak(text);
-    for (var k = 1; k <= 2 && _ttsIndex + k < _paras.length; k++) {
+    for (var k = 1; k <= 3 && _ttsIndex + k < _paras.length; k++) {
       _tts?.prepare(_paras[_ttsIndex + k].$2);
     }
     // 快唸完這章時先把下一章抓下來，換章時才不會停太久
@@ -1203,9 +1210,13 @@ class _ReaderPageState extends State<ReaderPage> {
                   await Navigator.push(context, MaterialPageRoute(builder: (_) => const TtsVoicesPage()));
                   if (!mounted || !_speaking) return;
                   // 回來後用新的聲音從目前段落繼續
+                  final curOff = _hl?.$1 ?? _pos;
                   _tts?.dispose();
                   _tts = null;
                   _ttsVoice = store.getS('ttsVoice');
+                  _buildParas();
+                  final nextIdx = _paras.indexWhere((p) => p.$1 + p.$2.length > curOff);
+                  _ttsIndex = nextIdx < 0 ? 0 : nextIdx;
                   await _applyTtsSettings(await _engine());
                   if (!_paused) {
                     await _activateBackgroundAudio();

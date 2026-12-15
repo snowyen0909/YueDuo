@@ -230,38 +230,102 @@ abstract class ClipPlayer {
   Future<void> stop();
   void dispose();
 
+  /// 趁目前這句還在播時，預先將下一句音檔載入備用播放器，切句時幾乎無停頓
+  void preload(String path) {}
+
   /// 等下一段合成時先播靜音（現由 [BackgroundAudioKeeper] 持續保活，保留介面供相容）
   Future<void> keepAlive() async {}
   Future<void> setVolume(double v) async {}
 }
 
 class JustAudioClipPlayer implements ClipPlayer {
+  // 雙播放器輪流（ping-pong）：一個正在播目前句子，另一個預先載入下一句，
+  // 切句時直接 play()，省去 pause → setFilePath → 預緩衝的 ~220 ms 停頓。
   // 關閉 just_audio 自動啟用 AudioSession：前景已由 ReaderPage 統一啟用並由
   // BackgroundAudioKeeper 持續保活，避免在背景每句重複呼叫 setActive(true) 遭拒而卡住。
-  final _player = AudioPlayer(
-    handleAudioSessionActivation: false,
-    handleInterruptions: false,
-  );
+  final List<AudioPlayer> _players = [
+    AudioPlayer(handleAudioSessionActivation: false, handleInterruptions: false),
+    AudioPlayer(handleAudioSessionActivation: false, handleInterruptions: false),
+  ];
+  int _active = 0;
+  double _volume = 1.0;
+  String? _preloadedPath;
+  Future<Duration?>? _preloadFuture;
+  int _preloadGen = 0;
+
   JustAudioClipPlayer() {
-    _player.playbackEventStream.listen((_) {}, onError: (Object e) => DebugLog.add('播放器', '錯誤：$e'));
+    for (final p in _players) {
+      p.playbackEventStream.listen((_) {}, onError: (Object e) => DebugLog.add('播放器', '錯誤：$e'));
+    }
   }
   Completer<bool>? _cur;
+
+  @override
+  void preload(String path) {
+    if (_preloadedPath == path) return;
+    _preloadedPath = path;
+    final gen = ++_preloadGen;
+    final standby = _players[1 - _active];
+    _preloadFuture = () async {
+      try {
+        if (standby.playing) await standby.pause();
+        await standby.setLoopMode(LoopMode.off);
+        await standby.setVolume(_volume);
+        final d = await standby.setFilePath(path);
+        if (_preloadGen != gen) return null;
+        return d;
+      } catch (_) {
+        if (_preloadGen == gen) _preloadedPath = null;
+        return null;
+      }
+    }();
+  }
 
   @override
   Future<void> keepAlive() async {}
 
   @override
-  Future<void> setVolume(double v) => _player.setVolume(v);
+  Future<void> setVolume(double v) async {
+    _volume = v;
+    await Future.wait([_players[0].setVolume(v), _players[1].setVolume(v)]);
+  }
 
   @override
   Future<bool> playToEnd(String path) async {
     final c = _cur = Completer<bool>();
-    await _player.setLoopMode(LoopMode.off);
-    final duration = await _player.setFilePath(path);
-    if (c.isCompleted) return c.future;
+    late AudioPlayer p;
+    Duration? duration;
+    var usePreloaded = false;
+
+    if (_preloadedPath == path && _preloadFuture != null) {
+      duration = await _preloadFuture;
+      if (c.isCompleted) return c.future;
+      if (_preloadedPath == path) {
+        usePreloaded = true;
+        final prev = _players[_active];
+        _active = 1 - _active;
+        p = _players[_active];
+        _preloadedPath = null;
+        _preloadFuture = null;
+        // 讓前一個播放器在背景停下，不阻塞新句子立刻開播
+        if (prev.playing) unawaited(prev.pause().catchError((_) {}));
+      }
+    }
+    if (!usePreloaded) {
+      _preloadGen++;
+      _preloadedPath = null;
+      _preloadFuture = null;
+      p = _players[_active];
+      if (p.playing) await p.pause();
+      await p.setLoopMode(LoopMode.off);
+      await p.setVolume(_volume);
+      duration = await p.setFilePath(path);
+      if (c.isCompleted) return c.future;
+    }
+
     // 只認這次 play() 之後的「播完」：播放器的狀態串流會先送出上一段留下的舊狀態
     var started = false;
-    final sub = _player.playerStateStream.listen(
+    final sub = p.playerStateStream.listen(
       (s) {
         final st = s.processingState;
         if (s.playing && (st == ProcessingState.ready || st == ProcessingState.buffering)) started = true;
@@ -272,35 +336,41 @@ class JustAudioClipPlayer implements ClipPlayer {
       },
     );
     // 保險：萬一漏掉「播完」事件，播放位置到尾端也算播完（被來電等中斷暫停時不會誤判）
-    final guard = Timer.periodic(const Duration(milliseconds: 500), (_) {
-      final d = duration ?? _player.duration;
-      if (d != null && started && _player.position >= d - const Duration(milliseconds: 80) && !c.isCompleted) {
+    final guard = Timer.periodic(const Duration(milliseconds: 150), (_) {
+      final d = duration ?? p.duration;
+      if (d != null && started && p.position >= d - const Duration(milliseconds: 60) && !c.isCompleted) {
         c.complete(true);
       }
     });
-    unawaited(_player.play().catchError((Object e) {
+    unawaited(p.play().catchError((Object e) {
       if (!c.isCompleted) c.completeError(e);
     }));
     final ok = await c.future;
     DebugLog.add('播放器', ok ? '播完（${duration?.inMilliseconds ?? '?'} ms）' : '被停止');
     guard.cancel();
     await sub.cancel();
-    if (ok) await _player.pause();
     return ok;
   }
 
   @override
   Future<void> stop() async {
+    _preloadGen++;
+    _preloadedPath = null;
+    _preloadFuture = null;
     final c = _cur;
     if (c != null && !c.isCompleted) c.complete(false);
-    await _player.stop();
+    await Future.wait([_players[0].stop(), _players[1].stop()]);
   }
 
   @override
   void dispose() {
+    _preloadGen++;
+    _preloadedPath = null;
+    _preloadFuture = null;
     final c = _cur;
     if (c != null && !c.isCompleted) c.complete(false);
-    _player.dispose();
+    _players[0].dispose();
+    _players[1].dispose();
   }
 }
 
@@ -325,10 +395,15 @@ abstract class ClipSpeaker extends ReaderSpeaker {
 
   double get speed => _speed;
 
+  /// 單次合成最大字數（離線語音維持較短降低 CPU 延遲；線上語音可送完整句子）
+  int get maxPartLen => 60;
+
   /// 合成一小段，回傳音檔（副檔名決定格式）
   Future<(Uint8List, String)> makeClip(String text, double speed, double pitch);
 
   String _key(String text) => '$_speed|$_pitch|$text';
+
+  String? _nextPreparedPart;
 
   Future<File> _synth(String text) {
     final key = _key(text);
@@ -350,8 +425,22 @@ abstract class ClipSpeaker extends ReaderSpeaker {
 
   @override
   void prepare(String text) {
-    for (final p in splitSentences(text, max: 60)) {
-      _synth(p).ignore();
+    final parts = splitSentences(text, max: maxPartLen);
+    if (parts.isEmpty) return;
+    final token = _token;
+    final shouldPreloadFirst = _nextPreparedPart == null;
+    if (shouldPreloadFirst) _nextPreparedPart = parts.first;
+    for (var i = 0; i < parts.length; i++) {
+      final fut = _synth(parts[i]);
+      if (i == 0 && shouldPreloadFirst) {
+        fut.then((f) {
+          if (token == _token && _nextPreparedPart == parts.first) {
+            _player.preload(f.path);
+          }
+        }, onError: (_) {});
+      } else {
+        fut.ignore();
+      }
     }
   }
 
@@ -364,12 +453,17 @@ abstract class ClipSpeaker extends ReaderSpeaker {
   @override
   Future<void> speak(String text) async {
     final token = ++_token;
-    final parts = splitSentences(text, max: 60);
+    _nextPreparedPart = null;
+    final parts = splitSentences(text, max: maxPartLen);
     unawaited(() async {
       try {
         for (var i = 0; i < parts.length; i++) {
           final pending = _synth(parts[i]);
-          if (i + 1 < parts.length) _synth(parts[i + 1]).ignore();
+          if (i + 1 < parts.length) {
+            _synth(parts[i + 1]).then((nf) {
+              if (token == _token) _player.preload(nf.path);
+            }, onError: (_) {});
+          }
           final f = await pending;
           if (token != _token) return;
           if (!await _playFile(f, token)) return;
@@ -387,6 +481,7 @@ abstract class ClipSpeaker extends ReaderSpeaker {
   @override
   Future<void> stop() async {
     _token++;
+    _nextPreparedPart = null;
     await _player.stop();
   }
 
@@ -437,6 +532,9 @@ class AzureSpeaker extends ClipSpeaker {
   AzureSpeaker(this.voice);
 
   @override
+  int get maxPartLen => 120;
+
+  @override
   Future<(Uint8List, String)> makeClip(String text, double speed, double pitch) async =>
       (await AzureTts.synthesize(text, voice, speed: speed, pitch: pitch), 'mp3');
 }
@@ -446,15 +544,28 @@ class EdgeSpeaker extends ClipSpeaker {
   EdgeSpeaker(this.voice);
 
   @override
+  int get maxPartLen => 120;
+
+  @override
   Future<(Uint8List, String)> makeClip(String text, double speed, double pitch) async =>
       (await EdgeTts.synthesize(text, voice, speed: speed, pitch: pitch), 'mp3');
 }
 
-/// 把正文切成朗讀用的小段（到逗號為止），回傳 (在正文中的位置, 文字)；位置精確對應正文，用來高亮。
-/// 太短的片段（例如「嗯，」）會併到下一段，避免唸起來一頓一頓。
-List<(int, String)> sentenceRanges(String content, {int max = 120, int minLen = 4}) {
+/// 把正文切成朗讀用的小段，回傳 (在正文中的位置, 文字)；位置精確對應正文，用來高亮。
+/// [splitComma] 為 true 時在逗號就切分（離線語音較快）；為 false 時按完整句號／問號／驚嘆號切分
+/// （線上神經語音可自然停頓，避免每個逗號都重新連線與停頓）。
+/// 太短的片段會併到下一段，避免唸起來一頓一頓。
+List<(int, String)> sentenceRanges(
+  String content, {
+  int max = 120,
+  int minLen = 4,
+  bool splitComma = true,
+}) {
   final raw = <(int, String)>[];
-  final re = RegExp(r'[^。！？!?；;…，,\n]+[。！？!?；;…，,」』”"）)]*');
+  final re = splitComma
+      ? RegExp(r'[^。！？!?；;…，,\n]+[。！？!?；;…，,」』”"）)]*')
+      : RegExp(r'[^。！？!?；;…\n]+[。！？!?；;…」』”"）)]*');
+  final softBreak = splitComma ? RegExp(r'[、：:]') : RegExp(r'[，,、：:]');
   for (final m in re.allMatches(content)) {
     var start = m.start;
     var text = m.group(0)!;
@@ -471,7 +582,7 @@ List<(int, String)> sentenceRanges(String content, {int max = 120, int minLen = 
       }
 
       final window = text.substring(0, max);
-      final c = window.lastIndexOf(RegExp(r'[、：:]'));
+      final c = window.lastIndexOf(softBreak);
       out(c >= max ~/ 3 ? c + 1 : max);
     }
     if (text.isNotEmpty) raw.add((start, text));

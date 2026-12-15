@@ -38,6 +38,9 @@ class _DummyClipPlayer implements ClipPlayer {
   void dispose() {}
 
   @override
+  void preload(String path) {}
+
+  @override
   Future<void> keepAlive() async {}
 
   @override

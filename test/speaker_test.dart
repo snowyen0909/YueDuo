@@ -21,14 +21,17 @@ class _FakePaths extends PathProviderPlatform with MockPlatformInterfaceMixin {
 }
 
 class _FakePlayer implements ClipPlayer {
+  _FakePlayer({this.delay = const Duration(milliseconds: 5)});
+  final Duration delay;
   final played = <String>[];
+  final preloaded = <String>[];
   Completer<bool>? _cur;
   @override
   Future<bool> playToEnd(String path) {
     played.add(File(path).readAsStringSync());
     _cur = Completer();
     // 模擬播放一小段時間
-    Timer(const Duration(milliseconds: 5), () {
+    Timer(delay, () {
       if (!(_cur?.isCompleted ?? true)) _cur!.complete(true);
     });
     return _cur!.future;
@@ -41,6 +44,11 @@ class _FakePlayer implements ClipPlayer {
 
   @override
   void dispose() {}
+
+  @override
+  void preload(String path) {
+    preloaded.add(File(path).readAsStringSync());
+  }
 
   @override
   Future<void> keepAlive() async {}
@@ -165,5 +173,43 @@ void main() {
     final voices = await AzureTts.voices(key: 'good', region: 'eastasia');
     expect(voices.map((v) => v.shortName), ['zh-CN-XiaoxiaoNeural']);
     expect(voices.first.localeLabel, '普通話');
+  });
+
+  test('ClipSpeaker 播放中會將下一句預載到備用播放器，消除切句停頓', () async {
+    final player = _FakePlayer(delay: const Duration(milliseconds: 40));
+    ClipSpeaker.playerFactory = () => player;
+    final sp = _TextSpeaker();
+    final sentences = ['第一句完整內容。', '第二句完整內容。', '第三句完整內容。'];
+    var i = 0;
+    final all = Completer<void>();
+    sp.onDone = () {
+      i++;
+      if (i < sentences.length) {
+        sp.speak(sentences[i]);
+        if (i + 1 < sentences.length) sp.prepare(sentences[i + 1]);
+      } else {
+        all.complete();
+      }
+    };
+    sp.onError = (e) => all.completeError(e);
+    await sp.speak(sentences[0]);
+    sp.prepare(sentences[1]);
+    await all.future.timeout(const Duration(seconds: 5));
+    expect(player.played, sentences);
+    expect(player.preloaded, ['第二句完整內容。', '第三句完整內容。']);
+  });
+
+  test('sentenceRanges(splitComma: false) 保留逗號不切斷，並合併過短句', () {
+    const text = '時值2月，冬日裏的晚霞灑落，行人都是笑容滿面的。\n四周靜的嚇人。黝黑神秘。\n另一段文字很長足以獨立成句。';
+    final ranges = sentenceRanges(text, minLen: 12, splitComma: false);
+    expect(ranges.map((r) => r.$2).toList(), [
+      '時值2月，冬日裏的晚霞灑落，行人都是笑容滿面的。',
+      '四周靜的嚇人。黝黑神秘。',
+      '另一段文字很長足以獨立成句。',
+    ]);
+    // 位置偏移精確對應原文（供高亮用）
+    for (final (off, s) in ranges) {
+      expect(text.substring(off, off + s.length), s);
+    }
   });
 }
