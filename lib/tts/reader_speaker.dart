@@ -11,6 +11,7 @@ import 'package:path_provider/path_provider.dart';
 import '../services/debug_log.dart';
 import '../store.dart';
 import 'azure_tts.dart';
+import 'edge_tts.dart';
 import 'offline_voices.dart';
 
 abstract class ReaderSpeaker {
@@ -40,10 +41,11 @@ abstract class ReaderSpeaker {
 
   void dispose() {}
 
-  /// 依設定建立：ttsVoice 為空＝系統語音，否則為離線聲音 ID
+  /// 依設定建立：ttsVoice 為空＝系統語音，edge:/azure: 為線上語音，其餘為離線聲音 ID
   static ReaderSpeaker create() {
     final id = AppStore.instance.getS('ttsVoice');
     DebugLog.add('朗讀', '建立引擎：${id.isEmpty ? '系統語音' : id}');
+    if (id.startsWith('edge:') && id.length > 5) return EdgeSpeaker(id.substring(5));
     if (id.startsWith('azure:') && AzureTts.configured) return AzureSpeaker(id.substring(6));
     if (id.isNotEmpty) {
       final v = OfflineVoiceManager.instance.byId(id);
@@ -385,6 +387,15 @@ class AzureSpeaker extends ClipSpeaker {
   @override
   Future<(Uint8List, String)> makeClip(String text, double speed, double pitch) async =>
       (await AzureTts.synthesize(text, voice, speed: speed, pitch: pitch), 'mp3');
+}
+
+class EdgeSpeaker extends ClipSpeaker {
+  final String voice;
+  EdgeSpeaker(this.voice);
+
+  @override
+  Future<(Uint8List, String)> makeClip(String text, double speed, double pitch) async =>
+      (await EdgeTts.synthesize(text, voice, speed: speed, pitch: pitch), 'mp3');
 }
 
 /// 把正文切成朗讀用的小段（到逗號為止），回傳 (在正文中的位置, 文字)；位置精確對應正文，用來高亮。

@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 import '../store.dart';
 import '../services/debug_log.dart';
 import '../tts/azure_tts.dart';
+import '../tts/edge_tts.dart';
 import '../tts/offline_voices.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
@@ -87,12 +88,25 @@ class _TtsVoicesPageState extends State<TtsVoicesPage> {
   }
 
   List<AzureVoice> _azureVoices = builtinAzureVoices;
+  List<AzureVoice> _edgeVoices = builtinAzureVoices;
 
-  String _azureName(String shortName) {
-    for (final v in _azureVoices) {
+  String _voiceName(String shortName, List<AzureVoice> list) {
+    for (final v in list) {
       if (v.shortName == shortName) return '${v.localName}（${v.localeLabel}）';
     }
     return shortName;
+  }
+
+  Future<void> _previewEdge(String voice) async {
+    try {
+      final mp3 = await EdgeTts.synthesize('天色漸暗，街燈一盞一盞亮起來。他翻開書，紙頁發出細微的聲響。', voice);
+      final f = File('${(await getTemporaryDirectory()).path}/edge_preview.mp3');
+      await f.writeAsBytes(mp3);
+      await _player.setFilePath(f.path);
+      await _player.play();
+    } catch (e) {
+      if (mounted) toast(context, '試聽失敗：${friendlyError(e)}');
+    }
   }
 
   Future<void> _previewAzure(String voice) async {
@@ -177,14 +191,13 @@ class _TtsVoicesPageState extends State<TtsVoicesPage> {
     if (mounted) setState(() {});
   }
 
-  Future<void> _pickAzureVoice() async {
-    try {
-      final list = await AzureTts.voices();
-      if (list.isNotEmpty) _azureVoices = list;
-    } catch (_) {}
-    if (!mounted) return;
+  Future<void> _showVoicePicker({
+    required List<AzureVoice> voices,
+    required String prefix,
+    required Future<void> Function(String) onPreview,
+  }) async {
     final groups = <String, List<AzureVoice>>{};
-    for (final v in _azureVoices) {
+    for (final v in voices) {
       groups.putIfAbsent(v.localeLabel, () => []).add(v);
     }
     await showModalBottomSheet<void>(
@@ -200,19 +213,37 @@ class _TtsVoicesPageState extends State<TtsVoicesPage> {
               SectionTitle(g.key),
               for (final v in g.value)
                 RadioListTile<String>(
-                  value: 'azure:${v.shortName}',
+                  value: '$prefix${v.shortName}',
                   groupValue: store.getS('ttsVoice'),
                   onChanged: (x) => store.set('ttsVoice', x),
                   title: Text('${v.localName}　${v.gender == 'Female' ? '女聲' : '男聲'}'),
                   subtitle: Text(v.styles.isEmpty ? v.shortName : '${v.shortName}・${v.styles.length} 種情緒風格',
                       style: const TextStyle(fontSize: 12)),
-                  secondary: IconButton(icon: const Icon(Icons.play_arrow), onPressed: () => _previewAzure(v.shortName)),
+                  secondary: IconButton(icon: const Icon(Icons.play_arrow), onPressed: () => onPreview(v.shortName)),
                 ),
             ],
           ]),
         ),
       ),
     );
+  }
+
+  Future<void> _pickEdgeVoice() async {
+    try {
+      final list = await EdgeTts.voices();
+      if (list.isNotEmpty) _edgeVoices = list;
+    } catch (_) {}
+    if (!mounted) return;
+    await _showVoicePicker(voices: _edgeVoices, prefix: 'edge:', onPreview: _previewEdge);
+  }
+
+  Future<void> _pickAzureVoice() async {
+    try {
+      final list = await AzureTts.voices();
+      if (list.isNotEmpty) _azureVoices = list;
+    } catch (_) {}
+    if (!mounted) return;
+    await _showVoicePicker(voices: _azureVoices, prefix: 'azure:', onPreview: _previewAzure);
   }
 
   @override
@@ -254,12 +285,24 @@ class _TtsVoicesPageState extends State<TtsVoicesPage> {
                 title: const Text('系統語音'),
                 subtitle: const Text('iPhone 內建，可到「設定 → 輔助使用 → 朗讀內容 → 聲音」下載更好的聲音'),
               ),
+              if (current.startsWith('edge:'))
+                RadioListTile<String>(
+                  value: current,
+                  groupValue: current,
+                  onChanged: (_) {},
+                  title: Text('Edge ${_voiceName(current.substring(5), _edgeVoices)}'),
+                  subtitle: const Text('微軟 Edge 線上神經語音（免金鑰）'),
+                  secondary: IconButton(
+                    icon: const Icon(Icons.play_arrow),
+                    onPressed: () => _previewEdge(current.substring(5)),
+                  ),
+                ),
               if (current.startsWith('azure:'))
                 RadioListTile<String>(
                   value: current,
                   groupValue: current,
                   onChanged: (_) {},
-                  title: Text('微軟 ${_azureName(current.substring(6))}'),
+                  title: Text('微軟 ${_voiceName(current.substring(6), _azureVoices)}'),
                   subtitle: const Text('Azure 線上神經語音'),
                   secondary: IconButton(
                     icon: const Icon(Icons.play_arrow),
@@ -268,7 +311,24 @@ class _TtsVoicesPageState extends State<TtsVoicesPage> {
                 ),
               for (final v in mgr.voices) _voiceTile(v, current == v.id, cs),
             ]),
-            const SectionTitle('微軟神經語音（線上）'),
+            const SectionTitle('微軟 Edge 語音（免金鑰）'),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
+              child: Text(
+                '曉曉、雲希、曉臻等微軟神經語音，免費且不需申請金鑰。'
+                '需要網路；屬非官方介面，微軟若調整驗證可能暫時失效。',
+                style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant, height: 1.5),
+              ),
+            ),
+            GroupCard(children: [
+              ListTile(
+                leading: const Icon(Icons.record_voice_over_outlined),
+                title: const Text('選擇 Edge 聲音'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: _pickEdgeVoice,
+              ),
+            ]),
+            const SectionTitle('微軟神經語音（官方 Azure）'),
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
               child: Text(

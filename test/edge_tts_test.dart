@@ -2,13 +2,47 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:legado_flutter/engine/analyze_url.dart';
+import 'package:legado_flutter/pages/tts_voices_page.dart';
+import 'package:legado_flutter/store.dart';
 import 'package:legado_flutter/tts/edge_tts.dart';
+import 'package:legado_flutter/tts/reader_speaker.dart';
+import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
+import 'package:plugin_platform_interface/plugin_platform_interface.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class _DirectHttpOverrides extends HttpOverrides {}
+
+class _FakePaths extends PathProviderPlatform with MockPlatformInterfaceMixin {
+  final _dir = Directory.systemTemp.createTempSync('edge_tts_test').path;
+
+  @override
+  Future<String?> getTemporaryPath() async => _dir;
+
+  @override
+  Future<String?> getApplicationDocumentsPath() async => _dir;
+}
+
+class _DummyClipPlayer implements ClipPlayer {
+  @override
+  Future<bool> playToEnd(String path) async => true;
+
+  @override
+  Future<void> stop() async {}
+
+  @override
+  void dispose() {}
+
+  @override
+  Future<void> keepAlive() async {}
+
+  @override
+  Future<void> setVolume(double v) async {}
+}
 
 Uint8List _makeBinaryFrame(String header, List<int> payload) {
   final hBytes = utf8.encode(header);
@@ -288,5 +322,35 @@ void main() {
         throwsA(predicate((e) => '$e'.contains('沒有回傳任何音訊'))),
       );
     }, _DirectHttpOverrides()));
+  });
+
+  group('EdgeSpeaker 與介面整合', () {
+    test('ReaderSpeaker.create() 對 edge: 前綴建立 EdgeSpeaker', () async {
+      SharedPreferences.setMockInitialValues({});
+      await AppStore.instance.load();
+      await AppStore.instance.set('ttsVoice', 'edge:zh-TW-HsiaoChenNeural');
+      final prevFactory = ClipSpeaker.playerFactory;
+      ClipSpeaker.playerFactory = _DummyClipPlayer.new;
+      addTearDown(() => ClipSpeaker.playerFactory = prevFactory);
+
+      final sp = ReaderSpeaker.create();
+      expect(sp, isA<EdgeSpeaker>());
+      expect((sp as EdgeSpeaker).voice, 'zh-TW-HsiaoChenNeural');
+      sp.dispose();
+    });
+
+    testWidgets('TtsVoicesPage 顯示免金鑰 Edge 區塊與使用中的 Edge 聲音', (tester) async {
+      PathProviderPlatform.instance = _FakePaths();
+      SharedPreferences.setMockInitialValues({});
+      await AppStore.instance.load();
+      await AppStore.instance.set('ttsVoice', 'edge:zh-TW-HsiaoChenNeural');
+
+      await tester.pumpWidget(const MaterialApp(home: TtsVoicesPage()));
+      await tester.pump();
+
+      expect(find.text('微軟 Edge 語音（免金鑰）'), findsOneWidget);
+      expect(find.text('選擇 Edge 聲音'), findsOneWidget);
+      expect(find.text('Edge 曉臻（台灣）'), findsOneWidget);
+    });
   });
 }
