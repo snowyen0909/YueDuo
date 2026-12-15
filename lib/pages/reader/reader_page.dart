@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import '../../engine/web_book.dart';
 import '../../models/book.dart';
 import '../../services/book_cache.dart';
+import '../../services/debug_log.dart';
 import '../../store.dart';
 import '../../tts/reader_speaker.dart';
 import '../tts_voices_page.dart';
@@ -876,6 +877,7 @@ class _ReaderPageState extends State<ReaderPage> {
       if (!_speaking) return;
     }
     final (off, text) = _paras[_ttsIndex];
+    DebugLog.add('閱讀', '第 ${_ci + 1} 章 第 ${_ttsIndex + 1}/${_paras.length} 句');
     // 自動翻到朗讀中的段落
     if (_paged && _pages.isNotEmpty && off >= _pages[_pi].end) {
       final target = _pages.indexWhere((p) => off < p.end);

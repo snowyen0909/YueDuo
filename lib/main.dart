@@ -7,6 +7,7 @@ import 'pages/settings_page.dart';
 import 'pages/sources_page.dart';
 import 'aidoku/aidoku_manager.dart';
 import 'services/book_cache.dart';
+import 'services/debug_log.dart';
 import 'store.dart';
 import 'ui/app_host.dart';
 import 'ui/theme.dart';
@@ -19,10 +20,13 @@ void main() async {
     await AidokuManager.instance.init();
   } catch (_) {}
   // 朗讀用「播放」類別：鎖定螢幕、切到背景、靜音開關都不會中斷
-  AudioSession.instance
-      .then((s) => s.configure(const AudioSessionConfiguration.speech()))
-      .catchError((_) => false)
-      .ignore();
+  AudioSession.instance.then((s) async {
+    await s.configure(const AudioSessionConfiguration.speech());
+    DebugLog.add('session', '已設定為朗讀（playback / spokenAudio）');
+    s.interruptionEventStream.listen((e) => DebugLog.add('session', '中斷 ${e.begin ? '開始' : '結束'}：${e.type.name}'));
+    s.becomingNoisyEventStream.listen((_) => DebugLog.add('session', '耳機拔出'));
+  }).catchError((Object e) => DebugLog.add('session', '設定失敗：$e')).ignore();
+  AppLifecycleListener(onStateChange: (st) => DebugLog.add('app', '狀態：${st.name}'));
   AppJsHost.install();
   runApp(const MyApp());
 }

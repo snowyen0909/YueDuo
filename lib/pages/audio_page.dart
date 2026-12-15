@@ -2,6 +2,16 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
+import 'package:path_provider/path_provider.dart';
+
+import '../engine/analyze_url.dart';
+import '../engine/cookie_store.dart';
+import '../services/debug_log.dart';
+
 import 'package:just_audio/just_audio.dart';
 
 import '../engine/web_book.dart';
@@ -103,8 +113,10 @@ class _AudioPageState extends State<AudioPage> {
       }
     }));
     _subs.add(_player.playbackEventStream.listen((_) {}, onError: (Object e) {
+      _log('播放中錯誤：$e');
       if (mounted) setState(() => _error = friendlyAudioError(e));
     }));
+    _subs.add(_player.processingStateStream.listen((st) => DebugLog.add('聽書', '播放器狀態：${st.name}')));
     _play(_ci, resume: _ci == book.durChapterIndex);
   }
 
@@ -119,15 +131,67 @@ class _AudioPageState extends State<AudioPage> {
     super.dispose();
   }
 
+  final _detail = StringBuffer();
+  double? _download; // 下載進度（直接串流失敗時改成先下載）
+
+  void _log(String m) {
+    _detail.writeln(m);
+    DebugLog.add('聽書', m);
+  }
+
+  /// 先用自己的連線試一下網址（只抓前 2 個位元組），回傳 HTTP 狀態碼
+  Future<int?> _probe(Uri uri, Map<String, String> h) async {
+    try {
+      final req = http.Request('GET', uri)..headers.addAll({...h, 'Range': 'bytes=0-1'});
+      final resp = await AnalyzeUrl.client.send(req).timeout(const Duration(seconds: 15));
+      _log('測試連線：HTTP ${resp.statusCode}，${resp.headers['content-type'] ?? '?'}，${resp.headers['content-range'] ?? resp.headers['content-length'] ?? ''}');
+      resp.stream.listen(null).cancel().ignore();
+      return resp.statusCode;
+    } catch (e) {
+      _log('測試連線失敗：$e');
+      return null;
+    }
+  }
+
+  /// 直接串流不行時：用 App 自己的連線（帶書源的標頭與 Cookie）下載整個檔案再播
+  Future<String> _downloadTo(Uri uri, Map<String, String> h, int ci) async {
+    final dir = await getTemporaryDirectory();
+    final ext = RegExp(r'\.(mp3|m4a|aac|mp4|ogg|opus|flac|wav)(\?|$)', caseSensitive: false).firstMatch(uri.path)?.group(1) ?? 'mp3';
+    final f = File('${dir.path}/audiobook_${book.bookUrl.hashCode}_$ci.$ext');
+    if (await f.exists() && await f.length() > 1024) return f.path;
+    final resp = await AnalyzeUrl.client.send(http.Request('GET', uri)..headers.addAll(h)).timeout(const Duration(seconds: 30));
+    if (resp.statusCode >= 400) throw Exception('下載失敗：HTTP ${resp.statusCode}');
+    final total = resp.contentLength ?? 0;
+    final tmp = File('${f.path}.part');
+    final sink = tmp.openWrite();
+    var got = 0;
+    await for (final chunk in resp.stream) {
+      sink.add(chunk);
+      got += chunk.length;
+      if (mounted && total > 0) setState(() => _download = got / total);
+      if (!mounted || _ci != ci) {
+        await sink.close();
+        throw Exception('已切換章節');
+      }
+    }
+    await sink.close();
+    await tmp.rename(f.path);
+    _log('下載完成：${(got / 1024 / 1024).toStringAsFixed(1)} MB');
+    return f.path;
+  }
+
   Future<void> _play(int i, {bool resume = false}) async {
     setState(() {
       _ci = i;
       _loading = true;
       _error = null;
+      _download = null;
     });
+    _detail.clear();
     final ch = widget.chapters[i];
     try {
       final source = AppStore.instance.sourceOf(book.origin);
+      _log('第 ${i + 1} 章：${ch.title}');
       // 音訊網址常常有時效（簽名過期就 404），所以每次都重新向書源要；失敗才用上次存的
       String? raw;
       Object? fetchError;
@@ -136,16 +200,47 @@ class _AudioPageState extends State<AudioPage> {
           raw = await WebBook(source).getContentRaw(ch, book: book);
         } catch (e) {
           fetchError = e;
+          _log('向書源取得內容失敗：$e');
         }
       }
       if (raw == null || raw.trim().isEmpty) raw = await BookCache.getContent(book, ch);
       if (raw == null || raw.trim().isEmpty) {
         throw fetchError ?? Exception(source == null ? '找不到書源' : '沒有取得音訊網址');
       }
+      _log('書源回傳：${raw.length > 300 ? '${raw.substring(0, 300)}…' : raw}');
       final (uri, headers) = resolveAudioUrl(raw, ch.url.startsWith('http') ? ch.url : (source?.url ?? ''));
+      _log('音訊網址：$uri');
       BookCache.putContent(book, ch, uri.toString());
-      final h = {...?source?.headers, ...headers};
-      await _player.setAudioSource(AudioSource.uri(uri, headers: h.isEmpty ? null : h));
+      final extra = {...?source?.headers, ...headers};
+      final cookie = CookieStore.instance.getCookie(uri.toString());
+      if (cookie.isNotEmpty) extra['Cookie'] = cookie;
+      final full = {'User-Agent': AnalyzeUrl.defaultUA, ...extra};
+      final status = await _probe(uri, full);
+      if (status != null && status >= 400) {
+        throw Exception('音訊伺服器回應 HTTP $status（網址失效，或需要登入／特定標頭）');
+      }
+      // 1. 直接串流（沒有特別標頭時不經過 just_audio 的本機代理，最穩）
+      // 2. 帶標頭串流  3. 先下載再播
+      final attempts = <(String, Future<void> Function())>[
+        if (extra.isEmpty) ('直接串流', () => _player.setAudioSource(AudioSource.uri(uri))),
+        ('帶標頭串流', () => _player.setAudioSource(AudioSource.uri(uri, headers: full))),
+        ('下載後播放', () async => _player.setFilePath(await _downloadTo(uri, full, i))),
+      ];
+      Object? last;
+      var ok = false;
+      for (final (name, run) in attempts) {
+        try {
+          await run().timeout(name == '下載後播放' ? const Duration(minutes: 5) : const Duration(seconds: 25));
+          _log('$name：成功');
+          ok = true;
+          break;
+        } catch (e) {
+          last = e;
+          _log('$name：失敗 $e');
+          if (!mounted || _ci != i) return;
+        }
+      }
+      if (!ok) throw last ?? Exception('無法播放');
       if (resume && book.durChapterPos > 0) await _player.seek(Duration(milliseconds: book.durChapterPos));
       book.durChapterIndex = i;
       book.durChapterTitle = ch.title;
@@ -153,9 +248,33 @@ class _AudioPageState extends State<AudioPage> {
       AppStore.instance.saveProgress(book);
       _player.play();
     } catch (e) {
+      _log('錯誤：$e');
       _error = friendlyAudioError(e);
     }
-    if (mounted) setState(() => _loading = false);
+    if (mounted) {
+      setState(() {
+        _loading = false;
+        _download = null;
+      });
+    }
+  }
+
+  void _showDetail() {
+    final text = _detail.toString();
+    showDialog<void>(
+      context: context,
+      builder: (d) => AlertDialog(
+        title: const Text('詳細資訊'),
+        content: SingleChildScrollView(child: SelectableText(text, style: const TextStyle(fontSize: 12))),
+        actions: [
+          TextButton(
+            onPressed: () => Clipboard.setData(ClipboardData(text: text)),
+            child: const Text('複製'),
+          ),
+          TextButton(onPressed: () => Navigator.pop(d), child: const Text('關閉')),
+        ],
+      ),
+    );
   }
 
   String _fmt(Duration? d) {
@@ -170,7 +289,13 @@ class _AudioPageState extends State<AudioPage> {
     final cs = Theme.of(context).colorScheme;
     final t = Theme.of(context).textTheme;
     return Scaffold(
-      appBar: AppBar(title: Text(book.name)),
+      appBar: AppBar(title: Text(book.name), actions: [
+        IconButton(
+          tooltip: '聽書紀錄',
+          icon: const Icon(Icons.receipt_long_outlined),
+          onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const DebugLogPage())),
+        ),
+      ]),
       body: SafeArea(
         child: Column(children: [
           const SizedBox(height: 24),
@@ -182,8 +307,19 @@ class _AudioPageState extends State<AudioPage> {
           ),
           const SizedBox(height: 4),
           Text(book.author, style: TextStyle(color: cs.onSurfaceVariant)),
-          if (_error != null)
-            Padding(padding: const EdgeInsets.all(16), child: Text(_error!, style: TextStyle(color: cs.error))),
+          if (_error != null) ...[
+            Padding(padding: const EdgeInsets.fromLTRB(16, 16, 16, 0), child: Text(_error!, style: TextStyle(color: cs.error))),
+            TextButton.icon(onPressed: _showDetail, icon: const Icon(Icons.info_outline, size: 18), label: const Text('詳細資訊')),
+          ],
+          if (_download != null)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 12),
+              child: Column(children: [
+                LinearProgressIndicator(value: _download),
+                const SizedBox(height: 4),
+                Text('串流失敗，改為下載後播放 ${(_download! * 100).round()}%', style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant)),
+              ]),
+            ),
           const Spacer(),
           StreamBuilder<Duration>(
             stream: _player.positionStream,

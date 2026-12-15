@@ -8,6 +8,7 @@ import 'package:flutter_tts/flutter_tts.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../services/debug_log.dart';
 import '../store.dart';
 import 'azure_tts.dart';
 import 'offline_voices.dart';
@@ -42,6 +43,7 @@ abstract class ReaderSpeaker {
   /// 依設定建立：ttsVoice 為空＝系統語音，否則為離線聲音 ID
   static ReaderSpeaker create() {
     final id = AppStore.instance.getS('ttsVoice');
+    DebugLog.add('朗讀', '建立引擎：${id.isEmpty ? '系統語音' : id}');
     if (id.startsWith('azure:') && AzureTts.configured) return AzureSpeaker(id.substring(6));
     if (id.isNotEmpty) {
       final v = OfflineVoiceManager.instance.byId(id);
@@ -65,20 +67,30 @@ class SystemSpeaker extends ReaderSpeaker {
     _ready = true;
     try {
       await _tts.setSharedInstance(true);
+      // 不和其他 App 混音（跟 Podcast、有聲書 App 一樣），背景播放最穩定
       await _tts.setIosAudioCategory(IosTextToSpeechAudioCategory.playback, [
-        IosTextToSpeechAudioCategoryOptions.duckOthers,
-        IosTextToSpeechAudioCategoryOptions.interruptSpokenAudioAndMixWithOthers,
+        IosTextToSpeechAudioCategoryOptions.allowBluetooth,
+        IosTextToSpeechAudioCategoryOptions.allowBluetoothA2DP,
+        IosTextToSpeechAudioCategoryOptions.allowAirPlay,
       ], IosTextToSpeechAudioMode.spokenAudio);
       await _tts.setLanguage('zh-TW');
       await _tts.setSpeechRate(AppStore.instance.getD('ttsRate'));
       await _tts.setPitch(AppStore.instance.getD('ttsPitch'));
       await _tts.setVolume(AppStore.instance.getD('ttsVolume'));
-    } catch (_) {}
+    } catch (e) {
+      DebugLog.add('系統語音', '初始化失敗：$e');
+    }
     _tts.setCompletionHandler(() {
+      DebugLog.add('系統語音', '唸完一句（佇列 ${_queued.length}）');
       if (_queued.isNotEmpty) _queued.removeAt(0);
       onDone?.call();
     });
-    _tts.setErrorHandler((m) => onError?.call(m));
+    _tts.setCancelHandler(() => DebugLog.add('系統語音', '被取消'));
+    _tts.setPauseHandler(() => DebugLog.add('系統語音', '被暫停'));
+    _tts.setErrorHandler((m) {
+      DebugLog.add('系統語音', '錯誤：$m');
+      onError?.call(m);
+    });
   }
 
   @override
@@ -90,6 +102,7 @@ class SystemSpeaker extends ReaderSpeaker {
       await _tts.stop();
     }
     _queued.add(text);
+    DebugLog.add('系統語音', '開始：${_short(text)}');
     await _tts.speak(text);
   }
 
@@ -102,6 +115,7 @@ class SystemSpeaker extends ReaderSpeaker {
 
   @override
   Future<void> stop() async {
+    DebugLog.add('系統語音', '停止');
     _queued.clear();
     await _tts.stop();
   }
@@ -115,6 +129,8 @@ class SystemSpeaker extends ReaderSpeaker {
   @override
   Future<void> setPitch(double pitch) async => _tts.setPitch(pitch);
 }
+
+String _short(String s) => s.length > 12 ? '${s.substring(0, 12)}…' : s;
 
 /// 把一段文字切成短句（離線合成時一次合成整段會等太久）
 List<String> splitSentences(String text, {int max = 80}) {
@@ -158,6 +174,9 @@ abstract class ClipPlayer {
 
 class JustAudioClipPlayer implements ClipPlayer {
   final _player = AudioPlayer();
+  JustAudioClipPlayer() {
+    _player.playbackEventStream.listen((_) {}, onError: (Object e) => DebugLog.add('播放器', '錯誤：$e'));
+  }
   Completer<bool>? _cur;
 
   static String? _silence;
@@ -169,6 +188,7 @@ class JustAudioClipPlayer implements ClipPlayer {
       await f.writeAsBytes(wavBytes(Float32List(8000), 16000));
       return f.path;
     }();
+    DebugLog.add('播放器', '等待合成，先播靜音');
     await _player.setLoopMode(LoopMode.one);
     await _player.setFilePath(_silence!);
     _player.play();
@@ -199,6 +219,7 @@ class JustAudioClipPlayer implements ClipPlayer {
     });
     _player.play();
     final ok = await c.future;
+    DebugLog.add('播放器', ok ? '播完（${duration?.inMilliseconds ?? '?'} ms）' : '被停止');
     guard.cancel();
     await sub.cancel();
     if (ok) await _player.pause();
@@ -251,7 +272,9 @@ abstract class ClipSpeaker extends ReaderSpeaker {
     final speed = _speed, pitch = _pitch;
     return _cache.putIfAbsent(key, () async {
       try {
+        final sw = Stopwatch()..start();
         final (bytes, ext) = await makeClip(text, speed, pitch);
+        DebugLog.add('合成', '${sw.elapsedMilliseconds} ms：${_short(text)}');
         final f = File('${(await getTemporaryDirectory()).path}/tts_${identityHashCode(this)}_${_seq++}.$ext');
         await f.writeAsBytes(bytes);
         return f;
@@ -298,6 +321,7 @@ abstract class ClipSpeaker extends ReaderSpeaker {
         }
         if (token == _token) onDone?.call();
       } catch (e) {
+        DebugLog.add('朗讀', '失敗：$e');
         if (token == _token) onError?.call(e);
       }
     }());

@@ -6,6 +6,7 @@ import 'package:just_audio/just_audio.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../store.dart';
+import '../services/debug_log.dart';
 import '../tts/azure_tts.dart';
 import '../tts/offline_voices.dart';
 import '../ui/theme.dart';
@@ -221,6 +222,11 @@ class _TtsVoicesPageState extends State<TtsVoicesPage> {
       appBar: AppBar(
         title: const Text('朗讀聲音'),
         actions: [
+          IconButton(
+            tooltip: '朗讀紀錄',
+            icon: const Icon(Icons.receipt_long_outlined),
+            onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const DebugLogPage())),
+          ),
           IconButton(tooltip: '匯入語音模型', icon: const Icon(Icons.file_open_outlined), onPressed: _importing ? null : _import),
         ],
       ),
