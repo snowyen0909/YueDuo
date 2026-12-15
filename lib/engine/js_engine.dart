@@ -218,7 +218,7 @@ class JsEngine {
     _bindingStack.add(bind.toString());
     try {
       rt.evaluate(bind.toString());
-      final wrapped = '(function(){var __r;try{__r=eval(${jsonEncode(code)});}catch(e){'
+      final wrapped = '(function(){var __r;try{__r=eval(${jsonEncode(rhinoSyntax(code))});}catch(e){'
           r"var m=String((e&&e.message)||e);if(m.indexOf('__NEED_FETCH__')>=0)return '\u0001F';"
           r"return '\u0001E'+m+((e&&e.stack)?'\n'+e.stack:'');}"
           r"if(__r===undefined||__r===null)return '\u0001N';"
@@ -716,7 +716,7 @@ class JsEngine {
     if (_libKey == key) return;
     // 最上層的 let/const 改成 var，才能重複載入（切換書源時）而不會「重複宣告」
     final code = lib.replaceFirst('\uFEFF', '').replaceAllMapped(RegExp(r'^(let|const)(\s)', multiLine: true), (m) => 'var${m.group(2)}');
-    final r = rt.evaluate(code);
+    final r = rt.evaluate(rhinoSyntax(code));
     if (r.isError) _log('jsLib 載入失敗（${s.name}）：${r.stringResult}');
     _libKey = key;
   }
@@ -1159,4 +1159,14 @@ function __mkBook(o) {
 /// 引擎需要知道書是否在書架上（book.order），由 App 設定，避免引擎直接依賴 UI 狀態
 class AppStoreBridge {
   static bool Function(Book)? inShelf;
+}
+
+/// Rhino（Android 版閱讀的 JS 引擎）接受、但標準 JS 不接受的寫法，先改成標準寫法：
+/// - 箭頭函式的解構參數沒加括號：`[a, b] => …`、`{a, b} => …` → `([a, b]) => …`
+String rhinoSyntax(String code) {
+  if (!code.contains('=>')) return code;
+  return code.replaceAllMapped(
+    RegExp(r'(^|[(,=:?&|!;\s])(\[[^\[\]()=;]*\]|\{[^{}()=;]*\})(\s*)=>', multiLine: true),
+    (m) => '${m[1]}(${m[2]})${m[3]}=>',
+  );
 }

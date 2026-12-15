@@ -32,4 +32,18 @@ void main() {
     '''));
     expect(v, '2024,0,31,0,true,string,1577836800000,true');
   });
+
+  test('Rhino 寫法：箭頭函式的解構參數沒加括號', () async {
+    expect(rhinoSyntax('a.map([t,s]=>{})'), 'a.map(([t,s])=>{})');
+    expect(rhinoSyntax('x.map(({a, b}) => a)'), 'x.map(({a, b}) => a)');
+    expect(rhinoSyntax('arr[i] => 1'), 'arr[i] => 1');
+    final v = await JsEngine.run(() => JsEngine.instance.eval(r'''
+      sort=[];
+      [["连载","lastupdate"],["完结","over"]].map([title,status]=>{
+        [["玄幻","xh"]].map(([t,u],i)=>sort.push(title+t+'/'+u+'/'+status));
+      });
+      JSON.stringify(sort);
+    '''));
+    expect(v, '["连载玄幻/xh/lastupdate","完结玄幻/xh/over"]');
+  });
 }
