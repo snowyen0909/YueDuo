@@ -212,6 +212,9 @@ class SherpaWorker {
     return (samples, r['sampleRate'] as int);
   }
 
+  /// iPhone 有 6 核心，用 4 執行緒合成比較快
+  static final int _threads = (Platform.numberOfProcessors - 1).clamp(1, 4);
+
   static void _main(List args) {
     final out = args[0] as SendPort;
     final lib = args[1] as String?;
@@ -240,7 +243,7 @@ class SherpaWorker {
                   tokens: s('tokens'),
                   lexicon: s('lexicon'),
                 ),
-                numThreads: 2,
+                numThreads: _threads,
               ),
             'matcha' => sherpa.OfflineTtsModelConfig(
                 matcha: sherpa.OfflineTtsMatchaModelConfig(
@@ -249,11 +252,11 @@ class SherpaWorker {
                   tokens: s('tokens'),
                   lexicon: s('lexicon'),
                 ),
-                numThreads: 2,
+                numThreads: _threads,
               ),
             _ => sherpa.OfflineTtsModelConfig(
                 vits: sherpa.OfflineTtsVitsModelConfig(model: s('model'), tokens: s('tokens'), lexicon: s('lexicon')),
-                numThreads: 2,
+                numThreads: _threads,
               ),
           };
           final t = sherpa.OfflineTts(sherpa.OfflineTtsConfig(model: model, ruleFsts: s('ruleFsts'), ruleFars: s('ruleFars')));

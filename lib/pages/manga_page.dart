@@ -1,11 +1,13 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
 import '../engine/web_book.dart';
 import '../aidoku/aidoku_manager.dart';
 import '../models/book.dart';
+import 'reader/curl_pager.dart';
 import '../services/book_cache.dart';
 import '../store.dart';
 
@@ -36,6 +38,20 @@ class _MangaPageState extends State<MangaPage> {
   String? _error;
   late int _current = widget.index;
 
+  /// 仿真翻頁
+  final _curlKey = GlobalKey<CurlPagerState>();
+  final _curlReady = <String>{};
+  int _curlGen = 0;
+
+  /// 自動捲動（上下捲動模式）
+  Ticker? _ticker;
+  bool _autoScroll = false;
+  Duration _lastTick = Duration.zero;
+
+  /// 換話：auto 讀到底自動接下一話；manual 要手動點「下一話」
+  bool get _autoNext => AppStore.instance.getS('mangaChapterMode') != 'manual';
+  double get _autoSpeed => AppStore.instance.get<double?>('mangaAutoSpeed') ?? 80;
+
   Book get book => widget.book;
 
   @override
@@ -45,9 +61,38 @@ class _MangaPageState extends State<MangaPage> {
     _append(widget.index);
   }
 
+  void _toggleAutoScroll() {
+    if (_autoScroll) {
+      _ticker?.stop();
+      setState(() => _autoScroll = false);
+      return;
+    }
+    _ticker ??= Ticker((elapsed) {
+      final dt = (elapsed - _lastTick).inMicroseconds / 1e6;
+      _lastTick = elapsed;
+      if (!_scroll.hasClients || dt <= 0 || dt > 0.5) return;
+      final p = _scroll.position;
+      final to = (p.pixels + _autoSpeed * dt).clamp(0.0, p.maxScrollExtent);
+      if (to >= p.maxScrollExtent && !_loading && (!_autoNext || _segments.isEmpty || _segments.last.chapter + 1 >= widget.chapters.length)) {
+        // 到底了：停下來
+        _ticker?.stop();
+        if (mounted) setState(() => _autoScroll = false);
+        return;
+      }
+      _scroll.jumpTo(to);
+    });
+    _lastTick = Duration.zero;
+    _ticker!.start();
+    setState(() {
+      _autoScroll = true;
+      _menu = false;
+    });
+  }
+
   @override
   void dispose() {
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    _ticker?.dispose();
     _scroll.dispose();
     _pc?.dispose();
     super.dispose();
@@ -63,6 +108,10 @@ class _MangaPageState extends State<MangaPage> {
       ];
 
   void _turn(int dir) {
+    if (_mode == 'curl') {
+      dir > 0 ? _curlKey.currentState?.next() : _curlKey.currentState?.previous();
+      return;
+    }
     final pc = _pc;
     if (pc == null || !pc.hasClients) return;
     pc.animateToPage((pc.page ?? 0).round() + dir, duration: const Duration(milliseconds: 220), curve: Curves.easeOut);
@@ -122,7 +171,25 @@ class _MangaPageState extends State<MangaPage> {
     if (_scroll.hasClients) _scroll.jumpTo(0);
     _flatIndex = 0;
     if (_pc?.hasClients == true) _pc!.jumpToPage(0);
+    _curlGen++;
     _append(i);
+  }
+
+  /// 手動換話模式的「下一話」按鈕
+  Widget _nextChapterButton() {
+    final next = _segments.isEmpty ? widget.index : _segments.last.chapter + 1;
+    if (next >= widget.chapters.length) {
+      return const Text('已經是最後一話', style: TextStyle(color: Colors.white38));
+    }
+    return Column(mainAxisSize: MainAxisSize.min, children: [
+      const Text('本話完', style: TextStyle(color: Colors.white54)),
+      const SizedBox(height: 12),
+      FilledButton.icon(
+        onPressed: () => _jump(next),
+        icon: const Icon(Icons.skip_next),
+        label: Text('下一話：${widget.chapters[next].title}', maxLines: 1, overflow: TextOverflow.ellipsis),
+      ),
+    ]);
   }
 
   void _setCurrent(int i) {
@@ -142,10 +209,16 @@ class _MangaPageState extends State<MangaPage> {
       backgroundColor: Colors.black,
       body: Stack(children: [
         if (_mode != 'scroll') _pagedView(headers) else GestureDetector(
-          onTap: () => setState(() => _menu = !_menu),
+          onTap: () {
+            if (_autoScroll) {
+              _toggleAutoScroll();
+              return;
+            }
+            setState(() => _menu = !_menu);
+          },
           child: NotificationListener<ScrollNotification>(
             onNotification: (n) {
-              if (n.metrics.pixels > n.metrics.maxScrollExtent - 1500 && _segments.isNotEmpty) {
+              if (_autoNext && n.metrics.pixels > n.metrics.maxScrollExtent - 1500 && _segments.isNotEmpty) {
                 _append(_segments.last.chapter + 1);
               }
               return false;
@@ -189,8 +262,10 @@ class _MangaPageState extends State<MangaPage> {
                                 Text(_error!, style: const TextStyle(color: Colors.white54)),
                                 TextButton(onPressed: () => _append(_segments.isEmpty ? widget.index : _segments.last.chapter + 1), child: const Text('重試')),
                               ])
-                            : Text(_segments.isNotEmpty && _segments.last.chapter + 1 >= widget.chapters.length ? '已經是最後一話' : '',
-                                style: const TextStyle(color: Colors.white38)),
+                            : !_autoNext && _segments.isNotEmpty
+                                ? _nextChapterButton()
+                                : Text(_segments.isNotEmpty && _segments.last.chapter + 1 >= widget.chapters.length ? '已經是最後一話' : '',
+                                    style: const TextStyle(color: Colors.white38)),
                   ),
                 ),
               ),
@@ -228,19 +303,65 @@ class _MangaPageState extends State<MangaPage> {
                   child: SegmentedButton<String>(
                     showSelectedIcon: false,
                     segments: const [
-                      ButtonSegment(value: 'scroll', label: Text('上下捲動'), icon: Icon(Icons.swap_vert)),
-                      ButtonSegment(value: 'ltr', label: Text('左→右'), icon: Icon(Icons.arrow_forward)),
-                      ButtonSegment(value: 'rtl', label: Text('右→左'), icon: Icon(Icons.arrow_back)),
+                      ButtonSegment(value: 'scroll', label: Text('捲動'), icon: Icon(Icons.swap_vert)),
+                      ButtonSegment(value: 'ltr', label: Text('左→右')),
+                      ButtonSegment(value: 'rtl', label: Text('右→左')),
+                      ButtonSegment(value: 'curl', label: Text('仿真')),
                     ],
                     selected: {_mode},
                     onSelectionChanged: (v) {
+                      if (_autoScroll) _toggleAutoScroll();
                       AppStore.instance.set('mangaMode', v.first);
                       _pc?.dispose();
                       _pc = null;
+                      _curlGen++;
                       setState(() {});
                     },
                   ),
                 ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                  child: Row(children: [
+                    const Text('換話'),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: SegmentedButton<String>(
+                        showSelectedIcon: false,
+                        segments: const [
+                          ButtonSegment(value: 'auto', label: Text('自動接續')),
+                          ButtonSegment(value: 'manual', label: Text('手動點下一話')),
+                        ],
+                        selected: {_autoNext ? 'auto' : 'manual'},
+                        onSelectionChanged: (v) {
+                          AppStore.instance.set('mangaChapterMode', v.first);
+                          setState(() {});
+                        },
+                      ),
+                    ),
+                  ]),
+                ),
+                if (_mode == 'scroll')
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(4, 4, 12, 0),
+                    child: Row(children: [
+                      TextButton.icon(
+                        onPressed: _toggleAutoScroll,
+                        icon: Icon(_autoScroll ? Icons.pause : Icons.play_arrow),
+                        label: const Text('自動捲動'),
+                      ),
+                      const Icon(Icons.slow_motion_video, size: 18),
+                      Expanded(
+                        child: Slider(
+                          value: _autoSpeed.clamp(20, 400),
+                          min: 20,
+                          max: 400,
+                          label: '${_autoSpeed.round()}',
+                          onChanged: (v) => setState(() => AppStore.instance.set('mangaAutoSpeed', v)),
+                        ),
+                      ),
+                      const Icon(Icons.speed, size: 18),
+                    ]),
+                  ),
                 Row(children: [
                   TextButton(onPressed: _current > 0 ? () => _jump(_current - 1) : null, child: const Text('上一話')),
                   Expanded(
@@ -264,9 +385,86 @@ class _MangaPageState extends State<MangaPage> {
     );
   }
 
+  Widget _pageImage(int ch, int index, String url, Map<String, String> headers, {bool zoom = true}) {
+    final img = Image.network(
+      url,
+      headers: _imgHeaders[url] ?? {...headers, 'Referer': widget.chapters[ch].url},
+      fit: BoxFit.contain,
+      frameBuilder: (_, child, frame, __) {
+        // 仿真翻頁要等圖片出來再截圖
+        if (frame != null && _mode == 'curl' && _curlReady.add(url)) {
+          WidgetsBinding.instance.addPostFrameCallback((_) => _curlKey.currentState?.invalidate(index));
+        }
+        return child;
+      },
+      loadingBuilder: (_, child, p) => p == null ? child : const Center(child: CircularProgressIndicator(color: Colors.white38)),
+      errorBuilder: (_, __, ___) => const Center(child: Text('圖片載入失敗', style: TextStyle(color: Colors.white38))),
+    );
+    final page = ColoredBox(color: Colors.black, child: Center(child: img));
+    return zoom ? InteractiveViewer(maxScale: 3, child: page) : page;
+  }
+
+  void _onPaged(int i, List<(int, int, String)> flat, Map<String, String> headers) {
+    _flatIndex = i;
+    if (i < flat.length) _setCurrent(flat[i].$1);
+    if (_autoNext && i >= flat.length - 3 && flat.isNotEmpty) _append(flat.last.$1 + 1);
+    // 預先載入後面兩張
+    for (final k in [i + 1, i + 2]) {
+      if (k < flat.length) {
+        final (ch, _, url) = flat[k];
+        precacheImage(NetworkImage(url, headers: _imgHeaders[url] ?? {...headers, 'Referer': widget.chapters[ch].url}), context)
+            .ignore();
+      }
+    }
+    setState(() {});
+  }
+
+  Widget _endPage() => ColoredBox(
+        color: Colors.black,
+        child: Center(
+          child: _loading
+              ? const CircularProgressIndicator(color: Colors.white54)
+              : _error != null
+                  ? Text(_error!, style: const TextStyle(color: Colors.white54))
+                  : !_autoNext
+                      ? _nextChapterButton()
+                      : const Text('已經是最後一話', style: TextStyle(color: Colors.white54)),
+        ),
+      );
+
   Widget _pagedView(Map<String, String> headers) {
     final flat = _flat;
     final rtl = _mode == 'rtl';
+    if (_mode == 'curl') {
+      return GestureDetector(
+        onTapUp: (d) {
+          final w = MediaQuery.of(context).size.width;
+          final x = d.globalPosition.dx;
+          if (x > w * 0.3 && x < w * 0.7) {
+            setState(() => _menu = !_menu);
+          } else {
+            _turn(x >= w * 0.7 ? 1 : -1);
+          }
+        },
+        child: Stack(children: [
+          if (flat.isEmpty)
+            _endPage()
+          else
+            CurlPager(
+              key: ValueKey('curl$_curlGen'),
+              initialPage: _flatIndex.clamp(0, flat.length),
+              itemCount: flat.length + 1,
+              onPageChanged: (i) => _onPaged(i, flat, headers),
+              itemBuilder: (_, i) {
+                if (i >= flat.length) return _endPage();
+                final (ch, _, url) = flat[i];
+                return _pageImage(ch, i, url, headers, zoom: false);
+              },
+            ),
+          _pageCounter(flat),
+        ]),
+      );
+    }
     _pc ??= PageController(initialPage: _flatIndex.clamp(0, flat.isEmpty ? 0 : flat.length - 1));
     return GestureDetector(
       onTapUp: (d) {
@@ -285,37 +483,21 @@ class _MangaPageState extends State<MangaPage> {
           controller: _pc,
           reverse: rtl,
           itemCount: flat.length + 1,
-          onPageChanged: (i) {
-            _flatIndex = i;
-            if (i < flat.length) _setCurrent(flat[i].$1);
-            if (i >= flat.length - 3 && flat.isNotEmpty) _append(flat.last.$1 + 1);
-            setState(() {});
-          },
+          onPageChanged: (i) => _onPaged(i, flat, headers),
           itemBuilder: (_, i) {
-            if (i >= flat.length) {
-              return Center(
-                child: _loading
-                    ? const CircularProgressIndicator(color: Colors.white54)
-                    : Text(_error ?? '已經是最後一話', style: const TextStyle(color: Colors.white54)),
-              );
-            }
+            if (i >= flat.length) return _endPage();
             final (ch, _, url) = flat[i];
-            return InteractiveViewer(
-              maxScale: 3,
-              child: Center(
-                child: Image.network(
-                  url,
-                  headers: _imgHeaders[url] ?? {...headers, 'Referer': widget.chapters[ch].url},
-                  fit: BoxFit.contain,
-                  loadingBuilder: (_, child, p) => p == null ? child : const Center(child: CircularProgressIndicator(color: Colors.white38)),
-                  errorBuilder: (_, __, ___) => const Center(child: Text('圖片載入失敗', style: TextStyle(color: Colors.white38))),
-                ),
-              ),
-            );
+            return _pageImage(ch, i, url, headers);
           },
         ),
-        if (flat.isNotEmpty && _flatIndex < flat.length)
-          Positioned(
+        _pageCounter(flat),
+      ]),
+    );
+  }
+
+  Widget _pageCounter(List<(int, int, String)> flat) {
+    if (flat.isEmpty || _flatIndex >= flat.length) return const SizedBox.shrink();
+    return Positioned(
             right: 14,
             bottom: MediaQuery.of(context).padding.bottom + 10,
             child: Container(
@@ -326,8 +508,6 @@ class _MangaPageState extends State<MangaPage> {
                 style: const TextStyle(color: Colors.white70, fontSize: 12),
               ),
             ),
-          ),
-      ]),
-    );
+          );
   }
 }

@@ -161,6 +161,12 @@ void main() {
     expect(lines.length, 4);
     expect(lines.first, startsWith('https://s1.baozimh.com/scomic/manga1/0/1.jpg\t'));
     expect(jsonDecode(lines.first.split('\t')[1]), {'Referer': base});
+    // iOS 更新 App 後資料夾路徑會變：把整個資料夾搬走、換根目錄，書源還要能用
+    final moved = Directory.systemTemp.createTempSync('aidoku_moved').path;
+    Directory(AidokuManager.rootOverride!).renameSync('$moved/aidoku');
+    AidokuManager.rootOverride = '$moved/aidoku';
+    final fresh = await mgr.runtimeReload('zh.baozimanhua');
+    expect((await fresh.search('x', 1)).entries, isNotEmpty);
     await mgr.uninstall(s);
     expect(mgr.byId('zh.baozimanhua'), isNull);
   });

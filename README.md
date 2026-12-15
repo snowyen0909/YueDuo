@@ -118,3 +118,8 @@
 - 「我的 → 朗讀 → 朗讀聲音」或閱讀頁朗讀列的聲音按鈕：可一鍵下載推薦模型，或匯入 Sherpa-ONNX 模型壓縮檔（.zip / .tar.bz2）
 - 支援 VITS（含 MeloTTS、icefall、中文 Piper）、Kokoro、Matcha；也能讀 MultiTTS 語音包裡 voice/sherpa/ 的模型
 - 需要 espeak-ng 的模型（例如 Piper 英文）目前不支援
+
+## v0.9.1
+- 修正：更新 App 後 Aidoku 書源找不到 main.wasm（iOS 更新 App 會換資料夾路徑，改成不存絕對路徑）
+- 朗讀改成一句一句唸，目前唸到的句子會高亮；離線語音提前合成後兩句、用更多 CPU 核心，等待時間更短
+- 漫畫：新增仿真翻頁、自動慢速捲動（可調速度）、換話可選「自動接續」或「手動點下一話」

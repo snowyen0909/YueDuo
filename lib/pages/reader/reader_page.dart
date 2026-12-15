@@ -58,6 +58,10 @@ class _ReaderPageState extends State<ReaderPage> {
   ReaderSpeaker? _tts;
   bool _speaking = false;
   String? _ttsVoice;
+
+  /// 朗讀中的句子在正文的範圍
+  (int, int)? _hl;
+  static const _hlColor = Color(0x55FFC94D);
   bool _paused = false;
   List<(int, String)> _paras = [];
   int _ttsIndex = 0;
@@ -446,7 +450,7 @@ class _ReaderPageState extends State<ReaderPage> {
             ),
           ),
         ),
-        Expanded(child: ClipRect(child: PageView2(page: page, style: style))),
+        Expanded(child: ClipRect(child: PageView2(page: page, style: style, highlight: _speaking ? _hl : null, highlightColor: _hlColor))),
         SizedBox(
           height: bottom,
           child: Align(
@@ -469,8 +473,12 @@ class _ReaderPageState extends State<ReaderPage> {
 
   Widget _scrollView(Color bg, Color fg, double pad, double top, double bottom,
       ReaderStyle style) {
-    final paras =
-        (_content ?? '').split('\n').where((p) => p.trim().isNotEmpty).toList();
+    final paras = <(int, String)>[];
+    var off = 0;
+    for (final p in (_content ?? '').split('\n')) {
+      if (p.trim().isNotEmpty) paras.add((off, p));
+      off += p.length + 1;
+    }
     return NotificationListener<ScrollNotification>(
       onNotification: (n) {
         if (n is ScrollEndNotification && n.metrics.maxScrollExtent > 0) {
@@ -494,8 +502,8 @@ class _ReaderPageState extends State<ReaderPage> {
         children: [
           Text(_chapters[_ci].title, style: style.title),
           SizedBox(height: style.gap * 2),
-          for (final p in paras) ...[
-            Text(p, style: style.body, strutStyle: style.bodyStrut),
+          for (final (o, p) in paras) ...[
+            Text.rich(highlightSpan(p, o, _speaking ? _hl : null, _hlColor), style: style.body, strutStyle: style.bodyStrut),
             SizedBox(height: style.gap),
           ],
           const SizedBox(height: 24),
@@ -822,12 +830,8 @@ class _ReaderPageState extends State<ReaderPage> {
   }
 
   void _buildParas() {
-    _paras = [];
-    var off = 0;
-    for (final p in (_content ?? '').split('\n')) {
-      if (p.trim().isNotEmpty) _paras.add((off, p.trim()));
-      off += p.length + 1;
-    }
+    // 一句一句唸，方便高亮目前的句子
+    _paras = sentenceRanges(_content ?? '');
   }
 
   Future<void> _startTts() async {
@@ -841,7 +845,9 @@ class _ReaderPageState extends State<ReaderPage> {
     final t = await _engine();
     await t.setRate(store.getD('ttsRate'));
     _buildParas();
-    _ttsIndex = _paras.indexWhere((p) => p.$1 + p.$2.length > _pos);
+    // 從目前頁面（或捲動位置）的第一句開始
+    final from = _paged && _pages.isNotEmpty ? _pages[_pi.clamp(0, _pages.length - 1)].start : _pos;
+    _ttsIndex = _paras.indexWhere((p) => p.$1 + p.$2.length > from);
     if (_ttsIndex < 0) _ttsIndex = 0;
     setState(() {
       _speaking = true;
@@ -869,9 +875,16 @@ class _ReaderPageState extends State<ReaderPage> {
             : _pc?.jumpToPage(target + 1);
       }
     }
+    setState(() => _hl = (off, off + text.length));
     await _tts?.speak(text);
-    if (_ttsIndex + 1 < _paras.length) _tts?.prepare(_paras[_ttsIndex + 1].$2);
+    for (var k = 1; k <= 2 && _ttsIndex + k < _paras.length; k++) {
+      _tts?.prepare(_paras[_ttsIndex + k].$2);
+    }
   }
+
+  /// 測試用：模擬目前這句唸完
+  @visibleForTesting
+  void debugTtsNext() => _ttsNext();
 
   void _ttsNext() {
     _ttsIndex++;
@@ -880,7 +893,12 @@ class _ReaderPageState extends State<ReaderPage> {
 
   Future<void> _stopTts() async {
     await _tts?.stop();
-    if (mounted) setState(() => _speaking = false);
+    if (mounted) {
+      setState(() {
+        _speaking = false;
+        _hl = null;
+      });
+    }
   }
 
   Widget _buildTtsBar() {

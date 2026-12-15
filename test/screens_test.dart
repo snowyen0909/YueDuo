@@ -390,6 +390,29 @@ void main() {
     await shot(t, '23_reader_custom');
   }, skip: !enabled);
 
+  testWidgets('朗讀高亮', (t) async {
+    await prepare(t);
+    // 系統語音的原生通道：假裝成功
+    t.binding.defaultBinaryMessenger.setMockMethodCallHandler(const MethodChannel('flutter_tts'), (call) async => 1);
+    await AppStore.instance.set('ttsVoice', '');
+    final b = AppStore.instance.shelf[0]..durChapterPos = 0;
+    final toc = fixtureToc();
+    final chapters = [for (var i = 0; i < toc.length; i++) BookChapter(toc[i], 'https://a.com/c/$i', i)];
+    await t.pumpWidget(MaterialApp(debugShowCheckedModeBanner: false, theme: AppTheme.light(), home: ReaderPage(book: b, chapters: chapters, index: 6)));
+    await settle(t);
+    await t.tapAt(const Offset(196, 420));
+    await settle(t);
+    await t.tap(find.text('朗讀'));
+    await settle(t);
+    await shot(t, '30_tts_highlight');
+    // 模擬唸完一句，高亮移到下一句
+    final state = t.state(find.byType(ReaderPage)) as dynamic;
+    state.debugTtsNext();
+    await settle(t);
+    await shot(t, '31_tts_highlight_next');
+    t.binding.defaultBinaryMessenger.setMockMethodCallHandler(const MethodChannel('flutter_tts'), null);
+  }, skip: !enabled);
+
   testWidgets('書源多選', (t) async {
     await prepare(t);
     await t.pumpWidget(const MyApp());

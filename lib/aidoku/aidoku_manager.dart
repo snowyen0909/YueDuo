@@ -77,8 +77,10 @@ class InstalledAidoku {
   final List<String> languages;
   final List<String> urls;
   final int contentRating;
-  final String dir;
   bool enabled;
+
+  /// 書源資料夾。iOS 每次更新 App，App 的資料夾路徑都會變，所以不存絕對路徑、每次用目前的根目錄組出來
+  String get dir => '${AidokuManager.rootPath ?? ''}/$id';
 
   InstalledAidoku({
     required this.id,
@@ -87,7 +89,6 @@ class InstalledAidoku {
     required this.languages,
     required this.urls,
     required this.contentRating,
-    required this.dir,
     this.enabled = true,
   });
 
@@ -101,7 +102,6 @@ class InstalledAidoku {
         'languages': languages,
         'urls': urls,
         'contentRating': contentRating,
-        'dir': dir,
         'enabled': enabled,
       };
 
@@ -112,7 +112,6 @@ class InstalledAidoku {
         languages: (j['languages'] as List? ?? []).map((e) => '$e').toList(),
         urls: (j['urls'] as List? ?? []).map((e) => '$e').toList(),
         contentRating: (j['contentRating'] as num?)?.toInt() ?? 0,
-        dir: '${j['dir']}',
         enabled: j['enabled'] != false,
       );
 }
@@ -123,6 +122,15 @@ class AidokuManager extends ChangeNotifier {
 
   /// 測試時可以指定資料夾
   static String? rootOverride;
+
+  /// 目前的根目錄（App 啟動時由 [init] 設定）
+  static String? rootPath;
+
+  /// App 啟動時呼叫：先算好根目錄，圖示等同步讀取的地方才找得到檔案
+  Future<void> init() async {
+    await _root();
+    load();
+  }
 
   final installed = <InstalledAidoku>[];
   final _runtimes = <String, Future<AidokuRuntime>>{};
@@ -147,6 +155,7 @@ class AidokuManager extends ChangeNotifier {
     final o = rootOverride;
     final base = o ?? '${(await getApplicationSupportDirectory()).path}/aidoku';
     await Directory(base).create(recursive: true);
+    rootPath = base;
     return base;
   }
 
@@ -244,7 +253,6 @@ class AidokuManager extends ChangeNotifier {
       languages: ((meta['languages'] as List?) ?? [if (meta['lang'] != null) meta['lang']]).map((e) => '$e').toList(),
       urls: urls,
       contentRating: (meta['contentRating'] as num?)?.toInt() ?? 0,
-      dir: dir,
     );
     load();
     installed.removeWhere((e) => e.id == id);
@@ -259,6 +267,7 @@ class AidokuManager extends ChangeNotifier {
     final rt = _runtimes.remove(s.id);
     rt?.then((r) => r.dispose()).ignore();
     try {
+      await _root();
       await Directory(s.dir).delete(recursive: true);
     } catch (_) {}
     _save();
@@ -278,10 +287,19 @@ class AidokuManager extends ChangeNotifier {
     });
   }
 
+  /// 丟掉快取的執行環境重新載入（測試與設定變更用）
+  Future<AidokuRuntime> runtimeReload(String id) {
+    _runtimes.remove(id);
+    return runtime(id);
+  }
+
   Future<AidokuRuntime> _open(String id) async {
     final s = byId(id);
     if (s == null) throw Exception('沒有安裝 Aidoku 書源 $id');
-    final wasm = await File('${s.dir}/main.wasm').readAsBytes();
+    await _root();
+    final wasmFile = File('${s.dir}/main.wasm');
+    if (!await wasmFile.exists()) throw Exception('「${s.name}」的檔案不見了，請到 Aidoku 漫畫源頁面移除後重新安裝');
+    final wasm = await wasmFile.readAsBytes();
     final settings = AidokuSettings(id);
     final info = jsonDecode(await File('${s.dir}/source.json').readAsString()) as Map;
     final config = (info['config'] as Map?) ?? const {};
@@ -313,6 +331,7 @@ class AidokuManager extends ChangeNotifier {
   Future<List<Map>> settingsOf(String id) async {
     final s = byId(id);
     if (s == null) return [];
+    await _root();
     final out = <Map>[];
     final info = jsonDecode(await File('${s.dir}/source.json').readAsString()) as Map;
     final config = (info['config'] as Map?) ?? const {};

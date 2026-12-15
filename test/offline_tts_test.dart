@@ -1,7 +1,9 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/painting.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:legado_flutter/pages/reader/paginator.dart';
 import 'package:legado_flutter/engine/kv_store.dart';
 import 'package:legado_flutter/tts/offline_voices.dart';
 import 'package:legado_flutter/tts/reader_speaker.dart';
@@ -31,6 +33,26 @@ void main() {
     expect(parts.first.endsWith('，'), isTrue);
     expect(splitSentences('……'), isEmpty);
     expect(splitSentences('第一句很長很長很長很長很長很長很長很長很長很長。第二句也很長很長很長很長很長很長很長很長。'), hasLength(2));
+  });
+
+  test('朗讀句子的位置精確對應正文（高亮用）', () {
+    final content = '　　第一段第一句。第二句！\n\n　　他說：「好。」然後${'很長很長很長，' * 30}結束。';
+    final r = sentenceRanges(content, max: 60);
+    for (final (off, text) in r) {
+      expect(content.substring(off, off + text.length), text);
+    }
+    expect(r.first, (2, '第一段第一句。'));
+    expect(r[1].$2, '第二句！');
+    expect(r.every((e) => e.$2.length <= 60), isTrue);
+  });
+
+  test('高亮只改底色不改文字', () {
+    final span = highlightSpan('abcdef', 10, (12, 14), const Color(0xFFFF0000));
+    expect(span.toPlainText(), 'abcdef');
+    expect(span.children!.length, 3);
+    expect((span.children![1] as TextSpan).text, 'cd');
+    expect(highlightSpan('abc', 10, (0, 5), const Color(0xFFFF0000)).children, isNull);
+    expect(highlightSpan('abc', -1, (0, 5), const Color(0xFFFF0000)).children, isNull);
   });
 
   test('WAV 檔頭', () {

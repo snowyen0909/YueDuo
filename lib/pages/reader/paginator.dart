@@ -5,7 +5,10 @@ class PageItem {
   final String text;
   final bool isTitle;
   final double gapAfter;
-  PageItem(this.text, {this.isTitle = false, this.gapAfter = 0});
+
+  /// 這段文字第一個字在正文中的位置（標題為 -1），朗讀高亮用
+  final int offset;
+  PageItem(this.text, {this.isTitle = false, this.gapAfter = 0, this.offset = -1});
 }
 
 class TextPage {
@@ -133,7 +136,7 @@ List<TextPage> paginate(String title, String content, Size size, ReaderStyle sty
         flush();
         continue;
       }
-      items.add(PageItem(frag, isTitle: isTitle, gapAfter: complete ? gapAfter : 0));
+      items.add(PageItem(frag, isTitle: isTitle, gapAfter: complete ? gapAfter : 0, offset: isTitle ? -1 : offset + starts[i]));
       if (!isTitle) lastEnd = offset + to;
       used += h + (complete ? gapAfter : 0);
       i += take;
@@ -161,7 +164,11 @@ List<TextPage> paginate(String title, String content, Size size, ReaderStyle sty
 class PageView2 extends StatelessWidget {
   final TextPage page;
   final ReaderStyle style;
-  const PageView2({super.key, required this.page, required this.style});
+
+  /// 朗讀中的範圍（正文位置 start, end），畫上底色
+  final (int, int)? highlight;
+  final Color? highlightColor;
+  const PageView2({super.key, required this.page, required this.style, this.highlight, this.highlightColor});
 
   @override
   Widget build(BuildContext context) {
@@ -169,8 +176,8 @@ class PageView2 extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         for (var i = 0; i < page.items.length; i++) ...[
-          Text(
-            page.items[i].text,
+          Text.rich(
+            highlightSpan(page.items[i].text, page.items[i].offset, highlight, highlightColor),
             style: page.items[i].isTitle ? style.title : style.body,
             strutStyle: page.items[i].isTitle ? style.titleStrut : style.bodyStrut,
             textScaler: TextScaler.noScaling,
@@ -181,4 +188,17 @@ class PageView2 extends StatelessWidget {
       ],
     );
   }
+}
+
+/// 把 [text]（正文位置從 [offset] 開始）裡落在 [hl] 範圍的字加上底色；不影響排版
+TextSpan highlightSpan(String text, int offset, (int, int)? hl, Color? color) {
+  if (hl == null || offset < 0 || color == null) return TextSpan(text: text);
+  final a = (hl.$1 - offset).clamp(0, text.length);
+  final b = (hl.$2 - offset).clamp(0, text.length);
+  if (a >= b) return TextSpan(text: text);
+  return TextSpan(children: [
+    if (a > 0) TextSpan(text: text.substring(0, a)),
+    TextSpan(text: text.substring(a, b), style: TextStyle(backgroundColor: color)),
+    if (b < text.length) TextSpan(text: text.substring(b)),
+  ]);
 }

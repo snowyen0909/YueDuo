@@ -124,14 +124,15 @@ class OfflineSpeaker extends ReaderSpeaker {
 
   @override
   void prepare(String text) {
-    final parts = splitSentences(text);
-    if (parts.isNotEmpty) _synth(parts.first).ignore();
+    for (final p in splitSentences(text, max: 60)) {
+      _synth(p).ignore();
+    }
   }
 
   @override
   Future<void> speak(String text) async {
     final token = ++_token;
-    final parts = splitSentences(text);
+    final parts = splitSentences(text, max: 60);
     unawaited(() async {
       try {
         for (var i = 0; i < parts.length; i++) {
@@ -172,4 +173,31 @@ class OfflineSpeaker extends ReaderSpeaker {
       f.then((x) => x.delete()).ignore();
     }
   }
+}
+
+/// 把正文切成朗讀用的句子，回傳 (在正文中的位置, 句子)；位置精確對應正文，用來高亮
+List<(int, String)> sentenceRanges(String content, {int max = 120}) {
+  final out = <(int, String)>[];
+  final re = RegExp(r'[^。！？!?；;…\n]+[。！？!?；;…」』”"）)]*');
+  for (final m in re.allMatches(content)) {
+    var start = m.start;
+    var text = m.group(0)!;
+    // 去掉前後空白但保留位置
+    final lead = text.length - text.trimLeft().length;
+    start += lead;
+    text = text.trim();
+    if (text.isEmpty || !RegExp(r'[\p{L}\p{N}]', unicode: true).hasMatch(text)) continue;
+    while (text.length > max) {
+      final window = text.substring(0, max);
+      var cut = window.lastIndexOf(RegExp(r'[，,、：:]'));
+      cut = cut >= max ~/ 3 ? cut + 1 : max;
+      out.add((start, text.substring(0, cut)));
+      final rest = text.substring(cut);
+      final skip = rest.length - rest.trimLeft().length;
+      start += cut + skip;
+      text = rest.trim();
+    }
+    if (text.isNotEmpty) out.add((start, text));
+  }
+  return out;
 }

@@ -168,6 +168,13 @@ class CurlPagerState extends State<CurlPager> with SingleTickerProviderStateMixi
     _animateEnd(true);
   }
 
+  /// 某頁內容變了（例如圖片載入完成），重新截圖
+  void invalidate(int i) {
+    if (_curling) return;
+    _images.remove(i)?.dispose();
+    _scheduleCapture();
+  }
+
   /// 不動畫直接跳頁
   void jumpTo(int i) {
     setState(() {

@@ -4,6 +4,7 @@ import 'pages/bookshelf_page.dart';
 import 'pages/explore_page.dart';
 import 'pages/settings_page.dart';
 import 'pages/sources_page.dart';
+import 'aidoku/aidoku_manager.dart';
 import 'services/book_cache.dart';
 import 'store.dart';
 import 'ui/app_host.dart';
@@ -14,6 +15,7 @@ void main() async {
   await AppStore.instance.load();
   try {
     await BookCache.localRoot();
+    await AidokuManager.instance.init();
   } catch (_) {}
   AppJsHost.install();
   runApp(const MyApp());
