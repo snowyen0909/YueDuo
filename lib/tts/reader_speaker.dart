@@ -73,7 +73,6 @@ class SystemSpeaker extends ReaderSpeaker {
       await _tts.autoStopSharedSession(false);
       // 不和其他 App 混音（跟 Podcast、有聲書 App 一樣），背景播放最穩定
       await _tts.setIosAudioCategory(IosTextToSpeechAudioCategory.playback, [
-        IosTextToSpeechAudioCategoryOptions.allowBluetooth,
         IosTextToSpeechAudioCategoryOptions.allowBluetoothA2DP,
         IosTextToSpeechAudioCategoryOptions.allowAirPlay,
       ], IosTextToSpeechAudioMode.spokenAudio);
@@ -165,6 +164,65 @@ List<String> splitSentences(String text, {int max = 80}) {
   return merged.where((s) => RegExp(r'[\p{L}\p{N}]', unicode: true).hasMatch(s)).toList();
 }
 
+/// 背景朗讀保活：用獨立播放器循環播放靜音 WAV，確保 iOS 在切句、等待網路合成或換章時
+/// 音訊引擎始終維持運作，不會因短暫無聲而被系統暫停 App。
+abstract class BackgroundAudioKeeper {
+  static BackgroundAudioKeeper Function() create = JustAudioBackgroundKeeper.new;
+
+  Future<void> start();
+  Future<void> stop();
+  void dispose();
+}
+
+class JustAudioBackgroundKeeper implements BackgroundAudioKeeper {
+  AudioPlayer? _player;
+  bool _running = false;
+
+  @override
+  Future<void> start() async {
+    if (_running) return;
+    _running = true;
+    try {
+      final f = File('${(await getTemporaryDirectory()).path}/tts_bg_keepalive.wav');
+      if (!f.existsSync() || f.lengthSync() < 100) {
+        await f.writeAsBytes(wavBytes(Float32List(16000), 16000));
+      }
+      final p = _player ??= AudioPlayer(
+        handleAudioSessionActivation: false,
+        handleInterruptions: false,
+      );
+      await p.setLoopMode(LoopMode.one);
+      // 不可設 0.0：iOS 16+ 會把音量為 0 的播放器視為閒置而在背景暫停 App；
+      // 音檔本身為全 0 靜音取樣，搭配極低非零音量完全無聲但可持續保活。
+      await p.setVolume(0.01);
+      await p.setFilePath(f.path);
+      if (!_running) return;
+      unawaited(p.play().catchError((Object e) => DebugLog.add('背景保活', '播放錯誤：$e')));
+      DebugLog.add('背景保活', '已啟動');
+    } catch (e) {
+      _running = false;
+      DebugLog.add('背景保活', '啟動失敗：$e');
+    }
+  }
+
+  @override
+  Future<void> stop() async {
+    if (!_running) return;
+    _running = false;
+    try {
+      await _player?.pause();
+      DebugLog.add('背景保活', '已停止');
+    } catch (_) {}
+  }
+
+  @override
+  void dispose() {
+    _running = false;
+    _player?.dispose();
+    _player = null;
+  }
+}
+
 /// 播放一個音檔直到播完（可替換，方便測試）
 abstract class ClipPlayer {
   /// 播完回傳 true；被 [stop] 打斷回傳 false
@@ -172,32 +230,25 @@ abstract class ClipPlayer {
   Future<void> stop();
   void dispose();
 
-  /// 等下一段合成時先播靜音，讓 iOS 不會在背景把 App 暫停
+  /// 等下一段合成時先播靜音（現由 [BackgroundAudioKeeper] 持續保活，保留介面供相容）
   Future<void> keepAlive() async {}
   Future<void> setVolume(double v) async {}
 }
 
 class JustAudioClipPlayer implements ClipPlayer {
-  final _player = AudioPlayer();
+  // 關閉 just_audio 自動啟用 AudioSession：前景已由 ReaderPage 統一啟用並由
+  // BackgroundAudioKeeper 持續保活，避免在背景每句重複呼叫 setActive(true) 遭拒而卡住。
+  final _player = AudioPlayer(
+    handleAudioSessionActivation: false,
+    handleInterruptions: false,
+  );
   JustAudioClipPlayer() {
     _player.playbackEventStream.listen((_) {}, onError: (Object e) => DebugLog.add('播放器', '錯誤：$e'));
   }
   Completer<bool>? _cur;
 
-  static String? _silence;
-
   @override
-  Future<void> keepAlive() async {
-    _silence ??= await () async {
-      final f = File('${(await getTemporaryDirectory()).path}/tts_silence.wav');
-      await f.writeAsBytes(wavBytes(Float32List(8000), 16000));
-      return f.path;
-    }();
-    DebugLog.add('播放器', '等待合成，先播靜音');
-    await _player.setLoopMode(LoopMode.one);
-    await _player.setFilePath(_silence!);
-    _player.play();
-  }
+  Future<void> keepAlive() async {}
 
   @override
   Future<void> setVolume(double v) => _player.setVolume(v);
@@ -210,11 +261,16 @@ class JustAudioClipPlayer implements ClipPlayer {
     if (c.isCompleted) return c.future;
     // 只認這次 play() 之後的「播完」：播放器的狀態串流會先送出上一段留下的舊狀態
     var started = false;
-    final sub = _player.playerStateStream.listen((s) {
-      final st = s.processingState;
-      if (s.playing && (st == ProcessingState.ready || st == ProcessingState.buffering)) started = true;
-      if (started && st == ProcessingState.completed && !c.isCompleted) c.complete(true);
-    });
+    final sub = _player.playerStateStream.listen(
+      (s) {
+        final st = s.processingState;
+        if (s.playing && (st == ProcessingState.ready || st == ProcessingState.buffering)) started = true;
+        if (started && st == ProcessingState.completed && !c.isCompleted) c.complete(true);
+      },
+      onError: (Object e) {
+        if (!c.isCompleted) c.completeError(e);
+      },
+    );
     // 保險：萬一漏掉「播完」事件，播放位置到尾端也算播完（被來電等中斷暫停時不會誤判）
     final guard = Timer.periodic(const Duration(milliseconds: 500), (_) {
       final d = duration ?? _player.duration;
@@ -222,7 +278,9 @@ class JustAudioClipPlayer implements ClipPlayer {
         c.complete(true);
       }
     });
-    _player.play();
+    unawaited(_player.play().catchError((Object e) {
+      if (!c.isCompleted) c.completeError(e);
+    }));
     final ok = await c.future;
     DebugLog.add('播放器', ok ? '播完（${duration?.inMilliseconds ?? '?'} ms）' : '被停止');
     guard.cancel();
@@ -311,14 +369,8 @@ abstract class ClipSpeaker extends ReaderSpeaker {
       try {
         for (var i = 0; i < parts.length; i++) {
           final pending = _synth(parts[i]);
-          // 還沒合成好就先播靜音撐著（背景時不能讓聲音中斷）
-          var f = await Future.any<File?>([pending, Future.delayed(const Duration(milliseconds: 120), () => null)]);
-          if (f == null) {
-            if (token != _token) return;
-            await _player.keepAlive();
-            f = await pending;
-          }
           if (i + 1 < parts.length) _synth(parts[i + 1]).ignore();
+          final f = await pending;
           if (token != _token) return;
           if (!await _playFile(f, token)) return;
           _cache.remove(_key(parts[i]));

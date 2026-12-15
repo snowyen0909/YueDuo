@@ -72,6 +72,9 @@ class _ReaderPageState extends State<ReaderPage> {
   List<(int, String)> _paras = [];
   int _ttsIndex = 0;
   late final _volKeys = VolumeKeyPager(_turn);
+  late final BackgroundAudioKeeper _bgKeeper = BackgroundAudioKeeper.create();
+  StreamSubscription<AudioInterruptionEvent>? _interruptionSub;
+  bool _interrupted = false;
 
   // 背景朗讀停住的偵測：回到前景時，如果在背景期間朗讀沒有前進，提示使用者把紀錄傳給開發者
   DateTime _ttsProgressAt = DateTime.now();
@@ -103,6 +106,10 @@ class _ReaderPageState extends State<ReaderPage> {
     ReadingStats.instance.start(_book);
     _life; // 建立前後台監聽
     _volKeys.start();
+    AudioSession.instance.then((session) {
+      if (!mounted) return;
+      _interruptionSub = session.interruptionEventStream.listen(_onAudioInterruption);
+    }).catchError((_) {});
     _open(_ci, pos: _ci == _book.durChapterIndex ? _book.durChapterPos : 0);
   }
 
@@ -111,9 +118,11 @@ class _ReaderPageState extends State<ReaderPage> {
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     ReadingStats.instance.stop();
     _volKeys.stop();
+    _interruptionSub?.cancel();
     _life.dispose();
     _tts?.stop();
     _tts?.dispose();
+    _bgKeeper.dispose();
     _pc?.dispose();
     _scroll.dispose();
     super.dispose();
@@ -756,6 +765,7 @@ class _ReaderPageState extends State<ReaderPage> {
     setState(() => _menu = false);
     showModalBottomSheet(
       context: context,
+      isScrollControlled: true,
       builder: (c) => ListenableBuilder(
         listenable: store,
         builder: (_, __) {
@@ -780,7 +790,7 @@ class _ReaderPageState extends State<ReaderPage> {
                         Text(fmt(store.getD(key)), textAlign: TextAlign.end)),
               ]);
           return SafeArea(
-            child: Padding(
+            child: SingleChildScrollView(
               padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
               child: Column(mainAxisSize: MainAxisSize.min, children: [
                 slider(
@@ -839,6 +849,23 @@ class _ReaderPageState extends State<ReaderPage> {
                     },
                   ),
                 ),
+                const SizedBox(height: 8),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  dense: true,
+                  secondary: const Icon(Icons.volume_up_outlined),
+                  title: const Text('音量鍵翻頁'),
+                  subtitle: const Text('音量－下一頁，音量＋上一頁（朗讀時不作用）'),
+                  value: store.getB('volumeKeyTurn'),
+                  onChanged: (v) async {
+                    await store.set('volumeKeyTurn', v);
+                    if (v && !_speaking) {
+                      await _volKeys.start();
+                    } else {
+                      await _volKeys.stop();
+                    }
+                  },
+                ),
               ]),
             ),
           );
@@ -876,6 +903,17 @@ class _ReaderPageState extends State<ReaderPage> {
     _paras = sentenceRanges(_content ?? '');
   }
 
+  Future<void> _activateBackgroundAudio() async {
+    try {
+      await (await AudioSession.instance).configure(const AudioSessionConfiguration.speech());
+      final ok = await (await AudioSession.instance).setActive(true);
+      DebugLog.add('session', ok ? '已啟用' : '啟用被拒絕');
+    } catch (e) {
+      DebugLog.add('session', '啟用失敗：$e');
+    }
+    await _bgKeeper.start();
+  }
+
   Future<void> _startTts() async {
     // 換過朗讀聲音就重建引擎
     final want = store.getS('ttsVoice');
@@ -886,18 +924,12 @@ class _ReaderPageState extends State<ReaderPage> {
     _ttsVoice = want;
     // 朗讀時音量鍵要拿來調音量；監聽音量會改動音訊工作階段，先停掉再重新設定
     await _volKeys.stop(restore: false);
-    try {
-      await (await AudioSession.instance).configure(const AudioSessionConfiguration.speech());
-    } catch (_) {}
     final t = await _engine();
     await _applyTtsSettings(t);
-    // 在前景時先把音訊工作階段打開：iOS 不允許 App 在背景時才打開「不混音」的播放
-    try {
-      final ok = await (await AudioSession.instance).setActive(true);
-      DebugLog.add('session', ok ? '已啟用' : '啟用被拒絕');
-    } catch (e) {
-      DebugLog.add('session', '啟用失敗：$e');
-    }
+    // 在前景時先把音訊工作階段打開並啟動獨立保活播放器：
+    // iOS 不允許 App 在背景時才打開「不混音」播放，且句子間只要短暫無聲就會被系統暫停 App。
+    _interrupted = false;
+    await _activateBackgroundAudio();
     _buildParas();
     // 從目前頁面（或捲動位置）的第一句開始
     final from = _paged && _pages.isNotEmpty ? _pages[_pi.clamp(0, _pages.length - 1)].start : _pos;
@@ -1009,9 +1041,36 @@ class _ReaderPageState extends State<ReaderPage> {
     );
   }
 
+  Future<void> _onAudioInterruption(AudioInterruptionEvent e) async {
+    if (e.begin) {
+      if ((e.type == AudioInterruptionType.pause || e.type == AudioInterruptionType.unknown) &&
+          _speaking &&
+          !_paused) {
+        _interrupted = true;
+        DebugLog.add('朗讀', '音訊中斷，暫停朗讀（${e.type.name}）');
+        await _tts?.stop();
+        await _bgKeeper.stop();
+        ReadingStats.instance.setPlaying(false);
+        if (mounted) setState(() => _paused = true);
+      }
+    } else {
+      final shouldResume = _interrupted && _speaking && e.type == AudioInterruptionType.pause;
+      _interrupted = false;
+      if (shouldResume && mounted) {
+        DebugLog.add('朗讀', '音訊中斷結束，恢復朗讀');
+        setState(() => _paused = false);
+        ReadingStats.instance.setPlaying(true);
+        await _activateBackgroundAudio();
+        _speakCurrent();
+      }
+    }
+  }
+
   Future<void> _stopTts() async {
+    _interrupted = false;
     ReadingStats.instance.setPlaying(false);
     await _tts?.stop();
+    await _bgKeeper.stop();
     _volKeys.start();
     if (mounted) {
       setState(() {
@@ -1111,14 +1170,17 @@ class _ReaderPageState extends State<ReaderPage> {
                 color: fg,
                 icon: Icon(_paused ? Icons.play_arrow : Icons.pause),
                 onPressed: () async {
+                  _interrupted = false;
                   if (_paused) {
                     setState(() => _paused = false);
                     ReadingStats.instance.setPlaying(true);
+                    await _activateBackgroundAudio();
                     _speakCurrent();
                   } else {
                     setState(() => _paused = true);
                     ReadingStats.instance.setPlaying(false);
                     await _tts?.stop();
+                    await _bgKeeper.stop();
                   }
                 },
               ),
@@ -1136,6 +1198,7 @@ class _ReaderPageState extends State<ReaderPage> {
                 icon: const Icon(Icons.record_voice_over_outlined),
                 onPressed: () async {
                   await _tts?.stop();
+                  await _bgKeeper.stop();
                   if (!mounted) return;
                   await Navigator.push(context, MaterialPageRoute(builder: (_) => const TtsVoicesPage()));
                   if (!mounted || !_speaking) return;
@@ -1144,7 +1207,10 @@ class _ReaderPageState extends State<ReaderPage> {
                   _tts = null;
                   _ttsVoice = store.getS('ttsVoice');
                   await _applyTtsSettings(await _engine());
-                  if (!_paused) _speakCurrent();
+                  if (!_paused) {
+                    await _activateBackgroundAudio();
+                    _speakCurrent();
+                  }
                 },
               ),
               IconButton(color: fg, icon: const Icon(Icons.close), onPressed: _stopTts),

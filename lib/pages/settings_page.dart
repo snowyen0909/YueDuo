@@ -183,13 +183,6 @@ class _SettingsPageState extends State<SettingsPage> {
               value: store.getB('showContinueCard'),
               onChanged: (v) => store.set('showContinueCard', v),
             ),
-            SwitchListTile(
-              secondary: const Icon(Icons.volume_up_outlined),
-              title: const Text('音量鍵翻頁'),
-              subtitle: const Text('看小說、漫畫時：音量－下一頁，音量＋上一頁（朗讀時不作用）'),
-              value: store.getB('volumeKeyTurn'),
-              onChanged: (v) => store.set('volumeKeyTurn', v),
-            ),
           ]),
           const SectionTitle('朗讀'),
           GroupCard(children: [

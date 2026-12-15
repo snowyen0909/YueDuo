@@ -201,3 +201,11 @@
 ## v0.13.1
 
 - 修正微軟 Edge 語音連線回傳 HTTP 403：`dart:io` `WebSocket.connect` 預設會先附帶 `Dart/... (dart:io)` 的 `User-Agent` 再疊加自訂標頭，導致微軟拒絕握手；改以獨立 `HttpClient` 清空預設 `User-Agent` 與 `Accept-Encoding` 並補齊內建 14 個中文 Edge 語音
+
+## v0.13.2
+
+- 修正小說朗讀切到背景或鎖定螢幕後停住：
+  - 新增獨立背景音訊保活播放器（`BackgroundAudioKeeper`），在朗讀期間持續循環極低音量靜音 WAV，消除切句、等待網路合成（Edge／Azure）或換章時的無聲空檔，避免被 iOS 暫停 App
+  - 關閉 `just_audio` 每句自動呼叫 `AudioSession.setActive(true)`（改由前景統一啟用），避免在背景被系統拒絕而靜默卡住；補上系統音訊中斷（來電等）暫停／自動恢復處理
+  - 修正系統語音（`flutter_tts`）iOS `playback` 音訊類別移除不相容的 `allowBluetooth` 選項
+- 將「音量鍵翻頁」開關從「我的 → 外觀」移至小說閱讀器內的「外觀」面板，切換立即生效
