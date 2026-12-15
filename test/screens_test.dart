@@ -19,6 +19,8 @@ import 'package:legado_flutter/pages/reader/reader_page.dart';
 import 'package:legado_flutter/pages/search_page.dart';
 import 'package:legado_flutter/services/book_cache.dart';
 import 'package:legado_flutter/store.dart';
+import 'package:legado_flutter/pages/tts_voices_page.dart';
+import 'package:legado_flutter/tts/offline_voices.dart';
 import 'package:legado_flutter/pages/aidoku_page.dart';
 import 'package:legado_flutter/aidoku/aidoku_manager.dart';
 import 'package:legado_flutter/pages/source_editor_page.dart';
@@ -305,6 +307,22 @@ void main() {
       await settle(t);
     }
     await shot(t, '28_aidoku_detail');
+  }, skip: !enabled);
+
+  testWidgets('朗讀聲音', (t) async {
+    await prepare(t);
+    final mgr = OfflineVoiceManager.instance;
+    mgr.load();
+    mgr.voices
+      ..clear()
+      ..add(OfflineVoice(id: 'vits-icefall-zh-aishell3', name: 'AISHELL-3 中文', kind: 'vits', dir: '', files: const {}, numSpeakers: 174, sampleRate: 8000))
+      ..add(OfflineVoice(id: 'my-voice', name: '我匯入的 MeloTTS', kind: 'vits', dir: '', files: const {}, numSpeakers: 1, sampleRate: 44100));
+    await AppStore.instance.set('ttsVoice', 'vits-icefall-zh-aishell3');
+    await AppStore.instance.set('ttsSpeaker', 12);
+    await t.pumpWidget(MaterialApp(debugShowCheckedModeBanner: false, theme: AppTheme.light(), home: const TtsVoicesPage()));
+    await settle(t);
+    await shot(t, '29_tts_voices');
+    mgr.voices.clear();
   }, skip: !enabled);
 
   testWidgets('書架（夜間）', (t) async {

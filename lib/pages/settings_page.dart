@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../services/backup.dart';
+import '../tts/offline_voices.dart';
+import 'tts_voices_page.dart';
 import '../version.dart';
 import 'palette_editor_page.dart';
 
@@ -161,6 +163,20 @@ class _SettingsPageState extends State<SettingsPage> {
               subtitle: const Text('書架最上方的大卡片'),
               value: store.getB('showContinueCard'),
               onChanged: (v) => store.set('showContinueCard', v),
+            ),
+          ]),
+          const SectionTitle('朗讀'),
+          GroupCard(children: [
+            ListTile(
+              leading: const Icon(Icons.record_voice_over_outlined),
+              title: const Text('朗讀聲音'),
+              subtitle: Text(() {
+                final id = store.getS('ttsVoice');
+                final v = id.isEmpty ? null : OfflineVoiceManager.instance.byId(id);
+                return v == null ? '系統語音' : '離線：${v.name}';
+              }()),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const TtsVoicesPage())),
             ),
           ]),
           const SectionTitle('iCloud 雲碟／檔案'),

@@ -112,3 +112,9 @@
 - 書源頁右上角「Aidoku 漫畫源」：從社群清單安裝／更新／移除、從檔案安裝 .aix、書源設定
 - 搜尋頁選「漫畫」或「全部」時一起搜 Aidoku 書源；可加入書架、用漫畫閱讀器閱讀
 - 尚未支援：舊版（0.6 以前）書源、需要 WebView 或圖片重組（canvas）的書源、首頁（get_home）與篩選器
+
+## v0.9.0：離線神經語音朗讀
+- 用開源的 Sherpa-ONNX 在手機上合成語音，不需要網路
+- 「我的 → 朗讀 → 朗讀聲音」或閱讀頁朗讀列的聲音按鈕：可一鍵下載推薦模型，或匯入 Sherpa-ONNX 模型壓縮檔（.zip / .tar.bz2）
+- 支援 VITS（含 MeloTTS、icefall、中文 Piper）、Kokoro、Matcha；也能讀 MultiTTS 語音包裡 voice/sherpa/ 的模型
+- 需要 espeak-ng 的模型（例如 Piper 英文）目前不支援

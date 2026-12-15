@@ -2,12 +2,13 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_tts/flutter_tts.dart';
 
 import '../../engine/web_book.dart';
 import '../../models/book.dart';
 import '../../services/book_cache.dart';
 import '../../store.dart';
+import '../../tts/reader_speaker.dart';
+import '../tts_voices_page.dart';
 import '../../ui/theme.dart';
 import '../palette_editor_page.dart' show showColorPicker, hexOf;
 import '../../ui/widgets.dart';
@@ -54,8 +55,9 @@ class _ReaderPageState extends State<ReaderPage> {
   bool _menu = false;
 
   // 朗讀
-  FlutterTts? _tts;
+  ReaderSpeaker? _tts;
   bool _speaking = false;
+  String? _ttsVoice;
   bool _paused = false;
   List<(int, String)> _paras = [];
   int _ttsIndex = 0;
@@ -73,6 +75,7 @@ class _ReaderPageState extends State<ReaderPage> {
   void dispose() {
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     _tts?.stop();
+    _tts?.dispose();
     _pc?.dispose();
     _scroll.dispose();
     super.dispose();
@@ -805,19 +808,16 @@ class _ReaderPageState extends State<ReaderPage> {
     }
   }
 
-  Future<FlutterTts> _engine() async {
+  Future<ReaderSpeaker> _engine() async {
     final existing = _tts;
     if (existing != null) return existing;
-    final t = FlutterTts();
-    try {
-      await t.setSharedInstance(true);
-      await t.setIosAudioCategory(IosTextToSpeechAudioCategory.playback, [
-        IosTextToSpeechAudioCategoryOptions.mixWithOthers,
-        IosTextToSpeechAudioCategoryOptions.duckOthers
-      ]);
-      await t.setLanguage('zh-TW');
-    } catch (_) {}
-    t.setCompletionHandler(_ttsNext);
+    final t = ReaderSpeaker.create()
+      ..onDone = _ttsNext
+      ..onError = (e) {
+        if (!mounted) return;
+        toast(context, '朗讀失敗：${friendlyError(e)}');
+        _stopTts();
+      };
     return _tts = t;
   }
 
@@ -831,9 +831,15 @@ class _ReaderPageState extends State<ReaderPage> {
   }
 
   Future<void> _startTts() async {
+    // 換過朗讀聲音就重建引擎
+    final want = store.getS('ttsVoice');
+    if (_tts != null && _ttsVoice != want) {
+      _tts!.dispose();
+      _tts = null;
+    }
+    _ttsVoice = want;
     final t = await _engine();
-    await t.setSpeechRate(store.getD('ttsRate'));
-    await t.setPitch(store.getD('ttsPitch'));
+    await t.setRate(store.getD('ttsRate'));
     _buildParas();
     _ttsIndex = _paras.indexWhere((p) => p.$1 + p.$2.length > _pos);
     if (_ttsIndex < 0) _ttsIndex = 0;
@@ -864,6 +870,7 @@ class _ReaderPageState extends State<ReaderPage> {
       }
     }
     await _tts?.speak(text);
+    if (_ttsIndex + 1 < _paras.length) _tts?.prepare(_paras[_ttsIndex + 1].$2);
   }
 
   void _ttsNext() {
@@ -909,8 +916,28 @@ class _ReaderPageState extends State<ReaderPage> {
                 min: 0.2,
                 max: 1.0,
                 onChanged: (v) => store.set('ttsRate', v),
-                onChangeEnd: (v) => _tts?.setSpeechRate(v),
+                onChangeEnd: (v) => _tts?.setRate(v),
               ),
+            ),
+            IconButton(
+              color: cs.onInverseSurface,
+              tooltip: '朗讀聲音',
+              icon: const Icon(Icons.record_voice_over_outlined),
+              onPressed: () async {
+                await _tts?.stop();
+                if (!mounted) return;
+                await Navigator.push(context, MaterialPageRoute(builder: (_) => const TtsVoicesPage()));
+                if (!mounted || !_speaking) return;
+                // 回來後用新的聲音從目前段落繼續
+                {
+                  _tts?.dispose();
+                  _tts = null;
+                  _ttsVoice = store.getS('ttsVoice');
+                  final t = await _engine();
+                  await t.setRate(store.getD('ttsRate'));
+                }
+                if (!_paused) _speakCurrent();
+              },
             ),
             IconButton(
                 color: cs.onInverseSurface,

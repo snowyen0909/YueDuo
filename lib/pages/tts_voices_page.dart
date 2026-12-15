@@ -1,0 +1,224 @@
+import 'dart:io';
+
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/material.dart';
+import 'package:just_audio/just_audio.dart';
+import 'package:path_provider/path_provider.dart';
+
+import '../store.dart';
+import '../tts/offline_voices.dart';
+import '../ui/theme.dart';
+import '../ui/widgets.dart';
+
+/// 朗讀聲音：系統語音或匯入的離線神經語音
+class TtsVoicesPage extends StatefulWidget {
+  const TtsVoicesPage({super.key});
+
+  @override
+  State<TtsVoicesPage> createState() => _TtsVoicesPageState();
+}
+
+class _TtsVoicesPageState extends State<TtsVoicesPage> {
+  final mgr = OfflineVoiceManager.instance;
+  final store = AppStore.instance;
+  final _downloading = <String, double>{};
+  bool _importing = false;
+  String? _previewing;
+  final _player = AudioPlayer();
+
+  @override
+  void initState() {
+    super.initState();
+    mgr.load();
+  }
+
+  @override
+  void dispose() {
+    _player.dispose();
+    super.dispose();
+  }
+
+  Future<void> _import() async {
+    final r = await FilePicker.pickFiles(type: FileType.any);
+    final path = r?.files.firstOrNull?.path;
+    if (path == null) return;
+    setState(() => _importing = true);
+    try {
+      final v = await mgr.importArchive(path);
+      await store.set('ttsVoice', v.id);
+      if (mounted) toast(context, '已匯入「${v.name}」（${v.numSpeakers} 種聲音）');
+    } catch (e) {
+      if (mounted) toast(context, '匯入失敗：${friendlyError(e)}');
+    } finally {
+      if (mounted) setState(() => _importing = false);
+    }
+  }
+
+  Future<void> _download(RecommendedVoice rv) async {
+    setState(() => _downloading[rv.id] = 0);
+    try {
+      final v = await mgr.download(rv, progress: (p) {
+        if (mounted) setState(() => _downloading[rv.id] = p);
+      });
+      await store.set('ttsVoice', v.id);
+      if (mounted) toast(context, '已安裝「${v.name}」');
+    } catch (e) {
+      if (mounted) toast(context, '下載失敗：${friendlyError(e)}');
+    } finally {
+      if (mounted) setState(() => _downloading.remove(rv.id));
+    }
+  }
+
+  Future<void> _preview(OfflineVoice v, int sid) async {
+    setState(() => _previewing = v.id);
+    try {
+      final (samples, rate) = await mgr.synthesize(v, '天色漸暗，街燈一盞一盞亮起來。他翻開書，紙頁發出細微的聲響。', sid: sid);
+      final f = File('${(await getTemporaryDirectory()).path}/tts_preview.wav');
+      await f.writeAsBytes(wavBytes(samples, rate));
+      await _player.setFilePath(f.path);
+      await _player.play();
+    } catch (e) {
+      if (mounted) toast(context, '試聽失敗：${friendlyError(e)}');
+    } finally {
+      if (mounted) setState(() => _previewing = null);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('朗讀聲音'),
+        actions: [
+          IconButton(tooltip: '匯入語音模型', icon: const Icon(Icons.file_open_outlined), onPressed: _importing ? null : _import),
+        ],
+      ),
+      body: ListenableBuilder(
+        listenable: Listenable.merge([mgr, store]),
+        builder: (context, _) {
+          final current = store.getS('ttsVoice');
+          final installedIds = mgr.voices.map((v) => v.id).toSet();
+          return ListView(padding: const EdgeInsets.fromLTRB(0, 8, 0, 40), children: [
+            if (_importing)
+              const Padding(
+                padding: EdgeInsets.all(16),
+                child: Row(children: [
+                  SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2.5)),
+                  SizedBox(width: 12),
+                  Text('解壓縮並載入模型中…大檔案需要一點時間'),
+                ]),
+              ),
+            const SectionTitle('使用中的聲音'),
+            GroupCard(children: [
+              RadioListTile<String>(
+                value: '',
+                groupValue: current,
+                onChanged: (v) => store.set('ttsVoice', ''),
+                title: const Text('系統語音'),
+                subtitle: const Text('iPhone 內建，可到「設定 → 輔助使用 → 朗讀內容 → 聲音」下載更好的聲音'),
+              ),
+              for (final v in mgr.voices) _voiceTile(v, current == v.id, cs),
+            ]),
+            const SectionTitle('離線神經語音'),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
+              child: Text(
+                '在手機上直接合成，不用網路。可以下載下面的推薦模型，或按右上角匯入 Sherpa-ONNX 的語音模型壓縮檔'
+                '（.zip、.tar.bz2；VITS、MeloTTS、Kokoro、Matcha）。',
+                style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant, height: 1.5),
+              ),
+            ),
+            GroupCard(children: [
+              for (final rv in recommendedVoices)
+                ListTile(
+                  title: Text(rv.name),
+                  subtitle: Text('${rv.desc}・約 ${rv.mb} MB'),
+                  trailing: installedIds.contains(rv.id)
+                      ? Icon(Icons.check_circle, color: cs.primary)
+                      : _downloading.containsKey(rv.id)
+                          ? SizedBox(
+                              width: 44,
+                              height: 44,
+                              child: Stack(alignment: Alignment.center, children: [
+                                CircularProgressIndicator(value: _downloading[rv.id] == 0 ? null : _downloading[rv.id], strokeWidth: 3),
+                                Text('${((_downloading[rv.id] ?? 0) * 100).round()}', style: const TextStyle(fontSize: 11)),
+                              ]),
+                            )
+                          : FilledButton.tonal(onPressed: () => _download(rv), child: const Text('下載')),
+                ),
+            ]),
+          ]);
+        },
+      ),
+    );
+  }
+
+  Widget _voiceTile(OfflineVoice v, bool selected, ColorScheme cs) {
+    final sid = (store.get<int?>('ttsSpeaker') ?? 0).clamp(0, v.numSpeakers - 1);
+    return Column(children: [
+      RadioListTile<String>(
+        value: v.id,
+        groupValue: selected ? v.id : store.getS('ttsVoice'),
+        onChanged: (_) {
+          store.set('ttsVoice', v.id);
+          if ((store.get<int?>('ttsSpeaker') ?? 0) >= v.numSpeakers) store.set('ttsSpeaker', 0);
+        },
+        title: Text(v.name),
+        subtitle: Text('${v.kindLabel}・${v.numSpeakers} 種聲音${v.sampleRate > 0 ? '・${v.sampleRate ~/ 1000} kHz' : ''}'),
+        secondary: PopupMenuButton<String>(
+          onSelected: (a) async {
+            if (a == 'remove') {
+              if (store.getS('ttsVoice') == v.id) await store.set('ttsVoice', '');
+              await mgr.remove(v);
+            } else if (a == 'rename') {
+              final c = TextEditingController(text: v.name);
+              final name = await showDialog<String>(
+                context: context,
+                builder: (d) => AlertDialog(
+                  title: const Text('重新命名'),
+                  content: TextField(controller: c, autofocus: true),
+                  actions: [
+                    TextButton(onPressed: () => Navigator.pop(d), child: const Text('取消')),
+                    FilledButton(onPressed: () => Navigator.pop(d, c.text.trim()), child: const Text('確定')),
+                  ],
+                ),
+              );
+              if (name != null && name.isNotEmpty) mgr.rename(v, name);
+            }
+          },
+          itemBuilder: (_) => const [
+            PopupMenuItem(value: 'rename', child: Text('重新命名')),
+            PopupMenuItem(value: 'remove', child: Text('刪除')),
+          ],
+        ),
+      ),
+      if (selected)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 16, 12),
+          child: Row(children: [
+            if (v.numSpeakers > 1) ...[
+              const Text('聲音編號'),
+              IconButton(
+                icon: const Icon(Icons.remove_circle_outline),
+                onPressed: sid > 0 ? () => store.set('ttsSpeaker', sid - 1) : null,
+              ),
+              SizedBox(width: 36, child: Text('$sid', textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.w700))),
+              IconButton(
+                icon: const Icon(Icons.add_circle_outline),
+                onPressed: sid < v.numSpeakers - 1 ? () => store.set('ttsSpeaker', sid + 1) : null,
+              ),
+            ],
+            const Spacer(),
+            FilledButton.tonalIcon(
+              onPressed: _previewing != null ? null : () => _preview(v, sid),
+              icon: _previewing == v.id
+                  ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                  : const Icon(Icons.play_arrow),
+              label: const Text('試聽'),
+            ),
+          ]),
+        ),
+    ]);
+  }
+}
