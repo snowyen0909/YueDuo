@@ -362,7 +362,6 @@ class EdgeTts {
     'Pragma': 'no-cache',
     'Origin': 'chrome-extension://jdiccldimpdaibmpdkjnbmckianbfold',
     'User-Agent': userAgent,
-    'Accept-Encoding': 'gzip, deflate, br',
     'Accept-Language': 'en-US,en;q=0.9',
   };
 
@@ -755,11 +754,10 @@ class EdgeTts {
       try {
         final connId = _connectId();
         final uri = _withSecParams(wsBase, connectionId: connId);
-        // dart:io WebSocket.connect 預設會先加上 `User-Agent: Dart/x.y (dart:io)` 再用 add()
-        // 附加 headers，導致送出複合 User-Agent 被微軟回傳 HTTP 403；清掉預設值才能送出純 Edge 標頭。
-        client = HttpClient()
-          ..userAgent = null
-          ..autoUncompress = false;
+        // dart:io HttpClient.openUrl 會先加上預設 User-Agent（Dart/x.y (dart:io)）與 Accept-Encoding: gzip，
+        // WebSocket.connect 再用 add() 附加 headers，導致送出複合 User-Agent 被微軟回傳 HTTP 403；
+        // 清掉預設 userAgent 並省略重複的 Accept-Encoding / Cache-Control 即可送出乾淨的 Edge 標頭。
+        client = HttpClient()..userAgent = null;
         ws = await WebSocket.connect(
           uri.toString(),
           headers: EdgeDrm.headersWithMuid(wssHeaders),

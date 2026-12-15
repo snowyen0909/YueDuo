@@ -278,7 +278,7 @@ void main() {
       expect(seenSecVersion, EdgeTts.secMsGecVersion);
       expect(seenUserAgents, [EdgeTts.userAgent]);
       expect(seenCacheControls, ['no-cache']);
-      expect(seenAcceptEncodings, ['gzip, deflate, br']);
+      expect(seenAcceptEncodings, ['gzip']);
       expect(receivedTexts.any((m) => m.contains('Path:speech.config')), isTrue);
       expect(receivedTexts.any((m) => m.contains('你好，世界') && m.contains("rate='+20%'")), isTrue);
       expect(mp3, [0x49, 0x44, 0x33, 0x01, 0x02]);
