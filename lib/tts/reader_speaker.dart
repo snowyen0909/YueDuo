@@ -175,29 +175,55 @@ class OfflineSpeaker extends ReaderSpeaker {
   }
 }
 
-/// 把正文切成朗讀用的句子，回傳 (在正文中的位置, 句子)；位置精確對應正文，用來高亮
-List<(int, String)> sentenceRanges(String content, {int max = 120}) {
-  final out = <(int, String)>[];
-  final re = RegExp(r'[^。！？!?；;…\n]+[。！？!?；;…」』”"）)]*');
+/// 把正文切成朗讀用的小段（到逗號為止），回傳 (在正文中的位置, 文字)；位置精確對應正文，用來高亮。
+/// 太短的片段（例如「嗯，」）會併到下一段，避免唸起來一頓一頓。
+List<(int, String)> sentenceRanges(String content, {int max = 120, int minLen = 4}) {
+  final raw = <(int, String)>[];
+  final re = RegExp(r'[^。！？!?；;…，,\n]+[。！？!?；;…，,」』”"）)]*');
   for (final m in re.allMatches(content)) {
     var start = m.start;
     var text = m.group(0)!;
-    // 去掉前後空白但保留位置
     final lead = text.length - text.trimLeft().length;
     start += lead;
     text = text.trim();
-    if (text.isEmpty || !RegExp(r'[\p{L}\p{N}]', unicode: true).hasMatch(text)) continue;
+    if (text.isEmpty) continue;
     while (text.length > max) {
+      out(int cut) {
+        raw.add((start, text.substring(0, cut)));
+        final rest = text.substring(cut);
+        start += cut + (rest.length - rest.trimLeft().length);
+        text = rest.trim();
+      }
+
       final window = text.substring(0, max);
-      var cut = window.lastIndexOf(RegExp(r'[，,、：:]'));
-      cut = cut >= max ~/ 3 ? cut + 1 : max;
-      out.add((start, text.substring(0, cut)));
-      final rest = text.substring(cut);
-      final skip = rest.length - rest.trimLeft().length;
-      start += cut + skip;
-      text = rest.trim();
+      final c = window.lastIndexOf(RegExp(r'[、：:]'));
+      out(c >= max ~/ 3 ? c + 1 : max);
     }
-    if (text.isNotEmpty) out.add((start, text));
+    if (text.isNotEmpty) raw.add((start, text));
   }
-  return out;
+  // 合併：太短的、或沒有字（只有標點）的，接到後面那段；同一段落內才合併
+  final merged = <(int, String)>[];
+  (int, String)? carry;
+  for (final r in raw) {
+    var cur = r;
+    if (carry != null) {
+      final between = content.substring(carry.$1 + carry.$2.length, cur.$1);
+      if (!between.contains('\n')) {
+        cur = (carry.$1, content.substring(carry.$1, cur.$1 + cur.$2.length));
+      } else {
+        merged.add(carry);
+      }
+      carry = null;
+    }
+    final letters = RegExp(r'[\p{L}\p{N}]', unicode: true).allMatches(cur.$2).length;
+    if (letters < minLen) {
+      carry = cur;
+    } else {
+      merged.add(cur);
+    }
+  }
+  if (carry != null) {
+    if (RegExp(r'[\p{L}\p{N}]', unicode: true).hasMatch(carry.$2)) merged.add(carry);
+  }
+  return merged;
 }

@@ -19,6 +19,7 @@ import 'package:legado_flutter/pages/reader/reader_page.dart';
 import 'package:legado_flutter/pages/search_page.dart';
 import 'package:legado_flutter/services/book_cache.dart';
 import 'package:legado_flutter/store.dart';
+import 'package:legado_flutter/pages/reader/curl_pager.dart';
 import 'package:legado_flutter/pages/tts_voices_page.dart';
 import 'package:legado_flutter/tts/offline_voices.dart';
 import 'package:legado_flutter/pages/aidoku_page.dart';
@@ -411,6 +412,36 @@ void main() {
     await settle(t);
     await shot(t, '31_tts_highlight_next');
     t.binding.defaultBinaryMessenger.setMockMethodCallHandler(const MethodChannel('flutter_tts'), null);
+  }, skip: !enabled);
+
+  testWidgets('仿真翻頁：右→左（鏡像）', (t) async {
+    await prepare(t);
+    Widget pageW(int i) => ColoredBox(
+          color: [const Color(0xFFF4E9D8), const Color(0xFFDCE8F4), const Color(0xFFE6F2DC)][i % 3],
+          child: Center(child: Text('第 ${i + 1} 頁 ABC→', style: const TextStyle(fontSize: 40, color: Colors.black))),
+        );
+    Widget mirror(Widget w) => Transform.flip(flipX: true, child: w);
+    await t.pumpWidget(MaterialApp(
+      debugShowCheckedModeBanner: false,
+      theme: AppTheme.light(),
+      home: Scaffold(
+        body: mirror(CurlPager(initialPage: 0, itemCount: 3, onPageChanged: (_) {}, itemBuilder: (_, i) => mirror(pageW(i)))),
+      ),
+    ));
+    await settle(t);
+    await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
+    await t.pump();
+    // 從左邊往右拖：右→左模式的「下一頁」
+    final g = await t.startGesture(const Offset(20, 600));
+    for (var i = 0; i < 12; i++) {
+      await g.moveBy(const Offset(18, -6));
+      await t.pump(const Duration(milliseconds: 16));
+    }
+    await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 200)));
+    await t.pump();
+    await shot(t, '32_curl_rtl');
+    await g.up();
+    await settle(t);
   }, skip: !enabled);
 
   testWidgets('書源多選', (t) async {

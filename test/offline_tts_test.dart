@@ -44,6 +44,15 @@ void main() {
     expect(r.first, (2, '第一段第一句。'));
     expect(r[1].$2, '第二句！');
     expect(r.every((e) => e.$2.length <= 60), isTrue);
+    // 到逗號為止
+    expect(sentenceRanges('天色漸暗，街燈亮起來，他翻開書。').map((e) => e.$2), ['天色漸暗，', '街燈亮起來，', '他翻開書。']);
+    // 太短的併到下一段，但不跨段落
+    final s2 = sentenceRanges('嗯，好吧，我們走。\n喔，');
+    expect(s2.map((e) => e.$2), ['嗯，好吧，我們走。', '喔，']);
+    final c2 = '嗯，好吧，我們走。\n喔，';
+    for (final (o, t) in s2) {
+      expect(c2.substring(o, o + t.length), t);
+    }
   });
 
   test('高亮只改底色不改文字', () {

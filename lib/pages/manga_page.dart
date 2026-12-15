@@ -48,6 +48,20 @@ class _MangaPageState extends State<MangaPage> {
   bool _autoScroll = false;
   Duration _lastTick = Duration.zero;
 
+  bool get _isCurl => _mode == 'curl' || _mode == 'curl_rtl';
+  bool get _isRtl => _mode == 'rtl' || _mode == 'curl_rtl';
+
+  /// 翻頁方式（捲動／滑動／仿真）與方向（左→右／右→左）組合成 mangaMode
+  void _setMode(String style, bool rtl) {
+    final m = switch (style) { 'scroll' => 'scroll', 'curl' => rtl ? 'curl_rtl' : 'curl', _ => rtl ? 'rtl' : 'ltr' };
+    if (_autoScroll) _toggleAutoScroll();
+    AppStore.instance.set('mangaMode', m);
+    _pc?.dispose();
+    _pc = null;
+    _curlGen++;
+    setState(() {});
+  }
+
   /// 換話：auto 讀到底自動接下一話；manual 要手動點「下一話」
   bool get _autoNext => AppStore.instance.getS('mangaChapterMode') != 'manual';
   double get _autoSpeed => AppStore.instance.get<double?>('mangaAutoSpeed') ?? 80;
@@ -108,7 +122,7 @@ class _MangaPageState extends State<MangaPage> {
       ];
 
   void _turn(int dir) {
-    if (_mode == 'curl') {
+    if (_isCurl) {
       dir > 0 ? _curlKey.currentState?.next() : _curlKey.currentState?.previous();
       return;
     }
@@ -300,25 +314,42 @@ class _MangaPageState extends State<MangaPage> {
                 child: Column(mainAxisSize: MainAxisSize.min, children: [
                 Padding(
                   padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
-                  child: SegmentedButton<String>(
-                    showSelectedIcon: false,
-                    segments: const [
-                      ButtonSegment(value: 'scroll', label: Text('捲動'), icon: Icon(Icons.swap_vert)),
-                      ButtonSegment(value: 'ltr', label: Text('左→右')),
-                      ButtonSegment(value: 'rtl', label: Text('右→左')),
-                      ButtonSegment(value: 'curl', label: Text('仿真')),
-                    ],
-                    selected: {_mode},
-                    onSelectionChanged: (v) {
-                      if (_autoScroll) _toggleAutoScroll();
-                      AppStore.instance.set('mangaMode', v.first);
-                      _pc?.dispose();
-                      _pc = null;
-                      _curlGen++;
-                      setState(() {});
-                    },
-                  ),
+                  child: Row(children: [
+                    const Text('翻頁'),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: SegmentedButton<String>(
+                        showSelectedIcon: false,
+                        segments: const [
+                          ButtonSegment(value: 'scroll', label: Text('上下捲動')),
+                          ButtonSegment(value: 'slide', label: Text('滑動')),
+                          ButtonSegment(value: 'curl', label: Text('仿真')),
+                        ],
+                        selected: {_mode == 'scroll' ? 'scroll' : (_isCurl ? 'curl' : 'slide')},
+                        onSelectionChanged: (v) => _setMode(v.first, _isRtl),
+                      ),
+                    ),
+                  ]),
                 ),
+                if (_mode != 'scroll')
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                    child: Row(children: [
+                      const Text('方向'),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: SegmentedButton<bool>(
+                          showSelectedIcon: false,
+                          segments: const [
+                            ButtonSegment(value: false, label: Text('左→右'), icon: Icon(Icons.arrow_forward)),
+                            ButtonSegment(value: true, label: Text('右→左（日漫）'), icon: Icon(Icons.arrow_back)),
+                          ],
+                          selected: {_isRtl},
+                          onSelectionChanged: (v) => _setMode(_isCurl ? 'curl' : 'slide', v.first),
+                        ),
+                      ),
+                    ]),
+                  ),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
                   child: Row(children: [
@@ -392,7 +423,7 @@ class _MangaPageState extends State<MangaPage> {
       fit: BoxFit.contain,
       frameBuilder: (_, child, frame, __) {
         // 仿真翻頁要等圖片出來再截圖
-        if (frame != null && _mode == 'curl' && _curlReady.add(url)) {
+        if (frame != null && _isCurl && _curlReady.add(url)) {
           WidgetsBinding.instance.addPostFrameCallback((_) => _curlKey.currentState?.invalidate(index));
         }
         return child;
@@ -434,8 +465,11 @@ class _MangaPageState extends State<MangaPage> {
 
   Widget _pagedView(Map<String, String> headers) {
     final flat = _flat;
-    final rtl = _mode == 'rtl';
-    if (_mode == 'curl') {
+    final rtl = _isRtl;
+    if (_isCurl) {
+      // 右→左：把整個翻頁器左右鏡像，頁面內容再鏡像回來；
+      // 這樣捲頁效果、拖曳方向都反過來，圖片仍是正的
+      Widget mirror(Widget w) => rtl ? Transform.flip(flipX: true, child: w) : w;
       return GestureDetector(
         onTapUp: (d) {
           final w = MediaQuery.of(context).size.width;
@@ -443,24 +477,25 @@ class _MangaPageState extends State<MangaPage> {
           if (x > w * 0.3 && x < w * 0.7) {
             setState(() => _menu = !_menu);
           } else {
-            _turn(x >= w * 0.7 ? 1 : -1);
+            final right = x >= w * 0.7;
+            _turn(right == !rtl ? 1 : -1);
           }
         },
         child: Stack(children: [
           if (flat.isEmpty)
             _endPage()
           else
-            CurlPager(
+            mirror(CurlPager(
               key: ValueKey('curl$_curlGen'),
               initialPage: _flatIndex.clamp(0, flat.length),
               itemCount: flat.length + 1,
               onPageChanged: (i) => _onPaged(i, flat, headers),
               itemBuilder: (_, i) {
-                if (i >= flat.length) return _endPage();
+                if (i >= flat.length) return mirror(_endPage());
                 final (ch, _, url) = flat[i];
-                return _pageImage(ch, i, url, headers, zoom: false);
+                return mirror(_pageImage(ch, i, url, headers, zoom: false));
               },
-            ),
+            )),
           _pageCounter(flat),
         ]),
       );
