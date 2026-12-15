@@ -11,6 +11,7 @@ import '../../models/book.dart';
 import '../../services/book_cache.dart';
 import '../../services/debug_log.dart';
 import '../../services/reading_stats.dart';
+import '../../ui/volume_keys.dart';
 import '../../store.dart';
 import '../../tts/reader_speaker.dart';
 import '../tts_voices_page.dart';
@@ -70,6 +71,7 @@ class _ReaderPageState extends State<ReaderPage> {
   bool _paused = false;
   List<(int, String)> _paras = [];
   int _ttsIndex = 0;
+  late final _volKeys = VolumeKeyPager(_turn);
 
   // 背景朗讀停住的偵測：回到前景時，如果在背景期間朗讀沒有前進，提示使用者把紀錄傳給開發者
   DateTime _ttsProgressAt = DateTime.now();
@@ -100,6 +102,7 @@ class _ReaderPageState extends State<ReaderPage> {
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     ReadingStats.instance.start(_book);
     _life; // 建立前後台監聽
+    _volKeys.start();
     _open(_ci, pos: _ci == _book.durChapterIndex ? _book.durChapterPos : 0);
   }
 
@@ -107,6 +110,7 @@ class _ReaderPageState extends State<ReaderPage> {
   void dispose() {
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     ReadingStats.instance.stop();
+    _volKeys.stop();
     _life.dispose();
     _tts?.stop();
     _tts?.dispose();
@@ -880,6 +884,11 @@ class _ReaderPageState extends State<ReaderPage> {
       _tts = null;
     }
     _ttsVoice = want;
+    // 朗讀時音量鍵要拿來調音量；監聽音量會改動音訊工作階段，先停掉再重新設定
+    await _volKeys.stop(restore: false);
+    try {
+      await (await AudioSession.instance).configure(const AudioSessionConfiguration.speech());
+    } catch (_) {}
     final t = await _engine();
     await _applyTtsSettings(t);
     // 在前景時先把音訊工作階段打開：iOS 不允許 App 在背景時才打開「不混音」的播放
@@ -1003,6 +1012,7 @@ class _ReaderPageState extends State<ReaderPage> {
   Future<void> _stopTts() async {
     ReadingStats.instance.setPlaying(false);
     await _tts?.stop();
+    _volKeys.start();
     if (mounted) {
       setState(() {
         _speaking = false;

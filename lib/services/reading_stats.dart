@@ -38,6 +38,9 @@ class ReadingStats extends ChangeNotifier {
 
   /// 書的網址 → 書名、作者、封面
   final names = <String, (String, String, String, String)>{};
+
+  /// 書的網址 → 最後閱讀時間（毫秒）
+  final lastRead = <String, int>{};
   bool _loaded = false;
 
   String? _book;
@@ -59,6 +62,9 @@ class ReadingStats extends ChangeNotifier {
       for (final e in ((j['days'] as Map?) ?? {}).entries) {
         days['${e.key}'] = DayStat.fromJson(e.value as Map);
       }
+      for (final e in ((j['last'] as Map?) ?? {}).entries) {
+        lastRead['${e.key}'] = (e.value as num).toInt();
+      }
       for (final e in ((j['names'] as Map?) ?? {}).entries) {
         final v = e.value as List;
         String at(int i) => v.length > i ? '${v[i]}' : '';
@@ -75,6 +81,7 @@ class ReadingStats extends ChangeNotifier {
           jsonEncode({
             'days': {for (final e in days.entries) e.key: e.value.toJson()},
             'names': {for (final e in names.entries) e.key: [e.value.$1, e.value.$2, e.value.$3, e.value.$4]},
+            'last': lastRead,
           }));
     } catch (_) {}
   }
@@ -91,6 +98,7 @@ class ReadingStats extends ChangeNotifier {
     _last = DateTime.now();
     _lastInteraction = DateTime.now();
     names[b.bookUrl] = (b.name, b.author, b.coverUrl, b.origin);
+    lastRead[b.bookUrl] = DateTime.now().millisecondsSinceEpoch;
     _today().books.putIfAbsent(b.bookUrl, () => 0);
     _timer?.cancel();
     _timer = Timer.periodic(const Duration(seconds: 15), (_) => _tick());
@@ -132,7 +140,9 @@ class ReadingStats extends ChangeNotifier {
     _last = now;
     final book = _book;
     if (book == null || last == null) return;
-    final fg = WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+    // iOS 剛啟動時 lifecycleState 可能還是 null（要切過一次背景才有值），當成在前景
+    final st = WidgetsBinding.instance.lifecycleState;
+    final fg = st == null || st == AppLifecycleState.resumed;
     final counting = _media
         ? _playing
         : _playing || (fg && now.difference(_lastInteraction) < const Duration(minutes: 5));
@@ -144,6 +154,42 @@ class ReadingStats extends ChangeNotifier {
     d.seconds += secs;
     d.books[book] = (d.books[book] ?? 0) + secs;
     _save();
+  }
+
+  // ───────────────────────── 閱讀紀錄 ─────────────────────────
+
+  /// 每本書：(網址, 總秒數, 最後閱讀時間)，最近讀的在前
+  List<(String, int, int)> history() {
+    final total = <String, int>{};
+    for (final d in days.values) {
+      d.books.forEach((k, v) => total[k] = (total[k] ?? 0) + v);
+    }
+    final urls = {...names.keys, ...total.keys};
+    final out = [for (final u in urls) (u, total[u] ?? 0, lastRead[u] ?? 0)];
+    out.sort((a, b) => b.$3 - a.$3);
+    return out;
+  }
+
+  /// 刪掉一本書的閱讀紀錄（連同它在每天統計裡的時間）
+  Future<void> removeBook(String url) async {
+    for (final d in days.values) {
+      final secs = d.books.remove(url);
+      if (secs != null) d.seconds = (d.seconds - secs).clamp(0, 1 << 31);
+    }
+    days.removeWhere((_, d) => d.seconds == 0 && d.chapters == 0 && d.pages == 0 && d.books.isEmpty);
+    names.remove(url);
+    lastRead.remove(url);
+    await _save();
+    notifyListeners();
+  }
+
+  /// 全部清除
+  Future<void> clearAll() async {
+    days.clear();
+    names.clear();
+    lastRead.clear();
+    await _save();
+    notifyListeners();
   }
 
   // ───────────────────────── 統計 ─────────────────────────

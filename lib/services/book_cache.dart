@@ -113,6 +113,26 @@ class BookCache {
     return chapters.where((c) => keys.contains(md5Key(c.url))).length;
   }
 
+  /// 下載狀況：(已下載章數, 目錄章數, 位元組)；沒有任何快取時回傳 null
+  static Future<(int, int, int)?> stat(Book b) async {
+    try {
+      final r = b.origin == 'local' ? await localRoot() : await root();
+      final d = Directory('${r.path}/${md5Key(b.bookUrl)}');
+      if (!await d.exists()) return null;
+      var bytes = 0, chapters = 0;
+      await for (final f in d.list()) {
+        if (f is! File) continue;
+        bytes += await f.length();
+        if (f.path.endsWith('.txt')) chapters++;
+      }
+      if (chapters == 0) return null;
+      final toc = await loadToc(b);
+      return (chapters, toc?.length ?? chapters, bytes);
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// 清除快取；本機書籍只有 [removeLocal] 為 true 才會刪
   static Future<void> clear(Book b, {bool removeLocal = false}) async {
     if (b.origin == 'local' && !removeLocal) return;

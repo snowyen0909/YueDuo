@@ -10,6 +10,7 @@ import '../models/book.dart';
 import 'reader/curl_pager.dart';
 import '../services/book_cache.dart';
 import '../services/reading_stats.dart';
+import '../ui/volume_keys.dart';
 import '../store.dart';
 
 /// 漫畫閱讀器（書源類型 2：正文是圖片）。上下捲動，捲到底自動接下一話。
@@ -75,6 +76,7 @@ class _MangaPageState extends State<MangaPage> {
     super.initState();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     ReadingStats.instance.start(book);
+    _volKeys.start();
     _append(widget.index);
   }
 
@@ -110,6 +112,7 @@ class _MangaPageState extends State<MangaPage> {
   void dispose() {
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     ReadingStats.instance.stop();
+    _volKeys.stop();
     _ticker?.dispose();
     _scroll.dispose();
     _pc?.dispose();
@@ -125,12 +128,21 @@ class _MangaPageState extends State<MangaPage> {
           for (var i = 0; i < seg.images.length; i++) (seg.chapter, i, seg.images[i]),
       ];
 
+  late final _volKeys = VolumeKeyPager(_turn);
+
   void _turn(int dir) {
     if (_isCurl) {
       dir > 0 ? _curlKey.currentState?.next() : _curlKey.currentState?.previous();
       return;
     }
     final pc = _pc;
+    if ((pc == null || !pc.hasClients) && _scroll.hasClients) {
+      // 捲動模式：捲一個畫面
+      final p = _scroll.position;
+      final to = (p.pixels + dir * p.viewportDimension * 0.85).clamp(p.minScrollExtent, p.maxScrollExtent);
+      _scroll.animateTo(to, duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
+      return;
+    }
     if (pc == null || !pc.hasClients) return;
     pc.animateToPage((pc.page ?? 0).round() + dir, duration: const Duration(milliseconds: 220), curve: Curves.easeOut);
   }

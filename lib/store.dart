@@ -11,6 +11,7 @@ import 'engine/kv_store.dart';
 import 'models/book.dart';
 import 'services/book_cache.dart';
 import 'models/book_source.dart';
+import 'models/rss_source.dart';
 import 'services/webdav.dart';
 import 'services/backup.dart';
 import 'ui/theme.dart';
@@ -21,6 +22,9 @@ class AppStore extends ChangeNotifier {
   static final instance = AppStore._();
 
   List<BookSource> sources = [];
+
+  /// 訂閱源
+  List<RssSource> rssSources = [];
   List<Book> shelf = [];
   Map<String, dynamic> settings = {};
 
@@ -77,6 +81,9 @@ class AppStore extends ChangeNotifier {
     final p = await SharedPreferences.getInstance();
     try {
       sources = BookSource.parseList(p.getString('sources') ?? '[]');
+      try {
+        rssSources = RssSource.parseList(p.getString('rssSources') ?? '[]');
+      } catch (_) {}
     } catch (_) {}
     try {
       final list = jsonDecode(p.getString('shelf') ?? '[]') as List;
@@ -124,6 +131,29 @@ class AppStore extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> saveRssSources() async {
+    final p = await SharedPreferences.getInstance();
+    await p.setString('rssSources', jsonEncode(rssSources.map((s) => s.toJson()).toList()));
+    notifyListeners();
+  }
+
+  /// 匯入訂閱源（同網址的會覆蓋），回傳新增與更新的數量
+  Future<(int, int)> importRssSources(List<RssSource> list) async {
+    var added = 0, updated = 0;
+    for (final s in list) {
+      final i = rssSources.indexWhere((x) => x.url == s.url);
+      if (i >= 0) {
+        rssSources[i] = s;
+        updated++;
+      } else {
+        rssSources.add(s);
+        added++;
+      }
+    }
+    await saveRssSources();
+    return (added, updated);
+  }
+
   Future<void> saveShelf() async {
     Backup.schedule();
     final p = await SharedPreferences.getInstance();
@@ -154,9 +184,10 @@ class AppStore extends ChangeNotifier {
   /// 匯入書源：可以是 JSON 文字、網址或 legado:// 匯入連結。回傳新增/更新的數量。
   Future<int> importSources(String input) async {
     var text = input.trim();
-    final legado =
-        RegExp(r'^(legado|yuedu)://import/\w+\?src=(.+)$').firstMatch(text);
-    if (legado != null) text = Uri.decodeComponent(legado.group(2)!);
+    if (text.startsWith('legado://') || text.startsWith('yuedu://')) {
+      final src = Uri.tryParse(text)?.queryParameters['src'];
+      if (src != null && src.isNotEmpty) text = src;
+    }
     if (text.startsWith('http://') || text.startsWith('https://')) {
       final res = await http.get(Uri.parse(text), headers: {
         'User-Agent': AnalyzeUrl.defaultUA

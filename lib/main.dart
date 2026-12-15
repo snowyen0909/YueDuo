@@ -3,11 +3,14 @@ import 'package:flutter/material.dart';
 
 import 'pages/bookshelf_page.dart';
 import 'pages/explore_page.dart';
+import 'pages/rss_page.dart';
 import 'pages/settings_page.dart';
 import 'pages/sources_page.dart';
 import 'aidoku/aidoku_manager.dart';
 import 'services/book_cache.dart';
+import 'engine/js_engine.dart';
 import 'services/debug_log.dart';
+import 'services/deep_link.dart';
 import 'services/notifier.dart';
 import 'services/reading_stats.dart';
 import 'store.dart';
@@ -32,10 +35,13 @@ void main() async {
   AppLifecycleListener(onStateChange: (st) => DebugLog.add('app', '狀態：${st.name}'));
   AppJsHost.install();
   ReadingStats.instance.load().ignore();
+  JsLogSource.lines = () => List.of(JsEngine.instance.logs);
+  JsLogSource.clear = JsEngine.instance.logs.clear;
   Notifier.instance.inApp = (m) => messengerKey.currentState
     ?..hideCurrentSnackBar()
     ..showSnackBar(SnackBar(content: Text(m), duration: const Duration(seconds: 4)));
   runApp(const MyApp());
+  DeepLinks.init(navigatorKey);
 }
 
 class MyApp extends StatelessWidget {
@@ -84,6 +90,7 @@ class _HomePageState extends State<HomePage> {
   static const _items = [
     (Icons.auto_stories_outlined, Icons.auto_stories, '書架'),
     (Icons.explore_outlined, Icons.explore, '發現'),
+    (Icons.rss_feed_outlined, Icons.rss_feed, '訂閱'),
     (Icons.hub_outlined, Icons.hub, '書源'),
     (Icons.person_outline, Icons.person, '我的'),
   ];
@@ -97,8 +104,9 @@ class _HomePageState extends State<HomePage> {
         children: [
           const BookshelfPage(),
           _opened.contains(1) ? const ExplorePage() : const SizedBox(),
-          _opened.contains(2) ? const SourcesPage() : const SizedBox(),
-          _opened.contains(3) ? const SettingsPage() : const SizedBox(),
+          _opened.contains(2) ? const RssPage() : const SizedBox(),
+          _opened.contains(3) ? const SourcesPage() : const SizedBox(),
+          _opened.contains(4) ? const SettingsPage() : const SizedBox(),
         ],
       ),
       bottomNavigationBar: _FloatingNav(

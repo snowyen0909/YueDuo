@@ -50,7 +50,8 @@ class Notifier {
   }
 
   Future<void> notify(String title, String body) async {
-    final foreground = WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+    final st = WidgetsBinding.instance.lifecycleState;
+    final foreground = st == null || st == AppLifecycleState.resumed;
     if (foreground && inApp != null) {
       inApp!('$title：$body');
       return;

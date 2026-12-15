@@ -71,7 +71,10 @@ class BrowserPage extends StatefulWidget {
   final String? html;
   final String title;
   final bool awaitResult;
-  const BrowserPage({super.key, required this.url, this.html, this.title = '', this.awaitResult = false});
+
+  /// 顯示 [html] 時，相對網址（圖片、連結）用這個網址解析
+  final String? baseUrl;
+  const BrowserPage({super.key, required this.url, this.html, this.title = '', this.awaitResult = false, this.baseUrl});
 
   static bool get supported =>
       !kIsWeb && (Platform.isIOS || Platform.isAndroid || Platform.isMacOS || Platform.isWindows);
@@ -147,7 +150,7 @@ class _BrowserPageState extends State<BrowserPage> {
                 initialUrlRequest: widget.html == null ? URLRequest(url: WebUri(widget.url)) : null,
                 initialData: widget.html == null
                     ? null
-                    : InAppWebViewInitialData(data: widget.html!, baseUrl: WebUri('https://localhost/'), mimeType: 'text/html', encoding: 'utf-8'),
+                    : InAppWebViewInitialData(data: widget.html!, baseUrl: WebUri(widget.baseUrl ?? 'https://localhost/'), mimeType: 'text/html', encoding: 'utf-8'),
                 initialSettings: browserSettings(),
                 onWebViewCreated: (c) => _web = c,
                 onProgressChanged: (_, p) => setState(() => _progress = p / 100),

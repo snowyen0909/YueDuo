@@ -43,6 +43,17 @@ jobs:
           /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity dict" $PLIST
           /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity:NSAllowsArbitraryLoads bool true" $PLIST
           /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName 閱讀" $PLIST
+          # 一鍵導入：書源網站的 yuedu:// 與 legado:// 連結會打開這個 App
+          /usr/libexec/PlistBuddy -c "Delete :CFBundleURLTypes" $PLIST || true
+          /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes array" $PLIST
+          /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:0 dict" $PLIST
+          /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:0:CFBundleURLName string com.legado.flutter.import" $PLIST
+          /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:0:CFBundleURLSchemes array" $PLIST
+          /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:0:CFBundleURLSchemes:0 string yuedu" $PLIST
+          /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:0:CFBundleURLSchemes:1 string legado" $PLIST
+          # 連結交給 app_links 處理，不要讓 Flutter 當成頁面路由
+          /usr/libexec/PlistBuddy -c "Delete :FlutterDeepLinkingEnabled" $PLIST || true
+          /usr/libexec/PlistBuddy -c "Add :FlutterDeepLinkingEnabled bool false" $PLIST
           # 鎖屏後繼續播放有聲書、朗讀
           /usr/libexec/PlistBuddy -c "Delete :UIBackgroundModes" $PLIST || true
           /usr/libexec/PlistBuddy -c "Add :UIBackgroundModes array" $PLIST
@@ -54,7 +65,7 @@ jobs:
       - run: flutter pub get
 
       - name: 單元測試（規則引擎、介面）
-        run: flutter test test/analyze_rule_test.dart test/widget_test.dart test/features_test.dart test/reader_test.dart test/wasm_test.dart test/aidoku_test.dart test/local_book_test.dart test/offline_tts_test.dart test/speaker_test.dart test/login_captcha_test.dart test/video_source_test.dart test/video_page_test.dart test/js_replay_test.dart test/stats_test.dart
+        run: flutter test test/analyze_rule_test.dart test/widget_test.dart test/features_test.dart test/reader_test.dart test/wasm_test.dart test/aidoku_test.dart test/local_book_test.dart test/offline_tts_test.dart test/speaker_test.dart test/login_captcha_test.dart test/video_source_test.dart test/video_page_test.dart test/js_replay_test.dart test/stats_test.dart test/rss_test.dart
 
       # macOS 上 flutter_js 會用 JavaScriptCore（與 iPhone 相同的引擎），順便驗證 JS 相容性。
       # 失敗不會擋住打包，但請到這一步的紀錄看哪裡不相容。

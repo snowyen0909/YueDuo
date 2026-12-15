@@ -2,14 +2,15 @@ import 'package:flutter/material.dart';
 
 import '../services/backup.dart';
 import '../tts/offline_voices.dart';
+import 'downloads_page.dart';
 import 'stats_page.dart';
 import 'tts_voices_page.dart';
 import '../version.dart';
 import 'palette_editor_page.dart';
 
-import '../engine/js_engine.dart';
 import '../services/book_cache.dart';
 import '../services/webdav.dart';
+import '../services/debug_log.dart';
 import '../services/reading_stats.dart';
 import '../store.dart';
 import '../ui/theme.dart';
@@ -182,6 +183,13 @@ class _SettingsPageState extends State<SettingsPage> {
               value: store.getB('showContinueCard'),
               onChanged: (v) => store.set('showContinueCard', v),
             ),
+            SwitchListTile(
+              secondary: const Icon(Icons.volume_up_outlined),
+              title: const Text('音量鍵翻頁'),
+              subtitle: const Text('看小說、漫畫時：音量－下一頁，音量＋上一頁（朗讀時不作用）'),
+              value: store.getB('volumeKeyTurn'),
+              onChanged: (v) => store.set('volumeKeyTurn', v),
+            ),
           ]),
           const SectionTitle('朗讀'),
           GroupCard(children: [
@@ -270,6 +278,13 @@ class _SettingsPageState extends State<SettingsPage> {
           const SectionTitle('資料'),
           GroupCard(children: [
             ListTile(
+              leading: const Icon(Icons.download_done_outlined),
+              title: const Text('下載管理'),
+              subtitle: const Text('查看、閱讀、刪除已下載的章節'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const DownloadsPage())),
+            ),
+            ListTile(
               leading: const Icon(Icons.cookie_outlined),
               title: const Text('Cookie 管理'),
               trailing: const Icon(Icons.chevron_right),
@@ -286,10 +301,11 @@ class _SettingsPageState extends State<SettingsPage> {
               },
             ),
             ListTile(
-              leading: const Icon(Icons.bug_report_outlined),
-              title: const Text('JS 除錯日誌'),
-              trailing: Text('${JsEngine.instance.logs.length}', style: TextStyle(color: cs.onSurfaceVariant)),
-              onTap: _showLogs,
+              leading: const Icon(Icons.receipt_long_outlined),
+              title: const Text('日誌'),
+              subtitle: const Text('朗讀、聽書、影片、書源 JS 的執行紀錄'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const DebugLogPage())),
             ),
           ]),
           const SectionTitle('關於'),
@@ -322,24 +338,6 @@ class _SettingsPageState extends State<SettingsPage> {
     }
   }
 
-  void _showLogs() {
-    final logs = JsEngine.instance.logs.reversed.toList();
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      builder: (_) => SizedBox(
-        height: MediaQuery.of(context).size.height * 0.75,
-        child: logs.isEmpty
-            ? const EmptyHint(icon: Icons.check_circle_outline, title: '沒有日誌')
-            : ListView.separated(
-                padding: const EdgeInsets.all(16),
-                itemCount: logs.length,
-                separatorBuilder: (_, __) => const Divider(),
-                itemBuilder: (_, i) => SelectableText(logs[i], style: TextStyle(fontSize: 12, fontFamily: monoFamily, fontFamilyFallback: monoFallback)),
-              ),
-      ),
-    );
-  }
 }
 
 class _Stat extends StatelessWidget {

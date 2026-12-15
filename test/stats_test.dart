@@ -11,6 +11,8 @@ void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
     ReadingStats.instance.days.clear();
+    ReadingStats.instance.names.clear();
+    ReadingStats.instance.lastRead.clear();
   });
 
   test('連續天數：今天沒讀時從昨天算起；最長紀錄', () {
@@ -37,6 +39,22 @@ void main() {
     expect(d.chapters, 1);
     expect(d.books.keys, ['u1']);
     expect(s.names['u1']!.$1, '測試');
+  });
+
+  test('刪除一本書的紀錄會扣掉它的時間；全部清除', () async {
+    final s = ReadingStats.instance;
+    s.days[ago(0)] = DayStat(seconds: 900, books: {'a': 600, 'b': 300});
+    s.days[ago(1)] = DayStat(seconds: 200, books: {'a': 200});
+    s.names['a'] = ('甲', '', '', '');
+    s.names['b'] = ('乙', '', '', '');
+    expect(s.history().map((h) => h.$1).toSet(), {'a', 'b'});
+    await s.removeBook('a');
+    expect(s.days[ago(0)]!.seconds, 300);
+    expect(s.days.containsKey(ago(1)), isFalse);
+    expect(s.history().map((h) => h.$1), ['b']);
+    await s.clearAll();
+    expect(s.days, isEmpty);
+    expect(s.history(), isEmpty);
   });
 
   testWidgets('統計頁畫得出來', (t) async {

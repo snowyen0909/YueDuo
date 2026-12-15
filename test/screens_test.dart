@@ -8,6 +8,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:legado_flutter/pages/video_page.dart';
 import 'package:legado_flutter/pages/stats_page.dart';
+import 'package:legado_flutter/pages/rss_page.dart';
+import 'package:legado_flutter/models/rss_source.dart';
+import 'package:legado_flutter/services/deep_link.dart';
 import 'package:legado_flutter/services/reading_stats.dart';
 import 'package:video_player_platform_interface/video_player_platform_interface.dart';
 
@@ -482,8 +485,41 @@ void main() {
     }
     await t.pumpWidget(MaterialApp(debugShowCheckedModeBanner: false, theme: AppTheme.light(), home: const StatsPage()));
     await settle(t);
+    for (final b in shelf.take(5)) {
+      s.lastRead[b.bookUrl] = DateTime.now().subtract(Duration(hours: shelf.indexOf(b) * 20)).millisecondsSinceEpoch;
+    }
     await shot(t, '37_stats');
+    await t.drag(find.byType(ListView).first, const Offset(0, -1400));
+    await settle(t);
+    await shot(t, '37b_stats_history');
     s.days.clear();
+    s.names.clear();
+    s.lastRead.clear();
+  }, skip: !enabled);
+
+  testWidgets('訂閱頁與一鍵導入預覽', (t) async {
+    await prepare(t);
+    AppStore.instance.rssSources
+      ..clear()
+      ..addAll([
+        for (final n in ['少數派', '知乎日報', 'IT之家', '36氪', '豆瓣電影', 'B站排行', '微博熱搜', '國家地理'])
+          RssSource({'sourceUrl': 'https://r.com/$n', 'sourceName': n}),
+      ]);
+    await t.pumpWidget(MaterialApp(debugShowCheckedModeBanner: false, theme: AppTheme.light(), home: const RssPage()));
+    await settle(t);
+    await shot(t, '38_rss');
+    await t.pumpWidget(MaterialApp(
+      debugShowCheckedModeBanner: false,
+      theme: AppTheme.light(),
+      home: Builder(builder: (c) => Scaffold(body: Center(child: TextButton(onPressed: () => showImportPreview(c, [
+        BookSource({'bookSourceUrl': 'https://a.com', 'bookSourceName': '筆趣閣', 'bookSourceGroup': '小說'}),
+        BookSource({'bookSourceUrl': 'https://new.com', 'bookSourceName': '水山听书（优+）', 'bookSourceGroup': '☘️广播剧'}),
+      ], const []), child: const Text('go'))))),
+    ));
+    await t.tap(find.text('go'));
+    await settle(t);
+    await shot(t, '39_import_preview');
+    AppStore.instance.rssSources.clear();
   }, skip: !enabled);
 
   testWidgets('影片播放頁', (t) async {
