@@ -114,25 +114,48 @@ abstract class ClipPlayer {
 
 class JustAudioClipPlayer implements ClipPlayer {
   final _player = AudioPlayer();
+  Completer<bool>? _cur;
 
   @override
   Future<bool> playToEnd(String path) async {
-    await _player.setFilePath(path);
-    // 注意：just_audio 播完後 playing 仍是 true，再呼叫 play() 會立刻返回（這就是之前「唸兩句就停」的原因），
-    // 所以改成等 processingState 變成 completed（或被 stop 變成 idle）
-    final done = _player.processingStateStream
-        .firstWhere((s) => s == ProcessingState.completed || s == ProcessingState.idle);
+    final c = _cur = Completer<bool>();
+    final duration = await _player.setFilePath(path);
+    if (c.isCompleted) return c.future;
+    // 只認這次 play() 之後的「播完」：播放器的狀態串流會先送出上一段留下的舊狀態
+    var started = false;
+    final sub = _player.playerStateStream.listen((s) {
+      final st = s.processingState;
+      if (s.playing && (st == ProcessingState.ready || st == ProcessingState.buffering)) started = true;
+      if (started && st == ProcessingState.completed && !c.isCompleted) c.complete(true);
+    });
+    // 保險：萬一漏掉「播完」事件，播放位置到尾端也算播完（被來電等中斷暫停時不會誤判）
+    final guard = Timer.periodic(const Duration(milliseconds: 500), (_) {
+      final d = duration ?? _player.duration;
+      if (d != null && started && _player.position >= d - const Duration(milliseconds: 80) && !c.isCompleted) {
+        c.complete(true);
+      }
+    });
     _player.play();
-    final state = await done;
-    if (state == ProcessingState.completed) await _player.pause();
-    return state == ProcessingState.completed;
+    final ok = await c.future;
+    guard.cancel();
+    await sub.cancel();
+    if (ok) await _player.pause();
+    return ok;
   }
 
   @override
-  Future<void> stop() => _player.stop();
+  Future<void> stop() async {
+    final c = _cur;
+    if (c != null && !c.isCompleted) c.complete(false);
+    await _player.stop();
+  }
 
   @override
-  void dispose() => _player.dispose();
+  void dispose() {
+    final c = _cur;
+    if (c != null && !c.isCompleted) c.complete(false);
+    _player.dispose();
+  }
 }
 
 /// 先把文字合成成音檔、再用播放器播放的朗讀引擎（離線語音、微軟線上語音共用）

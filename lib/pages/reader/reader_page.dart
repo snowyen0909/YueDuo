@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
 import '../../engine/web_book.dart';
@@ -65,6 +66,8 @@ class _ReaderPageState extends State<ReaderPage> {
   bool _paused = false;
   List<(int, String)> _paras = [];
   int _ttsIndex = 0;
+  final _paraKeys = <int, GlobalKey>{};
+  String? _paraKeysFor;
 
   AppStore get store => AppStore.instance;
 
@@ -473,6 +476,10 @@ class _ReaderPageState extends State<ReaderPage> {
 
   Widget _scrollView(Color bg, Color fg, double pad, double top, double bottom,
       ReaderStyle style) {
+    if (_paraKeysFor != _content) {
+      _paraKeys.clear();
+      _paraKeysFor = _content;
+    }
     final paras = <(int, String)>[];
     var off = 0;
     for (final p in (_content ?? '').split('\n')) {
@@ -503,7 +510,8 @@ class _ReaderPageState extends State<ReaderPage> {
           Text(_chapters[_ci].title, style: style.title),
           SizedBox(height: style.gap * 2),
           for (final (o, p) in paras) ...[
-            Text.rich(highlightSpan(p, o, _speaking ? _hl : null, _hlColor), style: style.body, strutStyle: style.bodyStrut),
+            Text.rich(highlightSpan(p, o, _speaking ? _hl : null, _hlColor),
+                key: _paraKeys.putIfAbsent(o, GlobalKey.new), style: style.body, strutStyle: style.bodyStrut),
             SizedBox(height: style.gap),
           ],
           const SizedBox(height: 24),
@@ -870,17 +878,50 @@ class _ReaderPageState extends State<ReaderPage> {
     if (_paged && _pages.isNotEmpty && off >= _pages[_pi].end) {
       final target = _pages.indexWhere((p) => off < p.end);
       if (target >= 0) {
-        _mode == 'curl'
-            ? _curlKey.currentState?.jumpTo(target + 1)
-            : _pc?.jumpToPage(target + 1);
+        if (_mode == 'curl') {
+          // 仿真翻頁的 jumpTo 不會回報換頁，要自己更新目前頁碼
+          _curlKey.currentState?.jumpTo(target + 1);
+          _onPageChanged(target + 1);
+        } else {
+          _pc?.jumpToPage(target + 1);
+        }
       }
     }
     setState(() => _hl = (off, off + text.length));
+    if (!_paged) WidgetsBinding.instance.addPostFrameCallback((_) => _followScroll(off));
     await _tts?.speak(text);
     for (var k = 1; k <= 2 && _ttsIndex + k < _paras.length; k++) {
       _tts?.prepare(_paras[_ttsIndex + k].$2);
     }
   }
+
+  /// 捲動模式：朗讀到畫面外時自動捲過去
+  void _followScroll(int off) {
+    if (!_scroll.hasClients) return;
+    int? paraOff;
+    for (final k in _paraKeys.keys) {
+      if (k <= off && (paraOff == null || k > paraOff)) paraOff = k;
+    }
+    final rp = paraOff == null ? null : _paraKeys[paraOff]?.currentContext?.findRenderObject();
+    if (rp is! RenderParagraph || !rp.attached) return;
+    final viewport = RenderAbstractViewport.maybeOf(rp);
+    if (viewport == null) return;
+    final caret = rp.getOffsetForCaret(TextPosition(offset: (off - paraOff!).clamp(0, rp.text.toPlainText().length)), Rect.zero).dy;
+    final paraTop = viewport.getOffsetToReveal(rp, 0).offset; // 段落頂端貼齊畫面頂端時的捲動位置
+    final y = paraTop + caret; // 句子在整個清單中的位置
+    final pos = _scroll.position;
+    final h = pos.viewportDimension;
+    if (y >= pos.pixels + h * 0.08 && y <= pos.pixels + h * 0.75) return;
+    final target = (y - h * 0.15).clamp(pos.minScrollExtent, pos.maxScrollExtent);
+    _scroll.animateTo(target, duration: const Duration(milliseconds: 300), curve: Curves.easeOut);
+  }
+
+  @visibleForTesting
+  int get debugPageIndex => _pi;
+  @visibleForTesting
+  double get debugScrollOffset => _scroll.hasClients ? _scroll.offset : 0;
+  @visibleForTesting
+  bool get debugSpeaking => _speaking;
 
   /// 測試用：模擬目前這句唸完
   @visibleForTesting

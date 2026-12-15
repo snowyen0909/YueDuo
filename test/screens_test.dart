@@ -429,6 +429,37 @@ void main() {
     t.binding.defaultBinaryMessenger.setMockMethodCallHandler(const MethodChannel('flutter_tts'), null);
   }, skip: !enabled);
 
+  for (final mode in ['slide', 'curl', 'scroll']) {
+    testWidgets('朗讀時自動翻頁（$mode）', (t) async {
+      await prepare(t);
+      t.binding.defaultBinaryMessenger.setMockMethodCallHandler(const MethodChannel('flutter_tts'), (call) async => 1);
+      await AppStore.instance.set('ttsVoice', '');
+      await AppStore.instance.set('pageMode', mode);
+      final b = AppStore.instance.shelf[0]..durChapterPos = 0;
+      final chapters = [for (var i = 0; i < 3; i++) BookChapter('第${i + 1}章', 'https://a.com/c/$i', i)];
+      await t.pumpWidget(MaterialApp(theme: AppTheme.light(), home: ReaderPage(book: b, chapters: chapters, index: 0)));
+      await settle(t);
+      await t.tapAt(const Offset(196, 420));
+      await settle(t);
+      await t.tap(find.text('朗讀'));
+      await settle(t);
+      final state = t.state(find.byType(ReaderPage)) as dynamic;
+      expect(state.debugPageIndex, 0);
+      for (var i = 0; i < 40; i++) {
+        state.debugTtsNext();
+        await settle(t);
+      }
+      expect(state.debugSpeaking, isTrue);
+      if (mode == 'scroll') {
+        expect(state.debugScrollOffset, greaterThan(100));
+      } else {
+        expect(state.debugPageIndex, greaterThan(0));
+      }
+      await AppStore.instance.set('pageMode', 'slide');
+      t.binding.defaultBinaryMessenger.setMockMethodCallHandler(const MethodChannel('flutter_tts'), null);
+    });
+  }
+
   testWidgets('仿真翻頁：右→左（鏡像）', (t) async {
     await prepare(t);
     Widget pageW(int i) => ColoredBox(

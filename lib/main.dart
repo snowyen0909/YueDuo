@@ -1,3 +1,4 @@
+import 'package:audio_session/audio_session.dart';
 import 'package:flutter/material.dart';
 
 import 'pages/bookshelf_page.dart';
@@ -17,6 +18,11 @@ void main() async {
     await BookCache.localRoot();
     await AidokuManager.instance.init();
   } catch (_) {}
+  // 朗讀用「播放」類別：鎖定螢幕、切到背景、靜音開關都不會中斷
+  AudioSession.instance
+      .then((s) => s.configure(const AudioSessionConfiguration.speech()))
+      .catchError((_) => false)
+      .ignore();
   AppJsHost.install();
   runApp(const MyApp());
 }
