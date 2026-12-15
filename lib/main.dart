@@ -8,6 +8,8 @@ import 'pages/sources_page.dart';
 import 'aidoku/aidoku_manager.dart';
 import 'services/book_cache.dart';
 import 'services/debug_log.dart';
+import 'services/notifier.dart';
+import 'services/reading_stats.dart';
 import 'store.dart';
 import 'ui/app_host.dart';
 import 'ui/theme.dart';
@@ -29,6 +31,10 @@ void main() async {
   }).catchError((Object e) => DebugLog.add('session', '設定失敗：$e')).ignore();
   AppLifecycleListener(onStateChange: (st) => DebugLog.add('app', '狀態：${st.name}'));
   AppJsHost.install();
+  ReadingStats.instance.load().ignore();
+  Notifier.instance.inApp = (m) => messengerKey.currentState
+    ?..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(content: Text(m), duration: const Duration(seconds: 4)));
   runApp(const MyApp());
 }
 

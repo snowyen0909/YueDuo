@@ -11,6 +11,7 @@ import 'package:path_provider/path_provider.dart';
 import '../engine/analyze_url.dart';
 import '../engine/cookie_store.dart';
 import '../services/debug_log.dart';
+import '../services/reading_stats.dart';
 
 import 'package:just_audio/just_audio.dart';
 
@@ -103,8 +104,13 @@ class _AudioPageState extends State<AudioPage> {
   @override
   void initState() {
     super.initState();
+    ReadingStats.instance.start(book, media: true);
+    _subs.add(_player.playingStream.listen(ReadingStats.instance.setPlaying));
     _subs.add(_player.playerStateStream.listen((s) {
-      if (s.processingState == ProcessingState.completed && _ci + 1 < widget.chapters.length) _play(_ci + 1);
+      if (s.processingState == ProcessingState.completed && _ci + 1 < widget.chapters.length) {
+        ReadingStats.instance.chapter();
+        _play(_ci + 1);
+      }
       if (mounted) setState(() {});
     }));
     _subs.add(_player.positionStream.listen((p) {
@@ -123,6 +129,7 @@ class _AudioPageState extends State<AudioPage> {
 
   @override
   void dispose() {
+    ReadingStats.instance.stop();
     for (final s in _subs) {
       s.cancel();
     }

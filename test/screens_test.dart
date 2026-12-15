@@ -7,6 +7,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:legado_flutter/pages/video_page.dart';
+import 'package:legado_flutter/pages/stats_page.dart';
+import 'package:legado_flutter/services/reading_stats.dart';
 import 'package:video_player_platform_interface/video_player_platform_interface.dart';
 
 import 'fake_video.dart';
@@ -466,6 +468,23 @@ void main() {
       t.binding.defaultBinaryMessenger.setMockMethodCallHandler(const MethodChannel('flutter_tts'), null);
     });
   }
+
+  testWidgets('閱讀統計頁', (t) async {
+    await prepare(t);
+    final s = ReadingStats.instance..days.clear();
+    String ago(int d) => ReadingStats.dayKey(DateTime.now().subtract(Duration(days: d)));
+    final shelf = AppStore.instance.shelf;
+    for (var d = 0; d < 120; d++) {
+      if (d % 7 == 5 || (d > 12 && d % 3 == 0)) continue;
+      final b = shelf[d % shelf.length];
+      s.names[b.bookUrl] = (b.name, b.author, b.coverUrl, b.origin);
+      s.days[ago(d)] = DayStat(seconds: (d * 397) % 5400 + 300, chapters: d % 4 + 1, pages: d * 3 % 40 + 5, books: {b.bookUrl: (d * 397) % 5400 + 300});
+    }
+    await t.pumpWidget(MaterialApp(debugShowCheckedModeBanner: false, theme: AppTheme.light(), home: const StatsPage()));
+    await settle(t);
+    await shot(t, '37_stats');
+    s.days.clear();
+  }, skip: !enabled);
 
   testWidgets('影片播放頁', (t) async {
     await prepare(t);

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../services/backup.dart';
 import '../tts/offline_voices.dart';
+import 'stats_page.dart';
 import 'tts_voices_page.dart';
 import '../version.dart';
 import 'palette_editor_page.dart';
@@ -9,6 +10,7 @@ import 'palette_editor_page.dart';
 import '../engine/js_engine.dart';
 import '../services/book_cache.dart';
 import '../services/webdav.dart';
+import '../services/reading_stats.dart';
 import '../store.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
@@ -100,6 +102,22 @@ class _SettingsPageState extends State<SettingsPage> {
               _Stat(label: '快取', value: _cacheBytes == null ? '…' : _size(_cacheBytes!)),
             ]),
           ),
+          const SizedBox(height: 8),
+          GroupCard(children: [
+            ListTile(
+              leading: const Icon(Icons.insights_outlined),
+              title: const Text('閱讀統計'),
+              subtitle: ListenableBuilder(
+                listenable: ReadingStats.instance,
+                builder: (_, __) {
+                  final n = ReadingStats.instance.currentStreak;
+                  return Text(n > 0 ? '已連續閱讀 $n 天' : '連續天數、每日紀錄、今年讀了多少');
+                },
+              ),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const StatsPage())),
+            ),
+          ]),
           const SectionTitle('外觀'),
           SizedBox(
             height: 92,

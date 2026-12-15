@@ -9,6 +9,7 @@ import '../aidoku/aidoku_manager.dart';
 import '../models/book.dart';
 import 'reader/curl_pager.dart';
 import '../services/book_cache.dart';
+import '../services/reading_stats.dart';
 import '../store.dart';
 
 /// 漫畫閱讀器（書源類型 2：正文是圖片）。上下捲動，捲到底自動接下一話。
@@ -37,6 +38,7 @@ class _MangaPageState extends State<MangaPage> {
   bool _menu = false;
   String? _error;
   late int _current = widget.index;
+  double _pageMark = 0;
 
   /// 仿真翻頁
   final _curlKey = GlobalKey<CurlPagerState>();
@@ -72,6 +74,7 @@ class _MangaPageState extends State<MangaPage> {
   void initState() {
     super.initState();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    ReadingStats.instance.start(book);
     _append(widget.index);
   }
 
@@ -106,6 +109,7 @@ class _MangaPageState extends State<MangaPage> {
   @override
   void dispose() {
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    ReadingStats.instance.stop();
     _ticker?.dispose();
     _scroll.dispose();
     _pc?.dispose();
@@ -208,6 +212,7 @@ class _MangaPageState extends State<MangaPage> {
 
   void _setCurrent(int i) {
     if (i == _current && book.durChapterTitle.isNotEmpty) return;
+    if (i == _current + 1) ReadingStats.instance.chapter();
     _current = i;
     book.durChapterIndex = i;
     book.durChapterTitle = widget.chapters[i].title;
@@ -232,6 +237,11 @@ class _MangaPageState extends State<MangaPage> {
           },
           child: NotificationListener<ScrollNotification>(
             onNotification: (n) {
+              // 捲動模式：每捲過一個畫面高度算一頁
+              if ((n.metrics.pixels - _pageMark).abs() >= n.metrics.viewportDimension) {
+                _pageMark = n.metrics.pixels;
+                ReadingStats.instance.page();
+              }
               if (_autoNext && n.metrics.pixels > n.metrics.maxScrollExtent - 1500 && _segments.isNotEmpty) {
                 _append(_segments.last.chapter + 1);
               }
@@ -436,6 +446,7 @@ class _MangaPageState extends State<MangaPage> {
   }
 
   void _onPaged(int i, List<(int, int, String)> flat, Map<String, String> headers) {
+    if (i != _flatIndex) ReadingStats.instance.page();
     _flatIndex = i;
     if (i < flat.length) _setCurrent(flat[i].$1);
     if (_autoNext && i >= flat.length - 3 && flat.isNotEmpty) _append(flat.last.$1 + 1);

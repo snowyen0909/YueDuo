@@ -10,6 +10,7 @@ import '../engine/web_book.dart';
 import '../models/book.dart';
 import '../services/book_cache.dart';
 import '../services/debug_log.dart';
+import '../services/reading_stats.dart';
 import '../store.dart';
 import 'audio_page.dart' show resolveAudioUrl;
 
@@ -49,12 +50,14 @@ class _VideoPageState extends State<VideoPage> {
   @override
   void initState() {
     super.initState();
+    ReadingStats.instance.start(book, media: true);
     _play(_ci, resume: _ci == book.durChapterIndex);
     _save = Timer.periodic(const Duration(seconds: 5), (_) => _saveProgress());
   }
 
   @override
   void dispose() {
+    ReadingStats.instance.stop();
     _saveProgress();
     _hide?.cancel();
     _save?.cancel();
@@ -85,6 +88,7 @@ class _VideoPageState extends State<VideoPage> {
     final c = _ctl;
     if (c == null || !mounted) return;
     final v = c.value;
+    ReadingStats.instance.setPlaying(v.isPlaying);
     if (v.hasError && _error == null) {
       _log('播放錯誤：${v.errorDescription}');
       setState(() => _error = '播放失敗：${v.errorDescription}');
@@ -93,6 +97,7 @@ class _VideoPageState extends State<VideoPage> {
     // 播完自動下一集
     if (v.isInitialized && !_ended && v.duration > Duration.zero && v.position >= v.duration - const Duration(milliseconds: 300) && !v.isPlaying) {
       _ended = true;
+      ReadingStats.instance.chapter();
       if (_ci + 1 < widget.chapters.length) {
         _play(_ci + 1);
         return;

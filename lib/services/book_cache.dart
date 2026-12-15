@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 import '../engine/web_book.dart';
 import '../models/book.dart';
 import '../models/book_source.dart';
+import 'notifier.dart';
 
 /// 快取檔名用的雜湊
 String md5Key(String s) => md5.convert(utf8.encode(s)).toString();
@@ -165,7 +166,7 @@ class CacheDownloader {
       for (var i = from; i < end; i++)
         if (!keys.contains(md5Key(chapters[i].url))) i
     ];
-    var done = 0;
+    var done = 0, failed = 0;
     void report() =>
         progress.value = {...progress.value, book.bookUrl: (done, todo.length)};
     report();
@@ -181,14 +182,24 @@ class CacheDownloader {
               ? await wb.getContent(c, book: book, nextChapterUrl: nextUrl)
               : await wb.getContentRaw(c, book: book, nextChapterUrl: nextUrl);
           await BookCache.putContent(book, c, text);
-        } catch (_) {}
+        } catch (_) {
+          failed++;
+        }
         done++;
         report();
       }
     }
 
     await Future.wait(List.generate(3, (_) => worker()));
-    _cancel.remove(book.bookUrl);
+    final cancelled = _cancel.remove(book.bookUrl);
     progress.value = {...progress.value}..remove(book.bookUrl);
+    if (todo.isEmpty) {
+      Notifier.instance.notify('《${book.name}》', '選的章節都已經下載過了');
+    } else if (cancelled) {
+      Notifier.instance.notify('《${book.name}》已停止下載', '完成 ${done - failed} 章');
+    } else {
+      Notifier.instance.notify('《${book.name}》下載完成',
+          failed == 0 ? '共 ${todo.length} 章' : '成功 ${done - failed} 章，失敗 $failed 章（可以再下載一次補上）');
+    }
   }
 }

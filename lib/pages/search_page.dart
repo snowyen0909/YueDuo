@@ -100,11 +100,16 @@ class _SearchPageState extends State<SearchPage> {
     // Aidoku 漫畫源：搜「全部」或「漫畫」、沒有指定書源時一起搜
     final aidoku = AidokuManager.instance;
     aidoku.load();
-    final aidokuSources = only == null && _picked.isEmpty && (_kind == 'all' || _kind == 'comic') && (_group.isEmpty || _group == 'Aidoku')
-        ? aidoku.installed.where((s) => s.enabled).toList()
-        : const <InstalledAidoku>[];
+    // 指定書源時，Aidoku 源以「aidoku:<id>」記在 _picked 裡
+    final aidokuSources = only != null
+        ? const <InstalledAidoku>[]
+        : _picked.isNotEmpty
+            ? aidoku.installed.where((s) => _picked.contains('aidoku:${s.id}')).toList()
+            : (_kind == 'all' || _kind == 'comic') && (_group.isEmpty || _group == 'Aidoku')
+                ? aidoku.installed.where((s) => s.enabled).toList()
+                : const <InstalledAidoku>[];
     final jobs = <(String, Future<List<Book>> Function())>[
-      if (_group != 'Aidoku') for (final s in sources) (s.name, () => WebBook(s).search(key)),
+      if (_group != 'Aidoku' || _picked.isNotEmpty) for (final s in sources) (s.name, () => WebBook(s).search(key)),
       for (final s in aidokuSources) (s.name, () async => (await aidoku.search(s, key, 1)).$1),
     ];
     setState(() => _total = jobs.length);
@@ -285,8 +290,15 @@ class _SearchPageState extends State<SearchPage> {
   }
 
   Future<void> _pickSources() async {
-    final all = AppStore.instance.sources.where((s) => s.searchUrl.isNotEmpty).toList()
-      ..sort((a, b) => (kindMatches(b, _kind) ? 1 : 0) - (kindMatches(a, _kind) ? 1 : 0));
+    final aidoku = AidokuManager.instance;
+    aidoku.load();
+    // 一般書源與 Aidoku 漫畫源放在同一個清單：(鍵, 名稱, 說明)
+    final all = <(String, String, String)>[
+      for (final s in (AppStore.instance.sources.where((s) => s.searchUrl.isNotEmpty).toList()
+        ..sort((a, b) => (kindMatches(b, _kind) ? 1 : 0) - (kindMatches(a, _kind) ? 1 : 0))))
+        (s.url, s.name, [if (!s.enabled) '已停用', if (s.group.isNotEmpty) s.group].join(' · ')),
+      for (final s in aidoku.installed) ('aidoku:${s.id}', s.name, ['Aidoku 漫畫源', if (!s.enabled) '已停用'].join(' · ')),
+    ];
     final picked = Set<String>.of(_picked);
     var q = '';
     final ok = await showModalBottomSheet<bool>(
@@ -294,7 +306,7 @@ class _SearchPageState extends State<SearchPage> {
       isScrollControlled: true,
       builder: (c) => StatefulBuilder(
         builder: (c, set) {
-          final list = all.where((s) => q.isEmpty || s.name.toLowerCase().contains(q.toLowerCase())).toList();
+          final list = all.where((s) => q.isEmpty || s.$2.toLowerCase().contains(q.toLowerCase())).toList();
           return SizedBox(
             height: MediaQuery.of(context).size.height * 0.75,
             child: Column(children: [
@@ -320,11 +332,13 @@ class _SearchPageState extends State<SearchPage> {
                   itemCount: list.length,
                   itemBuilder: (_, i) {
                     final s = list[i];
+                    final (k, name, sub) = s;
                     return CheckboxListTile(
-                      value: picked.contains(s.url),
-                      title: Text(s.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-                      subtitle: Text([if (!s.enabled) '已停用', if (s.group.isNotEmpty) s.group].join(' · '), maxLines: 1),
-                      onChanged: (v) => set(() => v == true ? picked.add(s.url) : picked.remove(s.url)),
+                      value: picked.contains(k),
+                      secondary: k.startsWith('aidoku:') ? const Icon(Icons.extension_outlined) : null,
+                      title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                      subtitle: sub.isEmpty ? null : Text(sub, maxLines: 1),
+                      onChanged: (v) => set(() => v == true ? picked.add(k) : picked.remove(k)),
                     );
                   },
                 ),

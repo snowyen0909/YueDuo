@@ -10,6 +10,7 @@ import '../../engine/web_book.dart';
 import '../../models/book.dart';
 import '../../services/book_cache.dart';
 import '../../services/debug_log.dart';
+import '../../services/reading_stats.dart';
 import '../../store.dart';
 import '../../tts/reader_speaker.dart';
 import '../tts_voices_page.dart';
@@ -69,6 +70,25 @@ class _ReaderPageState extends State<ReaderPage> {
   bool _paused = false;
   List<(int, String)> _paras = [];
   int _ttsIndex = 0;
+
+  // 背景朗讀停住的偵測：回到前景時，如果在背景期間朗讀沒有前進，提示使用者把紀錄傳給開發者
+  DateTime _ttsProgressAt = DateTime.now();
+  DateTime? _backgroundAt;
+  late final AppLifecycleListener _life = AppLifecycleListener(
+    onHide: () {
+      _backgroundAt = DateTime.now();
+      if (_speaking && !_paused) DebugLog.add('閱讀', '切到背景，朗讀中（第 ${_ttsIndex + 1} 句）');
+    },
+    onShow: () {
+      final bg = _backgroundAt;
+      _backgroundAt = null;
+      if (bg == null || !_speaking || _paused || !mounted) return;
+      final away = DateTime.now().difference(bg);
+      final stalled = DateTime.now().difference(_ttsProgressAt);
+      DebugLog.add('閱讀', '回到前景：離開 ${away.inSeconds} 秒，最後一句在 ${stalled.inSeconds} 秒前');
+      if (away.inSeconds >= 25 && stalled.inSeconds >= 20) _reportStall();
+    },
+  );
   final _paraKeys = <int, GlobalKey>{};
   String? _paraKeysFor;
 
@@ -78,12 +98,16 @@ class _ReaderPageState extends State<ReaderPage> {
   void initState() {
     super.initState();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    ReadingStats.instance.start(_book);
+    _life; // 建立前後台監聽
     _open(_ci, pos: _ci == _book.durChapterIndex ? _book.durChapterPos : 0);
   }
 
   @override
   void dispose() {
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    ReadingStats.instance.stop();
+    _life.dispose();
     _tts?.stop();
     _tts?.dispose();
     _pc?.dispose();
@@ -115,6 +139,8 @@ class _ReaderPageState extends State<ReaderPage> {
   Future<void> _open(int i,
       {int pos = 0, bool toLast = false, bool refresh = false}) async {
     if (i < 0 || i >= _chapters.length) return;
+    // 往下一章：上一章算讀完
+    if (i == _ci + 1 && (_content?.isNotEmpty ?? false)) ReadingStats.instance.chapter();
     setState(() {
       _ci = i;
       _loading = true;
@@ -158,6 +184,7 @@ class _ReaderPageState extends State<ReaderPage> {
   bool get _paged => _mode != 'scroll';
 
   void _onPageChanged(int i) {
+    if (i >= 1 && i <= _pages.length && i - 1 != _pi) ReadingStats.instance.page();
     if (i == 0) {
       if (_ci > 0) {
         _open(_ci - 1, toLast: true);
@@ -871,6 +898,7 @@ class _ReaderPageState extends State<ReaderPage> {
       _speaking = true;
       _paused = false;
     });
+    ReadingStats.instance.setPlaying(true);
     _speakCurrent();
   }
 
@@ -885,6 +913,7 @@ class _ReaderPageState extends State<ReaderPage> {
       if (!_speaking) return;
     }
     final (off, text) = _paras[_ttsIndex];
+    _ttsProgressAt = DateTime.now();
     DebugLog.add('閱讀', '第 ${_ci + 1} 章 第 ${_ttsIndex + 1}/${_paras.length} 句');
     // 自動翻到朗讀中的段落
     if (_paged && _pages.isNotEmpty && off >= _pages[_pi].end) {
@@ -948,7 +977,31 @@ class _ReaderPageState extends State<ReaderPage> {
     _speakCurrent();
   }
 
+  Future<void> _reportStall() async {
+    final log = await DebugLog.instance.fullText();
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (d) => AlertDialog(
+        title: const Text('朗讀在背景停住了'),
+        content: const Text('剛才切到背景後朗讀沒有繼續。按「複製紀錄」後貼給開發者，就能找出原因。'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(d), child: const Text('關閉')),
+          FilledButton(
+            onPressed: () async {
+              await Clipboard.setData(ClipboardData(text: log));
+              if (d.mounted) Navigator.pop(d);
+              if (mounted) toast(context, '已複製朗讀紀錄');
+            },
+            child: const Text('複製紀錄'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _stopTts() async {
+    ReadingStats.instance.setPlaying(false);
     await _tts?.stop();
     if (mounted) {
       setState(() {
@@ -1050,9 +1103,11 @@ class _ReaderPageState extends State<ReaderPage> {
                 onPressed: () async {
                   if (_paused) {
                     setState(() => _paused = false);
+                    ReadingStats.instance.setPlaying(true);
                     _speakCurrent();
                   } else {
                     setState(() => _paused = true);
+                    ReadingStats.instance.setPlaying(false);
                     await _tts?.stop();
                   }
                 },
