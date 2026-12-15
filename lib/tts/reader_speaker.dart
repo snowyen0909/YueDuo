@@ -67,6 +67,8 @@ class SystemSpeaker extends ReaderSpeaker {
     _ready = true;
     try {
       await _tts.setSharedInstance(true);
+      // flutter_tts 預設每唸完一句就把音訊工作階段關掉；在背景時一關掉 iOS 就會暫停 App，之後也開不回來
+      await _tts.autoStopSharedSession(false);
       // 不和其他 App 混音（跟 Podcast、有聲書 App 一樣），背景播放最穩定
       await _tts.setIosAudioCategory(IosTextToSpeechAudioCategory.playback, [
         IosTextToSpeechAudioCategoryOptions.allowBluetooth,
@@ -77,6 +79,7 @@ class SystemSpeaker extends ReaderSpeaker {
       await _tts.setSpeechRate(AppStore.instance.getD('ttsRate'));
       await _tts.setPitch(AppStore.instance.getD('ttsPitch'));
       await _tts.setVolume(AppStore.instance.getD('ttsVolume'));
+      DebugLog.add('系統語音', '初始化完成');
     } catch (e) {
       DebugLog.add('系統語音', '初始化失敗：$e');
     }

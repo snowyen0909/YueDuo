@@ -71,6 +71,7 @@ import '../ui/widgets.dart';
 
 String friendlyAudioError(Object e) {
   final s = '$e';
+  if (s.contains('拒絕了這支手機')) return s.replaceFirst('Exception: ', '');
   if (s.contains('-1100') || s.contains('404') || s.contains('not found')) {
     return '找不到音訊檔（網址可能已過期或被書源擋下）。按播放鍵會重新取得網址再試一次。\n$s';
   }
@@ -215,9 +216,14 @@ class _AudioPageState extends State<AudioPage> {
       final cookie = CookieStore.instance.getCookie(uri.toString());
       if (cookie.isNotEmpty) extra['Cookie'] = cookie;
       final full = {'User-Agent': AnalyzeUrl.defaultUA, ...extra};
-      final status = await _probe(uri, full);
+      var status = await _probe(uri, full);
       if (status != null && status >= 400) {
-        throw Exception('音訊伺服器回應 HTTP $status（網址失效，或需要登入／特定標頭）');
+        // 再試一次不帶任何標頭
+        status = await _probe(uri, const {});
+      }
+      if (status == 404 || status == 403) {
+        throw Exception('音訊伺服器拒絕了這支手機的連線（HTTP $status）。'
+            '網址本身是有效的，多半是伺服器依所在地區或網路擋下。可以試試切換 Wi-Fi／行動網路。');
       }
       // 1. 直接串流（沒有特別標頭時不經過 just_audio 的本機代理，最穩）
       // 2. 帶標頭串流  3. 先下載再播

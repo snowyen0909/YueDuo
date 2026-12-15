@@ -25,6 +25,7 @@ void main() async {
     DebugLog.add('session', '已設定為朗讀（playback / spokenAudio）');
     s.interruptionEventStream.listen((e) => DebugLog.add('session', '中斷 ${e.begin ? '開始' : '結束'}：${e.type.name}'));
     s.becomingNoisyEventStream.listen((_) => DebugLog.add('session', '耳機拔出'));
+    s.devicesChangedEventStream.listen((e) => DebugLog.add('session', '音訊裝置變更'));
   }).catchError((Object e) => DebugLog.add('session', '設定失敗：$e')).ignore();
   AppLifecycleListener(onStateChange: (st) => DebugLog.add('app', '狀態：${st.name}'));
   AppJsHost.install();

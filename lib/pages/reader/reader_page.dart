@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math';
 
+import 'package:audio_session/audio_session.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -854,6 +855,13 @@ class _ReaderPageState extends State<ReaderPage> {
     _ttsVoice = want;
     final t = await _engine();
     await _applyTtsSettings(t);
+    // 在前景時先把音訊工作階段打開：iOS 不允許 App 在背景時才打開「不混音」的播放
+    try {
+      final ok = await (await AudioSession.instance).setActive(true);
+      DebugLog.add('session', ok ? '已啟用' : '啟用被拒絕');
+    } catch (e) {
+      DebugLog.add('session', '啟用失敗：$e');
+    }
     _buildParas();
     // 從目前頁面（或捲動位置）的第一句開始
     final from = _paged && _pages.isNotEmpty ? _pages[_pi.clamp(0, _pages.length - 1)].start : _pos;
