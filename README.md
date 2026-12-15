@@ -167,3 +167,12 @@
 - 修正：書源登入按鈕用 `result.get("欄位")`／`source.getLoginInfoMap().get()` 讀不到表單值（閱讀裡它們是 Java Map）
 - 新增 `java.getVerificationCode(圖片)`：顯示圖片驗證碼讓使用者輸入
 - 正文規則是 JS 時，網頁回 4xx 也照樣交給規則（跟閱讀一樣）
+
+## v0.10.1
+
+- 修正「JS 需要的網頁太多（超過 60 次 ajax）」：書源用時間戳或亂數簽名網址時（Y5影院、哔哩哔哩听书），重跑腳本每次網址都不同；現在同一次解析內 Date.now()、Math.random()、java.randomUUID() 都固定
+- 修正 `{{@@規則##正則}}`：內嵌規則裡的 ## 不再被當成整條規則的取代（水山听书的分類、簡介）
+- `href="javascript:;"` 不當成網址（跟閱讀一樣），目錄網址會改用詳情頁
+- 網址選項接受 JS 物件寫法：鍵不加引號、單引號、中文引號（例如 `{webView:“true”}`）
+- 支援網址選項 `webView`、`webJs` 與正文的 `sourceRegex`：在背景用 WebView 載入網頁，抓出真正的音訊網址
+- B 站 .m4s 音訊下載後以 m4a 播放

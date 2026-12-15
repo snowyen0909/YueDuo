@@ -14,7 +14,8 @@ class WebBook {
   final BookSource source;
   WebBook(this.source);
 
-  Future<StrResponse> _fetch(String url, {String? key, int page = 1, String base = '', Book? book, bool throwOnHttpError = true}) async {
+  Future<StrResponse> _fetch(String url,
+      {String? key, int page = 1, String base = '', Book? book, bool throwOnHttpError = true, String? sourceRegex}) async {
     final au = await JsEngine.run(() => AnalyzeUrl(
           url,
           baseUrl: base.isEmpty ? source.url : base,
@@ -23,7 +24,7 @@ class WebBook {
           headers: source.headers,
           source: source,
         ));
-    return au.getStrResponse(throwOnHttpError: throwOnHttpError);
+    return au.getStrResponse(throwOnHttpError: throwOnHttpError, sourceRegex: sourceRegex);
   }
 
   AnalyzeRule _rule(dynamic content, String baseUrl, {Book? book, BookChapter? chapter, String? key}) =>
@@ -218,7 +219,8 @@ class WebBook {
       // 正文規則是 JS 時（常自己再呼叫 API），網頁回 4xx 也照樣交給規則處理，跟閱讀一樣
       final ruleText = r['content'] ?? '';
       final jsRule = ruleText.contains('<js>') || ruleText.trimLeft().startsWith('@js:');
-      final res = await _fetch(url, book: book, throwOnHttpError: !jsRule);
+      final sr = (r['sourceRegex'] ?? '').trim();
+      final res = await _fetch(url, book: book, throwOnHttpError: !jsRule, sourceRegex: sr.isEmpty ? null : sr);
       final (text, next) = await JsEngine.run(() {
         final ar = _rule(res.body, res.url, book: book, chapter: chapter);
         var t = ar.getString(r['content'] ?? '');
@@ -250,7 +252,8 @@ class WebBook {
       // 正文規則是 JS 時（常自己再呼叫 API），網頁回 4xx 也照樣交給規則處理，跟閱讀一樣
       final ruleText = r['content'] ?? '';
       final jsRule = ruleText.contains('<js>') || ruleText.trimLeft().startsWith('@js:');
-      final res = await _fetch(url, book: book, throwOnHttpError: !jsRule);
+      final sr = (r['sourceRegex'] ?? '').trim();
+      final res = await _fetch(url, book: book, throwOnHttpError: !jsRule, sourceRegex: sr.isEmpty ? null : sr);
       final (text, next) = await JsEngine.run(() {
         final ar = _rule(res.body, res.url, book: book, chapter: chapter);
         final t = (source.type == 1 || source.type == 4)

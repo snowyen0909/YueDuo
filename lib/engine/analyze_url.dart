@@ -25,6 +25,10 @@ class AnalyzeUrl {
   final String? charset;
   final Map<String, String> headers;
 
+  /// 用 WebView 載入（網址選項 webView）；[webJs] 載入後在頁面上執行、結果當作內容
+  bool webView = false;
+  String? webJs;
+
   AnalyzeUrl._(this.url, this.method, this.body, this.charset, this.headers);
 
   static const defaultUA =
@@ -91,11 +95,13 @@ class AnalyzeUrl {
     String method = 'GET';
     String? body;
     String? charset;
+    var webView = false;
+    String? webJs;
     final hdrs = <String, String>{'User-Agent': defaultUA, ...headers};
     final optMatch = _splitOptions(s);
     if (optMatch != null) {
       try {
-        final opt = jsonDecode(optMatch.$2);
+        final opt = lenientJson(optMatch.$2);
         if (opt is Map) {
           s = optMatch.$1;
           method = '${opt['method'] ?? 'GET'}'.toUpperCase();
@@ -109,6 +115,11 @@ class AnalyzeUrl {
             } catch (_) {}
           }
           if (h is Map) h.forEach((k, v) => hdrs['$k'] = '$v');
+          // 閱讀：webView 只要有值（不是空字串、false）就用 WebView
+          final wv = opt['webView'];
+          webView = wv != null && wv != false && '$wv'.trim().isNotEmpty && '$wv'.trim().toLowerCase() != 'false';
+          final wj = opt['webJs'];
+          if (wj != null && '$wj'.trim().isNotEmpty) webJs = '$wj';
         }
       } catch (_) {}
     }
@@ -118,7 +129,25 @@ class AnalyzeUrl {
     if (body != null && !body.trimLeft().startsWith('{') && !body.trimLeft().startsWith('[')) {
       body = _encodeForm(body, charset);
     }
-    return AnalyzeUrl._(full, method, body, charset, hdrs);
+    return AnalyzeUrl._(full, method, body, charset, hdrs)
+      ..webView = webView
+      ..webJs = webJs;
+  }
+
+  /// 書源常把網址選項寫成 JS 物件：鍵不加引號、用單引號，甚至中文引號（例如 {webView:“true”}）。
+  /// 先試標準 JSON，不行就轉成 JSON 再試。
+  static dynamic lenientJson(String text) {
+    try {
+      return jsonDecode(text);
+    } catch (_) {}
+    var t = text.replaceAll(RegExp('[“”„‟″]'), '"').replaceAll(RegExp('[‘’‚‛′]'), "'");
+    // 單引號字串 → 雙引號
+    t = t.replaceAllMapped(RegExp(r"'((?:[^'\\]|\\.)*)'"), (m) => '"${m[1]!.replaceAll('"', r'\"')}"');
+    // 沒加引號的鍵
+    t = t.replaceAllMapped(RegExp(r'([{,]\s*)([A-Za-z_$][\w$-]*)\s*:'), (m) => '${m[1]}"${m[2]}":');
+    // 結尾多的逗號
+    t = t.replaceAllMapped(RegExp(r',\s*([}\]])'), (m) => m[1]!);
+    return jsonDecode(t);
   }
 
   /// 找出網址後面的 `,{json 選項}`；網址本身可能含逗號（data:;base64,...），所以從第一個能解析成 JSON 的 ,{ 開始。
@@ -130,7 +159,7 @@ class AnalyzeUrl {
       final rest = s.substring(i + 1).trim();
       if (rest.endsWith('}')) {
         try {
-          if (jsonDecode(rest) is Map) return (s.substring(0, i).trim(), rest);
+          if (lenientJson(rest) is Map) return (s.substring(0, i).trim(), rest);
         } catch (_) {}
       }
       from = i + 1;
@@ -138,7 +167,13 @@ class AnalyzeUrl {
   }
 
   /// [throwOnHttpError] 為 false 時 4xx/5xx 也回傳內容（java.ajax 的行為，與 Legado 相同：書源自己判斷）。
-  Future<StrResponse> getStrResponse({Duration timeout = const Duration(seconds: 15), bool throwOnHttpError = true}) async {
+  Future<StrResponse> getStrResponse(
+      {Duration timeout = const Duration(seconds: 15), bool throwOnHttpError = true, String? sourceRegex}) async {
+    // webView：交給 App 用 WebView 載入（執行網頁的 JS）；有 sourceRegex 時回傳網頁載入的、符合的資源網址
+    if (webView && !url.startsWith('data:')) {
+      final got = await JsEngine.host.webView(url, headers, webJs: webJs, sourceRegex: sourceRegex);
+      if (got != null) return StrResponse(url, got);
+    }
     // data: 網址不連網：Legado 把解出來的位元組轉成十六進位字串交給規則（書源再用 java.hexDecodeToString 還原）
     if (url.startsWith('data:')) {
       final m = RegExp(r'^data:[^,]*?;base64,([^,]*)').firstMatch(url);

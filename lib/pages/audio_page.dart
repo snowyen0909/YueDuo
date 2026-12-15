@@ -157,7 +157,8 @@ class _AudioPageState extends State<AudioPage> {
   /// 直接串流不行時：用 App 自己的連線（帶書源的標頭與 Cookie）下載整個檔案再播
   Future<String> _downloadTo(Uri uri, Map<String, String> h, int ci) async {
     final dir = await getTemporaryDirectory();
-    final ext = RegExp(r'\.(mp3|m4a|aac|mp4|ogg|opus|flac|wav)(\?|$)', caseSensitive: false).firstMatch(uri.path)?.group(1) ?? 'mp3';
+    var ext = RegExp(r'\.(mp3|m4a|m4s|aac|mp4|ogg|opus|flac|wav)$', caseSensitive: false).firstMatch(uri.path)?.group(1)?.toLowerCase() ?? 'mp3';
+    if (ext == 'm4s' || ext == 'mp4') ext = 'm4a'; // B 站的 .m4s 是 MP4 容器的音訊
     final f = File('${dir.path}/audiobook_${book.bookUrl.hashCode}_$ci.$ext');
     if (await f.exists() && await f.length() > 1024) return f.path;
     final resp = await AnalyzeUrl.client.send(http.Request('GET', uri)..headers.addAll(h)).timeout(const Duration(seconds: 30));

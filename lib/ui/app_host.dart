@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 
 import '../engine/js_engine.dart';
+import 'headless_web.dart';
 import '../pages/browser_page.dart';
 import '../pages/search_page.dart';
 import '../store.dart';
@@ -103,6 +104,10 @@ class AppJsHost implements JsHost {
       ),
     );
   }
+
+  @override
+  Future<String?> webView(String url, Map<String, String> headers, {String? webJs, String? sourceRegex}) =>
+      loadInWebView(url, headers, webJs: webJs, sourceRegex: sourceRegex);
 
   @override
   void refreshExplore(String sourceUrl) => exploreRefresh.value = (sourceUrl, exploreRefresh.value.$2 + 1);

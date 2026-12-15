@@ -49,6 +49,10 @@ abstract class JsHost {
   /// 顯示驗證碼圖片讓使用者輸入（java.getVerificationCode）；取消回傳 null
   Future<String?> verificationCode(String imageUrl) async => null;
 
+  /// 在背景用 WebView 載入網頁：回傳 [webJs] 的結果（預設整頁 HTML）；
+  /// 有 [sourceRegex] 時回傳網頁載入的第一個符合的資源網址（例如音訊檔）。不支援時回傳 null。
+  Future<String?> webView(String url, Map<String, String> headers, {String? webJs, String? sourceRegex}) async => null;
+
   /// 發現頁需要重新整理
   void refreshExplore(String sourceUrl);
 
@@ -59,6 +63,8 @@ abstract class JsHost {
 class _LogHost implements JsHost {
   @override
   Future<String?> verificationCode(String imageUrl) async => null;
+  @override
+  Future<String?> webView(String url, Map<String, String> headers, {String? webJs, String? sourceRegex}) async => null;
   @override
   void toast(String msg, {bool long = false}) => JsEngine.instance.logs.add('[toast] $msg');
   @override
@@ -106,6 +112,11 @@ class JsEngine {
   final Map<int, Map<String, StrResponse>> _scopes = {};
   int _scope = 0;
   int _scopeSeq = 0;
+
+  /// 每個 run 範圍開始的時間：重跑腳本時 Date.now()／Math.random() 要得到同樣的值，
+  /// 否則帶時間戳的簽名網址每次都不同，快取永遠對不上（會一直重跑到超過次數）
+  final _scopeTime = <int, int>{};
+  int _uuidN = 0;
 
   /// 目前已載入到 JS 全域的 jsLib（書源網址 + 內容雜湊）
   String _libKey = '';
@@ -185,7 +196,12 @@ class JsEngine {
     if (source != null) _ensureLib(rt, source);
     final bookJson = book == null ? null : _bookJson(book);
 
-    final bind = StringBuffer()
+    final bind = StringBuffer();
+    if (_depth == 0) {
+      bind.write('__clockReset(${_scopeTime[_scope] ?? 0});');
+      _uuidN = 0;
+    }
+    bind
       ..write('result=__mapify(${_lit(result)});')
       ..write('baseUrl=${jsonEncode(baseUrl)};')
       ..write('key=${jsonEncode(key ?? '')};')
@@ -266,6 +282,7 @@ class JsEngine {
     final e = instance;
     final id = ++e._scopeSeq;
     e._scopes[id] = {};
+    e._scopeTime[id] = DateTime.now().millisecondsSinceEpoch;
     try {
       for (var i = 0; i < 60; i++) {
         final saved = e._scope;
@@ -282,6 +299,7 @@ class JsEngine {
       throw Exception('JS 需要的網頁太多（超過 60 次 ajax）');
     } finally {
       e._scopes.remove(id);
+      e._scopeTime.remove(id);
     }
   }
 
@@ -453,7 +471,8 @@ class JsEngine {
         final t = DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true).add(Duration(hours: shift));
         return _fmt(t, a.length > 1 ? '${a[1]}' : 'yyyy-MM-dd HH:mm:ss');
       case 'uuid':
-        final r = Random();
+        final st = _scopeTime[_scope];
+        final r = st == null ? Random() : Random(st + 7919 * (_uuidN++));
         String hex(int n) => List.generate(n, (_) => r.nextInt(16).toRadixString(16)).join();
         return '${hex(8)}-${hex(4)}-4${hex(3)}-${(8 + r.nextInt(4)).toRadixString(16)}${hex(3)}-${hex(12)}';
       case 'ua':
@@ -782,6 +801,34 @@ class JsEngine {
 
   static const _prelude = r'''
 var result, baseUrl, key, page, source, book, chapter, title, src, nextChapterUrl;
+// 同一次解析重跑時，時間與亂數要一樣（見 Dart 端 _scopeTime）
+var __clk = { base: 0, n: 0, seed: 1 };
+function __clockReset(b) { __clk.base = b; __clk.n = 0; __clk.seed = (b % 2147483647) || 1; }
+(function () {
+  var RD = Date;
+  function now() { return __clk.base ? __clk.base + (__clk.n++) : RD.now(); }
+  function D(a, b, c, d, e, f, g) {
+    var n = arguments.length;
+    if (!(this instanceof D)) return new RD(now()).toString();
+    if (n === 0) return new RD(now());
+    if (n === 1) return new RD(a);
+    return new RD(a, b, c === undefined ? 1 : c, d || 0, e || 0, f || 0, g || 0);
+  }
+  D.prototype = RD.prototype;
+  D.now = now;
+  D.parse = RD.parse;
+  D.UTC = RD.UTC;
+  try { Object.defineProperty(RD.prototype, 'constructor', { value: D, writable: true, configurable: true }); } catch (e) {}
+  Date = D;
+  var rr = Math.random;
+  Math.random = function () {
+    if (!__clk.base) return rr();
+    var t = (__clk.seed = (__clk.seed + 0x6D2B79F5) | 0);
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+})();
 // 閱讀裡 result、getLoginInfoMap() 等是 Java 的 Map，書源會用 .get(k)／.put(k, v)：
 // 在一般物件上補這些方法（不可列舉，不影響 JSON.stringify 與 for-in）
 function __mapify(o) {

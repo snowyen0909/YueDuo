@@ -156,10 +156,11 @@ class AnalyzeRule {
     return values;
   }
 
+  // 與 jsoup 的 abs:href 一樣，javascript: 這類連結不算網址（例如 <a href="javascript:;">全部章节</a>）
   List<String> _absolutize(List<String> values) => values
       .expand((v) => v.split('\n'))
       .map((v) => v.trim())
-      .where((v) => v.isNotEmpty)
+      .where((v) => v.isNotEmpty && !RegExp(r'^(javascript|about|mailto|tel):', caseSensitive: false).hasMatch(v) && v != '#')
       .map((v) => absoluteUrl(baseUrl, v))
       .toList();
 
@@ -659,7 +660,7 @@ class _RegexPart {
     if (rule.startsWith('@js:') || rule.startsWith('<js>')) {
       return _RegexPart(rule, null, '', false);
     }
-    final i = rule.indexOf('##');
+    final i = _outsideBraces(rule, 0);
     if (i < 0) return _RegexPart(rule, null, '', false);
     final head = rule.substring(0, i);
     var tail = rule.substring(i + 2);
@@ -668,7 +669,7 @@ class _RegexPart {
       firstOnly = true;
       tail = tail.substring(0, tail.length - 3);
     }
-    final j = tail.indexOf('##');
+    final j = _outsideBraces(tail, 0);
     final pattern = j < 0 ? tail : tail.substring(0, j);
     final repl = j < 0 ? '' : tail.substring(j + 2);
     RegExp? re;
@@ -676,6 +677,23 @@ class _RegexPart {
       re = RegExp(pattern, multiLine: true, dotAll: true);
     } catch (_) {}
     return _RegexPart(head, re, repl, firstOnly);
+  }
+
+  /// 找 ##，但略過 {{ }} 裡面的（那是內嵌規則自己的取代）
+  static int _outsideBraces(String s, int from) {
+    var depth = 0;
+    for (var k = from; k < s.length - 1; k++) {
+      if (s.startsWith('{{', k)) {
+        depth++;
+        k++;
+      } else if (s.startsWith('}}', k) && depth > 0) {
+        depth--;
+        k++;
+      } else if (depth == 0 && s.startsWith('##', k)) {
+        return k;
+      }
+    }
+    return -1;
   }
 
   String apply(String s) {

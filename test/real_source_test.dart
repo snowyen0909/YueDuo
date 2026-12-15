@@ -17,6 +17,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 class FakeHost implements JsHost {
   @override
+  Future<String?> webView(String url, Map<String, String> headers, {String? webJs, String? sourceRegex}) async => null;
+  @override
   Future<String?> verificationCode(String imageUrl) async => null;
   final toasts = <String>[];
   final opened = <String>[];

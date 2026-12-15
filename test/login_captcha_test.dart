@@ -23,6 +23,8 @@ class _Host implements JsHost {
   @override
   Future<String?> browserAwait(String url, String title, {String? html}) async => null;
   @override
+  Future<String?> webView(String url, Map<String, String> headers, {String? webJs, String? sourceRegex}) async => null;
+  @override
   Future<String?> verificationCode(String imageUrl) async {
     captchas.add(imageUrl);
     return answer;
