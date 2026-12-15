@@ -88,7 +88,7 @@ class _TtsVoicesPageState extends State<TtsVoicesPage> {
   }
 
   List<AzureVoice> _azureVoices = builtinAzureVoices;
-  List<AzureVoice> _edgeVoices = builtinAzureVoices;
+  List<AzureVoice> _edgeVoices = EdgeTts.builtinVoices;
 
   String _voiceName(String shortName, List<AzureVoice> list) {
     for (final v in list) {

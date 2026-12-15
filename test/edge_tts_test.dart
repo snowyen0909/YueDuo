@@ -225,6 +225,9 @@ void main() {
       String? seenOrigin;
       String? seenCookie;
       String? seenSecVersion;
+      List<String>? seenUserAgents;
+      List<String>? seenCacheControls;
+      List<String>? seenAcceptEncodings;
 
       server.listen((req) async {
         if (req.uri.path == '/sync') {
@@ -242,6 +245,9 @@ void main() {
         seenOrigin = req.headers.value('origin');
         seenCookie = req.headers.value('cookie');
         seenSecVersion = req.uri.queryParameters['Sec-MS-GEC-Version'];
+        seenUserAgents = req.headers[HttpHeaders.userAgentHeader];
+        seenCacheControls = req.headers[HttpHeaders.cacheControlHeader];
+        seenAcceptEncodings = req.headers[HttpHeaders.acceptEncodingHeader];
         final ws = await WebSocketTransformer.upgrade(req);
         ws.listen((msg) {
           if (msg is String) {
@@ -270,6 +276,9 @@ void main() {
       expect(seenOrigin, EdgeTts.wssHeaders['Origin']);
       expect(RegExp(r'^muid=[0-9A-F]{32};$').hasMatch(seenCookie ?? ''), isTrue);
       expect(seenSecVersion, EdgeTts.secMsGecVersion);
+      expect(seenUserAgents, [EdgeTts.userAgent]);
+      expect(seenCacheControls, ['no-cache']);
+      expect(seenAcceptEncodings, ['gzip, deflate, br']);
       expect(receivedTexts.any((m) => m.contains('Path:speech.config')), isTrue);
       expect(receivedTexts.any((m) => m.contains('你好，世界') && m.contains("rate='+20%'")), isTrue);
       expect(mp3, [0x49, 0x44, 0x33, 0x01, 0x02]);

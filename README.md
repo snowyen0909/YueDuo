@@ -197,3 +197,7 @@
 ## v0.13.0
 
 - 新增「微軟 Edge 語音（免金鑰）」（設定 → 朗讀聲音）：純 Dart 實作 `rany2/edge-tts` v7.3+ 協定（含 `Sec-MS-GEC v2` 與時鐘偏差校正），免申請 Azure 金鑰即可選用曉曉、雲希、曉臻等微軟神經語音並試聽（需要網路；屬非官方介面，微軟若調整驗證可能暫時失效）
+
+## v0.13.1
+
+- 修正微軟 Edge 語音連線回傳 HTTP 403：`dart:io` `WebSocket.connect` 預設會先附帶 `Dart/... (dart:io)` 的 `User-Agent` 再疊加自訂標頭，導致微軟拒絕握手；改以獨立 `HttpClient` 清空預設 `User-Agent` 與 `Accept-Encoding` 並補齊內建 14 個中文 Edge 語音

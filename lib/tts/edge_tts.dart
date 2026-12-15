@@ -360,7 +360,6 @@ class EdgeTts {
 
   static const Map<String, String> wssHeaders = {
     'Pragma': 'no-cache',
-    'Cache-Control': 'no-cache',
     'Origin': 'chrome-extension://jdiccldimpdaibmpdkjnbmckianbfold',
     'User-Agent': userAgent,
     'Accept-Encoding': 'gzip, deflate, br',
@@ -549,10 +548,28 @@ class EdgeTts {
   }
 
   static final Uri _defaultWssUri =
-      Uri.parse('wss://$baseHost$basePath/edge/v1?TrustedClientToken=$trustedClientToken');
+      Uri.parse('wss://$baseHost:443$basePath/edge/v1?TrustedClientToken=$trustedClientToken');
 
   static final Uri _defaultVoiceListUri =
       Uri.parse('https://$baseHost$basePath/voices/list?trustedclienttoken=$trustedClientToken');
+
+  /// 內建 14 個常用中文 Edge 神經語音（無網路或清單載入前也能直接選）
+  static final List<AzureVoice> builtinVoices = [
+    AzureVoice('zh-CN-XiaoxiaoNeural', '曉曉', 'zh-CN', 'Female', const []),
+    AzureVoice('zh-CN-XiaoyiNeural', '曉伊', 'zh-CN', 'Female', const []),
+    AzureVoice('zh-CN-YunjianNeural', '雲健', 'zh-CN', 'Male', const []),
+    AzureVoice('zh-CN-YunxiNeural', '雲希', 'zh-CN', 'Male', const []),
+    AzureVoice('zh-CN-YunxiaNeural', '雲夏', 'zh-CN', 'Male', const []),
+    AzureVoice('zh-CN-YunyangNeural', '雲揚', 'zh-CN', 'Male', const []),
+    AzureVoice('zh-CN-liaoning-XiaobeiNeural', '曉北', 'zh-CN-liaoning', 'Female', const []),
+    AzureVoice('zh-CN-shaanxi-XiaoniNeural', '曉妮', 'zh-CN-shaanxi', 'Female', const []),
+    AzureVoice('zh-HK-HiuGaaiNeural', '曉佳', 'zh-HK', 'Female', const []),
+    AzureVoice('zh-HK-HiuMaanNeural', '曉曼', 'zh-HK', 'Female', const []),
+    AzureVoice('zh-HK-WanLungNeural', '雲龍', 'zh-HK', 'Male', const []),
+    AzureVoice('zh-TW-HsiaoChenNeural', '曉臻', 'zh-TW', 'Female', const []),
+    AzureVoice('zh-TW-HsiaoYuNeural', '曉雨', 'zh-TW', 'Female', const []),
+    AzureVoice('zh-TW-YunJheNeural', '雲哲', 'zh-TW', 'Male', const []),
+  ];
 
   static const Map<String, String> _localNames = {
     'zh-CN-XiaoxiaoNeural': '曉曉',
@@ -731,15 +748,22 @@ class EdgeTts {
     var retries = 0;
 
     while (true) {
+      HttpClient? client;
       WebSocket? ws;
       final audio = BytesBuilder(copy: false);
       var turnEnded = false;
       try {
         final connId = _connectId();
         final uri = _withSecParams(wsBase, connectionId: connId);
+        // dart:io WebSocket.connect 預設會先加上 `User-Agent: Dart/x.y (dart:io)` 再用 add()
+        // 附加 headers，導致送出複合 User-Agent 被微軟回傳 HTTP 403；清掉預設值才能送出純 Edge 標頭。
+        client = HttpClient()
+          ..userAgent = null
+          ..autoUncompress = false;
         ws = await WebSocket.connect(
           uri.toString(),
           headers: EdgeDrm.headersWithMuid(wssHeaders),
+          customClient: client,
         ).timeout(const Duration(seconds: 15));
 
         final ts = _dateToString();
@@ -803,6 +827,7 @@ class EdgeTts {
         try {
           await ws?.close().timeout(const Duration(seconds: 2));
         } catch (_) {}
+        client?.close(force: true);
       }
     }
   }
