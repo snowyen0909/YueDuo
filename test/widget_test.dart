@@ -51,7 +51,9 @@ void main() {
     await tester.tap(find.byIcon(Icons.person_outline));
     await tester.pumpAndSettle();
     expect(find.text('閱讀紀錄'), findsOneWidget);
-    await tester.drag(find.text('閱讀紀錄'), const Offset(0, -500));
+    expect(find.text('外觀與配色'), findsOneWidget);
+    // 備份與同步在子頁裡
+    await tester.tap(find.text('備份與 iCloud 同步'));
     await tester.pumpAndSettle();
     expect(find.text('WebDAV 同步'), findsOneWidget);
     expect(tester.takeException(), isNull);

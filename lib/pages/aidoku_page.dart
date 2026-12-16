@@ -292,7 +292,7 @@ class AidokuBrowsePage extends StatefulWidget {
 }
 
 class _AidokuBrowsePageState extends State<AidokuBrowsePage> {
-  int _gen = 0;
+  final _discover = GlobalKey<AidokuDiscoverViewState>();
 
   @override
   Widget build(BuildContext context) {
@@ -300,17 +300,18 @@ class _AidokuBrowsePageState extends State<AidokuBrowsePage> {
       appBar: AppBar(
         title: Text(widget.source.name),
         actions: [
+          IconButton(tooltip: '在這個書源搜尋', icon: const Icon(Icons.search), onPressed: () => _discover.currentState?.startSearch()),
           IconButton(
             tooltip: '書源設定（登入、驗證）',
             icon: const Icon(Icons.tune),
             onPressed: () async {
               await Navigator.push(context, MaterialPageRoute(builder: (_) => AidokuSettingsPage(source: widget.source)));
-              if (mounted) setState(() => _gen++);
+              _discover.currentState?.reload();
             },
           ),
         ],
       ),
-      body: AidokuDiscoverView(key: ValueKey(_gen), source: widget.source),
+      body: AidokuDiscoverView(key: _discover, source: widget.source),
     );
   }
 }

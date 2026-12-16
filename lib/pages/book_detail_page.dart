@@ -242,193 +242,168 @@ class _BookDetailPageState extends State<BookDetailPage> {
             Text(value,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: t.titleMedium),
+                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
             const SizedBox(height: 2),
-            Text(label,
-                style: TextStyle(
-                    fontSize: 11.5,
-                    color: cs.onSurfaceVariant,
-                    letterSpacing: 1)),
+            Text(label, style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant)),
           ]),
         );
 
-    Widget action(IconData icon, String label, VoidCallback? onTap,
-            {Widget? iconWidget}) =>
-        Expanded(
-          child: InkWell(
-            borderRadius: BorderRadius.circular(14),
-            onTap: onTap,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 8),
-              child: Column(children: [
-                iconWidget ?? Icon(icon, size: 22, color: cs.onSurface),
-                const SizedBox(height: 6),
-                Text(label,
-                    style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant)),
-              ]),
+    // 底部固定的方形小按鈕（書架、下載、換源）
+    Widget square(IconData icon, String label, VoidCallback? onTap, {Widget? iconWidget, Color? color}) => Padding(
+          padding: const EdgeInsets.only(right: 8),
+          child: Material(
+            color: cs.surfaceContainerLow,
+            borderRadius: BorderRadius.circular(16),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(16),
+              onTap: onTap,
+              child: SizedBox(
+                width: 56,
+                height: 54,
+                child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                  iconWidget ?? Icon(icon, size: 21, color: color ?? cs.onSurface),
+                  const SizedBox(height: 2),
+                  Text(label, maxLines: 1, style: TextStyle(fontSize: 10, color: color ?? cs.onSurface)),
+                ]),
+              ),
             ),
           ),
         );
 
+    final pctText = book.durChapterTitle.isEmpty || chapters == null || chapters.isEmpty
+        ? '未讀'
+        : '${((book.durChapterIndex + 1) / chapters.length * 100).round()}%';
+    final hero = AppSurfaces.of(context).heroBg;
+
     return Scaffold(
+      bottomNavigationBar: Container(
+        decoration: BoxDecoration(color: cs.surface, border: Border(top: BorderSide(color: cs.outlineVariant))),
+        padding: EdgeInsets.fromLTRB(16, 12, 16, 12 + MediaQuery.of(context).padding.bottom),
+        child: Row(children: [
+          ListenableBuilder(
+            listenable: store,
+            builder: (_, __) {
+              final inShelf = store.inShelf(book);
+              return square(
+                inShelf ? Icons.bookmark : Icons.bookmark_add_outlined,
+                inShelf ? '已在書架' : '加入書架',
+                () => inShelf ? store.removeFromShelf(book) : store.addToShelf(book),
+                color: inShelf ? cs.primary : null,
+              );
+            },
+          ),
+          if (book.origin != 'local')
+            ValueListenableBuilder(
+              valueListenable: CacheDownloader.instance.progress,
+              builder: (_, p, __) {
+                final v = p[book.bookUrl];
+                return square(
+                  Icons.download_outlined,
+                  v == null ? (cached > 0 ? '已存 $cached' : '下載') : '${v.$1}/${v.$2}',
+                  _cacheMenu,
+                  iconWidget: v == null
+                      ? null
+                      : SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(strokeWidth: 2.5, value: v.$2 == 0 ? null : v.$1 / v.$2)),
+                );
+              },
+            ),
+          square(Icons.swap_horiz, '換源', _changeSource),
+          Expanded(
+            child: SizedBox(
+              height: 54,
+              child: FilledButton(
+                style: FilledButton.styleFrom(
+                    backgroundColor: hero,
+                    foregroundColor: AppSurfaces.onColor(hero),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16))),
+                onPressed: chapters == null || chapters.isEmpty ? null : () => _read(book.durChapterIndex),
+                child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                  Text(book.durChapterTitle.isNotEmpty ? (book.type == 1 ? '繼續收聽' : '繼續閱讀') : (book.type == 1 ? '開始收聽' : '開始閱讀')),
+                  if (book.durChapterTitle.isNotEmpty)
+                    Text(book.durChapterTitle,
+                        maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w400)),
+                ]),
+              ),
+            ),
+          ),
+        ]),
+      ),
       body: CustomScrollView(slivers: [
         SliverAppBar(
           pinned: true,
-          backgroundColor: cs.surface,
-          title: AnimatedOpacity(
-              opacity: 1,
-              duration: Duration.zero,
-              child: Text(book.name, style: t.titleMedium)),
-          actions: [
-            IconButton(
-                tooltip: '重新整理',
-                icon: const Icon(Icons.refresh),
-                onPressed: _load)
-          ],
+          backgroundColor: cs.surfaceContainerHigh,
+          title: Text(book.name, style: t.titleMedium),
+          actions: [IconButton(tooltip: '重新整理', icon: const Icon(Icons.refresh), onPressed: _load)],
         ),
         SliverToBoxAdapter(
-          child: Column(children: [
-            const SizedBox(height: 4),
-            BookCover(book: book, width: 132, radius: 8),
-            const SizedBox(height: 22),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 32),
-              child: Text(book.name,
-                  textAlign: TextAlign.center, style: t.headlineSmall),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            // 上方色塊：封面＋書名、作者、標籤、來源
+            Container(
+              color: cs.surfaceContainerHigh,
+              padding: const EdgeInsets.fromLTRB(20, 4, 20, 22),
+              child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                BookCover(book: book, width: 112, radius: 8),
+                const SizedBox(width: 18),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(book.name, maxLines: 3, overflow: TextOverflow.ellipsis, style: serifStyle(size: 24, color: cs.onSurface, height: 1.25)),
+                    const SizedBox(height: 6),
+                    Text(book.author.isEmpty ? '佚名' : book.author,
+                        style: TextStyle(color: cs.primary, fontWeight: FontWeight.w600, fontSize: 14)),
+                    if (kinds.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      Wrap(spacing: 6, runSpacing: 6, children: kinds.map((k) => Tag(k)).toList()),
+                    ],
+                    if (book.originName.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      Text('來源：${book.originName}',
+                          maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant)),
+                    ],
+                  ]),
+                ),
+              ]),
             ),
-            const SizedBox(height: 6),
-            Text(book.author.isEmpty ? '佚名' : book.author,
-                style:
-                    TextStyle(color: cs.primary, fontWeight: FontWeight.w700)),
-            if (kinds.isNotEmpty) ...[
-              const SizedBox(height: 12),
-              Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  alignment: WrapAlignment.center,
-                  children: kinds.map((k) => Tag(k)).toList()),
-            ],
-            const SizedBox(height: 22),
+            const SizedBox(height: 18),
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
+              padding: const EdgeInsets.symmetric(horizontal: 20),
               child: Card(
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 16),
+                  padding: const EdgeInsets.symmetric(vertical: 14),
                   child: Row(children: [
-                    stat(chapters == null ? '—' : '${chapters.length}', '章節'),
+                    stat(chapters == null ? '—' : '${chapters.length}', book.type == 2 ? '話' : '章節'),
                     Container(width: 0.6, height: 30, color: cs.outlineVariant),
-                    stat(
-                        book.durChapterTitle.isEmpty ||
-                                chapters == null ||
-                                chapters.isEmpty
-                            ? '未讀'
-                            : '${((book.durChapterIndex + 1) / chapters.length * 100).round()}%',
-                        '進度'),
+                    stat(pctText, '已讀'),
                     Container(width: 0.6, height: 30, color: cs.outlineVariant),
-                    stat(book.originName.isEmpty ? '—' : book.originName, '來源'),
+                    stat('$cached', '已下載'),
                   ]),
                 ),
               ),
             ),
-            const SizedBox(height: 16),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: SizedBox(
-                width: double.infinity,
-                height: 54,
-                child: FilledButton(
-                  style: FilledButton.styleFrom(
-                      shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(16))),
-                  onPressed: chapters == null || chapters.isEmpty
-                      ? null
-                      : () => _read(book.durChapterIndex),
-                  child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Text(book.durChapterTitle.isNotEmpty
-                            ? '繼續閱讀'
-                            : (book.type == 1 ? '開始收聽' : '開始閱讀')),
-                        if (book.durChapterTitle.isNotEmpty)
-                          Text(book.durChapterTitle,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                  fontSize: 11.5, fontWeight: FontWeight.w400)),
-                      ]),
-                ),
-              ),
-            ),
-            const SizedBox(height: 10),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Row(children: [
-                ListenableBuilder(
-                  listenable: store,
-                  builder: (_, __) {
-                    final inShelf = store.inShelf(book);
-                    return action(
-                      inShelf ? Icons.bookmark : Icons.bookmark_add_outlined,
-                      inShelf ? '已在書架' : '加入書架',
-                      () => inShelf
-                          ? store.removeFromShelf(book)
-                          : store.addToShelf(book),
-                    );
-                  },
-                ),
-                action(Icons.swap_horiz, '換源', _changeSource),
-                if (book.origin != 'local')
-                  ValueListenableBuilder(
-                    valueListenable: CacheDownloader.instance.progress,
-                    builder: (_, p, __) {
-                      final v = p[book.bookUrl];
-                      return action(
-                        Icons.download_outlined,
-                        v == null
-                            ? (cached > 0 ? '已存 $cached' : '離線')
-                            : '${v.$1}/${v.$2}',
-                        _cacheMenu,
-                        iconWidget: v == null
-                            ? null
-                            : SizedBox(
-                                width: 22,
-                                height: 22,
-                                child: CircularProgressIndicator(
-                                    strokeWidth: 2.5,
-                                    value: v.$2 == 0 ? null : v.$1 / v.$2)),
-                      );
-                    },
-                  ),
-              ]),
-            ),
             if (book.intro.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-                child: Card(
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(20),
-                    onTap: () => setState(() => _introOpen = !_introOpen),
-                    child: Padding(
-                      padding: const EdgeInsets.all(18),
-                      child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text('簡介', style: sectionLabelOf(context)),
-                            const SizedBox(height: 10),
-                            AnimatedSize(
-                              duration: const Duration(milliseconds: 200),
-                              alignment: Alignment.topCenter,
-                              child: Text(
-                                book.intro.trim(),
-                                maxLines: _introOpen ? null : 4,
-                                overflow:
-                                    _introOpen ? null : TextOverflow.ellipsis,
-                                style: t.bodyMedium?.copyWith(height: 1.7),
-                              ),
-                            ),
-                          ]),
+              InkWell(
+                onTap: () => setState(() => _introOpen = !_introOpen),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 18, 20, 0),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text('簡介', style: serifStyle(size: 17, color: cs.onSurface)),
+                    const SizedBox(height: 6),
+                    AnimatedSize(
+                      duration: const Duration(milliseconds: 200),
+                      alignment: Alignment.topCenter,
+                      child: Text(
+                        book.intro.trim(),
+                        maxLines: _introOpen ? null : 3,
+                        overflow: _introOpen ? null : TextOverflow.ellipsis,
+                        style: t.bodyMedium?.copyWith(height: 1.75, color: cs.onSurface.withValues(alpha: 0.85)),
+                      ),
                     ),
-                  ),
+                    const SizedBox(height: 4),
+                    Text(_introOpen ? '收起' : '展開全文', style: TextStyle(fontSize: 13, color: cs.primary)),
+                  ]),
                 ),
               ),
             if (_error != null)
@@ -461,14 +436,26 @@ class _BookDetailPageState extends State<BookDetailPage> {
           ]),
         ),
         SliverToBoxAdapter(
-          child: SectionTitle(
-            chapters == null ? '目錄載入中' : '目錄　${chapters.length} 章',
-            trailing: IconButton(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 18, 8, 4),
+            child: Row(children: [
+              Text('目錄', style: serifStyle(size: 17, color: cs.onSurface)),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  chapters == null ? '載入中' : (chapters.isEmpty ? '' : '最新：${chapters.last.title}'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 12.5, color: cs.onSurfaceVariant),
+                ),
+              ),
+              IconButton(
               tooltip: '反轉排序',
               icon: Icon(_reversed ? Icons.arrow_upward : Icons.arrow_downward,
                   size: 18),
               onPressed: () => setState(() => _reversed = !_reversed),
             ),
+            ]),
           ),
         ),
         if (chapters == null && _error == null)
@@ -520,7 +507,7 @@ class _BookDetailPageState extends State<BookDetailPage> {
             },
           ),
         ),
-        const SliverToBoxAdapter(child: SizedBox(height: 40)),
+        const SliverToBoxAdapter(child: SizedBox(height: 24)),
       ]),
     );
   }

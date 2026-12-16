@@ -912,8 +912,9 @@ class _ReaderPageState extends State<ReaderPage> {
                   duration: const Duration(milliseconds: 200),
                   curve: Curves.easeOutCubic,
                   alignment: Alignment.bottomCenter,
-                  child: _panel ? _settingsPanel(cs) : _chapterRow(),
+                  child: _panel ? _settingsPanel(cs) : Column(mainAxisSize: MainAxisSize.min, children: [_chapterRow(), _quickRow(cs)]),
                 ),
+                Divider(height: 1, indent: 8, endIndent: 8, color: cs.outlineVariant),
                 Row(mainAxisAlignment: MainAxisAlignment.spaceAround, children: [
                   _MenuButton(icon: Icons.format_list_bulleted, label: '目錄', onTap: _showToc),
                   _MenuButton(
@@ -954,6 +955,46 @@ class _ReaderPageState extends State<ReaderPage> {
         ),
         TextButton(onPressed: _ci + 1 < _chapters.length ? () => _open(_ci + 1) : null, child: const Text('下一章')),
       ]);
+
+  /// 選單打開時直接能調的：字號、紙色（完整設定在「設定」）
+  Widget _quickRow(ColorScheme cs) {
+    final fs = store.getD('fontSize');
+    final themes = [for (var i = 0; i < readerThemes.length; i++) i, if (store.settings.containsKey('readerCustomBg')) customReaderTheme];
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+      child: Row(children: [
+        Container(
+          height: 40,
+          decoration: BoxDecoration(color: cs.surfaceContainerHigh, borderRadius: BorderRadius.circular(14)),
+          child: Row(children: [
+            IconButton(
+              tooltip: '字變小',
+              visualDensity: VisualDensity.compact,
+              onPressed: fs <= 12 ? null : () => store.set('fontSize', (fs - 1).roundToDouble()),
+              icon: const Text('A−', style: TextStyle(fontSize: 13)),
+            ),
+            SizedBox(width: 24, child: Text('${fs.round()}', textAlign: TextAlign.center, style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant))),
+            IconButton(
+              tooltip: '字變大',
+              visualDensity: VisualDensity.compact,
+              onPressed: fs >= 36 ? null : () => store.set('fontSize', (fs + 1).roundToDouble()),
+              icon: const Text('A＋', style: TextStyle(fontSize: 17)),
+            ),
+          ]),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: SizedBox(
+            height: 48,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              children: [for (final i in themes) _themeDot(i, i == _themeIndex, cs)],
+            ),
+          ),
+        ),
+      ]),
+    );
+  }
 
   // ───────────────────────── 設定面板 ─────────────────────────
 

@@ -38,7 +38,7 @@ class _PaletteEditorPageState extends State<PaletteEditorPage> {
     if (saved != null) {
       _m = saved.map((k, v) => MapEntry('$k', (v as num).toInt()));
     } else {
-      _startFrom(palettes.first);
+      _startFrom(AppTheme.base);
     }
   }
 

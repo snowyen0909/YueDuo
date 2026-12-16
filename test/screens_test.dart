@@ -165,6 +165,11 @@ void main() {
     await loadFont('Menlo', ['/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf']);
     await loadFont('MaterialIcons', ['/opt/flutter/bin/cache/artifacts/material_fonts/MaterialIcons-Regular.otf']);
     AppTheme.fontFamily = 'Noto';
+    await loadFont('NotoSerif', [
+      '/usr/share/fonts/opentype/noto/NotoSerifCJK-SemiBold.ttc',
+      '/usr/share/fonts/opentype/noto/NotoSerifCJK-Bold.ttc',
+    ]);
+    AppTheme.serifOverride = 'NotoSerif';
   });
 
   Future<void> prepare(WidgetTester t, {bool dark = false, int palette = 0}) async {

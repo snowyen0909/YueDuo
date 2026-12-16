@@ -12,6 +12,7 @@ import '../engine/analyze_url.dart';
 import '../models/book.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+import 'aidoku_page.dart' show AidokuSettingsPage;
 import 'aidoku_verify.dart';
 import 'book_detail_page.dart';
 import 'browser_page.dart';
@@ -24,15 +25,18 @@ class AidokuDiscoverView extends StatefulWidget {
   const AidokuDiscoverView({super.key, required this.source});
 
   @override
-  State<AidokuDiscoverView> createState() => _AidokuDiscoverViewState();
+  State<AidokuDiscoverView> createState() => AidokuDiscoverViewState();
 }
 
-class _AidokuDiscoverViewState extends State<AidokuDiscoverView> {
+class AidokuDiscoverViewState extends State<AidokuDiscoverView> {
   bool _ready = false;
   bool _hasHome = false;
   List<AListing> _listings = [];
   int _tab = 0;
   String _query = '';
+
+  /// 改過書源設定後 +1，讓內容重新載入
+  int _gen = 0;
   final _searchCtl = TextEditingController();
 
   InstalledAidoku get s => widget.source;
@@ -44,9 +48,9 @@ class _AidokuDiscoverViewState extends State<AidokuDiscoverView> {
   }
 
   @override
-  void didUpdateWidget(covariant AidokuDiscoverView old) {
-    super.didUpdateWidget(old);
-    if (old.source.id != widget.source.id) {
+  void didUpdateWidget(covariant AidokuDiscoverView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.source.id != widget.source.id) {
       _ready = false;
       _tab = 0;
       _query = '';
@@ -77,6 +81,48 @@ class _AidokuDiscoverViewState extends State<AidokuDiscoverView> {
     });
   }
 
+  /// 重新載入（改過書源設定後）
+  void reload() => setState(() => _gen++);
+
+  /// 在這個書源搜尋（上方的搜尋鈕呼叫）；空白送出就回到「全部」
+  Future<void> startSearch() async {
+    _searchCtl.text = _query;
+    final q = await showDialog<String>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text('在「${s.name}」搜尋'),
+        content: TextField(
+          controller: _searchCtl,
+          autofocus: true,
+          textInputAction: TextInputAction.search,
+          decoration: const InputDecoration(hintText: '書名、作者', prefixIcon: Icon(Icons.search)),
+          onSubmitted: (v) => Navigator.pop(c, v),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c), child: const Text('取消')),
+          FilledButton(onPressed: () => Navigator.pop(c, _searchCtl.text), child: const Text('搜尋')),
+        ],
+      ),
+    );
+    if (q == null || !mounted) return;
+    setState(() {
+      _query = q.trim();
+      _tab = _tabs.length - 1;
+    });
+  }
+
+  /// 這個書源的設定（登入、驗證、書源選項），從下方拉出；關掉後重新載入
+  Future<void> _openSettings() async {
+    await showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: false,
+      clipBehavior: Clip.antiAlias,
+      builder: (c) => SizedBox(height: MediaQuery.of(c).size.height * 0.82, child: AidokuSettingsPage(source: s)),
+    );
+    if (mounted) setState(() => _gen++);
+  }
+
   /// 分頁：首頁、清單…、全部（搜尋）
   List<String> get _tabs => [if (_hasHome) '首頁', for (final l in _listings) l.name, _query.isEmpty ? '全部' : '搜尋「$_query」'];
 
@@ -89,57 +135,64 @@ class _AidokuDiscoverViewState extends State<AidokuDiscoverView> {
     final homeOffset = _hasHome ? 1 : 0;
     final Widget body;
     if (_hasHome && tab == 0) {
-      body = AidokuHomeView(key: ValueKey('home-${s.id}'), source: s);
+      body = AidokuHomeView(key: ValueKey('home-${s.id}-$_gen'), source: s);
     } else if (tab - homeOffset < _listings.length) {
       final l = _listings[tab - homeOffset];
-      body = AidokuBookGrid(key: ValueKey('l-${s.id}-${l.id}'), loader: (p) => AidokuManager.instance.mangaList(s, l, p));
+      body = AidokuBookGrid(key: ValueKey('l-${s.id}-${l.id}-$_gen'), loader: (p) => AidokuManager.instance.mangaList(s, l, p));
     } else {
       final q = _query;
-      body = AidokuBookGrid(key: ValueKey('q-${s.id}-$q'), loader: (p) => AidokuManager.instance.searchFiltered(s, q, p, const []));
+      body = AidokuBookGrid(key: ValueKey('q-${s.id}-$q-$_gen'), loader: (p) => AidokuManager.instance.searchFiltered(s, q, p, const []));
     }
     return Column(children: [
-      Padding(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
-        child: TextField(
-          controller: _searchCtl,
-          textInputAction: TextInputAction.search,
-          decoration: InputDecoration(
-            hintText: '在「${s.name}」搜尋',
-            prefixIcon: const Icon(Icons.search),
-            isDense: true,
-            suffixIcon: _query.isEmpty
-                ? null
-                : IconButton(
-                    icon: const Icon(Icons.close),
-                    onPressed: () => setState(() {
-                      _searchCtl.clear();
-                      _query = '';
-                    }),
+      // 分頁（文字＋底線）；右邊灰底「設定」打開這個書源的設定
+      Container(
+        height: 44,
+        decoration: BoxDecoration(border: Border(bottom: BorderSide(color: cs.outlineVariant))),
+        child: Row(children: [
+          Expanded(
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.only(left: 20, right: 8),
+              itemCount: tabs.length,
+              separatorBuilder: (_, __) => const SizedBox(width: 18),
+              itemBuilder: (_, i) => InkWell(
+                onTap: () => setState(() => _tab = i),
+                child: Container(
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    border: Border(bottom: BorderSide(color: i == tab ? cs.onSurface : Colors.transparent, width: 2)),
                   ),
-          ),
-          onSubmitted: (v) => setState(() {
-            _query = v.trim();
-            _tab = _tabs.length - 1;
-          }),
-        ),
-      ),
-      if (tabs.length > 1)
-        SizedBox(
-          height: 40,
-          child: ListView.separated(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            itemCount: tabs.length,
-            separatorBuilder: (_, __) => const SizedBox(width: 8),
-            itemBuilder: (_, i) => ChoiceChip(
-              label: Text(tabs[i]),
-              selected: i == tab,
-              showCheckmark: false,
-              onSelected: (_) => setState(() => _tab = i),
+                  child: Text(tabs[i],
+                      style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: i == tab ? FontWeight.w700 : FontWeight.w400,
+                          color: i == tab ? cs.onSurface : cs.onSurfaceVariant)),
+                ),
+              ),
             ),
           ),
-        ),
-      Divider(height: 12, color: cs.outlineVariant.withValues(alpha: 0.4)),
+          Padding(
+            padding: const EdgeInsets.only(right: 16, bottom: 6),
+            child: Material(
+              color: cs.surfaceContainerHigh,
+              borderRadius: BorderRadius.circular(10),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(10),
+                onTap: _openSettings,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    Icon(Icons.tune, size: 16, color: cs.onSurface),
+                    const SizedBox(width: 5),
+                    Text('設定', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: cs.onSurface)),
+                  ]),
+                ),
+              ),
+            ),
+          ),
+        ]),
+      ),
+      const SizedBox(height: 4),
       Expanded(child: body),
     ]);
   }
@@ -258,7 +311,7 @@ class _Header extends StatelessWidget {
       child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(c.title!, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+            Text(c.title!, style: serifStyle(size: 18, color: cs.onSurface)),
             if ((c.subtitle ?? '').isNotEmpty) Text(c.subtitle!, style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant)),
           ]),
         ),

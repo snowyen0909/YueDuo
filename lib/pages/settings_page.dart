@@ -9,6 +9,9 @@ import '../version.dart';
 import 'palette_editor_page.dart';
 
 import '../services/book_cache.dart';
+import '../services/bookmarks.dart';
+import '../services/reading_stats.dart';
+import 'bookmarks_page.dart';
 import '../services/webdav.dart';
 import '../services/debug_log.dart';
 import '../store.dart';
@@ -102,41 +105,136 @@ class _SettingsPageState extends State<SettingsPage> {
     return ListenableBuilder(
       listenable: store,
       builder: (context, _) => Scaffold(
-        appBar: AppBar(toolbarHeight: 64, title: Text('我的', style: Theme.of(context).textTheme.headlineSmall), bottom: _busy ? const PreferredSize(preferredSize: Size.fromHeight(3), child: LinearProgressIndicator(minHeight: 3)) : null),
+        appBar: AppBar(toolbarHeight: 64, title: Text('我的', style: serifStyle(size: 30, letterSpacing: 1, color: cs.onSurface)), bottom: _busy ? const PreferredSize(preferredSize: Size.fromHeight(3), child: LinearProgressIndicator(minHeight: 3)) : null),
         body: MaxWidth(child: ListView(padding: EdgeInsets.only(bottom: MediaQuery.of(context).padding.bottom + 24), children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
-            child: Row(children: [
-              _Stat(label: '書架', value: '${store.shelf.length}'),
-              _Stat(label: '書源', value: '${store.sources.length}'),
-              _Stat(label: '快取', value: _cacheBytes == null ? '…' : _size(_cacheBytes!)),
-            ]),
-          ),
-          const SizedBox(height: 8),
-          GroupCard(children: [
-            ListTile(
-              leading: const Icon(Icons.history),
-              title: const Text('閱讀紀錄'),
-              subtitle: const Text('讀過的書，依日期排列；和統計分開管理'),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const HistoryPage())),
-            ),
-            SwitchListTile(
-              secondary: const Icon(Icons.library_add_outlined),
-              title: const Text('退出時詢問加入書架'),
-              subtitle: const Text('讀完不在書架上的書，問要不要加入'),
-              value: store.getB('askAddToShelf'),
-              onChanged: (v) => store.set('askAddToShelf', v),
-            ),
-            SwitchListTile(
-              secondary: const Icon(Icons.visibility_off_outlined),
-              title: const Text('無痕模式'),
-              subtitle: const Text('不留閱讀紀錄、不算進統計；書架上的書仍會記住讀到哪'),
-              value: store.getB('incognito'),
-              onChanged: (v) => store.set('incognito', v),
-            ),
+          const _WeekCard(),
+          const SizedBox(height: 14),
+          _group([
+            _row(Icons.schedule, '閱讀紀錄', '${ReadingStats.instance.history().length} 本',
+                () => Navigator.push(context, MaterialPageRoute(builder: (_) => const HistoryPage()))),
+            _row(Icons.bookmark_border, '書籤與劃線', '${Bookmarks.instance.all.length}',
+                () => Navigator.push(context, MaterialPageRoute(builder: (_) => const BookmarksPage()))),
+            _row(Icons.download_outlined, '下載管理', _cacheBytes == null ? '' : _size(_cacheBytes!),
+                () => Navigator.push(context, MaterialPageRoute(builder: (_) => const DownloadsPage()))),
           ]),
-          const SectionTitle('外觀'),
+          _group([
+            _row(Icons.contrast, '外觀與配色', const {'light': '日間', 'dark': '夜間'}[store.getS('themeMode')] ?? '跟隨系統',
+                () => _sub('外觀與配色', _appearance)),
+            _row(Icons.headphones_outlined, '朗讀聲音', _voiceName(),
+                () => Navigator.push(context, MaterialPageRoute(builder: (_) => const TtsVoicesPage()))),
+            _row(Icons.notes, '淨化規則', '${ReplaceRules.instance.rules.where((r) => r.isEnabled).length} 條',
+                () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ReplaceRulesPage()))),
+            _row(Icons.space_dashboard_outlined, '調整導覽列', '',
+                () => Navigator.push(context, MaterialPageRoute(builder: (_) => const NavTabsPage()))),
+          ]),
+          _group([
+            _row(Icons.cloud_outlined, '備份與 iCloud 同步', store.getB('autoBackup') ? '自動備份' : '', () => _sub('備份與同步', _backup)),
+            _row(Icons.info_outline, '關於・日誌', 'v$appVersion', () => _sub('關於・日誌', _about)),
+          ]),
+          if (_hidden.isNotEmpty) ...[
+            const SectionTitle('已從導覽列隱藏'),
+            GroupCard(children: [
+              for (final (i, name, icon, page) in [
+                (1, '發現', Icons.explore_outlined, () => const ExplorePage()),
+                (2, '訂閱', Icons.rss_feed_outlined, () => const RssPage()),
+                (3, '書源', Icons.hub_outlined, () => const SourcesPage()),
+                (4, '閱讀統計', Icons.insights_outlined, () => const StatsPage()),
+                (6, '閱讀瀏覽器', Icons.travel_explore_outlined, () => const WebBrowserPage()),
+              ])
+                if (_hidden.contains(i))
+                  ListTile(
+                    leading: Icon(icon),
+                    title: Text(name),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => page())),
+                  ),
+            ]),
+          ],
+        ])),
+      ),
+    );
+  }
+
+  /// 「我的」上的一組（白色圓角卡片）
+  Widget _group(List<Widget> rows) {
+    final cs = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+      child: Material(
+        color: cs.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(16),
+        clipBehavior: Clip.antiAlias,
+        child: Column(children: [
+          for (var i = 0; i < rows.length; i++) ...[
+            if (i > 0) Divider(height: 1, indent: 52, color: cs.outlineVariant.withValues(alpha: 0.6)),
+            rows[i],
+          ],
+        ]),
+      ),
+    );
+  }
+
+  /// 一列：主色圖示、名稱、右邊的值、箭頭
+  Widget _row(IconData icon, String title, String value, VoidCallback onTap) {
+    final cs = Theme.of(context).colorScheme;
+    return InkWell(
+      onTap: onTap,
+      child: SizedBox(
+        height: 50,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Row(children: [
+            Icon(icon, size: 21, color: cs.primary),
+            const SizedBox(width: 15),
+            Expanded(child: Text(title, style: const TextStyle(fontSize: 15))),
+            if (value.isNotEmpty)
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 140),
+                child: Text(value, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12.5, color: cs.onSurfaceVariant)),
+              ),
+            const SizedBox(width: 6),
+            Icon(Icons.chevron_right, size: 20, color: cs.onSurfaceVariant.withValues(alpha: 0.6)),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  String _voiceName() {
+    final id = store.getS('ttsVoice');
+    if (id.startsWith('edge:')) return id.substring(5);
+    if (id.startsWith('azure:')) return id.substring(6);
+    final v = id.isEmpty ? null : OfflineVoiceManager.instance.byId(id);
+    return v == null ? '系統語音' : v.name;
+  }
+
+  /// 子頁：內容由 [build] 產生，設定改了會即時更新
+  void _sub(String title, List<Widget> Function(BuildContext) build) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ListenableBuilder(
+          listenable: store,
+          builder: (c, _) => Scaffold(
+            appBar: AppBar(title: Text(title)),
+            body: MaxWidth(
+              child: ListView(
+                padding: EdgeInsets.only(top: 4, bottom: MediaQuery.of(c).padding.bottom + 24),
+                children: build(c),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ).then((_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  List<Widget> _appearance(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return [
+          const SectionTitle('配色'),
           SizedBox(
             height: 92,
             child: ListView(
@@ -144,10 +242,22 @@ class _SettingsPageState extends State<SettingsPage> {
               padding: const EdgeInsets.symmetric(horizontal: 16),
               children: [
                 _PaletteSwatch(
-                  palette: palettes.first,
-                  selected: !AppTheme.useCustom,
+                  palette: paperPalette,
+                  selected: !AppTheme.useCustom && !AppTheme.plain,
                   dark: Theme.of(context).brightness == Brightness.dark,
-                  onTap: () => store.set('useCustomPalette', false),
+                  onTap: () async {
+                    await store.set('basePalette', 'paper');
+                    await store.set('useCustomPalette', false);
+                  },
+                ),
+                _PaletteSwatch(
+                  palette: palettes.first,
+                  selected: !AppTheme.useCustom && AppTheme.plain,
+                  dark: Theme.of(context).brightness == Brightness.dark,
+                  onTap: () async {
+                    await store.set('basePalette', 'plain');
+                    await store.set('useCustomPalette', false);
+                  },
                 ),
                 if (store.get<Map?>('customPalette') != null)
                   _PaletteSwatch(
@@ -225,50 +335,27 @@ class _SettingsPageState extends State<SettingsPage> {
               onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const NavTabsPage())),
             ),
           ]),
-          if (_hidden.isNotEmpty)
-            GroupCard(children: [
-              for (final (i, name, icon, page) in [
-                (1, '發現', Icons.explore_outlined, () => const ExplorePage()),
-                (2, '訂閱', Icons.rss_feed_outlined, () => const RssPage()),
-                (3, '書源', Icons.hub_outlined, () => const SourcesPage()),
-                (4, '閱讀統計', Icons.insights_outlined, () => const StatsPage()),
-                (6, '閱讀瀏覽器', Icons.travel_explore_outlined, () => const WebBrowserPage()),
-              ])
-                if (_hidden.contains(i))
-                  ListTile(
-                    leading: Icon(icon),
-                    title: Text(name),
-                    subtitle: const Text('已從導覽列隱藏'),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => page())),
-                  ),
-            ]),
-          const SectionTitle('閱讀'),
+          const SectionTitle('閱讀紀錄與書架'),
           GroupCard(children: [
-            ListTile(
-              leading: const Icon(Icons.cleaning_services_outlined),
-              title: const Text('淨化規則'),
-              subtitle: Text('已啟用 ${ReplaceRules.instance.rules.where((r) => r.isEnabled).length} 條・把正文的廣告、雜訊換掉或刪掉'),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ReplaceRulesPage())),
+            SwitchListTile(
+              secondary: const Icon(Icons.library_add_outlined),
+              title: const Text('退出時詢問加入書架'),
+              subtitle: const Text('讀完不在書架上的書，問要不要加入'),
+              value: store.getB('askAddToShelf'),
+              onChanged: (v) => store.set('askAddToShelf', v),
+            ),
+            SwitchListTile(
+              secondary: const Icon(Icons.visibility_off_outlined),
+              title: const Text('無痕模式'),
+              subtitle: const Text('不留閱讀紀錄、不算進統計；書架上的書仍會記住讀到哪'),
+              value: store.getB('incognito'),
+              onChanged: (v) => store.set('incognito', v),
             ),
           ]),
-          const SectionTitle('朗讀'),
-          GroupCard(children: [
-            ListTile(
-              leading: const Icon(Icons.record_voice_over_outlined),
-              title: const Text('朗讀聲音'),
-              subtitle: Text(() {
-                final id = store.getS('ttsVoice');
-                if (id.startsWith('edge:')) return 'Edge：${id.substring(5)}';
-                if (id.startsWith('azure:')) return '微軟：${id.substring(6)}';
-                final v = id.isEmpty ? null : OfflineVoiceManager.instance.byId(id);
-                return v == null ? '系統語音' : '離線：${v.name}';
-              }()),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const TtsVoicesPage())),
-            ),
-          ]),
+    ];
+  }
+
+  List<Widget> _backup(BuildContext context) => [
           const SectionTitle('iCloud 雲碟／檔案'),
           GroupCard(children: [
             ListTile(
@@ -338,15 +425,13 @@ class _SettingsPageState extends State<SettingsPage> {
               onChanged: (v) => store.set('syncProgress', v),
             ),
           ]),
+      ];
+
+  List<Widget> _about(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return [
           const SectionTitle('資料'),
           GroupCard(children: [
-            ListTile(
-              leading: const Icon(Icons.download_done_outlined),
-              title: const Text('下載管理'),
-              subtitle: const Text('查看、閱讀、刪除已下載的章節'),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const DownloadsPage())),
-            ),
             ListTile(
               leading: const Icon(Icons.cookie_outlined),
               title: const Text('Cookie 管理'),
@@ -384,9 +469,7 @@ class _SettingsPageState extends State<SettingsPage> {
               trailing: Text('$appVersion（$appBuild）', style: TextStyle(color: cs.onSurfaceVariant)),
             ),
           ]),
-        ])),
-      ),
-    );
+    ];
   }
 
   Future<void> _fileJob(Future<String?> Function() job) async {
@@ -403,26 +486,80 @@ class _SettingsPageState extends State<SettingsPage> {
 
 }
 
-class _Stat extends StatelessWidget {
-  final String label;
-  final String value;
-  const _Stat({required this.label, required this.value});
+class _WeekCard extends StatelessWidget {
+  const _WeekCard();
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    return Expanded(
-      child: Card(
-        margin: const EdgeInsets.symmetric(horizontal: 4),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 18),
-          child: Column(children: [
-            Text(value, style: Theme.of(context).textTheme.headlineSmall),
-            const SizedBox(height: 2),
-            Text(label, style: TextStyle(color: cs.onSurfaceVariant, fontSize: 12)),
-          ]),
-        ),
-      ),
+    final sf = AppSurfaces.of(context);
+    final bg = sf.heroBg, fg = sf.heroFg;
+    final hot = bg.computeLuminance() < 0.3 ? amber : Theme.of(context).colorScheme.primary;
+    return ListenableBuilder(
+      listenable: ReadingStats.instance,
+      builder: (context, _) {
+        final stats = ReadingStats.instance;
+        final now = DateTime.now();
+        final today = DateTime(now.year, now.month, now.day);
+        final monday = today.subtract(Duration(days: today.weekday - 1));
+        final secs = [for (var i = 0; i < 7; i++) stats.days[ReadingStats.dayKey(monday.add(Duration(days: i)))]?.seconds ?? 0];
+        final total = secs.fold<int>(0, (a, b) => a + b);
+        final maxS = secs.fold<int>(1, (a, b) => b > a ? b : a);
+        final streak = stats.currentStreak;
+        final h = total ~/ 3600, m = total % 3600 ~/ 60;
+        const days = '一二三四五六日';
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+          child: Material(
+            color: bg,
+            borderRadius: BorderRadius.circular(20),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(20),
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const StatsPage())),
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Expanded(
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Text('本週閱讀', style: TextStyle(fontSize: 12, letterSpacing: 2, color: fg.withValues(alpha: 0.72))),
+                        const SizedBox(height: 2),
+                        Text(h > 0 ? '$h 小時 $m 分' : '$m 分鐘', style: serifStyle(size: 24, color: fg)),
+                      ]),
+                    ),
+                    if (streak > 0)
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        decoration: BoxDecoration(color: hot.withValues(alpha: 0.18), borderRadius: BorderRadius.circular(14)),
+                        child: Text('連續 $streak 天', style: TextStyle(fontSize: 12, color: hot, fontWeight: FontWeight.w600)),
+                      ),
+                  ]),
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    height: 76,
+                    child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                      for (var i = 0; i < 7; i++)
+                        Expanded(
+                          child: Column(mainAxisAlignment: MainAxisAlignment.end, children: [
+                            Container(
+                              width: 22,
+                              height: 6 + 46 * secs[i] / maxS,
+                              decoration: BoxDecoration(
+                                color: i == today.weekday - 1 ? hot : fg.withValues(alpha: 0.28),
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(days[i], style: TextStyle(fontSize: 10, color: fg.withValues(alpha: 0.75))),
+                          ]),
+                        ),
+                    ]),
+                  ),
+                ]),
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 }

@@ -86,6 +86,7 @@ class MyApp extends StatelessWidget {
     return ListenableBuilder(
       listenable: store,
       builder: (_, __) {
+        AppTheme.plain = store.getS('basePalette') == 'plain';
         AppTheme.useCustom = store.getB('useCustomPalette') &&
             store.get<Map?>('customPalette') != null;
         AppTheme.custom = paletteFromMap(store.get<Map?>('customPalette'));
@@ -189,6 +190,12 @@ class _FloatingNav extends StatelessWidget {
         ? 'selected'
         : AppStore.instance.getS('navLabels');
     if (labels == 'all') return _labelled(context, bar, on);
+    // 淺色導覽列（紙本）：選中的是淡主色底＋主色字；深色導覽列：反白
+    final accent = Theme.of(context).colorScheme.primary;
+    final lightBar = bar.computeLuminance() > 0.5;
+    final selBg = lightBar ? Color.alphaBlend(accent.withValues(alpha: 0.12), bar) : on;
+    final selFg = lightBar ? accent : bar;
+    final idle = lightBar ? Theme.of(context).colorScheme.onSurfaceVariant : on.withValues(alpha: 0.7);
     return SafeArea(
       top: false,
       minimum: const EdgeInsets.only(bottom: 10),
@@ -197,16 +204,16 @@ class _FloatingNav extends StatelessWidget {
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 560),
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 28),
+            padding: const EdgeInsets.symmetric(horizontal: 16),
             child: Container(
-              height: 62,
-              padding: const EdgeInsets.all(6),
+              height: 64,
+              padding: const EdgeInsets.all(8),
               decoration: BoxDecoration(
                 color: bar,
-                borderRadius: BorderRadius.circular(31),
+                borderRadius: BorderRadius.circular(32),
                 boxShadow: [
                   BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.18),
+                      color: Colors.black.withValues(alpha: lightBar ? 0.12 : 0.18),
                       blurRadius: 24,
                       offset: const Offset(0, 8))
                 ],
@@ -222,20 +229,19 @@ class _FloatingNav extends StatelessWidget {
                         duration: const Duration(milliseconds: 220),
                         curve: Curves.easeOutCubic,
                         decoration: BoxDecoration(
-                          color: i == index ? on : Colors.transparent,
-                          borderRadius: BorderRadius.circular(25),
+                          color: i == index ? selBg : Colors.transparent,
+                          borderRadius: BorderRadius.circular(24),
                         ),
                         alignment: Alignment.center,
                         child: Row(mainAxisSize: MainAxisSize.min, children: [
                           Icon(i == index ? items[i].$2 : items[i].$1,
                               size: 22,
-                              color:
-                                  i == index ? bar : on.withValues(alpha: 0.7)),
+                              color: i == index ? selFg : idle),
                           if (i == index && labels == 'selected') ...[
                             const SizedBox(width: 6),
                             Text(items[i].$3,
                                 style: TextStyle(
-                                    color: bar,
+                                    color: selFg,
                                     fontWeight: FontWeight.w700,
                                     fontSize: 14)),
                           ],

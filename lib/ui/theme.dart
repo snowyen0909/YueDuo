@@ -42,7 +42,30 @@ class AppSurfaces extends ThemeExtension<AppSurfaces> {
         );
 }
 
-/// 第一套「簡白」是預設外觀；其餘只當作自訂配色的起點範本。
+/// 預設外觀「紙本」：米白紙色底、深藍主色、白色導覽列、深藍「繼續閱讀」卡
+const paperPalette = Palette('紙本', Color(0xFFF4F2ED), Color(0xFFFFFFFF), Color(0xFFEAE6DE), Color(0xFF1A1A1C), Color(0xFF6B6A66),
+    Color(0xFF2F4A9E), Color(0xFF111214), Color(0xFF1B1C20), Color(0xFF26282D), Color(0xFFE9E7E2), Color(0xFF9C9A94), Color(0xFF8FA6E8),
+    nav: Color(0xFFFFFFFF), nNav: Color(0xFF22242A), hero: Color(0xFF1F2A44), nHero: Color(0xFF1F2A44));
+
+/// 進度、重點用的琥珀色（深藍卡片上）
+const amber = Color(0xFFF2C46D);
+
+/// 標題、書名用的明體（iOS 內建的宋體－繁；其他平台找不到時用一般字型）
+const serifFamily = 'Songti TC';
+List<String> get serifFallback => ['STSongti-TC-Bold', 'Noto Serif TC', 'serif', if (AppTheme.fontFamily != null) AppTheme.fontFamily!];
+
+/// 標題字樣（明體）
+TextStyle serifStyle({double size = 18, FontWeight weight = FontWeight.w700, Color? color, double? height, double? letterSpacing}) =>
+    TextStyle(
+        fontFamily: AppTheme.serifOverride ?? serifFamily,
+        fontFamilyFallback: serifFallback,
+        fontSize: size,
+        fontWeight: weight,
+        color: color,
+        height: height,
+        letterSpacing: letterSpacing);
+
+/// 「簡白」是舊版的預設外觀，保留可選；其餘只當作自訂配色的起點範本。
 const palettes = <Palette>[
   Palette('簡白', Color(0xFFF7F8FA), Color(0xFFFFFFFF), Color(0xFFECEEF2), Color(0xFF15181E), Color(0xFF6B7280), Color(0xFF2F6FED),
       Color(0xFF0E1014), Color(0xFF181B21), Color(0xFF23272F), Color(0xFFE8EAED), Color(0xFF9AA0A8), Color(0xFF6C9CFF)),
@@ -87,11 +110,18 @@ class AppTheme {
   /// 只有截圖測試會設定（載入思源黑體）；正式 App 用系統字型
   static String? fontFamily;
 
+  /// 只有截圖測試會設定（載入思源宋體）；正式 App 用 iOS 內建宋體
+  static String? serifOverride;
+
+  /// 預設外觀：true = 舊版「簡白」，false = 「紙本」
+  static bool plain = false;
+
   /// 目前的配色（由設定決定）
-  /// true = 用自訂配色，false = 預設「簡白」
+  /// true = 用自訂配色，false = 預設（紙本或簡白）
   static bool useCustom = false;
   static Palette custom = paletteFromMap(null);
-  static Palette get palette => useCustom ? custom : palettes.first;
+  static Palette get base => plain ? palettes.first : paperPalette;
+  static Palette get palette => useCustom ? custom : base;
 
   static ThemeData light() => _build(Brightness.light);
   static ThemeData dark() => _build(Brightness.dark);

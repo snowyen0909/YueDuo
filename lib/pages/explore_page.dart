@@ -104,21 +104,55 @@ class _ExplorePageState extends State<ExplorePage> {
     }
   }
 
-  Widget _modeBar(bool aidoku) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-        child: SizedBox(
-          width: double.infinity,
-          child: SegmentedButton<bool>(
-            showSelectedIcon: false,
-            segments: const [
-              ButtonSegment(value: false, icon: Icon(Icons.menu_book_outlined, size: 18), label: Text('一般書源')),
-              ButtonSegment(value: true, icon: Icon(Icons.extension_outlined, size: 18), label: Text('Aidoku')),
-            ],
-            selected: {aidoku},
-            onSelectionChanged: (v) => _switchMode(v.first),
+  /// 標題右邊的小切換：一般書源／Aidoku（灰底、選中的是白色膠囊）
+  Widget _modeSwitch(bool aidoku) {
+    final cs = Theme.of(context).colorScheme;
+    Widget seg(String label, bool value) {
+      final on = aidoku == value;
+      return GestureDetector(
+        onTap: () => on ? null : _switchMode(value),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          height: 34,
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: on ? cs.surfaceContainerLow : Colors.transparent,
+            borderRadius: BorderRadius.circular(17),
+            boxShadow: on ? [BoxShadow(color: Colors.black.withValues(alpha: 0.1), blurRadius: 3, offset: const Offset(0, 1))] : null,
           ),
+          child: Text(label,
+              style: TextStyle(
+                  fontSize: 13, fontWeight: on ? FontWeight.w700 : FontWeight.w400, color: on ? cs.onSurface : cs.onSurfaceVariant)),
         ),
       );
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(color: cs.surfaceContainerHigh, borderRadius: BorderRadius.circular(20)),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [seg('一般書源', false), seg('Aidoku', true)]),
+    );
+  }
+
+  final _discover = GlobalKey<AidokuDiscoverViewState>();
+
+  /// 白色圓形小按鈕（搜尋、切換版面）
+  Widget _roundButton(IconData icon, String tip, VoidCallback onTap) {
+    final cs = Theme.of(context).colorScheme;
+    return Tooltip(
+      message: tip,
+      child: Material(
+        color: cs.surfaceContainerLow,
+        shape: const CircleBorder(),
+        child: InkWell(
+          customBorder: const CircleBorder(),
+          onTap: onTap,
+          child: SizedBox(width: 48, height: 48, child: Icon(icon, size: 21, color: cs.onSurface)),
+        ),
+      ),
+    );
+  }
 
   Future<void> _selectSource(BookSource s) async {
     KvStore.instance.put('exploreSource', s.url);
@@ -248,9 +282,10 @@ class _ExplorePageState extends State<ExplorePage> {
         final aidokuMode = _aidoku != null;
         final both = sources.isNotEmpty && aidoku.isNotEmpty;
         // 一般書源、Aidoku 書源分開：上面切換，下面只列目前這一種
-        final picker = Column(mainAxisSize: MainAxisSize.min, children: [
-          if (both) _modeBar(aidokuMode),
-          _SourcePicker(
+        final picker = Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+          child: Row(children: [
+          Expanded(child: _SourcePicker(
             sources: aidokuMode ? const [] : sources,
             current: _source,
             onPick: _selectSource,
@@ -258,23 +293,35 @@ class _ExplorePageState extends State<ExplorePage> {
             aidoku: aidokuMode ? aidoku : const [],
             currentAidoku: _aidoku,
             onPickAidoku: _selectAidoku,
-          ),
-        ]);
-        final barHeight = both ? 108.0 : 56.0;
+          )),
+          if (!aidokuMode) ...[
+            const SizedBox(width: 8),
+            _roundButton(
+                AppStore.instance.getS('exploreLayout') == 'list' ? Icons.grid_view_outlined : Icons.view_agenda_outlined,
+                '切換版面',
+                () => AppStore.instance.set('exploreLayout', AppStore.instance.getS('exploreLayout') == 'list' ? 'grid' : 'list')),
+          ],
+          const SizedBox(width: 8),
+          _roundButton(Icons.search, aidokuMode ? '在這個書源搜尋' : '搜尋', () {
+            if (aidokuMode) {
+              _discover.currentState?.startSearch();
+            } else {
+              Navigator.push(context, MaterialPageRoute(builder: (_) => const SearchPage()));
+            }
+          }),
+          ]),
+        );
+        const barHeight = 58.0;
+        final modeAction = [if (both) Padding(padding: const EdgeInsets.only(right: 16), child: _modeSwitch(aidokuMode))];
         if (_aidoku != null) {
           return Scaffold(
             appBar: AppBar(
               toolbarHeight: 64,
-              title: Text('發現', style: Theme.of(context).textTheme.headlineSmall),
-              actions: [
-                IconButton(
-                  icon: const Icon(Icons.search),
-                  onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SearchPage())),
-                ),
-              ],
-              bottom: PreferredSize(preferredSize: Size.fromHeight(barHeight), child: picker),
+              title: Text('發現', style: serifStyle(size: 30, letterSpacing: 1, color: Theme.of(context).colorScheme.onSurface)),
+              actions: modeAction,
+              bottom: PreferredSize(preferredSize: const Size.fromHeight(barHeight), child: picker),
             ),
-            body: AidokuDiscoverView(source: _aidoku!),
+            body: AidokuDiscoverView(key: _discover, source: _aidoku!),
           );
         }
         return Scaffold(
@@ -297,21 +344,10 @@ class _ExplorePageState extends State<ExplorePage> {
                       SliverAppBar(
                         floating: true,
                         toolbarHeight: 64,
-                        title: Text('發現', style: Theme.of(context).textTheme.headlineSmall),
-                        actions: [
-                          IconButton(
-                            tooltip: '切換版面',
-                            icon: Icon(AppStore.instance.getS('exploreLayout') == 'list' ? Icons.grid_view_outlined : Icons.view_agenda_outlined),
-                            onPressed: () => AppStore.instance
-                                .set('exploreLayout', AppStore.instance.getS('exploreLayout') == 'list' ? 'grid' : 'list'),
-                          ),
-                          IconButton(
-                            icon: const Icon(Icons.search),
-                            onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SearchPage())),
-                          ),
-                        ],
+                        title: Text('發現', style: serifStyle(size: 30, letterSpacing: 1, color: Theme.of(context).colorScheme.onSurface)),
+                        actions: modeAction,
                         bottom: PreferredSize(
-                          preferredSize: Size.fromHeight(barHeight),
+                          preferredSize: const Size.fromHeight(barHeight),
                           child: picker,
                         ),
                       ),
@@ -650,10 +686,13 @@ class _SourcePicker extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+    final name = currentAidoku?.name ?? current?.name ?? '選擇書源';
+    final kind = currentAidoku != null ? (currentAidoku!.novel ? '小說' : '漫畫') : (current?.group.split(RegExp(r'[,，]')).first ?? '');
+    final tint = HSLColor.fromAHSL(1, (name.hashCode % 360).abs().toDouble(), 0.32, 0.36).toColor();
+    return SizedBox(
+      height: 48,
       child: Material(
-        color: cs.surfaceContainer,
+        color: cs.surfaceContainerLow,
         borderRadius: BorderRadius.circular(14),
         child: InkWell(
           borderRadius: BorderRadius.circular(14),
@@ -687,18 +726,24 @@ class _SourcePicker extends StatelessWidget {
             if (s is InstalledAidoku) onPickAidoku(s);
           },
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            padding: const EdgeInsets.symmetric(horizontal: 12),
             child: Row(children: [
-              Icon(Icons.hub_outlined, size: 20, color: cs.primary),
+              Container(
+                width: 26,
+                height: 26,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(color: tint, borderRadius: BorderRadius.circular(7)),
+                child: Text(name.isEmpty ? '?' : name.characters.first, style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600)),
+              ),
               const SizedBox(width: 10),
               Expanded(
-                child: Text(currentAidoku?.name ?? current?.name ?? '選擇書源',
-                    maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
+                child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600)),
               ),
               if (loading) const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
               const SizedBox(width: 8),
-              Text('${sources.length + aidoku.length} 個書源', style: TextStyle(color: cs.onSurfaceVariant, fontSize: 12)),
-              const Icon(Icons.expand_more),
+              Text(kind, style: TextStyle(color: cs.onSurfaceVariant, fontSize: 11.5)),
+              const SizedBox(width: 2),
+              Icon(Icons.expand_more, size: 20, color: cs.onSurfaceVariant),
             ]),
           ),
         ),
