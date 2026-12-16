@@ -8,6 +8,8 @@ import 'package:screen_brightness/screen_brightness.dart';
 
 import '../../models/book.dart';
 import '../../services/chapter_loader.dart';
+import '../../services/bookmarks.dart';
+import '../../services/chinese_convert.dart';
 import '../../services/custom_fonts.dart';
 import '../../services/debug_log.dart';
 import '../../services/reading_stats.dart';
@@ -126,6 +128,7 @@ class _ReaderPageState extends State<ReaderPage> {
     _aloud.addListener(_onAloud);
     _wasSpeaking = _speaking;
     _initBrightness();
+    Bookmarks.instance.load();
     if (!_speaking) _volKeys.start();
     if (_speaking) {
       _ci = _aloud.ci;
@@ -350,7 +353,7 @@ class _ReaderPageState extends State<ReaderPage> {
     }
   }
 
-  String _title(int i) => ReplaceRules.instance.applyTitle(_book, _chapters[i].title);
+  String _title(int i) => zh(ReplaceRules.instance.applyTitle(_book, _chapters[i].title));
 
   ReaderStyle get _style => ReaderStyle(
         fontSize: store.getD('fontSize'),
@@ -576,6 +579,13 @@ class _ReaderPageState extends State<ReaderPage> {
                 onPressed: () {
                   _clearSel();
                   _purify(picked);
+                },
+              ),
+              ContextMenuButtonItem(
+                label: '書籤',
+                onPressed: () {
+                  _clearSel();
+                  _bookmarkText(picked);
                 },
               ),
               ContextMenuButtonItem(
@@ -821,6 +831,16 @@ class _ReaderPageState extends State<ReaderPage> {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis),
                     ]),
+              ),
+              ListenableBuilder(
+                listenable: Bookmarks.instance,
+                builder: (_, __) {
+                  final on = _pageBookmark() != null;
+                  return IconButton(
+                      tooltip: on ? '移除這頁的書籤' : '加書籤',
+                      icon: Icon(on ? Icons.bookmark : Icons.bookmark_add_outlined, color: on ? cs.primary : null),
+                      onPressed: _toggleBookmark);
+                },
               ),
               IconButton(
                   tooltip: '換源',
@@ -1257,6 +1277,26 @@ class _ReaderPageState extends State<ReaderPage> {
           onChanged: (v) => store.set('readerFollowApp', v),
         ),
         _volumeSwitch(),
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: Row(children: [
+            const Icon(Icons.translate),
+            const SizedBox(width: 16),
+            const Text('簡繁轉換'),
+            const Spacer(),
+            SegmentedButton<String>(
+              showSelectedIcon: false,
+              style: const ButtonStyle(visualDensity: VisualDensity.compact),
+              segments: [for (final e in ChineseConvert.modes.entries) ButtonSegment(value: e.key, label: Text(e.value))],
+              selected: {ChineseConvert.mode},
+              onSelectionChanged: (v) async {
+                await ChineseConvert.instance.ensure(v.first);
+                await store.set('chineseConvert', v.first);
+                if (mounted) await _open(_ci, pos: _pos);
+              },
+            ),
+          ]),
+        ),
         ListTile(
           contentPadding: EdgeInsets.zero,
           leading: const Icon(Icons.cleaning_services_outlined),
@@ -1375,42 +1415,127 @@ class _ReaderPageState extends State<ReaderPage> {
     }
   }
 
-  void _showToc() {
+  // ───────────────────────── 書籤 ─────────────────────────
+
+  /// 目前這一頁（捲動模式是目前位置往後一小段）的字元範圍
+  (int, int) _pageRange() {
+    final len = _content?.length ?? 0;
+    if (_paged && _pages.isNotEmpty) {
+      final a = _pages[_pi.clamp(0, _pages.length - 1)].start;
+      final last = (_pi + _spread).clamp(0, _pages.length);
+      final b = last < _pages.length ? _pages[last].start : len;
+      return (a, b);
+    }
+    return (_pos, (_pos + 300).clamp(0, len));
+  }
+
+  Bookmark? _pageBookmark() {
+    if (_content == null) return null;
+    final (a, b) = _pageRange();
+    return Bookmarks.instance.inRange(_book.bookUrl, _ci, a, b);
+  }
+
+  Future<void> _toggleBookmark() async {
+    final have = _pageBookmark();
+    if (have != null) {
+      await Bookmarks.instance.remove(have);
+      if (mounted) toast(context, '已移除書籤');
+      return;
+    }
+    final text = _content ?? '';
+    if (text.isEmpty) return;
+    final (a, b) = _pageRange();
+    await Bookmarks.instance.add(_book.bookUrl, _book.name, _ci, _title(_ci), a, text.substring(a, b.clamp(a, text.length)));
+    if (mounted) toast(context, '已加書籤');
+  }
+
+  Future<void> _bookmarkText(String t) async {
+    final at = _offsetOf(t);
+    if (at < 0) return;
+    await Bookmarks.instance.add(_book.bookUrl, _book.name, _ci, _title(_ci), at, t);
+    if (mounted) toast(context, '已加書籤');
+  }
+
+  void _showToc({int tab = 0}) {
     final ctrl = ScrollController(
         initialScrollOffset: (_ci * 48.0 - 200).clamp(0, double.infinity));
+    Bookmarks.instance.load();
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       builder: (c) => SizedBox(
         height: MediaQuery.of(context).size.height * 0.75,
-        child: Column(children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
-            child: Row(children: [
-              Text('目錄', style: Theme.of(context).textTheme.titleLarge),
-              const Spacer(),
-              Text('${_chapters.length} 章'),
-            ]),
-          ),
-          Expanded(
-            child: ListView.builder(
-              controller: ctrl,
-              itemExtent: 48,
-              itemCount: _chapters.length,
-              itemBuilder: (_, i) => ListTile(
-                dense: true,
-                selected: i == _ci,
-                title: Text(_chapters[i].title,
-                    maxLines: 1, overflow: TextOverflow.ellipsis),
-                onTap: () {
-                  Navigator.pop(c);
-                  setState(() => _menu = false);
-                  _open(i);
-                },
+        child: DefaultTabController(
+          length: 2,
+          initialIndex: tab,
+          child: Column(children: [
+            TabBar(tabs: [
+              Tab(text: '目錄（${_chapters.length}）'),
+              ListenableBuilder(
+                listenable: Bookmarks.instance,
+                builder: (_, __) => Tab(text: '書籤（${Bookmarks.instance.of(_book.bookUrl).length}）'),
               ),
+            ]),
+            Expanded(
+              child: TabBarView(children: [
+                ListView.builder(
+                  controller: ctrl,
+                  itemExtent: 48,
+                  itemCount: _chapters.length,
+                  itemBuilder: (_, i) => ListTile(
+                    dense: true,
+                    selected: i == _ci,
+                    title: Text(_title(i), maxLines: 1, overflow: TextOverflow.ellipsis),
+                    onTap: () {
+                      Navigator.pop(c);
+                      setState(() => _menu = false);
+                      _open(i);
+                    },
+                  ),
+                ),
+                ListenableBuilder(
+                  listenable: Bookmarks.instance,
+                  builder: (_, __) {
+                    final marks = Bookmarks.instance.of(_book.bookUrl);
+                    final cs = Theme.of(context).colorScheme;
+                    if (marks.isEmpty) {
+                      return Padding(
+                        padding: const EdgeInsets.all(32),
+                        child: Text('還沒有書籤。\n按上方的書籤圖示，或長按選字選「書籤」就能加。',
+                            textAlign: TextAlign.center, style: TextStyle(color: cs.onSurfaceVariant, height: 1.6)),
+                      );
+                    }
+                    return ListView(children: [
+                      for (final m in marks)
+                        Dismissible(
+                          key: ValueKey('bm${m.id}'),
+                          direction: DismissDirection.endToStart,
+                          background: Container(
+                            color: cs.error,
+                            alignment: Alignment.centerRight,
+                            padding: const EdgeInsets.only(right: 20),
+                            child: Icon(Icons.delete_outline, color: cs.onError),
+                          ),
+                          onDismissed: (_) => Bookmarks.instance.remove(m),
+                          child: ListTile(
+                            leading: Icon(Icons.bookmark, color: cs.primary),
+                            title: Text(zh(m.text), maxLines: 2, overflow: TextOverflow.ellipsis),
+                            subtitle: Text(m.chapter < _chapters.length ? _title(m.chapter) : m.chapterTitle,
+                                maxLines: 1, overflow: TextOverflow.ellipsis),
+                            onTap: () {
+                              Navigator.pop(c);
+                              setState(() => _menu = false);
+                              _open(m.chapter.clamp(0, _chapters.length - 1), pos: m.pos);
+                            },
+                          ),
+                        ),
+                    ]);
+                  },
+                ),
+              ]),
             ),
-          ),
-        ]),
+          ]),
+        ),
       ),
     );
   }

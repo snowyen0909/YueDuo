@@ -2,7 +2,10 @@ import 'package:audio_session/audio_session.dart';
 import 'package:flutter/material.dart';
 
 import 'pages/bookshelf_page.dart';
+import 'services/bookmarks.dart';
+import 'services/chinese_convert.dart';
 import 'services/custom_fonts.dart';
+import 'services/web_reader.dart';
 import 'pages/explore_page.dart';
 import 'pages/listen_page.dart';
 import 'pages/rss_page.dart';
@@ -24,6 +27,9 @@ void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await AppStore.instance.load();
   await CustomFonts.instance.loadAll();
+  await WebBlocks.instance.load();
+  await Bookmarks.instance.load();
+  ChineseConvert.instance.ensure();
   try {
     await BookCache.localRoot();
     await AidokuManager.instance.init();

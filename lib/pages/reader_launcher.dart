@@ -5,11 +5,14 @@ import '../engine/analyze_url.dart';
 import '../engine/web_book.dart';
 import '../models/book.dart';
 import '../services/book_cache.dart';
+import '../services/web_reader.dart';
 import '../services/webdav.dart';
 import '../store.dart';
 import '../ui/widgets.dart';
 import 'audio_page.dart';
 import 'manga_page.dart';
+import 'pdf_page.dart';
+import '../services/local_book.dart' show pdfBookType;
 import 'reader/reader_page.dart';
 import 'video_page.dart';
 
@@ -37,6 +40,24 @@ Future<(List<BookChapter>, StrResponse?)> loadToc(Book book,
     final cached = await BookCache.loadToc(book);
     if (cached == null || cached.isEmpty) throw Exception('本機書籍的檔案不見了，請重新匯入');
     return (cached, null);
+  }
+  if (isWebBook(book)) {
+    final cached = await BookCache.loadToc(book);
+    if (preferCache || book.tocUrl.isEmpty) {
+      if (cached != null && cached.isNotEmpty) return (cached, null);
+      if (book.tocUrl.isEmpty) throw Exception('這本網頁書的目錄不見了，請從瀏覽器重新加入');
+    }
+    try {
+      final toc = await WebReader.tocFrom(book.tocUrl);
+      if (toc.isNotEmpty) {
+        book.totalChapters = toc.length;
+        book.lastChapter = toc.last.title;
+        await BookCache.saveToc(book, toc);
+        return (toc, null);
+      }
+    } catch (_) {}
+    if (cached != null && cached.isNotEmpty) return (cached, null);
+    throw Exception('抓不到目錄');
   }
   final source = AppStore.instance.sourceOf(book.origin);
   if (preferCache) {
@@ -73,6 +94,7 @@ Future<void> openReader(
     1 => AudioPage(book: book, chapters: chapters, index: i),
     2 => MangaPage(book: book, chapters: chapters, index: i),
     4 => VideoPage(book: book, chapters: chapters, index: i),
+    pdfBookType => PdfPage(book: book),
     _ => ReaderPage(book: book, chapters: chapters, index: i),
   };
   return Navigator.push(context, MaterialPageRoute(builder: (_) => page));

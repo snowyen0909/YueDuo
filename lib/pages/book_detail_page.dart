@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 
 import '../models/book.dart';
+import '../models/book_source.dart';
 import '../services/book_cache.dart';
+import '../services/web_reader.dart';
 import '../services/notifier.dart';
 import '../store.dart';
 import '../ui/theme.dart';
@@ -83,7 +85,8 @@ class _BookDetailPageState extends State<BookDetailPage> {
   void _cacheMenu() {
     final chapters = _chapters;
     final source = AppStore.instance.sourceOf(book.origin);
-    if (chapters == null || source == null) return;
+    // 網頁書沒有書源，用網頁閱讀模式抓
+    if (chapters == null || (source == null && !isWebBook(book))) return;
     final dl = CacheDownloader.instance;
     showModalBottomSheet(
       context: context,
@@ -144,7 +147,7 @@ class _BookDetailPageState extends State<BookDetailPage> {
   String _key(BookChapter c) => md5Key(c.url);
 
   /// 自訂從第幾章開始、下載幾章
-  Future<void> _customDownload(BuildContext sheet, source, List<BookChapter> chapters) async {
+  Future<void> _customDownload(BuildContext sheet, BookSource? source, List<BookChapter> chapters) async {
     final total = chapters.length;
     var start = (book.durChapterIndex + 1).clamp(1, total);
     final startCtl = TextEditingController(text: '$start');
@@ -194,7 +197,7 @@ class _BookDetailPageState extends State<BookDetailPage> {
     _startDownload(sheet, source, chapters, start - 1, int.parse(countCtl.text));
   }
 
-  void _startDownload(BuildContext sheet, source, List<BookChapter> chapters,
+  void _startDownload(BuildContext sheet, BookSource? source, List<BookChapter> chapters,
       int from, int? count) {
     Navigator.pop(sheet);
     if (!AppStore.instance.inShelf(book)) AppStore.instance.addToShelf(book);

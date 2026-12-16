@@ -4,14 +4,20 @@ import '../engine/web_book.dart';
 import '../models/book.dart';
 import '../store.dart';
 import 'book_cache.dart';
+import 'chinese_convert.dart';
 import 'replace_rules.dart';
+import 'web_reader.dart';
 
 class ChapterLoader {
   static final _mem = <String, String>{};
 
+  /// 瀏覽器已經載好的網頁，閱讀模式打開時不用再抓一次
+  static final _html = <String, String>{};
+  static void primeHtml(String url, String html) => _html[url] = html;
+
   /// 正文（已套用淨化規則）
   static Future<String> load(Book book, List<BookChapter> chapters, int i, {bool refresh = false}) async =>
-      ReplaceRules.instance.applyContent(book, await _raw(book, chapters, i, refresh: refresh));
+      ChineseConvert.instance.convertAsync(ReplaceRules.instance.applyContent(book, await _raw(book, chapters, i, refresh: refresh)));
 
   static Future<String> _raw(Book book, List<BookChapter> chapters, int i, {bool refresh = false}) async {
     final ch = chapters[i];
@@ -22,6 +28,17 @@ class ChapterLoader {
       if (cached != null) return _mem[ch.url] = cached;
     }
     if (book.origin == 'local') throw Exception('本機書籍的這一章不見了，請重新匯入');
+    if (isWebBook(book)) {
+      final html = _html.remove(ch.url);
+      final text = await WebReader.chapterText(book, ch, html: html);
+      _mem[ch.url] = text;
+      BookCache.putContent(book, ch, text);
+      // 沒有目錄頁的網頁書：讀到最後一章時沿著「下一章」接下去
+      if (book.tocUrl.isEmpty && i == chapters.length - 1) {
+        WebReader.extendChain(book, chapters, null).catchError((_) => false);
+      }
+      return text;
+    }
     final source = AppStore.instance.sourceOf(book.origin);
     if (source == null) throw Exception('找不到書源「${book.originName}」，可以試試換源');
     final next = i + 1 < chapters.length ? chapters[i + 1].url : null;

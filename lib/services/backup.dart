@@ -5,11 +5,14 @@ import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/book.dart';
 import '../models/book_source.dart';
 import '../store.dart';
 import 'replace_rules.dart';
+import 'web_reader.dart';
+import 'bookmarks.dart';
 
 /// 備份檔（書源、書架、設定）。WebDAV、iCloud 雲碟／檔案 App 共用同一種格式。
 class Backup {
@@ -23,6 +26,8 @@ class Backup {
       'shelf': s.shelf.map((e) => e.toJson()).toList(),
       'settings': s.exportSettings(),
       'replaceRules': ReplaceRules.instance.rules.map((e) => e.toJson()).toList(),
+      'webData': WebBlocks.instance.toJson(),
+      'bookmarks': Bookmarks.instance.all.map((e) => e.toJson()).toList(),
     };
   }
 
@@ -51,6 +56,16 @@ class Backup {
     }
     if (data['settings'] is Map) s.importSettings(Map<String, dynamic>.from(data['settings']));
     if (data['replaceRules'] is List) await ReplaceRules.instance.import(jsonEncode(data['replaceRules']));
+    if (data['webData'] is Map) {
+      final p = await SharedPreferences.getInstance();
+      await p.setString('webData', jsonEncode(data['webData']));
+      await WebBlocks.instance.reload();
+    }
+    if (data['bookmarks'] is List) {
+      final have = Bookmarks.instance.all.map((e) => e.id).toSet();
+      Bookmarks.instance.all.addAll((data['bookmarks'] as List).whereType<Map>().map(Bookmark.fromJson).where((b) => !have.contains(b.id)));
+      await Bookmarks.instance.save();
+    }
     await s.saveSources();
     await s.saveShelf();
     return (sources.length, books.length);

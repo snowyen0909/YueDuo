@@ -11,6 +11,8 @@ import '../store.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'book_detail_page.dart';
+import 'web_browser_page.dart';
+import '../services/web_reader.dart';
 import 'reader_launcher.dart';
 import 'search_page.dart';
 
@@ -32,11 +34,17 @@ class _BookshelfPageState extends State<BookshelfPage> {
     final store = AppStore.instance;
     await Future.wait(store.shelf.where((b) => b.type == 0).map((b) async {
       final src = store.sourceOf(b.origin);
-      if (src == null) return;
+      final web = isWebBook(b) && b.tocUrl.isNotEmpty;
+      if (src == null && !web) return;
       try {
-        final wb = WebBook(src);
-        final info = await wb.getBookInfo(b);
-        final toc = await wb.getToc(b, preloaded: info);
+        final List<BookChapter> toc;
+        if (web) {
+          toc = await WebReader.tocFrom(b.tocUrl);
+        } else {
+          final wb = WebBook(src!);
+          final info = await wb.getBookInfo(b);
+          toc = await wb.getToc(b, preloaded: info);
+        }
         if (toc.isEmpty) return;
         final added = b.totalChapters > 0 ? toc.length - b.totalChapters : 0;
         if (added > 0) _newChapters[b.bookUrl] = added;
@@ -105,6 +113,11 @@ class _BookshelfPageState extends State<BookshelfPage> {
                               Text(_greeting(), style: t.headlineSmall),
                             ]),
                           ),
+                          _RoundButton(
+                            icon: Icons.public,
+                            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const WebBrowserPage())),
+                          ),
+                          const SizedBox(width: 10),
                           _RoundButton(icon: Icons.note_add_outlined, onTap: () => importLocalBooks(context)),
                           const SizedBox(width: 10),
                           _RoundButton(
@@ -787,7 +800,7 @@ class _ListItem extends StatelessWidget {
 Future<void> importLocalBooks(BuildContext context) async {
   final res = await FilePicker.pickFiles(
     type: FileType.custom,
-    allowedExtensions: const ['txt', 'epub'],
+    allowedExtensions: localBookExtensions,
     allowMultiple: true,
     withData: true,
   );

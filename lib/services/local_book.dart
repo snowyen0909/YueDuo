@@ -9,6 +9,7 @@ import 'package:html/parser.dart' as html;
 
 import '../models/book.dart';
 import 'book_cache.dart';
+import 'ebook_formats.dart';
 
 /// 本機書籍的書源標記
 const localOrigin = 'local';
@@ -25,13 +26,28 @@ class ParsedBook {
       {this.intro = '', this.cover, this.coverExt = 'jpg'});
 }
 
-/// 匯入 TXT / EPUB，拆章後存進本機書庫，回傳可加入書架的 [Book]。
+/// 可以匯入的本機格式
+const localBookExtensions = ['txt', 'epub', 'mobi', 'azw', 'azw3', 'prc', 'umd', 'pdf'];
+
+/// PDF 書的 type（用系統內建的 PDF 檢視顯示，不拆章）
+const pdfBookType = 5;
+
+/// 匯入 TXT / EPUB / MOBI / AZW3 / UMD / PDF，拆章後存進本機書庫，回傳可加入書架的 [Book]。
 class LocalBook {
+  static String _ext(String fileName) {
+    final dot = fileName.lastIndexOf('.');
+    return dot < 0 ? '' : fileName.substring(dot + 1).toLowerCase();
+  }
+
   static Future<Book> import(String fileName, Uint8List bytes) async {
-    final lower = fileName.toLowerCase();
-    final parsed = lower.endsWith('.epub')
-        ? parseEpub(bytes, fileName)
-        : parseTxt(bytes, fileName);
+    final ext = _ext(fileName);
+    if (ext == 'pdf') return _importPdf(fileName, bytes);
+    final parsed = switch (ext) {
+      'epub' => parseEpub(bytes, fileName),
+      'mobi' || 'azw' || 'azw3' || 'prc' => MobiBook.parse(bytes, fileName),
+      'umd' => UmdBook.parse(bytes, fileName),
+      _ => parseTxt(bytes, fileName),
+    };
     if (parsed.chapters.isEmpty) throw Exception('讀不到內容');
     final book = Book(
       name: parsed.name,
@@ -40,7 +56,7 @@ class LocalBook {
       bookUrl:
           'local://${md5Key('$fileName|${bytes.length}|${parsed.name}')}/$fileName',
       origin: localOrigin,
-      originName: lower.endsWith('.epub') ? '本機 EPUB' : '本機 TXT',
+      originName: '本機 ${ext.isEmpty ? 'TXT' : ext.toUpperCase()}',
       totalChapters: parsed.chapters.length,
       lastChapter: parsed.chapters.last.$1,
     );
@@ -59,6 +75,27 @@ class LocalBook {
     }
     return book;
   }
+
+  /// PDF：檔案原樣存起來，用系統內建的 PDF 檢視開啟
+  static Future<Book> _importPdf(String fileName, Uint8List bytes) async {
+    if (bytes.length < 5 || String.fromCharCodes(bytes.sublist(0, 5)) != '%PDF-') throw Exception('不是 PDF 檔');
+    final (name, author) = _nameFromFile(fileName);
+    final book = Book(
+      name: name,
+      author: author,
+      bookUrl: 'local://${md5Key('$fileName|${bytes.length}')}/$fileName',
+      origin: localOrigin,
+      originName: '本機 PDF',
+      type: pdfBookType,
+      totalChapters: 1,
+      lastChapter: '全文',
+    );
+    await File(await pdfPath(book)).writeAsBytes(bytes);
+    await BookCache.saveToc(book, [BookChapter('全文', '${book.bookUrl}#0', 0)]);
+    return book;
+  }
+
+  static Future<String> pdfPath(Book book) async => '${(await BookCache.dirOf(book)).path}/book.pdf';
 
   // ───────────────────────── TXT ─────────────────────────
 
@@ -99,7 +136,13 @@ class LocalBook {
   static ParsedBook parseTxt(Uint8List bytes, String fileName) {
     final text =
         decodeText(bytes).replaceAll('\r\n', '\n').replaceAll('\r', '\n');
-    var (name, author) = _nameFromFile(fileName);
+    final (name, author) = _nameFromFile(fileName);
+    return splitText(text, name, author);
+  }
+
+  /// 依章節標題（第X章、Chapter N…）把整段文字拆章；找不到就每 6000 字一段
+  static ParsedBook splitText(String text, String name, String author,
+      {String intro = '', Uint8List? cover, String coverExt = 'jpg'}) {
     final head = text.length > 3000 ? text.substring(0, 3000) : text;
     final a =
         RegExp(r'作\s*者\s*[:：]\s*([^\s\n]{1,20})').firstMatch(head)?.group(1);
@@ -134,8 +177,10 @@ class LocalBook {
         start = end;
       }
     }
-    return ParsedBook(name, author, chapters);
+    return ParsedBook(name, author, chapters, intro: intro, cover: cover, coverExt: coverExt);
   }
+
+  static (String, String) nameFromFile(String fileName) => _nameFromFile(fileName);
 
   static (String, String) _nameFromFile(String fileName) {
     var base = fileName.split(RegExp(r'[/\\]')).last;

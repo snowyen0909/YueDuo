@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../engine/web_book.dart';
 import '../models/book.dart';
+import 'web_reader.dart';
 import '../models/book_source.dart';
 import 'notifier.dart';
 
@@ -175,7 +176,7 @@ class CacheDownloader {
   void cancel(Book b) => _cancel.add(b.bookUrl);
 
   Future<void> download(
-      Book book, BookSource source, List<BookChapter> chapters,
+      Book book, BookSource? source, List<BookChapter> chapters,
       {int from = 0, int? count}) async {
     if (isRunning(book)) return;
     final end = count == null
@@ -190,7 +191,7 @@ class CacheDownloader {
     void report() =>
         progress.value = {...progress.value, book.bookUrl: (done, todo.length)};
     report();
-    final wb = WebBook(source);
+    final wb = source == null ? null : WebBook(source);
     var next = 0;
     Future<void> worker() async {
       while (next < todo.length && !_cancel.contains(book.bookUrl)) {
@@ -198,9 +199,11 @@ class CacheDownloader {
         try {
           final c = chapters[i];
           final nextUrl = i + 1 < chapters.length ? chapters[i + 1].url : null;
-          final text = book.type == 0
-              ? await wb.getContent(c, book: book, nextChapterUrl: nextUrl)
-              : await wb.getContentRaw(c, book: book, nextChapterUrl: nextUrl);
+          final text = wb == null
+              ? await WebReader.chapterText(book, c)
+              : book.type == 0
+                  ? await wb.getContent(c, book: book, nextChapterUrl: nextUrl)
+                  : await wb.getContentRaw(c, book: book, nextChapterUrl: nextUrl);
           await BookCache.putContent(book, c, text);
         } catch (_) {
           failed++;
