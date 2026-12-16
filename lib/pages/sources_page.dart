@@ -8,6 +8,7 @@ import 'source_editor_page.dart';
 import 'package:flutter/services.dart';
 
 import '../models/book_source.dart';
+import '../services/backup.dart';
 import '../store.dart';
 import '../ui/widgets.dart';
 import 'cookie_page.dart';
@@ -52,6 +53,9 @@ class _SourcesPageState extends State<SourcesPage> {
         for (final s in targets) {
           s.raw['bookSourceGroup'] = name;
         }
+      case 'save':
+        await _saveFile(targets);
+        return;
       case 'export':
         await Clipboard.setData(ClipboardData(text: const JsonEncoder.withIndent('  ').convert(targets.map((e) => e.toJson()).toList())));
         if (mounted) toast(context, '已複製 ${targets.length} 個書源的 JSON');
@@ -79,6 +83,15 @@ class _SourcesPageState extends State<SourcesPage> {
     }
     await store.saveSources();
     if (mounted) toast(context, '已處理 ${targets.length} 個書源');
+  }
+
+  /// 書源匯出成 JSON 檔（Legado 可以直接匯入）
+  Future<void> _saveFile(List<BookSource> targets) async {
+    if (targets.isEmpty) return;
+    final n = DateTime.now();
+    final name = '書源_${targets.length}個_${n.year}${n.month.toString().padLeft(2, '0')}${n.day.toString().padLeft(2, '0')}.json';
+    final ok = await Backup.saveText(name, const JsonEncoder.withIndent('  ').convert(targets.map((e) => e.toJson()).toList()), title: '匯出書源');
+    if (ok && mounted) toast(context, '已匯出 ${targets.length} 個書源');
   }
 
   Future<String?> _askGroup(List<BookSource> targets) {
@@ -341,6 +354,7 @@ class _SourcesPageState extends State<SourcesPage> {
                         PopupMenuItem(value: 'on', child: ListTile(leading: Icon(Icons.toggle_on_outlined), title: Text('啟用'))),
                         PopupMenuItem(value: 'off', child: ListTile(leading: Icon(Icons.toggle_off_outlined), title: Text('停用'))),
                         PopupMenuItem(value: 'group', child: ListTile(leading: Icon(Icons.label_outline), title: Text('設定分組'))),
+                        PopupMenuItem(value: 'save', child: ListTile(leading: Icon(Icons.file_download_outlined), title: Text('匯出成檔案'))),
                         PopupMenuItem(value: 'export', child: ListTile(leading: Icon(Icons.copy), title: Text('複製 JSON'))),
                       ],
                     ),
@@ -387,6 +401,9 @@ class _SourcesPageState extends State<SourcesPage> {
                             for (final s in targets) {
                               s.enabled = false;
                             }
+                          case 'save':
+                            await _saveFile(targets);
+                            return;
                           case 'delOff':
                             store.sources.removeWhere((s) => !s.enabled);
                           case 'clear':
@@ -397,6 +414,7 @@ class _SourcesPageState extends State<SourcesPage> {
                       itemBuilder: (_) => const [
                         PopupMenuItem(value: 'on', child: Text('啟用目前清單')),
                         PopupMenuItem(value: 'off', child: Text('停用目前清單')),
+                        PopupMenuItem(value: 'save', child: Text('匯出目前清單成檔案')),
                         PopupMenuDivider(),
                         PopupMenuItem(value: 'delOff', child: Text('刪除所有停用的書源')),
                         PopupMenuItem(value: 'clear', child: Text('清空所有書源')),

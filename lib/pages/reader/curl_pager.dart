@@ -13,12 +13,16 @@ class CurlPager extends StatefulWidget {
   final int initialPage;
   final IndexedWidgetBuilder itemBuilder;
   final ValueChanged<int> onPageChanged;
+
+  /// 雙頁並排（iPad 橫放）：像真的書一樣，右半頁繞著書脊翻到左邊
+  final bool book;
   const CurlPager({
     super.key,
     required this.itemCount,
     required this.initialPage,
     required this.itemBuilder,
     required this.onPageChanged,
+    this.book = false,
   });
 
   @override
@@ -157,6 +161,11 @@ class CurlPagerState extends State<CurlPager> with SingleTickerProviderStateMixi
     if (_curling || _anim.isAnimating) return;
     if (reverse ? !hasPrev : !hasNext) return;
     final target = reverse ? _page - 1 : _page + 1;
+    if (widget.book) {
+      _begin(reverse, 0.5);
+      _animateEnd(true);
+      return;
+    }
     if (_shader == null || !_images.containsKey(_page) || !_images.containsKey(target)) {
       setState(() => _page = target);
       _clearImages();
@@ -198,7 +207,7 @@ class CurlPagerState extends State<CurlPager> with SingleTickerProviderStateMixi
       }
 
       final target = _reverse ? _page - 1 : _page + 1;
-      final showCurl = _curling && _shader != null && _images[_page] != null && _images[target] != null;
+      final showCurl = widget.book || (_curling && _shader != null && _images[_page] != null && _images[target] != null);
 
       Widget pageAt(int i) => RepaintBoundary(key: _key(i), child: widget.itemBuilder(context, i));
 
@@ -240,7 +249,7 @@ class CurlPagerState extends State<CurlPager> with SingleTickerProviderStateMixi
           }
           _animateEnd(commit);
         },
-        child: Stack(fit: StackFit.expand, children: [
+        child: widget.book ? _bookView(context, size) : Stack(fit: StackFit.expand, children: [
           if (_page > 0) pageAt(_page - 1),
           if (_page < widget.itemCount - 1) pageAt(_page + 1),
           // 翻頁中把被捲走的那頁換到最上層的著色器畫面
@@ -260,6 +269,85 @@ class CurlPagerState extends State<CurlPager> with SingleTickerProviderStateMixi
         ]),
       );
     });
+  }
+
+  /// 雙頁翻書：下層是「翻開後」看得到的兩半，上面一張紙繞書脊旋轉
+  Widget _bookView(BuildContext context, Size size) {
+    final w = size.width, half = w / 2;
+    Widget halfOf(int i, bool left) => SizedBox(
+          width: half,
+          height: size.height,
+          child: ClipRect(
+            child: OverflowBox(
+              alignment: left ? Alignment.centerLeft : Alignment.centerRight,
+              minWidth: w,
+              maxWidth: w,
+              minHeight: size.height,
+              maxHeight: size.height,
+              child: widget.itemBuilder(context, i),
+            ),
+          ),
+        );
+    if (!_curling) return widget.itemBuilder(context, _page);
+    final target = _reverse ? _page - 1 : _page + 1;
+    final p = _progress.clamp(0.0, 1.0);
+    final angle = p * math.pi;
+    final firstHalf = angle < math.pi / 2;
+    // 往後翻：右半頁（目前）翻到左邊，背面是下一面的左半；往前翻反過來
+    final under = _reverse
+        ? Row(children: [halfOf(target, true), halfOf(_page, false)])
+        : Row(children: [halfOf(_page, true), halfOf(target, false)]);
+    final turningOnRight = _reverse ? !firstHalf : firstHalf;
+    final leaf = _reverse
+        ? (firstHalf ? halfOf(_page, true) : halfOf(target, false))
+        : (firstHalf ? halfOf(_page, false) : halfOf(target, true));
+    // 紙張在右半時以左緣（書脊）為軸，在左半時以右緣為軸
+    final a = firstHalf ? angle : math.pi - angle;
+    final rot = turningOnRight ? -a : a;
+    final shade = math.sin(angle) * 0.35;
+    return Stack(children: [
+      under,
+      // 翻起來的紙在下面那頁投下的陰影
+      Positioned(
+        left: turningOnRight ? half : 0,
+        width: half,
+        top: 0,
+        bottom: 0,
+        child: IgnorePointer(
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: turningOnRight ? Alignment.centerLeft : Alignment.centerRight,
+                end: turningOnRight ? Alignment.centerRight : Alignment.centerLeft,
+                colors: [Colors.black.withValues(alpha: shade * 0.6), Colors.transparent],
+                stops: [0, (1 - math.cos(a)).clamp(0.05, 1.0)],
+              ),
+            ),
+          ),
+        ),
+      ),
+      Positioned(
+        left: turningOnRight ? half : 0,
+        width: half,
+        top: 0,
+        bottom: 0,
+        child: Transform(
+          alignment: turningOnRight ? Alignment.centerLeft : Alignment.centerRight,
+          transform: Matrix4.identity()
+            ..setEntry(3, 2, 0.0006)
+            ..rotateY(rot),
+          child: Stack(children: [
+            leaf,
+            // 紙張轉到側面時變暗
+            Positioned.fill(
+              child: IgnorePointer(
+                child: ColoredBox(color: Colors.black.withValues(alpha: (1 - math.cos(a)) * 0.25)),
+              ),
+            ),
+          ]),
+        ),
+      ),
+    ]);
   }
 
   void _finishInstant() {

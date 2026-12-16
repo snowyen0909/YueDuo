@@ -4,10 +4,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
+import 'package:screen_brightness/screen_brightness.dart';
+
 import '../../models/book.dart';
 import '../../services/chapter_loader.dart';
 import '../../services/debug_log.dart';
 import '../../services/reading_stats.dart';
+import '../../services/replace_rules.dart';
+import '../replace_rules_page.dart';
 import '../../ui/volume_keys.dart';
 import '../../store.dart';
 import '../../tts/read_aloud.dart';
@@ -54,6 +58,23 @@ class _ReaderPageState extends State<ReaderPage> {
   final _scroll = ScrollController();
 
   bool _menu = false;
+
+  /// 選單裡展開「設定」面板
+  bool _panel = false;
+
+  /// 自動閱讀（翻頁模式定時翻頁；捲動模式慢慢往下捲）
+  Timer? _autoTimer;
+  bool get _auto => _autoTimer != null;
+
+  /// 亮度（null＝跟隨系統）
+  double? _sysBrightness;
+
+  /// 長按選取的文字
+  String _selText = '';
+  bool _hasSel = false;
+  SelectableRegionState? _selRegion;
+  Offset? _downAt;
+  DateTime? _downTime;
 
   // 朗讀（由全 App 共用的 ReadAloud 負責唸，這裡只顯示高亮、跟著翻頁）
   ReadAloud get _aloud => ReadAloud.instance;
@@ -102,6 +123,7 @@ class _ReaderPageState extends State<ReaderPage> {
     _aloud.readersOpen++;
     _aloud.addListener(_onAloud);
     _wasSpeaking = _speaking;
+    _initBrightness();
     if (!_speaking) _volKeys.start();
     if (_speaking) {
       _ci = _aloud.ci;
@@ -123,6 +145,12 @@ class _ReaderPageState extends State<ReaderPage> {
       ReadingStats.instance.setPlaying(!_aloud.paused);
     }
     _volKeys.stop();
+    _autoTimer?.cancel();
+    if (store.get<double?>('readerBrightness') != null) {
+      try {
+        ScreenBrightness.instance.resetApplicationScreenBrightness().ignore();
+      } catch (_) {}
+    }
     _life.dispose();
     _pc?.dispose();
     _scroll.dispose();
@@ -264,36 +292,63 @@ class _ReaderPageState extends State<ReaderPage> {
   /// App 現在是夜間模式
   bool get _appDark => Theme.of(context).brightness == Brightness.dark;
 
-  /// 實際使用的閱讀主題：跟隨 App 時，App 是夜間就用夜墨（自己選了深色主題則保留），日間用選的主題
-  int get _themeIndex {
+  static bool _isDarkTheme(int i) => readerThemeOf(i, AppStore.instance.settings).$2.computeLuminance() < 0.2;
+
+  /// 日間用的配色（選了深色主題時退回上次的淺色）
+  int get _dayTheme {
     final sel = store.get<int>('readerTheme');
-    final night = readerThemes.length - 1;
-    if (!store.getB('readerFollowApp')) return sel;
-    final selDark = readerThemeOf(sel, store.settings).$2.computeLuminance() < 0.2;
-    if (_appDark) return selDark ? sel : night;
-    return sel == night ? (store.get<int?>('lastDayTheme') ?? 0) : sel;
+    return _isDarkTheme(sel) ? (store.get<int?>('lastDayTheme') ?? 0) : sel;
   }
 
-  bool get _readerDark => readerThemeOf(_themeIndex, store.settings).$2.computeLuminance() < 0.2;
+  /// 夜間用的配色（沒選過就用自己選的深色主題，否則夜墨）
+  int get _nightTheme {
+    final n = store.get<int?>('readerNightTheme');
+    if (n != null) return n;
+    final sel = store.get<int>('readerTheme');
+    return _isDarkTheme(sel) ? sel : readerThemes.length - 1;
+  }
 
-  /// 夜間按鈕：跟隨 App 時切換整個 App 的日夜，否則只切換閱讀主題
+  /// 實際使用的閱讀配色：跟隨 App 時，日間、夜間各用各的
+  int get _themeIndex {
+    if (!store.getB('readerFollowApp')) return store.get<int>('readerTheme');
+    return _appDark ? _nightTheme : _dayTheme;
+  }
+
+  bool get _readerDark => _isDarkTheme(_themeIndex);
+
+  /// 選配色：跟隨 App 時，深色配色存成夜間配色並把 App 切到夜間，淺色反之
+  void _pickTheme(int i) {
+    if (!store.getB('readerFollowApp')) {
+      if (!_isDarkTheme(i)) store.set('lastDayTheme', i);
+      store.set('readerTheme', i);
+      return;
+    }
+    if (_isDarkTheme(i)) {
+      store.set('readerNightTheme', i);
+      if (!_appDark) store.set('themeMode', 'dark');
+    } else {
+      store.set('readerTheme', i);
+      store.set('lastDayTheme', i);
+      if (_appDark) store.set('themeMode', 'light');
+    }
+  }
+
+  /// 夜間按鈕：跟隨 App 時切換整個 App 的日夜，否則只切換閱讀配色
   void _toggleNight() {
     final night = _readerDark;
     if (store.getB('readerFollowApp')) {
       store.set('themeMode', night ? 'light' : 'dark');
-      // 自己選的是深色主題時，切到日間要換回淺色
-      if (night && store.get<int>('readerTheme') == readerThemes.length - 1) {
-        store.set('readerTheme', store.get<int?>('lastDayTheme') ?? 0);
-      }
       return;
     }
     if (night) {
       store.set('readerTheme', store.get<int?>('lastDayTheme') ?? 0);
     } else {
       store.set('lastDayTheme', store.get<int>('readerTheme'));
-      store.set('readerTheme', readerThemes.length - 1);
+      store.set('readerTheme', store.get<int?>('readerNightTheme') ?? readerThemes.length - 1);
     }
   }
+
+  String _title(int i) => ReplaceRules.instance.applyTitle(_book, _chapters[i].title);
 
   ReaderStyle get _style => ReaderStyle(
         fontSize: store.getD('fontSize'),
@@ -309,7 +364,7 @@ class _ReaderPageState extends State<ReaderPage> {
         '${style.paraSpacing}|${style.fontFamily}|${_content.hashCode}';
     if (key == _layoutKey) return;
     _layoutKey = key;
-    _pages = paginate(_chapters[_ci].title, _content ?? '', size, style);
+    _pages = paginate(_title(_ci), _content ?? '', size, style);
     if (_toLast) {
       _pi = _pages.length - 1;
       _pos = _pages[_pi].start;
@@ -324,34 +379,6 @@ class _ReaderPageState extends State<ReaderPage> {
     if (old != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) => old.dispose());
     }
-  }
-
-  /// 自訂閱讀背景／文字顏色：選取它；已選取時再點一下可以改顏色
-  Widget _customThemeChip(ColorScheme cs) {
-    final selected = store.get<int>('readerTheme') == customReaderTheme;
-    final t = readerThemeOf(customReaderTheme, store.settings);
-    return GestureDetector(
-      onTap: () {
-        if (selected || !store.settings.containsKey('readerCustomBg')) {
-          editReaderColors(context);
-        } else {
-          store.set('readerTheme', customReaderTheme);
-        }
-      },
-      child: Container(
-        width: 56,
-        margin: const EdgeInsets.only(right: 10),
-        decoration: BoxDecoration(
-          color: t.$2,
-          shape: BoxShape.circle,
-          border: Border.all(color: selected ? cs.primary : cs.outlineVariant, width: selected ? 3 : 1),
-        ),
-        alignment: Alignment.center,
-        child: store.settings.containsKey('readerCustomBg')
-            ? Icon(Icons.edit, size: 18, color: t.$3)
-            : Icon(Icons.add, color: cs.onSurfaceVariant),
-      ),
-    );
   }
 
   @override
@@ -369,6 +396,10 @@ class _ReaderPageState extends State<ReaderPage> {
             backgroundColor: bg,
             body: Stack(children: [
               Positioned.fill(child: _buildBody(bg, fg)),
+              // 護眼：整個畫面蓋一層暖色
+              if (store.getB('eyeCare'))
+                const Positioned.fill(child: IgnorePointer(child: ColoredBox(color: Color(0x2EFF9A3C)))),
+              if (_auto && !_menu) _buildAutoPill(),
               _buildTopBar(),
               _buildBottomBar(),
               if (!_menu && _aloud.active)
@@ -411,20 +442,19 @@ class _ReaderPageState extends State<ReaderPage> {
     final bottom = media.padding.bottom + 30;
     final style = _style;
 
-    return GestureDetector(
+    // 點擊用 Listener 自己判斷（不參與手勢競爭），長按交給選字
+    return Listener(
       behavior: HitTestBehavior.opaque,
-      onTapUp: (d) {
-        final w = media.size.width;
-        final x = d.globalPosition.dx;
-        if (_menu) {
-          setState(() => _menu = false);
-        } else if (x < w * 0.3) {
-          _turn(-1);
-        } else if (x > w * 0.7) {
-          _turn(1);
-        } else {
-          setState(() => _menu = true);
-        }
+      onPointerDown: (e) {
+        _downAt = e.position;
+        _downTime = DateTime.now();
+      },
+      onPointerUp: (e) {
+        final at = _downAt, time = _downTime;
+        _downAt = null;
+        if (at == null || time == null) return;
+        if ((e.position - at).distance > 14 || DateTime.now().difference(time) > const Duration(milliseconds: 350)) return;
+        _onTap(e.position.dx, media.size.width);
       },
       child: _paged
           ? LayoutBuilder(builder: (context, c) {
@@ -456,6 +486,7 @@ class _ReaderPageState extends State<ReaderPage> {
                 if (_mode == 'curl')
                   CurlPager(
                     key: _curlKey,
+                    book: _spread == 2,
                     itemCount: count,
                     initialPage: _itemOfPage(_pi),
                     onPageChanged: _onPageChanged,
@@ -484,6 +515,121 @@ class _ReaderPageState extends State<ReaderPage> {
             })
           : _scrollView(bg, fg, pad, top, bottom, style),
     );
+  }
+
+  void _onTap(double x, double w) {
+    if (_hasSel) {
+      _clearSel();
+      return;
+    }
+    if (_menu) {
+      setState(() {
+        _menu = false;
+        _panel = false;
+      });
+    } else if (x < w * 0.3) {
+      _turn(-1);
+    } else if (x > w * 0.7) {
+      _turn(1);
+    } else {
+      setState(() => _menu = true);
+    }
+  }
+
+  // ───────────────────────── 選字 ─────────────────────────
+
+  /// 每一頁各自可以長按選字（放在 PageView 外面選不到）
+  Widget _selectable(Widget child) => SelectionArea(
+        onSelectionChanged: (c) {
+          _hasSel = c != null && c.plainText.isNotEmpty;
+          if (_hasSel) _selText = c!.plainText;
+        },
+        contextMenuBuilder: (ctx, st) {
+          _selRegion = st;
+          // 點選單時選取可能已被清掉，先記下來
+          final picked = _selText;
+          return AdaptiveTextSelectionToolbar.buttonItems(
+            anchors: st.contextMenuAnchors,
+            buttonItems: [
+              ContextMenuButtonItem(
+                label: '複製',
+                onPressed: () {
+                  Clipboard.setData(ClipboardData(text: picked));
+                  _clearSel();
+                  toast(context, '已複製');
+                },
+              ),
+              ContextMenuButtonItem(
+                label: '淨化',
+                onPressed: () {
+                  _clearSel();
+                  _purify(picked);
+                },
+              ),
+              ContextMenuButtonItem(
+                label: '從這裡讀',
+                onPressed: () {
+                  _clearSel();
+                  _readFromText(picked);
+                },
+              ),
+            ],
+          );
+        },
+        child: child,
+      );
+
+  void _clearSel() {
+    final r = _selRegion;
+    if (r != null && r.mounted) {
+      r.hideToolbar();
+      r.clearSelection();
+    }
+    FocusManager.instance.primaryFocus?.unfocus();
+    _selRegion = null;
+    _hasSel = false;
+  }
+
+  /// 選到的文字在正文的位置（從目前這頁往後找）
+  int _offsetOf(String t) {
+    final text = _content ?? '';
+    if (t.isEmpty) return -1;
+    final from = _paged && _pages.isNotEmpty ? _pages[_pi.clamp(0, _pages.length - 1)].start : 0;
+    final i = text.indexOf(t, from);
+    return i >= 0 ? i : text.indexOf(t);
+  }
+
+  /// 用選到的文字新增淨化規則，存好後重新套用到本章
+  Future<void> _purify(String t) async {
+    if (t.trim().isEmpty) return;
+    final text = _content ?? '';
+    final at = _offsetOf(t);
+    String? sample;
+    if (at >= 0) {
+      final a = text.lastIndexOf('\n', at) + 1;
+      var b = text.indexOf('\n', at + t.length);
+      if (b < 0) b = text.length;
+      sample = text.substring(a, b);
+    }
+    final rule = await editReplaceRule(context, pattern: t, book: _book, sample: sample);
+    if (rule != null && mounted) {
+      await _open(_ci, pos: _pos);
+      if (mounted) toast(context, '已套用淨化規則「${rule.name}」');
+    }
+  }
+
+  Future<void> _readFromText(String t) async {
+    final at = _offsetOf(t);
+    if (at < 0 || _content == null) return;
+    _stopAuto();
+    await _volKeys.stop(restore: false);
+    _detached = false;
+    if (_speaking && _aloud.ci == _ci) {
+      await _aloud.restartAt(at);
+    } else {
+      await _aloud.start(_book, _chapters, _ci, _content!, at);
+    }
+    if (mounted) setState(() {});
   }
 
   /// 覆蓋翻頁：目前頁固定不動，下一頁從右邊蓋上來
@@ -535,21 +681,21 @@ class _ReaderPageState extends State<ReaderPage> {
             alignment: Alignment.bottomLeft,
             child: Padding(
               padding: const EdgeInsets.only(bottom: 10),
-              child: Text(_chapters[_ci].title, style: dim, maxLines: 1, overflow: TextOverflow.ellipsis),
+              child: Text(_title(_ci), style: dim, maxLines: 1, overflow: TextOverflow.ellipsis),
             ),
           ),
         ),
         Expanded(
           child: _spread == 1
-              ? page(index)
-              : Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              ? _selectable(page(index))
+              : _selectable(Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                   Expanded(child: page(index)),
                   SizedBox(
                     width: gutter,
                     child: Center(child: Container(width: 1, margin: const EdgeInsets.symmetric(vertical: 12), color: fg.withValues(alpha: 0.12))),
                   ),
                   Expanded(child: page(index + 1)),
-                ]),
+                ])),
         ),
         SizedBox(
           height: bottom,
@@ -602,13 +748,15 @@ class _ReaderPageState extends State<ReaderPage> {
         controller: _scroll,
         padding: EdgeInsets.fromLTRB(pad, top, pad, bottom + 40),
         children: [
-          Text(_chapters[_ci].title, style: style.title),
-          SizedBox(height: style.gap * 2),
-          for (final (o, p) in paras) ...[
-            Text.rich(highlightSpan(p, o, _speaking ? _hl : null, _hlColor),
-                key: _paraKeys.putIfAbsent(o, GlobalKey.new), style: style.body, strutStyle: style.bodyStrut),
-            SizedBox(height: style.gap),
-          ],
+          _selectable(Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Text(_title(_ci), style: style.title),
+            SizedBox(height: style.gap * 2),
+            for (final (o, p) in paras) ...[
+              Text.rich(highlightSpan(p, o, _speaking ? _hl : null, _hlColor),
+                  key: _paraKeys.putIfAbsent(o, GlobalKey.new), style: style.body, strutStyle: style.bodyStrut),
+              SizedBox(height: style.gap),
+            ],
+          ])),
           const SizedBox(height: 24),
           Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
             TextButton(
@@ -683,64 +831,454 @@ class _ReaderPageState extends State<ReaderPage> {
     return AnimatedPositioned(
       duration: const Duration(milliseconds: 220),
       curve: Curves.easeOutCubic,
-      bottom: _menu ? MediaQuery.of(context).padding.bottom + 12 : -300,
+      bottom: _menu ? MediaQuery.of(context).padding.bottom + 12 : -520,
       left: 12,
       right: 12,
-      child: Material(
-        color: cs.surfaceContainerLow,
-        elevation: 8,
-        shadowColor: Colors.black26,
-        borderRadius: BorderRadius.circular(26),
-        child: SafeArea(
-          top: false,
-          bottom: false,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(8, 8, 8, 4),
-            child: Column(mainAxisSize: MainAxisSize.min, children: [
-              Row(children: [
-                TextButton(
-                    onPressed: _ci > 0 ? () => _open(_ci - 1) : null,
-                    child: const Text('上一章')),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 620),
+          child: Material(
+            color: cs.surfaceContainerLow,
+            elevation: 8,
+            shadowColor: Colors.black26,
+            borderRadius: BorderRadius.circular(26),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(8, 8, 8, 4),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                AnimatedSize(
+                  duration: const Duration(milliseconds: 200),
+                  curve: Curves.easeOutCubic,
+                  alignment: Alignment.bottomCenter,
+                  child: _panel ? _settingsPanel(cs) : _chapterRow(),
+                ),
+                Row(mainAxisAlignment: MainAxisAlignment.spaceAround, children: [
+                  _MenuButton(icon: Icons.format_list_bulleted, label: '目錄', onTap: _showToc),
+                  _MenuButton(
+                      icon: _speaking ? Icons.graphic_eq : Icons.headphones_outlined,
+                      label: _speaking ? '朗讀頁' : '朗讀',
+                      onTap: _toggleTts),
+                  _MenuButton(
+                    icon: night ? Icons.light_mode_outlined : Icons.dark_mode_outlined,
+                    label: night ? '日間' : '夜間',
+                    onTap: _toggleNight,
+                  ),
+                  _MenuButton(
+                    icon: Icons.text_fields,
+                    label: '設定',
+                    selected: _panel,
+                    onTap: () => setState(() => _panel = !_panel),
+                  ),
+                ]),
+              ]),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _chapterRow() => Row(children: [
+        TextButton(onPressed: _ci > 0 ? () => _open(_ci - 1) : null, child: const Text('上一章')),
+        Expanded(
+          child: Slider(
+            value: _ci.toDouble(),
+            max: (_chapters.length - 1).clamp(0, 1 << 30).toDouble(),
+            divisions: _chapters.length > 1 ? _chapters.length - 1 : null,
+            label: _title(_ci),
+            onChanged: (v) => setState(() => _ci = v.round()),
+            onChangeEnd: (v) => _open(v.round()),
+          ),
+        ),
+        TextButton(onPressed: _ci + 1 < _chapters.length ? () => _open(_ci + 1) : null, child: const Text('下一章')),
+      ]);
+
+  // ───────────────────────── 設定面板 ─────────────────────────
+
+  static const _layouts = [
+    ('寬鬆', 2.2, 1.0, 28.0),
+    ('適中', 1.8, 0.6, 22.0),
+    ('緊湊', 1.5, 0.3, 16.0),
+  ];
+
+  Widget _settingsPanel(ColorScheme cs) {
+    final pill = cs.surfaceContainerHighest;
+    final dim = TextStyle(fontSize: 13.5, color: cs.onSurfaceVariant);
+    Widget label(String s) => SizedBox(width: 46, child: Text(s, style: dim));
+    Widget chip(String text, VoidCallback onTap, {bool selected = false, IconData? icon, Key? key}) => Material(
+          key: key,
+          color: selected ? cs.primaryContainer : pill,
+          borderRadius: BorderRadius.circular(22),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(22),
+            onTap: onTap,
+            child: Container(
+              height: 42,
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              alignment: Alignment.center,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  if (icon != null) ...[
+                    Icon(icon, size: 17, color: selected ? cs.onPrimaryContainer : cs.onSurface),
+                    const SizedBox(width: 6),
+                  ],
+                  Text(text, style: TextStyle(fontSize: 13.5, color: selected ? cs.onPrimaryContainer : cs.onSurface)),
+                ]),
+              ),
+            ),
+          ),
+        );
+    Widget row(List<Widget> children) => Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: Row(children: children),
+        );
+
+    final fs = store.getD('fontSize');
+    final lh = store.getD('lineHeight'), ps = store.getD('paraSpacing'), pd = store.getD('padding');
+    final brightness = store.get<double?>('readerBrightness') ?? _sysBrightness ?? 0.5;
+    final themes = [for (var i = 0; i < readerThemes.length; i++) i, if (store.settings.containsKey('readerCustomBg')) customReaderTheme];
+    final current = _themeIndex;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(10, 4, 10, 6),
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        row([
+          label('亮度'),
+          Expanded(
+            child: Container(
+              height: 42,
+              decoration: BoxDecoration(color: pill, borderRadius: BorderRadius.circular(21)),
+              child: Row(children: [
+                IconButton(
+                  tooltip: '跟隨系統亮度',
+                  visualDensity: VisualDensity.compact,
+                  icon: Icon(Icons.brightness_auto_outlined,
+                      size: 18, color: store.get<double?>('readerBrightness') == null ? cs.primary : cs.onSurfaceVariant),
+                  onPressed: _resetBrightness,
+                ),
                 Expanded(
-                  child: Slider(
-                    value: _ci.toDouble(),
-                    max: (_chapters.length - 1).clamp(0, 1 << 30).toDouble(),
-                    divisions:
-                        _chapters.length > 1 ? _chapters.length - 1 : null,
-                    label: _chapters[_ci].title,
-                    onChanged: (v) => setState(() => _ci = v.round()),
-                    onChangeEnd: (v) => _open(v.round()),
+                  child: SliderTheme(
+                    data: SliderTheme.of(context).copyWith(trackHeight: 3, overlayShape: SliderComponentShape.noOverlay),
+                    child: Slider(value: brightness.clamp(0.0, 1.0), onChanged: _setBrightness),
                   ),
                 ),
-                TextButton(
-                    onPressed: _ci + 1 < _chapters.length
-                        ? () => _open(_ci + 1)
-                        : null,
-                    child: const Text('下一章')),
+                const SizedBox(width: 10),
+                Icon(Icons.light_mode_outlined, size: 20, color: cs.onSurfaceVariant),
+                const SizedBox(width: 12),
               ]),
-              Row(mainAxisAlignment: MainAxisAlignment.spaceAround, children: [
-                _MenuButton(
-                    icon: Icons.format_list_bulleted,
-                    label: '目錄',
-                    onTap: _showToc),
-                _MenuButton(
-                    icon: _speaking
-                        ? Icons.graphic_eq
-                        : Icons.headphones_outlined,
-                    label: _speaking ? '朗讀頁' : '朗讀',
-                    onTap: _toggleTts),
-                _MenuButton(
-                    icon: Icons.text_fields, label: '外觀', onTap: _showStyle),
-                _MenuButton(
-                  icon: night
-                      ? Icons.light_mode_outlined
-                      : Icons.dark_mode_outlined,
-                  label: night ? '日間' : '夜間',
-                  onTap: _toggleNight,
+            ),
+          ),
+          const SizedBox(width: 10),
+          Text('護眼', style: dim),
+          Transform.scale(
+            scale: 0.8,
+            child: Switch(value: store.getB('eyeCare'), onChanged: (v) => store.set('eyeCare', v)),
+          ),
+        ]),
+        row([
+          label('字號'),
+          Expanded(
+            flex: 5,
+            child: Container(
+              height: 42,
+              decoration: BoxDecoration(color: pill, borderRadius: BorderRadius.circular(21)),
+              child: Row(children: [
+                IconButton(
+                  tooltip: '縮小字',
+                  icon: const Icon(Icons.remove, size: 20),
+                  onPressed: fs <= 12 ? null : () => store.set('fontSize', (fs - 1).roundToDouble()),
+                ),
+                Expanded(child: Text('${fs.round()}', textAlign: TextAlign.center, style: const TextStyle(fontSize: 15))),
+                IconButton(
+                  tooltip: '放大字',
+                  icon: const Icon(Icons.add, size: 20),
+                  onPressed: fs >= 36 ? null : () => store.set('fontSize', (fs + 1).roundToDouble()),
                 ),
               ]),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(flex: 4, child: chip('字體與間距', _showSpacing)),
+        ]),
+        row([
+          label('布局'),
+          for (final (name, l, p, m) in _layouts) ...[
+            Expanded(
+              child: chip('$name排版', () {
+                store.set('lineHeight', l);
+                store.set('paraSpacing', p);
+                store.set('padding', m);
+              }, selected: (lh - l).abs() < 0.01 && (ps - p).abs() < 0.01 && (pd - m).abs() < 0.5),
+            ),
+            const SizedBox(width: 8),
+          ],
+          SizedBox(width: 58, child: chip('更多', _showSpacing)),
+        ]),
+        row([
+          label('背景'),
+          Expanded(
+            child: SizedBox(
+              height: 48,
+              child: ListView(scrollDirection: Axis.horizontal, children: [
+                for (final i in themes) _themeDot(i, i == current, cs),
+              ]),
+            ),
+          ),
+          const SizedBox(width: 6),
+          SizedBox(width: 58, child: chip('更多', () => editReaderColors(context).then((_) => _pickTheme(customReaderTheme)))),
+        ]),
+        row([
+          Expanded(child: chip(_auto ? '停止自動' : '自動閱讀', _toggleAuto, icon: Icons.slow_motion_video, selected: _auto)),
+          const SizedBox(width: 8),
+          Expanded(child: chip('翻頁設定', _showPageSettings, icon: Icons.auto_stories_outlined)),
+          const SizedBox(width: 8),
+          Expanded(child: chip('更多設定', _showMoreSettings, icon: Icons.tune)),
+        ]),
+      ]),
+    );
+  }
+
+  Widget _themeDot(int i, bool selected, ColorScheme cs) {
+    final t = readerThemeOf(i, store.settings);
+    return Padding(
+      padding: const EdgeInsets.only(right: 10),
+      child: Tooltip(
+        message: i == customReaderTheme ? '自訂' : t.$1,
+        child: GestureDetector(
+          onTap: () => _pickTheme(i),
+          child: Container(
+            width: 46,
+            height: 46,
+            decoration: BoxDecoration(
+              color: t.$2,
+              shape: BoxShape.circle,
+              border: Border.all(color: selected ? cs.primary : cs.outlineVariant, width: selected ? 2.5 : 1),
+            ),
+            alignment: Alignment.center,
+            child: selected
+                ? Icon(Icons.check, size: 20, color: t.$3)
+                : Text(i == customReaderTheme ? '自' : '文', style: TextStyle(color: t.$3, fontSize: 13, fontWeight: FontWeight.w700)),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _initBrightness() async {
+    try {
+      _sysBrightness = await ScreenBrightness.instance.system;
+      final b = store.get<double?>('readerBrightness');
+      if (b != null) await ScreenBrightness.instance.setApplicationScreenBrightness(b);
+    } catch (_) {}
+  }
+
+  Future<void> _setBrightness(double v) async {
+    await store.set('readerBrightness', v);
+    try {
+      await ScreenBrightness.instance.setApplicationScreenBrightness(v);
+    } catch (_) {}
+  }
+
+  Future<void> _resetBrightness() async {
+    store.settings.remove('readerBrightness');
+    await store.set('_', null);
+    try {
+      await ScreenBrightness.instance.resetApplicationScreenBrightness();
+    } catch (_) {}
+  }
+
+  /// 設定用的底部表單（跟著 store 即時更新）
+  void _sheet(String title, List<Widget> Function(ColorScheme cs) children) {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (c) => ListenableBuilder(
+        listenable: store,
+        builder: (c, _) => SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+              Text(title, style: Theme.of(c).textTheme.titleMedium),
+              const SizedBox(height: 8),
+              ...children(Theme.of(c).colorScheme),
             ]),
           ),
+        ),
+      ),
+    );
+  }
+
+  Widget _slider(String label, String key, double min, double max, int div, String Function(double) fmt) => Row(children: [
+        SizedBox(width: 56, child: Text(label)),
+        Expanded(
+          child: Slider(
+            value: store.getD(key).clamp(min, max),
+            min: min,
+            max: max,
+            divisions: div,
+            label: fmt(store.getD(key)),
+            onChanged: (v) => store.set(key, v),
+          ),
+        ),
+        SizedBox(width: 40, child: Text(fmt(store.getD(key)), textAlign: TextAlign.end)),
+      ]);
+
+  void _showSpacing() => _sheet('字體與間距', (cs) => [
+        _slider('字級', 'fontSize', 12, 36, 24, (v) => v.round().toString()),
+        _slider('行距', 'lineHeight', 1.2, 2.8, 16, (v) => v.toStringAsFixed(1)),
+        _slider('段距', 'paraSpacing', 0, 2, 20, (v) => v.toStringAsFixed(1)),
+        _slider('邊距', 'padding', 8, 48, 20, (v) => v.round().toString()),
+      ]);
+
+  Widget _volumeSwitch() => SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        secondary: const Icon(Icons.volume_up_outlined),
+        title: const Text('音量鍵翻頁'),
+        subtitle: const Text('音量－下一頁，音量＋上一頁（朗讀時不作用）'),
+        value: store.getB('volumeKeyTurn'),
+        onChanged: (v) async {
+          await store.set('volumeKeyTurn', v);
+          if (v && !_speaking) {
+            await _volKeys.start();
+          } else {
+            await _volKeys.stop();
+          }
+        },
+      );
+
+  void _showPageSettings() => _sheet('翻頁設定', (cs) => [
+        Wrap(spacing: 8, runSpacing: 8, children: [
+          for (final (v, l, icon) in const [
+            ('slide', '滑動', Icons.swipe_outlined),
+            ('cover', '覆蓋', Icons.layers_outlined),
+            ('curl', '仿真', Icons.auto_stories_outlined),
+            ('scroll', '捲動', Icons.swap_vert),
+            ('none', '無', Icons.crop_portrait),
+          ])
+            ChoiceChip(
+              avatar: Icon(icon, size: 18),
+              label: Text(l),
+              selected: _mode == v,
+              onSelected: (_) {
+                _stopAuto();
+                store.set('pageMode', v);
+                _layoutKey = '';
+              },
+            ),
+        ]),
+        const SizedBox(height: 8),
+        _volumeSwitch(),
+        if (_paged)
+          _slider('自動翻頁', 'autoReadSec', 3, 60, 57, (v) => '${v.round()} 秒')
+        else
+          _slider('自動捲動', 'autoScrollSpeed', 10, 200, 19, (v) => v.round().toString()),
+      ]);
+
+  void _showMoreSettings() => _sheet('更多設定', (cs) => [
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          secondary: const Icon(Icons.brightness_6_outlined),
+          title: const Text('跟隨 App 的日夜模式'),
+          subtitle: const Text('App 是夜間就用夜間配色；在閱讀頁切換日夜也會一起切換 App'),
+          value: store.getB('readerFollowApp'),
+          onChanged: (v) => store.set('readerFollowApp', v),
+        ),
+        _volumeSwitch(),
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.cleaning_services_outlined),
+          title: const Text('淨化規則'),
+          subtitle: Text('已啟用 ${ReplaceRules.instance.rules.where((r) => r.isEnabled).length} 條；閱讀時長按選字也能新增'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () async {
+            Navigator.pop(context);
+            await Navigator.push(context, MaterialPageRoute(builder: (_) => const ReplaceRulesPage()));
+            if (mounted) await _open(_ci, pos: _pos);
+          },
+        ),
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.palette_outlined),
+          title: const Text('自訂背景與文字顏色'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () async {
+            Navigator.pop(context);
+            await editReaderColors(context);
+            _pickTheme(customReaderTheme);
+          },
+        ),
+      ]);
+
+  // ───────────────────────── 自動閱讀 ─────────────────────────
+
+  void _toggleAuto() => _auto ? _stopAuto() : _startAuto();
+
+  void _startAuto() {
+    if (_speaking) {
+      toast(context, '朗讀中不能自動閱讀');
+      return;
+    }
+    _autoTimer?.cancel();
+    if (_paged) {
+      _autoTimer = Timer.periodic(Duration(seconds: store.getD('autoReadSec').round().clamp(3, 60)), (_) {
+        if (!mounted || _menu || _loading) return;
+        if (_ci + 1 >= _chapters.length && _pi >= _pages.length - _spread) {
+          _stopAuto();
+          return;
+        }
+        _turn(1);
+      });
+    } else {
+      _autoTimer = Timer.periodic(const Duration(milliseconds: 32), (_) {
+        if (!mounted || _menu || _loading || !_scroll.hasClients) return;
+        final max = _scroll.position.maxScrollExtent;
+        if (_scroll.offset >= max - 1) {
+          _ci + 1 < _chapters.length ? _open(_ci + 1) : _stopAuto();
+          return;
+        }
+        _scroll.jumpTo((_scroll.offset + store.getD('autoScrollSpeed') * 0.032).clamp(0, max));
+      });
+    }
+    setState(() {
+      _menu = false;
+      _panel = false;
+    });
+  }
+
+  void _stopAuto() {
+    if (_autoTimer == null) return;
+    _autoTimer?.cancel();
+    _autoTimer = null;
+    if (mounted) setState(() {});
+  }
+
+  Widget _buildAutoPill() {
+    final cs = Theme.of(context).colorScheme;
+    final paged = _paged;
+    final key = paged ? 'autoReadSec' : 'autoScrollSpeed';
+    final v = store.getD(key);
+    void change(double d) {
+      final n = paged ? (v + d).clamp(3, 60).toDouble() : (v + d * 10).clamp(10, 200).toDouble();
+      store.set(key, n);
+      if (paged) _startAuto();
+    }
+
+    final fg = cs.onInverseSurface;
+    return Positioned(
+      left: 0,
+      right: 0,
+      bottom: MediaQuery.of(context).padding.bottom + 40,
+      child: Center(
+        child: Material(
+          color: cs.inverseSurface.withValues(alpha: 0.88),
+          borderRadius: BorderRadius.circular(22),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            IconButton(icon: Icon(Icons.remove, size: 18, color: fg), onPressed: () => change(paged ? 1 : -1), tooltip: '慢一點'),
+            Text(paged ? '自動翻頁・${v.round()} 秒' : '自動捲動・${v.round()}', style: TextStyle(color: fg, fontSize: 13)),
+            IconButton(icon: Icon(Icons.add, size: 18, color: fg), onPressed: () => change(paged ? -1 : 1), tooltip: '快一點'),
+            IconButton(icon: Icon(Icons.close, size: 18, color: fg), onPressed: _stopAuto, tooltip: '停止自動閱讀'),
+          ]),
         ),
       ),
     );
@@ -805,130 +1343,6 @@ class _ReaderPageState extends State<ReaderPage> {
     );
   }
 
-  void _showStyle() {
-    setState(() => _menu = false);
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      builder: (c) => ListenableBuilder(
-        listenable: store,
-        builder: (_, __) {
-          final cs = Theme.of(context).colorScheme;
-          Widget slider(String label, String key, double min, double max,
-                  int div, String Function(double) fmt) =>
-              Row(children: [
-                SizedBox(width: 56, child: Text(label)),
-                Expanded(
-                  child: Slider(
-                    value: store.getD(key).clamp(min, max),
-                    min: min,
-                    max: max,
-                    divisions: div,
-                    label: fmt(store.getD(key)),
-                    onChanged: (v) => store.set(key, v),
-                  ),
-                ),
-                SizedBox(
-                    width: 40,
-                    child:
-                        Text(fmt(store.getD(key)), textAlign: TextAlign.end)),
-              ]);
-          return SafeArea(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
-              child: Column(mainAxisSize: MainAxisSize.min, children: [
-                slider(
-                    '字級', 'fontSize', 12, 36, 24, (v) => v.round().toString()),
-                slider('行距', 'lineHeight', 1.2, 2.8, 16,
-                    (v) => v.toStringAsFixed(1)),
-                slider(
-                    '段距', 'paraSpacing', 0, 2, 20, (v) => v.toStringAsFixed(1)),
-                slider('邊距', 'padding', 8, 48, 20, (v) => v.round().toString()),
-                const SizedBox(height: 8),
-                SizedBox(
-                  height: 56,
-                  child: ListView(scrollDirection: Axis.horizontal, children: [
-                    for (var i = 0; i < readerThemes.length; i++)
-                      GestureDetector(
-                        onTap: () => store.set('readerTheme', i),
-                        child: Container(
-                          width: 56,
-                          margin: const EdgeInsets.only(right: 10),
-                          decoration: BoxDecoration(
-                            color: readerThemes[i].$2,
-                            shape: BoxShape.circle,
-                            border: Border.all(
-                              color: store.get<int>('readerTheme') == i
-                                  ? cs.primary
-                                  : cs.outlineVariant,
-                              width: store.get<int>('readerTheme') == i ? 3 : 1,
-                            ),
-                          ),
-                          alignment: Alignment.center,
-                          child: Text('文',
-                              style: TextStyle(
-                                  color: readerThemes[i].$3,
-                                  fontWeight: FontWeight.w700)),
-                        ),
-                      ),
-                    _customThemeChip(cs),
-                  ]),
-                ),
-                const SizedBox(height: 12),
-                SizedBox(
-                  width: double.infinity,
-                  child: SegmentedButton<String>(
-                    showSelectedIcon: false,
-                    segments: const [
-                      ButtonSegment(value: 'slide', label: Text('滑動')),
-                      ButtonSegment(value: 'cover', label: Text('覆蓋')),
-                      ButtonSegment(value: 'curl', label: Text('仿真')),
-                      ButtonSegment(value: 'scroll', label: Text('捲動')),
-                      ButtonSegment(value: 'none', label: Text('無')),
-                    ],
-                    selected: {_mode},
-                    onSelectionChanged: (v) {
-                      store.set('pageMode', v.first);
-                      _layoutKey = '';
-                    },
-                  ),
-                ),
-                const SizedBox(height: 8),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  dense: true,
-                  secondary: const Icon(Icons.brightness_6_outlined),
-                  title: const Text('跟隨 App 的日夜模式'),
-                  subtitle: Text(store.getB('readerFollowApp') && _appDark
-                      ? 'App 現在是夜間，閱讀用夜間配色；上面選的配色在日間使用'
-                      : 'App 切到夜間時，閱讀也自動換成夜間配色'),
-                  value: store.getB('readerFollowApp'),
-                  onChanged: (v) => store.set('readerFollowApp', v),
-                ),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  dense: true,
-                  secondary: const Icon(Icons.volume_up_outlined),
-                  title: const Text('音量鍵翻頁'),
-                  subtitle: const Text('音量－下一頁，音量＋上一頁（朗讀時不作用）'),
-                  value: store.getB('volumeKeyTurn'),
-                  onChanged: (v) async {
-                    await store.set('volumeKeyTurn', v);
-                    if (v && !_speaking) {
-                      await _volKeys.start();
-                    } else {
-                      await _volKeys.stop();
-                    }
-                  },
-                ),
-              ]),
-            ),
-          );
-        },
-      ),
-    );
-  }
-
   // ───────────────────────── 朗讀 ─────────────────────────
 
   Future<void> _toggleTts() async {
@@ -942,6 +1356,7 @@ class _ReaderPageState extends State<ReaderPage> {
 
   Future<void> _startTts() async {
     if (_content == null) return;
+    _stopAuto();
     // 朗讀時音量鍵要拿來調音量；監聽音量會改動音訊工作階段，先停掉
     await _volKeys.stop(restore: false);
     final from = _paged && _pages.isNotEmpty ? _pages[_pi.clamp(0, _pages.length - 1)].start : _pos;
@@ -1045,8 +1460,16 @@ class _ReaderPageState extends State<ReaderPage> {
     for (final k in _paraKeys.keys) {
       if (k <= off && (paraOff == null || k > paraOff)) paraOff = k;
     }
-    final rp = paraOff == null ? null : _paraKeys[paraOff]?.currentContext?.findRenderObject();
-    if (rp is! RenderParagraph || !rp.attached) return;
+    // 可選字時 Text 外面還包了一層，往下找真正的段落
+    RenderParagraph? para(RenderObject? r) {
+      if (r is RenderParagraph) return r;
+      RenderParagraph? out;
+      r?.visitChildren((c) => out ??= para(c));
+      return out;
+    }
+
+    final rp = paraOff == null ? null : para(_paraKeys[paraOff]?.currentContext?.findRenderObject());
+    if (rp == null || !rp.attached) return;
     final viewport = RenderAbstractViewport.maybeOf(rp);
     if (viewport == null) return;
     final caret = rp.getOffsetForCaret(TextPosition(offset: (off - paraOff!).clamp(0, rp.text.toPlainText().length)), Rect.zero).dy;
@@ -1128,8 +1551,9 @@ class _MenuButton extends StatelessWidget {
   final IconData icon;
   final String label;
   final VoidCallback onTap;
+  final bool selected;
   const _MenuButton(
-      {required this.icon, required this.label, required this.onTap});
+      {required this.icon, required this.label, required this.onTap, this.selected = false});
 
   @override
   Widget build(BuildContext context) {
@@ -1139,9 +1563,9 @@ class _MenuButton extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
-          Icon(icon),
+          Icon(icon, color: selected ? Theme.of(context).colorScheme.primary : null),
           const SizedBox(height: 4),
-          Text(label, style: const TextStyle(fontSize: 12)),
+          Text(label, style: TextStyle(fontSize: 12, color: selected ? Theme.of(context).colorScheme.primary : null)),
         ]),
       ),
     );

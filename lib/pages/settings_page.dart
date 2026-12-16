@@ -16,6 +16,11 @@ import '../store.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'cookie_page.dart';
+import 'explore_page.dart';
+import 'replace_rules_page.dart';
+import 'rss_page.dart';
+import 'sources_page.dart';
+import '../services/replace_rules.dart';
 
 /// 「我的」：外觀、WebDAV 同步、資料管理
 class SettingsPage extends StatefulWidget {
@@ -26,6 +31,8 @@ class SettingsPage extends StatefulWidget {
 }
 
 class _SettingsPageState extends State<SettingsPage> {
+  Set<int> get _hidden => (AppStore.instance.get<List?>('hiddenTabs') ?? const []).whereType<num>().map((e) => e.toInt()).toSet();
+
   AppStore get store => AppStore.instance;
   int? _cacheBytes;
   bool _busy = false;
@@ -199,6 +206,51 @@ class _SettingsPageState extends State<SettingsPage> {
                   onSelectionChanged: (v) => store.set('navLabels', v.first),
                 ),
               ),
+            ),
+            ListTile(
+              leading: const Icon(Icons.tab_outlined),
+              title: const Text('導覽列分頁'),
+              subtitle: Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Wrap(spacing: 8, children: [
+                  for (final (i, name) in const [(1, '發現'), (2, '訂閱'), (3, '書源')])
+                    FilterChip(
+                      label: Text(name),
+                      selected: !_hidden.contains(i),
+                      onSelected: (on) {
+                        final h = {..._hidden};
+                        on ? h.remove(i) : h.add(i);
+                        store.set('hiddenTabs', h.toList()..sort());
+                      },
+                    ),
+                ]),
+              ),
+            ),
+          ]),
+          if (_hidden.isNotEmpty)
+            GroupCard(children: [
+              for (final (i, name, icon, page) in [
+                (1, '發現', Icons.explore_outlined, () => const ExplorePage()),
+                (2, '訂閱', Icons.rss_feed_outlined, () => const RssPage()),
+                (3, '書源', Icons.hub_outlined, () => const SourcesPage()),
+              ])
+                if (_hidden.contains(i))
+                  ListTile(
+                    leading: Icon(icon),
+                    title: Text(name),
+                    subtitle: const Text('已從導覽列隱藏'),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => page())),
+                  ),
+            ]),
+          const SectionTitle('閱讀'),
+          GroupCard(children: [
+            ListTile(
+              leading: const Icon(Icons.cleaning_services_outlined),
+              title: const Text('淨化規則'),
+              subtitle: Text('已啟用 ${ReplaceRules.instance.rules.where((r) => r.isEnabled).length} 條・把正文的廣告、雜訊換掉或刪掉'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ReplaceRulesPage())),
             ),
           ]),
           const SectionTitle('朗讀'),

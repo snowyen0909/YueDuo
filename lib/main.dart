@@ -107,37 +107,50 @@ class _HomePageState extends State<HomePage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      extendBody: true,
-      body: Stack(children: [
-        Positioned.fill(
-            child: IndexedStack(
-          index: _tab,
-          children: [
-            const BookshelfPage(),
-            _opened.contains(1) ? const ExplorePage() : const SizedBox(),
-            _opened.contains(2) ? const RssPage() : const SizedBox(),
-            _opened.contains(3) ? const SourcesPage() : const SizedBox(),
-            _opened.contains(4) ? const SettingsPage() : const SizedBox(),
-          ],
-        )),
-        // 朗讀中：導覽列上方的迷你播放器
-        Positioned(
-          left: 16,
-          bottom: MediaQuery.of(context).padding.bottom + 84,
-          child: const MiniPlayer(),
-        ),
-      ]),
-      bottomNavigationBar: _FloatingNav(
-        index: _tab,
-        items: _items,
-        onTap: (i) => setState(() {
-          _tab = i;
-          _opened.add(i);
-        }),
-      ),
+    return ListenableBuilder(
+      listenable: AppStore.instance,
+      builder: (context, _) {
+        final visible = visibleTabs();
+        if (!visible.contains(_tab)) _tab = 0;
+        return Scaffold(
+          extendBody: true,
+          body: Stack(children: [
+            Positioned.fill(
+                child: IndexedStack(
+              index: _tab,
+              children: [
+                const BookshelfPage(),
+                _opened.contains(1) ? const ExplorePage() : const SizedBox(),
+                _opened.contains(2) ? const RssPage() : const SizedBox(),
+                _opened.contains(3) ? const SourcesPage() : const SizedBox(),
+                _opened.contains(4) ? const SettingsPage() : const SizedBox(),
+              ],
+            )),
+            // 朗讀中：導覽列上方的迷你播放器
+            Positioned(
+              left: 16,
+              bottom: MediaQuery.of(context).padding.bottom + 84,
+              child: const MiniPlayer(),
+            ),
+          ]),
+          bottomNavigationBar: _FloatingNav(
+            index: visible.indexOf(_tab),
+            items: [for (final i in visible) _items[i]],
+            onTap: (k) => setState(() {
+              _tab = visible[k];
+              _opened.add(_tab);
+            }),
+          ),
+        );
+      },
     );
   }
+}
+
+/// 導覽列要顯示的分頁（書架與我的一定顯示；發現、訂閱、書源可以在設定裡關掉）
+List<int> visibleTabs() {
+  final hidden = (AppStore.instance.get<List?>('hiddenTabs') ?? const []).whereType<num>().map((e) => e.toInt()).toSet();
+  return [for (var i = 0; i < 5; i++) if (i == 0 || i == 4 || !hidden.contains(i)) i];
 }
 
 /// 浮在畫面底部的墨色膠囊導覽列

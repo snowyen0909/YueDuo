@@ -10,6 +10,7 @@ import '../store.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'book_detail_page.dart';
+import 'shelf_manage_page.dart';
 import 'reader_launcher.dart';
 import 'search_page.dart';
 
@@ -145,6 +146,12 @@ class _BookshelfPageState extends State<BookshelfPage> {
                     child: SectionTitle(
                       '我的書架　${shelf.length}',
                       trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                        IconButton(
+                          tooltip: '書架管理',
+                          visualDensity: VisualDensity.compact,
+                          icon: const Icon(Icons.checklist, size: 20),
+                          onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ShelfManagePage())),
+                        ),
                         IconButton(
                           tooltip: grid ? '清單' : '書封',
                           visualDensity: VisualDensity.compact,

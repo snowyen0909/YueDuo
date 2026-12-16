@@ -5,6 +5,8 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'services/replace_rules.dart';
+
 import 'engine/analyze_url.dart';
 import 'engine/cookie_store.dart';
 import 'engine/kv_store.dart';
@@ -37,6 +39,8 @@ class AppStore extends ChangeNotifier {
     'readerTheme': 0,
     'readerFollowApp': true, // 閱讀器跟著 App 的日夜模式
     'pageMode': 'slide', // slide / cover / scroll / none
+    'autoReadSec': 15.0, // 自動翻頁間隔（秒）
+    'autoScrollSpeed': 30.0, // 自動捲動速度（每秒像素）
     'ttsRate': 0.5,
     'ttsPitch': 1.0,
     'ttsVolume': 1.0,
@@ -79,6 +83,7 @@ class AppStore extends ChangeNotifier {
 
     await CookieStore.instance.load();
     await KvStore.instance.load();
+    await ReplaceRules.instance.load();
     final p = await SharedPreferences.getInstance();
     try {
       sources = BookSource.parseList(p.getString('sources') ?? '[]');

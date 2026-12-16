@@ -372,6 +372,38 @@ class _MangaPageState extends State<MangaPage> {
                       ),
                     ]),
                   ),
+                if (_mode != 'scroll')
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(4, 4, 4, 0),
+                    child: Row(children: [
+                      Expanded(
+                        child: SwitchListTile(
+                          dense: true,
+                          contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+                          title: const Text('音量鍵翻頁'),
+                          value: AppStore.instance.getB('volumeKeyTurn'),
+                          onChanged: (v) async {
+                            await AppStore.instance.set('volumeKeyTurn', v);
+                            v ? await _volKeys.start() : await _volKeys.stop();
+                            if (mounted) setState(() {});
+                          },
+                        ),
+                      ),
+                      if (_wide)
+                        Expanded(
+                          child: SwitchListTile(
+                            dense: true,
+                            contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+                            title: const Text('橫放雙頁'),
+                            value: _spreadOn,
+                            onChanged: (v) {
+                              AppStore.instance.set('mangaSpread', v);
+                              setState(() {});
+                            },
+                          ),
+                        ),
+                    ]),
+                  ),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
                   child: Row(children: [
@@ -438,7 +470,7 @@ class _MangaPageState extends State<MangaPage> {
     );
   }
 
-  Widget _pageImage(int ch, int index, String url, Map<String, String> headers, {bool zoom = true}) {
+  Widget _pageImage(int ch, int index, String url, Map<String, String> headers, {bool zoom = true, Alignment align = Alignment.center}) {
     final img = Image.network(
       url,
       headers: _imgHeaders[url] ?? {...headers, 'Referer': widget.chapters[ch].url},
@@ -453,8 +485,40 @@ class _MangaPageState extends State<MangaPage> {
       loadingBuilder: (_, child, p) => p == null ? child : const Center(child: CircularProgressIndicator(color: Colors.white38)),
       errorBuilder: (_, __, ___) => const Center(child: Text('圖片載入失敗', style: TextStyle(color: Colors.white38))),
     );
-    final page = ColoredBox(color: Colors.black, child: Center(child: img));
+    final page = ColoredBox(color: Colors.black, child: Align(alignment: align, child: img));
     return zoom ? InteractiveViewer(maxScale: 3, child: page) : page;
+  }
+
+  /// iPad 橫放：翻頁模式一次顯示兩張（可在選單關掉）
+  bool get _wide {
+    final size = MediaQuery.of(context).size;
+    return size.width >= 700 && size.width > size.height * 1.05;
+  }
+
+  bool get _spreadOn => AppStore.instance.get<bool?>('mangaSpread') ?? true;
+  int get _sp => _mode != 'scroll' && _wide && _spreadOn ? 2 : 1;
+  int _lastSp = 1;
+
+  /// 一個畫面（並排時兩張；右→左時第一張放右邊）
+  Widget _spreadAt(int k, List<(int, int, String)> flat, Map<String, String> headers, {required bool zoom}) {
+    final sp = _sp;
+    final a = k * sp;
+    if (a >= flat.length) return _endPage();
+    if (sp == 1) {
+      final (ch, _, url) = flat[a];
+      return _pageImage(ch, a, url, headers, zoom: zoom);
+    }
+    Widget one(int i, Alignment align) {
+      if (i >= flat.length) return const ColoredBox(color: Colors.black);
+      final (ch, _, url) = flat[i];
+      return _pageImage(ch, i, url, headers, zoom: false, align: align);
+    }
+    final rtl = _isRtl;
+    final row = Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Expanded(child: one(rtl ? a + 1 : a, Alignment.centerRight)),
+      Expanded(child: one(rtl ? a : a + 1, Alignment.centerLeft)),
+    ]);
+    return zoom ? InteractiveViewer(maxScale: 3, child: row) : row;
   }
 
   void _onPaged(int i, List<(int, int, String)> flat, Map<String, String> headers) {
@@ -489,64 +553,61 @@ class _MangaPageState extends State<MangaPage> {
   Widget _pagedView(Map<String, String> headers) {
     final flat = _flat;
     final rtl = _isRtl;
+    final sp = _sp;
+    if (sp != _lastSp) {
+      // 轉橫轉直、開關雙頁：重建翻頁器
+      _lastSp = sp;
+      final old = _pc;
+      _pc = null;
+      if (old != null) WidgetsBinding.instance.addPostFrameCallback((_) => old.dispose());
+      _curlGen++;
+    }
+    final count = (flat.length / sp).ceil() + 1;
+    void paged(int k) => _onPaged((k * sp).clamp(0, flat.length), flat, headers);
+    void onTap(TapUpDetails d) {
+      final w = MediaQuery.of(context).size.width;
+      final x = d.globalPosition.dx;
+      if (x > w * 0.3 && x < w * 0.7) {
+        setState(() => _menu = !_menu);
+      } else {
+        // 點右側：左→右模式往後翻；右→左模式往前翻
+        final right = x >= w * 0.7;
+        _turn(right == !rtl ? 1 : -1);
+      }
+    }
+
     if (_isCurl) {
       // 右→左：把整個翻頁器左右鏡像，頁面內容再鏡像回來；
       // 這樣捲頁效果、拖曳方向都反過來，圖片仍是正的
       Widget mirror(Widget w) => rtl ? Transform.flip(flipX: true, child: w) : w;
       return GestureDetector(
-        onTapUp: (d) {
-          final w = MediaQuery.of(context).size.width;
-          final x = d.globalPosition.dx;
-          if (x > w * 0.3 && x < w * 0.7) {
-            setState(() => _menu = !_menu);
-          } else {
-            final right = x >= w * 0.7;
-            _turn(right == !rtl ? 1 : -1);
-          }
-        },
+        onTapUp: onTap,
         child: Stack(children: [
           if (flat.isEmpty)
             _endPage()
           else
             mirror(CurlPager(
               key: ValueKey('curl$_curlGen'),
-              initialPage: _flatIndex.clamp(0, flat.length),
-              itemCount: flat.length + 1,
-              onPageChanged: (i) => _onPaged(i, flat, headers),
-              itemBuilder: (_, i) {
-                if (i >= flat.length) return mirror(_endPage());
-                final (ch, _, url) = flat[i];
-                return mirror(_pageImage(ch, i, url, headers, zoom: false));
-              },
+              book: sp == 2,
+              initialPage: (_flatIndex ~/ sp).clamp(0, count - 1),
+              itemCount: count,
+              onPageChanged: paged,
+              itemBuilder: (_, k) => mirror(_spreadAt(k, flat, headers, zoom: false)),
             )),
           _pageCounter(flat),
         ]),
       );
     }
-    _pc ??= PageController(initialPage: _flatIndex.clamp(0, flat.isEmpty ? 0 : flat.length - 1));
+    _pc ??= PageController(initialPage: (_flatIndex ~/ sp).clamp(0, flat.isEmpty ? 0 : count - 1));
     return GestureDetector(
-      onTapUp: (d) {
-        final w = MediaQuery.of(context).size.width;
-        final x = d.globalPosition.dx;
-        if (x > w * 0.3 && x < w * 0.7) {
-          setState(() => _menu = !_menu);
-        } else {
-          // 點右側：左→右模式往後翻；右→左模式往前翻
-          final right = x >= w * 0.7;
-          _turn(right == !rtl ? 1 : -1);
-        }
-      },
+      onTapUp: onTap,
       child: Stack(children: [
         PageView.builder(
           controller: _pc,
           reverse: rtl,
-          itemCount: flat.length + 1,
-          onPageChanged: (i) => _onPaged(i, flat, headers),
-          itemBuilder: (_, i) {
-            if (i >= flat.length) return _endPage();
-            final (ch, _, url) = flat[i];
-            return _pageImage(ch, i, url, headers);
-          },
+          itemCount: count,
+          onPageChanged: paged,
+          itemBuilder: (_, k) => _spreadAt(k, flat, headers, zoom: true),
         ),
         _pageCounter(flat),
       ]),

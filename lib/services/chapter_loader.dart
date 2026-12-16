@@ -4,11 +4,16 @@ import '../engine/web_book.dart';
 import '../models/book.dart';
 import '../store.dart';
 import 'book_cache.dart';
+import 'replace_rules.dart';
 
 class ChapterLoader {
   static final _mem = <String, String>{};
 
-  static Future<String> load(Book book, List<BookChapter> chapters, int i, {bool refresh = false}) async {
+  /// 正文（已套用淨化規則）
+  static Future<String> load(Book book, List<BookChapter> chapters, int i, {bool refresh = false}) async =>
+      ReplaceRules.instance.applyContent(book, await _raw(book, chapters, i, refresh: refresh));
+
+  static Future<String> _raw(Book book, List<BookChapter> chapters, int i, {bool refresh = false}) async {
     final ch = chapters[i];
     if (!refresh || book.origin == 'local') {
       final m = _mem[ch.url];

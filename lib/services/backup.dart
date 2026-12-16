@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 import '../models/book.dart';
 import '../models/book_source.dart';
 import '../store.dart';
+import 'replace_rules.dart';
 
 /// 備份檔（書源、書架、設定）。WebDAV、iCloud 雲碟／檔案 App 共用同一種格式。
 class Backup {
@@ -21,6 +22,7 @@ class Backup {
       'sources': s.sources.map((e) => e.toJson()).toList(),
       'shelf': s.shelf.map((e) => e.toJson()).toList(),
       'settings': s.exportSettings(),
+      'replaceRules': ReplaceRules.instance.rules.map((e) => e.toJson()).toList(),
     };
   }
 
@@ -48,6 +50,7 @@ class Backup {
       }
     }
     if (data['settings'] is Map) s.importSettings(Map<String, dynamic>.from(data['settings']));
+    if (data['replaceRules'] is List) await ReplaceRules.instance.import(jsonEncode(data['replaceRules']));
     await s.saveSources();
     await s.saveShelf();
     return (sources.length, books.length);
@@ -60,11 +63,14 @@ class Backup {
   }
 
   /// 存到使用者選的位置（iPhone 會跳出「儲存到檔案」，可以選 iCloud 雲碟）。回傳 false 代表取消。
-  static Future<bool> saveToFiles() async {
-    final bytes = Uint8List.fromList(utf8.encode(encode()));
+  static Future<bool> saveToFiles() => saveText(fileName(), encode(), title: '儲存備份');
+
+  /// 把一段文字存成檔案（書源、淨化規則匯出共用）。回傳 false 代表取消。
+  static Future<bool> saveText(String name, String text, {String title = '儲存檔案'}) async {
+    final bytes = Uint8List.fromList(utf8.encode(text));
     final path = await FilePicker.saveFile(
-      dialogTitle: '儲存備份',
-      fileName: fileName(),
+      dialogTitle: title,
+      fileName: name,
       type: FileType.custom,
       allowedExtensions: const ['json'],
       bytes: bytes,

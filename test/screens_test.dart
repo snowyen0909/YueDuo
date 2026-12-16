@@ -15,6 +15,9 @@ import 'package:legado_flutter/services/reading_stats.dart';
 import 'package:legado_flutter/tts/read_aloud.dart';
 import 'package:legado_flutter/pages/listen_page.dart';
 import 'package:legado_flutter/pages/palette_editor_page.dart';
+import 'package:legado_flutter/pages/replace_rules_page.dart';
+import 'package:legado_flutter/pages/shelf_manage_page.dart';
+import 'package:legado_flutter/services/replace_rules.dart';
 import 'package:video_player_platform_interface/video_player_platform_interface.dart';
 
 import 'fake_video.dart';
@@ -409,6 +412,20 @@ void main() {
     await t.tapAt(const Offset(196, 420));
     await settle(t);
     await shot(t, '09_reader_menu');
+    await t.tap(find.text('設定'));
+    await settle(t);
+    await shot(t, '47_reader_panel');
+    await t.tapAt(const Offset(196, 200));
+    await settle(t);
+    // 長按選字 → 選單有「淨化」
+    await t.longPressAt(const Offset(150, 330));
+    await settle(t);
+    await shot(t, '50_select_menu');
+    await t.tap(find.text('淨化'));
+    await settle(t);
+    await shot(t, '51_purify_rule');
+    await t.pageBack();
+    await settle(t);
     await AppStore.instance.set('readerCustomBg', 0xFFFDF6E3);
     await AppStore.instance.set('readerCustomFg', 0xFF00563F);
     final ctx = t.element(find.byType(ReaderPage));
@@ -472,6 +489,22 @@ void main() {
     await t.pumpWidget(MaterialApp(debugShowCheckedModeBanner: false, theme: AppTheme.light(), home: ReaderPage(book: b, chapters: chapters, index: 6)));
     await settle(t);
     await shot(t, '44_ipad_reader');
+    // 雙頁仿真翻頁：右半頁繞書脊翻過去
+    await AppStore.instance.set('pageMode', 'curl');
+    await t.pumpWidget(MaterialApp(key: UniqueKey(), debugShowCheckedModeBanner: false, theme: AppTheme.light(), home: ReaderPage(book: b, chapters: chapters, index: 6)));
+    await settle(t);
+    final g = await t.startGesture(const Offset(1100, 420));
+    await g.moveBy(const Offset(-30, 0));
+    await t.pump();
+    await g.moveBy(const Offset(-330, 0));
+    await t.pump();
+    await shot(t, '48_ipad_flip');
+    await g.moveBy(const Offset(-420, 0));
+    await t.pump();
+    await shot(t, '49_ipad_flip2');
+    await g.up();
+    await settle(t);
+    await AppStore.instance.set('pageMode', 'slide');
     await AppStore.instance.set('customPalette', {
       'accent': 0xFF2E7D5B, 'bg': 0xFFF4F6F2, 'card': 0xFFFFFFFF, 'ink': 0xFF18221C, 'nav': 0xFF2E7D5B, 'hero': 0xFFDDE9E0,
     });
@@ -490,6 +523,26 @@ void main() {
     AppTheme.useCustom = false;
     await AppStore.instance.set('useCustomPalette', false);
     await AppStore.instance.set('navLabels', 'selected');
+    // 書架管理、淨化規則、關掉部分導覽列分頁
+    await t.pumpWidget(MaterialApp(key: UniqueKey(), debugShowCheckedModeBanner: false, theme: AppTheme.light(), home: const ShelfManagePage()));
+    await settle(t);
+    await t.tap(find.text('全選'));
+    await settle(t);
+    await shot(t, '53_shelf_manage');
+    await ReplaceRules.instance.import('[{"name":"去掉廣告","pattern":"最新章節請到.*?閱讀","isRegex":true,"group":"廣告"},{"name":"十日終焉－山羊頭","pattern":"山羊頭","replacement":"羊頭人","scope":"十日终焉"}]');
+    await t.pumpWidget(MaterialApp(key: UniqueKey(), debugShowCheckedModeBanner: false, theme: AppTheme.light(), home: const ReplaceRulesPage()));
+    await settle(t);
+    await shot(t, '52_replace_rules');
+    await AppStore.instance.set('hiddenTabs', [1, 2]);
+    await t.pumpWidget(MaterialApp(key: UniqueKey(), debugShowCheckedModeBanner: false, theme: AppTheme.light(), home: const HomePage()));
+    await settle(t);
+    await t.tap(find.byIcon(Icons.person_outline));
+    await settle(t);
+    await t.scrollUntilVisible(find.text('導覽列分頁'), 300, scrollable: find.byType(Scrollable).last);
+    await settle(t);
+    await shot(t, '54_tabs_hidden');
+    await AppStore.instance.set('hiddenTabs', <int>[]);
+    await ReplaceRules.instance.remove(List.of(ReplaceRules.instance.rules));
   }, skip: !enabled);
 
   for (final mode in ['slide', 'curl', 'scroll']) {
@@ -629,7 +682,7 @@ void main() {
     await t.pumpWidget(const MyApp());
     await t.tap(find.byIcon(Icons.hub_outlined));
     await settle(t);
-    await t.tap(find.byIcon(Icons.checklist));
+    await t.tap(find.byTooltip('多選整理'));
     await settle(t);
     await t.tap(find.byType(Checkbox).at(1));
     await t.tap(find.byType(Checkbox).at(2));

@@ -168,7 +168,8 @@ class AppTheme {
         backgroundColor: card,
         selectedColor: fg,
         secondarySelectedColor: fg,
-        labelStyle: t.labelLarge?.copyWith(color: fg),
+        // 選中時（FilterChip 也一樣）文字換成底色，不然會跟深色底融在一起
+        labelStyle: t.labelLarge?.copyWith(color: WidgetStateColor.resolveWith((s) => s.contains(WidgetState.selected) ? bg : fg)),
         secondaryLabelStyle: t.labelLarge?.copyWith(color: bg),
         checkmarkColor: bg,
         padding: const EdgeInsets.symmetric(horizontal: 6),
