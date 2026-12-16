@@ -124,7 +124,7 @@ class _WebLoginPageState extends State<WebLoginPage> {
           ? const Center(child: CircularProgressIndicator())
           : InAppWebView(
               initialUrlRequest: URLRequest(url: WebUri(_url)),
-              initialSettings: browserSettings(),
+              initialSettings: browserSettings()..useShouldOverrideUrlLoading = false,
               onWebViewCreated: (c) => _web = c,
               onProgressChanged: (_, p) => setState(() => _progress = p / 100),
               onLoadStop: (_, u) {

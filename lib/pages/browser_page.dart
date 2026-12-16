@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
+import '../services/deep_link.dart';
 import '../engine/analyze_url.dart';
 import '../engine/cookie_store.dart';
 import '../store.dart';
@@ -26,6 +27,8 @@ bool get browserDesktop => AppStore.instance.getB('browserDesktop');
 InAppWebViewSettings browserSettings({String? userAgent}) {
   final desktop = browserDesktop && userAgent == null;
   return InAppWebViewSettings(
+    // 讓 legado:// yuedu:// aidoku:// 這類 App 連結能被攔下來交給 App 處理
+    useShouldOverrideUrlLoading: true,
     userAgent: userAgent ?? (desktop ? desktopUA : AnalyzeUrl.defaultUA),
     preferredContentMode: desktop ? UserPreferredContentMode.DESKTOP : UserPreferredContentMode.MOBILE,
     useWideViewPort: true,
@@ -241,10 +244,11 @@ class _BrowserPageState extends State<BrowserPage> {
                   _saveCookies();
                 },
                 shouldOverrideUrlLoading: (_, action) async {
-                  // 書源頁面裡的 legado:// / yuedu:// 匯入連結交給 App 處理
+                  // 書源頁面裡的 legado:// / yuedu:// / aidoku:// 匯入連結交給 App 處理
                   final u = action.request.url?.toString() ?? '';
-                  if (u.startsWith('legado://') || u.startsWith('yuedu://')) {
+                  if (u.startsWith('legado://') || u.startsWith('yuedu://') || u.startsWith('aidoku://')) {
                     if (context.mounted) Navigator.pop(context, null);
+                    DeepLinks.handleFromWeb(u);
                     return NavigationActionPolicy.CANCEL;
                   }
                   return NavigationActionPolicy.ALLOW;

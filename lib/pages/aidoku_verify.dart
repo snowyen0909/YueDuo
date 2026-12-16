@@ -83,7 +83,7 @@ Future<bool> _headless(String url, String ua) async {
   try {
     view = HeadlessInAppWebView(
       initialUrlRequest: URLRequest(url: WebUri(url)),
-      initialSettings: browserSettings(userAgent: ua),
+      initialSettings: browserSettings(userAgent: ua)..useShouldOverrideUrlLoading = false,
       onLoadStop: (_, __) => loaded = true,
     );
     await view.run();

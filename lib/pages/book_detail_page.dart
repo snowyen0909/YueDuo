@@ -2,11 +2,9 @@ import 'package:flutter/material.dart';
 
 import '../aidoku/runtime.dart' show AidokuChallenge;
 import 'aidoku_verify.dart';
+import 'download_sheet.dart';
 import '../models/book.dart';
-import '../models/book_source.dart';
 import '../services/book_cache.dart';
-import '../services/web_reader.dart';
-import '../services/notifier.dart';
 import '../store.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
@@ -90,134 +88,16 @@ class _BookDetailPageState extends State<BookDetailPage> {
     }
   }
 
-  void _cacheMenu() {
+  Future<void> _cacheMenu() async {
     final chapters = _chapters;
-    final source = AppStore.instance.sourceOf(book.origin);
-    // 網頁書沒有書源，用網頁閱讀模式抓
-    if (chapters == null || (source == null && !isWebBook(book) && !book.origin.startsWith('aidoku:'))) return;
-    final dl = CacheDownloader.instance;
-    showModalBottomSheet(
-      context: context,
-      builder: (c) => SafeArea(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          ListTile(
-              title: Text(
-                  '離線快取（已快取 ${chapters.where((x) => _cached.contains(_key(x))).length}/${chapters.length} 章）')),
-          if (dl.isRunning(book))
-            ListTile(
-              leading: const Icon(Icons.stop_circle_outlined),
-              title: const Text('停止下載'),
-              onTap: () {
-                dl.cancel(book);
-                Navigator.pop(c);
-              },
-            )
-          else ...[
-            ListTile(
-              leading: const Icon(Icons.download_outlined),
-              title: const Text('從目前章節往後 50 章'),
-              onTap: () =>
-                  _startDownload(c, source, chapters, book.durChapterIndex, 50),
-            ),
-            ListTile(
-              leading: const Icon(Icons.tune),
-              title: const Text('自訂下載章數…'),
-              onTap: () => _customDownload(c, source, chapters),
-            ),
-            ListTile(
-              leading: const Icon(Icons.download_for_offline_outlined),
-              title: const Text('從目前章節到最後'),
-              onTap: () => _startDownload(
-                  c, source, chapters, book.durChapterIndex, null),
-            ),
-            ListTile(
-              leading: const Icon(Icons.library_books_outlined),
-              title: const Text('全部章節'),
-              onTap: () => _startDownload(c, source, chapters, 0, null),
-            ),
-          ],
-          ListTile(
-            leading: const Icon(Icons.delete_sweep_outlined),
-            title: const Text('清除本書快取'),
-            onTap: () async {
-              Navigator.pop(c);
-              await BookCache.clear(book);
-              await BookCache.saveToc(book, chapters);
-              _cached = {};
-              setState(() {});
-            },
-          ),
-        ]),
-      ),
-    );
-  }
-
-  String _key(BookChapter c) => md5Key(c.url);
-
-  /// 自訂從第幾章開始、下載幾章
-  Future<void> _customDownload(BuildContext sheet, BookSource? source, List<BookChapter> chapters) async {
-    final total = chapters.length;
-    var start = (book.durChapterIndex + 1).clamp(1, total);
-    final startCtl = TextEditingController(text: '$start');
-    final countCtl = TextEditingController(text: '${(total - start + 1).clamp(1, 100)}');
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (d) => StatefulBuilder(builder: (d, set) {
-        final s = int.tryParse(startCtl.text) ?? 0;
-        final n = int.tryParse(countCtl.text) ?? 0;
-        final valid = s >= 1 && s <= total && n >= 1;
-        final end = (s + n - 1).clamp(1, total);
-        return AlertDialog(
-          title: const Text('自訂下載'),
-          content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-            TextField(
-              controller: startCtl,
-              keyboardType: TextInputType.number,
-              decoration: InputDecoration(labelText: '從第幾章開始（1～$total）'),
-              onChanged: (_) => set(() {}),
-            ),
-            const SizedBox(height: 8),
-            TextField(
-              controller: countCtl,
-              keyboardType: TextInputType.number,
-              decoration: const InputDecoration(labelText: '下載幾章'),
-              onChanged: (_) => set(() {}),
-            ),
-            const SizedBox(height: 8),
-            Wrap(spacing: 8, children: [
-              for (final k in [10, 50, 100, 200])
-                ActionChip(label: Text('$k 章'), onPressed: () => set(() => countCtl.text = '$k')),
-              ActionChip(label: const Text('到最後'), onPressed: () => set(() => countCtl.text = '${total - s + 1}')),
-            ]),
-            const SizedBox(height: 8),
-            Text(valid ? '第 $s 章到第 $end 章，共 ${end - s + 1} 章；下載完會通知你' : '請輸入正確的章數',
-                style: TextStyle(fontSize: 13, color: Theme.of(d).colorScheme.onSurfaceVariant)),
-          ]),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('取消')),
-            FilledButton(onPressed: valid ? () => Navigator.pop(d, true) : null, child: const Text('開始下載')),
-          ],
-        );
-      }),
-    );
-    if (ok != true || !sheet.mounted) return;
-    start = int.parse(startCtl.text);
-    _startDownload(sheet, source, chapters, start - 1, int.parse(countCtl.text));
-  }
-
-  void _startDownload(BuildContext sheet, BookSource? source, List<BookChapter> chapters,
-      int from, int? count) {
-    Navigator.pop(sheet);
-    if (!AppStore.instance.inShelf(book)) AppStore.instance.addToShelf(book);
-    Notifier.instance.askPermission();
-    CacheDownloader.instance
-        .download(book, source, chapters, from: from, count: count)
-        .then((_) async {
+    if (chapters == null) return;
+    await showDownloadSheet(context, book, chapters, from: book.durChapterIndex, onChanged: () async {
       _cached = await BookCache.cachedKeys(book);
       if (mounted) setState(() {});
     });
-    toast(context, '開始下載，完成後會通知你；可以離開這個頁面');
   }
+
+  String _key(BookChapter c) => md5Key(c.url);
 
   @override
   Widget build(BuildContext context) {

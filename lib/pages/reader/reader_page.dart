@@ -12,6 +12,7 @@ import '../../aidoku/runtime.dart' show AidokuChallenge;
 import '../../engine/analyze_url.dart';
 import '../../models/book.dart';
 import '../aidoku_verify.dart';
+import '../download_sheet.dart';
 import '../../services/chapter_loader.dart';
 import '../../services/book_cache.dart';
 import '../../services/bookmarks.dart';
@@ -196,8 +197,8 @@ class _ReaderPageState extends State<ReaderPage> {
       });
       if (_scroll.hasClients) _scroll.jumpTo(0);
       _saveProgress();
-      // 預先載入下一章
-      if (i + 1 < _chapters.length) _fetch(i + 1).ignore();
+      // 預先載入後面幾章（設定：預先載入章數，預設 1）
+      _preload(i);
     } catch (e) {
       if (mounted && _ci == i) {
         setState(() {
@@ -205,6 +206,58 @@ class _ReaderPageState extends State<ReaderPage> {
           _errorObj = e;
           _loading = false;
         });
+      }
+    }
+  }
+
+  /// 「預先載入」：讀到一章時，先在背景把後面幾章抓好
+  Widget _preloadRow(ColorScheme cs) {
+    final n = store.getD('preloadChapters').toInt();
+    const steps = [0, 1, 2, 3, 5, 10, 20];
+    final idx = steps.indexWhere((x) => x >= n).clamp(0, steps.length - 1);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(children: [
+        const Icon(Icons.downloading_outlined),
+        const SizedBox(width: 16),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Text('預先載入'),
+            Text(n == 0 ? '關閉；讀到哪章才抓哪章' : '讀的時候先在背景抓好後面 $n 章，翻頁不用等',
+                style: TextStyle(fontSize: 12.5, color: cs.onSurfaceVariant)),
+          ]),
+        ),
+        IconButton(
+          tooltip: '少一點',
+          onPressed: idx == 0 ? null : () => store.set('preloadChapters', steps[idx - 1]),
+          icon: const Icon(Icons.remove_circle_outline),
+        ),
+        SizedBox(width: 44, child: Text(n == 0 ? '關' : '$n 章', textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.w600))),
+        IconButton(
+          tooltip: '多一點',
+          onPressed: idx >= steps.length - 1 ? null : () => store.set('preloadChapters', steps[steps[idx] == n ? idx + 1 : idx]),
+          icon: const Icon(Icons.add_circle_outline),
+        ),
+      ]),
+    );
+  }
+
+  /// 正在預先載入的章節（避免重複抓）
+  final _preloading = <int>{};
+
+  /// 依設定預先載入第 i 章後面的幾章；一章一章抓，不會同時打太多請求
+  Future<void> _preload(int i) async {
+    final n = store.getD('preloadChapters').toInt().clamp(0, 50);
+    for (var k = i + 1; k <= i + n && k < _chapters.length; k++) {
+      if (!mounted || _ci != i) return; // 換章了，交給新章節重新排
+      if (_preloading.contains(k)) continue;
+      _preloading.add(k);
+      try {
+        await _fetch(k);
+      } catch (_) {
+        // 預先載入失敗不打擾使用者，讀到那章時會再試
+      } finally {
+        _preloading.remove(k);
       }
     }
   }
@@ -873,6 +926,22 @@ class _ReaderPageState extends State<ReaderPage> {
                       onPressed: _toggleBookmark);
                 },
               ),
+              ValueListenableBuilder(
+                valueListenable: CacheDownloader.instance.progress,
+                builder: (_, p, __) {
+                  final v = p[_book.bookUrl];
+                  return IconButton(
+                    tooltip: v == null ? '下載章節' : '下載中 ${v.$1}/${v.$2}',
+                    icon: v == null
+                        ? const Icon(Icons.download_outlined)
+                        : SizedBox(
+                            width: 20,
+                            height: 20,
+                            child: CircularProgressIndicator(strokeWidth: 2.5, value: v.$2 == 0 ? null : v.$1 / v.$2)),
+                    onPressed: () => showDownloadSheet(context, _book, _chapters, from: _ci),
+                  );
+                },
+              ),
               IconButton(
                   tooltip: '換源',
                   icon: const Icon(Icons.swap_horiz),
@@ -1299,6 +1368,7 @@ class _ReaderPageState extends State<ReaderPage> {
       ]);
 
   void _showMoreSettings() => _sheet('更多設定', (cs) => [
+        _preloadRow(cs),
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
           secondary: const Icon(Icons.brightness_6_outlined),

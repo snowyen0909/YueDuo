@@ -12,7 +12,9 @@ import 'package:app_links/app_links.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 
+import '../aidoku/aidoku_manager.dart';
 import '../engine/analyze_url.dart';
+import '../pages/aidoku_page.dart' show AidokuSourcesPage;
 import '../models/book_source.dart';
 import '../models/rss_source.dart';
 import '../store.dart';
@@ -40,6 +42,7 @@ class DeepLinks {
   static DateTime _lastAt = DateTime(0);
 
   static void init(GlobalKey<NavigatorState> nav) {
+    _nav = nav;
     try {
       _sub ??= AppLinks().uriLinkStream.listen((uri) {
         // 同一個連結短時間內只處理一次（啟動時可能收到兩次）
@@ -56,7 +59,18 @@ class DeepLinks {
     }
   }
 
+  /// 正在處理的（瀏覽器裡點到的連結也交給這裡）
+  static GlobalKey<NavigatorState>? _nav;
+
+  /// 從 App 內的網頁點到的匯入連結
+  static void handleFromWeb(String url) {
+    final ctx = _nav?.currentContext;
+    final uri = Uri.tryParse(url);
+    if (ctx != null && ctx.mounted && uri != null) handle(ctx, uri);
+  }
+
   static Future<void> handle(BuildContext context, Uri uri) async {
+    if (uri.scheme.toLowerCase() == 'aidoku') return _aidoku(context, uri);
     final link = parseImportLink(uri);
     if (link == null) return;
     final (kind, src) = link;
@@ -97,6 +111,47 @@ class DeepLinks {
     } catch (e) {
       if (context.mounted) toastOn(context, '導入失敗：${friendlyError(e)}');
     }
+  }
+
+  /// Aidoku 的「Add Repository」：aidoku://addSourceList?url=<書源清單網址>
+  /// 先讀清單給使用者看有幾個書源，確定後加入，打開可安裝的書源列表。
+  static Future<void> _aidoku(BuildContext context, Uri uri) async {
+    final action = '${uri.host}${uri.path}'.toLowerCase();
+    final url = uri.queryParameters['url'] ?? '';
+    if (!action.contains('addsourcelist') || !url.startsWith('http')) {
+      toastOn(context, '看不懂這個 Aidoku 連結');
+      return;
+    }
+    final mgr = AidokuManager.instance;
+    showDialog<void>(context: context, barrierDismissible: false, builder: (_) => const Center(child: CircularProgressIndicator()));
+    AidokuRepo repo;
+    try {
+      repo = await mgr.fetchRepo(url);
+    } catch (e) {
+      if (context.mounted) {
+        Navigator.pop(context);
+        toastOn(context, '讀取書源清單失敗：${friendlyError(e)}');
+      }
+      return;
+    }
+    if (!context.mounted) return;
+    Navigator.pop(context);
+    final already = mgr.repos.contains(repo.url);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (d) => AlertDialog(
+        title: const Text('加入 Aidoku 書源清單'),
+        content: Text('${repo.name}\n${repo.url}\n\n裡面有 ${repo.sources.length} 個書源。${already ? '\n（這個清單已經加過了）' : '加入後就能在「Aidoku 書源」裡挑選安裝。'}'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('取消')),
+          FilledButton(onPressed: () => Navigator.pop(d, true), child: Text(already ? '打開清單' : '加入')),
+        ],
+      ),
+    );
+    if (ok != true || !context.mounted) return;
+    if (!already) mgr.setRepos([...mgr.repos, repo.url]);
+    toastOn(context, already ? '已打開 Aidoku 書源' : '已加入「${repo.name}」');
+    Navigator.push(context, MaterialPageRoute(builder: (_) => const AidokuSourcesPage(initialTab: 1)));
   }
 
   static Future<String> _download(String src) async {

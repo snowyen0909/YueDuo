@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
+import '../services/deep_link.dart';
 import '../models/book.dart';
 import '../services/book_cache.dart';
 import '../services/chapter_loader.dart';
@@ -424,6 +425,15 @@ class _WebBrowserPageState extends State<WebBrowserPage> {
                           },
                           onProgressChanged: (_, p) => setState(() => _progress = p / 100),
                           onTitleChanged: (_, t) => setState(() => _title = t ?? ''),
+                          shouldOverrideUrlLoading: (_, action) async {
+                            // 網頁裡的書源匯入連結（legado:// yuedu:// aidoku://）交給 App 處理
+                            final u = action.request.url?.toString() ?? '';
+                            if (u.startsWith('legado://') || u.startsWith('yuedu://') || u.startsWith('aidoku://')) {
+                              DeepLinks.handleFromWeb(u);
+                              return NavigationActionPolicy.CANCEL;
+                            }
+                            return NavigationActionPolicy.ALLOW;
+                          },
                           onLoadStart: (_, u) {
                             if (u != null && !_focus.hasFocus) {
                               _url = u.toString();

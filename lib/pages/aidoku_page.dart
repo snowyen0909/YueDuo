@@ -16,7 +16,9 @@ import 'aidoku_verify.dart';
 
 /// Aidoku 漫畫源：已安裝／從書源清單安裝
 class AidokuSourcesPage extends StatefulWidget {
-  const AidokuSourcesPage({super.key});
+  /// 0 = 已安裝、1 = 可安裝（從「Add Repository」連結進來時直接看可安裝）
+  final int initialTab;
+  const AidokuSourcesPage({super.key, this.initialTab = 0});
 
   @override
   State<AidokuSourcesPage> createState() => _AidokuSourcesPageState();
@@ -98,6 +100,7 @@ class _AidokuSourcesPageState extends State<AidokuSourcesPage> {
   Widget build(BuildContext context) {
     return DefaultTabController(
       length: 2,
+      initialIndex: widget.initialTab,
       child: Scaffold(
         appBar: AppBar(
           title: const Text('Aidoku 漫畫源'),

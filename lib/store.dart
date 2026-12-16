@@ -33,6 +33,7 @@ class AppStore extends ChangeNotifier {
   static const defaults = <String, dynamic>{
     'showContinueCard': true,
     'fontSize': 19.0,
+    'preloadChapters': 1,
     'lineHeight': 1.8,
     'paraSpacing': 0.6, // 段距（字高倍數）
     'padding': 22.0,
