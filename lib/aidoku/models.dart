@@ -275,6 +275,32 @@ sealed class FilterValue {
   final String id;
   const FilterValue(this.id);
   void write(PostcardWriter w);
+
+  static FilterValue read(PostcardReader r) {
+    final kind = r.varint();
+    final id = r.string();
+    return switch (kind) {
+      0 => TextFilter(id, r.string()),
+      1 => SortFilter(id, r.i32(), r.boolean()),
+      2 => CheckFilter(id, r.i32()),
+      3 => SelectFilter(id, r.string()),
+      4 => MultiSelectFilter(id, r.stringList(), r.stringList()),
+      5 => RangeFilter(id, r.option(r.f32), r.option(r.f32)),
+      _ => throw const FormatException('postcard：未知的篩選種類'),
+    };
+  }
+}
+
+class RangeFilter extends FilterValue {
+  final double? from, to;
+  const RangeFilter(super.id, this.from, this.to);
+  @override
+  void write(PostcardWriter w) {
+    w.varint(5);
+    w.string(id);
+    w.option(from, w.f32);
+    w.option(to, w.f32);
+  }
 }
 
 class TextFilter extends FilterValue {

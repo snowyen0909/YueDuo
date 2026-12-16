@@ -12,12 +12,62 @@ import '../engine/analyze_url.dart';
 import '../engine/js_engine.dart';
 import '../engine/kv_store.dart';
 import '../models/book.dart';
+import 'home.dart';
+import 'image_provider.dart' show aidokuProcessMark;
 import 'models.dart';
 import 'runtime.dart';
 import 'wasm.dart';
 
 const defaultAidokuRepo = 'https://aidoku-community.github.io/sources/index.min.json';
 const aidokuOriginPrefix = 'aidoku:';
+
+/// 讀到的是文字章節（小說書源）。[text] 是已轉好的正文。
+class AidokuTextChapter implements Exception {
+  final String text;
+  AidokuTextChapter(this.text);
+  @override
+  String toString() => '這是小說章節';
+}
+
+/// 把書源送來的 Markdown 轉成閱讀器的正文（一段一行，圖片獨立一行 <img>）
+String markdownToText(String md) {
+  var s = md.replaceAll('\r\n', '\n').replaceAll(RegExp(r'<br\s*/?>', caseSensitive: false), '\n');
+  // 圖片獨立一行
+  s = s.replaceAllMapped(RegExp(r'!\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)'), (m) => '\n<img src="${m[1]}">\n');
+  s = s.replaceAllMapped(RegExp(r'<img[^>]*\ssrc="([^"]+)"[^>]*>', caseSensitive: false), (m) => '\n<img src="${m[1]}">\n');
+  final out = <String>[];
+  for (var line in s.split('\n')) {
+    line = line.trim();
+    if (line.isEmpty) continue;
+    if (line.startsWith('<img src="')) {
+      out.add(line);
+      continue;
+    }
+    if (RegExp(r'^([-*_]\s*){3,}$').hasMatch(line)) continue; // 分隔線
+    // 跳脫字元（\*）先換成暫存符號，免得被當成粗體／斜體
+    final esc = <String>[];
+    line = line.replaceAllMapped(RegExp(r'\\([\\`*_{}\[\]()#+\-.!>])'), (m) {
+      esc.add(m[1]!);
+      return '\uE000${esc.length - 1}\uE001';
+    });
+    line = line
+        .replaceFirst(RegExp(r'^#{1,6}\s+'), '')
+        .replaceFirst(RegExp(r'^>\s?'), '')
+        .replaceAllMapped(RegExp(r'\[([^\]]*)\]\([^)]*\)'), (m) => m[1]!)
+        .replaceAllMapped(RegExp(r'(\*\*|__)(.+?)\1'), (m) => m[2]!)
+        .replaceAllMapped(RegExp(r'(?<![\w*])\*(?!\s)(.+?)(?<!\s)\*(?![\w*])'), (m) => m[1]!)
+        .replaceAll(RegExp(r'</?[a-zA-Z][^>]*>'), '')
+        .replaceAllMapped(RegExp('\uE000(\\d+)\uE001'), (m) => esc[int.parse(m[1]!)])
+        .replaceAll('&nbsp;', ' ')
+        .replaceAll('&lt;', '<')
+        .replaceAll('&gt;', '>')
+        .replaceAll('&quot;', '"')
+        .replaceAll('&amp;', '&')
+        .trim();
+    if (line.isNotEmpty) out.add(line);
+  }
+  return out.join('\n');
+}
 
 /// 書源清單裡的一個書源
 class AidokuRepoSource {
@@ -79,6 +129,9 @@ class InstalledAidoku {
   final int contentRating;
   bool enabled;
 
+  /// 小說書源（章節是文字）。安裝時依書源名稱猜，讀到文字章節時也會自動標上
+  bool novel;
+
   /// 書源資料夾。iOS 每次更新 App，App 的資料夾路徑都會變，所以不存絕對路徑、每次用目前的根目錄組出來
   String get dir => '${AidokuManager.rootPath ?? ''}/$id';
 
@@ -90,7 +143,14 @@ class InstalledAidoku {
     required this.urls,
     required this.contentRating,
     this.enabled = true,
-  });
+    bool? novel,
+  }) : novel = novel ?? guessNovel(id, name);
+
+  /// 依書源 ID／名稱猜是不是小說書源
+  static bool guessNovel(String id, String name) {
+    final s = '$id $name'.toLowerCase();
+    return const ['novel', 'ranobe', 'wenku', 'suduguu', '小说', '小說'].any(s.contains);
+  }
 
   String get origin => '$aidokuOriginPrefix$id';
   String get iconPath => '$dir/icon.png';
@@ -103,6 +163,7 @@ class InstalledAidoku {
         'urls': urls,
         'contentRating': contentRating,
         'enabled': enabled,
+        'novel': novel,
       };
 
   static InstalledAidoku fromJson(Map j) => InstalledAidoku(
@@ -113,6 +174,7 @@ class InstalledAidoku {
         urls: (j['urls'] as List? ?? []).map((e) => '$e').toList(),
         contentRating: (j['contentRating'] as num?)?.toInt() ?? 0,
         enabled: j['enabled'] != false,
+        novel: j['novel'] as bool?,
       );
 }
 
@@ -383,7 +445,7 @@ class AidokuManager extends ChangeNotifier {
           bookUrl: bookUrlOf(s.id, m.key),
           origin: s.origin,
           originName: s.name,
-          type: 2,
+          type: s.novel ? 0 : 2,
         );
     if (m.title.isNotEmpty) b.name = m.title;
     final authors = <String>{...?m.authors, ...?m.artists}.where((e) => e.trim().isNotEmpty).toList();
@@ -442,20 +504,185 @@ class AidokuManager extends ChangeNotifier {
     return toc;
   }
 
-  /// 章節圖片：每行「網址」或「網址\t{標頭 JSON}」
+  /// 章節圖片：每行「網址」或「網址\t{標頭 JSON}」。
+  /// 讀到文字章節（小說書源）時把書改成小說、存好正文，丟出 [AidokuTextChapter]。
   Future<String> pages(Book b, BookChapter c) async {
     final s = byOrigin(b.origin);
     if (s == null) throw Exception('沒有安裝這個 Aidoku 書源：${b.originName}');
     final rt = await runtime(s.id);
     final pages = await rt.pageList(mangaOf(b), chapterOf(c));
+    if (pages.any((p) => p.kind == 1)) {
+      final text = await _toText(rt, s, pages);
+      markNovel(s, b);
+      throw AidokuTextChapter(text);
+    }
     final lines = <String>[];
+    final process = rt.has('process_page_image');
     for (final p in pages) {
       if (p.kind != 0 || p.url == null) continue;
       final (url, headers) = await rt.imageRequest(p.url!, p.context);
-      lines.add(headers.isEmpty ? url : '$url\t${jsonEncode(headers)}');
+      if (process) {
+        // 圖片被打亂切片的書源：第三欄標記要交給書源重組
+        lines.add('$url\t${jsonEncode(headers)}\t$aidokuProcessMark${jsonEncode(p.context)}');
+      } else {
+        lines.add(headers.isEmpty ? url : '$url\t${jsonEncode(headers)}');
+      }
     }
-    if (lines.isEmpty && pages.isNotEmpty) throw Exception('這個書源的圖片格式（文字／需要圖片處理）目前還不支援');
+    if (lines.isEmpty && pages.isNotEmpty) throw Exception('這個書源的圖片需要特殊處理（重組打亂的圖片），目前還不支援');
     return lines.join('\n');
+  }
+
+  /// 章節正文（給小說閱讀器）：文字照排，圖片變成 <img> 行
+  Future<String> text(Book b, BookChapter c) async {
+    final s = byOrigin(b.origin);
+    if (s == null) throw Exception('沒有安裝這個 Aidoku 書源：${b.originName}');
+    final rt = await runtime(s.id);
+    final pages = await rt.pageList(mangaOf(b), chapterOf(c));
+    if (pages.any((p) => p.kind == 1)) markNovel(s, b);
+    return _toText(rt, s, pages);
+  }
+
+  Future<String> _toText(AidokuRuntime rt, InstalledAidoku s, List<APage> pages) async {
+    final out = <String>[];
+    for (final p in pages) {
+      if (p.kind == 1 && p.text != null) {
+        out.add(markdownToText(p.text!));
+      } else if (p.kind == 0 && p.url != null) {
+        final (url, headers) = await rt.imageRequest(p.url!, p.context);
+        if (headers.isNotEmpty) imageHeaders[url] = headers;
+        out.add('<img src="$url">');
+      }
+    }
+    if (out.isEmpty && pages.isNotEmpty) throw Exception('這個書源的內容格式目前還不支援');
+    return out.join('\n');
+  }
+
+  /// 把書源和書標成小說（之後從這個書源打開的書都用小說閱讀器）
+  void markNovel(InstalledAidoku s, Book b) {
+    if (!s.novel) {
+      s.novel = true;
+      _save();
+    }
+    b.type = 0;
+  }
+
+  /// 圖片要帶的標頭（小說裡的插圖用）
+  static final imageHeaders = <String, Map<String, String>>{};
+
+  /// 書源圖片的預設標頭：書源指定的，不然帶 Referer
+  Map<String, String> headersFor(Book b, String url) {
+    final h = imageHeaders[url];
+    if (h != null) return h;
+    final s = byOrigin(b.origin);
+    return s != null && s.urls.isNotEmpty ? {'Referer': s.urls.first} : const {};
+  }
+
+  // ───────────────────────── 發現：首頁、清單 ─────────────────────────
+
+  /// 書源有首頁版面（get_home）
+  Future<bool> hasHome(InstalledAidoku s) async => (await runtime(s.id)).has('get_home');
+
+  Future<AHomeLayout> home(InstalledAidoku s, {void Function(AHomeLayout)? onPartial}) async =>
+      (await runtime(s.id)).home(onPartial: onPartial);
+
+  /// 書源的清單（source.json 裡寫的＋書源動態提供的）
+  Future<List<AListing>> listingsOf(InstalledAidoku s) async {
+    final out = <AListing>[];
+    try {
+      final f = File('${s.dir}/source.json');
+      if (await f.exists()) {
+        final j = jsonDecode(await f.readAsString());
+        for (final l in ((j is Map ? j['listings'] : null) as List? ?? const []).whereType<Map>()) {
+          out.add(AListing('${l['id']}', '${l['name'] ?? l['id']}', (l['kind'] as num?)?.toInt() ?? 0));
+        }
+      }
+    } catch (_) {}
+    final rt = await runtime(s.id);
+    if (rt.has('get_listings')) {
+      try {
+        final ids = out.map((e) => e.id).toSet();
+        out.addAll((await rt.listings()).where((l) => ids.add(l.id)));
+      } catch (_) {}
+    }
+    return out;
+  }
+
+  Future<(List<Book>, bool)> mangaList(InstalledAidoku s, AListing l, int page) async {
+    final r = await (await runtime(s.id)).mangaList(l, page);
+    return ([for (final m in r.entries) toBook(s, m)], r.hasNextPage);
+  }
+
+  Future<(List<Book>, bool)> searchFiltered(InstalledAidoku s, String query, int page, List<FilterValue> filters) async {
+    final r = await (await runtime(s.id)).search(query, page, filters);
+    return ([for (final m in r.entries) toBook(s, m)], r.hasNextPage);
+  }
+
+  /// 網址 → 書（書源支援深層連結時）
+  Future<Book?> bookFromUrl(InstalledAidoku s, String url) async {
+    final rt = await runtime(s.id);
+    if (!rt.has('handle_deep_link')) return null;
+    final r = await rt.deepLink(url);
+    if (r?.mangaKey == null) return null;
+    return toBook(s, AManga(key: r!.mangaKey!));
+  }
+
+  // ───────────────────────── 登入 ─────────────────────────
+
+  Future<bool> basicLogin(InstalledAidoku s, String key, String username, String password, {String? notification}) async {
+    final rt = await runtime(s.id);
+    final ok = rt.has('handle_basic_login') ? await rt.basicLogin(key, username, password) : true;
+    if (ok) {
+      rt.settings.set('$key.username', username);
+      rt.settings.set('$key.password', password);
+      if (notification != null && notification.isNotEmpty) await rt.notify(notification);
+    }
+    return ok;
+  }
+
+  Future<bool> webLogin(InstalledAidoku s, String key, Map<String, String> cookies,
+      {Map<String, String> localStorage = const {}, String? notification}) async {
+    final rt = await runtime(s.id);
+    final ok = rt.has('handle_web_login') ? await rt.webLogin(key, cookies) : cookies.isNotEmpty || localStorage.isNotEmpty;
+    if (ok) {
+      rt.settings.set('$key.keys', cookies.keys.toList());
+      rt.settings.set('$key.values', cookies.values.toList());
+      for (final e in localStorage.entries) {
+        rt.settings.set('$key.ls.${e.key}', e.value);
+      }
+      rt.settings.set(key, true);
+      if (notification != null && notification.isNotEmpty) await rt.notify(notification);
+    }
+    return ok;
+  }
+
+  /// 目前登入的名稱（帳號登入）／「已登入」（網頁登入）；沒登入回傳 null
+  Future<String?> loginState(InstalledAidoku s, Map item) async {
+    final rt = await runtime(s.id);
+    final key = '${item['key'] ?? ''}';
+    if ('${item['method']}' == 'basic') {
+      final u = rt.settings.get('$key.username');
+      return u == null || '$u'.isEmpty ? null : '$u';
+    }
+    final keys = rt.settings.get('$key.keys');
+    if (keys is List && keys.isNotEmpty) return '已登入';
+    if (rt.settings.get(key) == true) return '已登入';
+    for (final k in (item['localStorageKeys'] as List? ?? const [])) {
+      if (rt.settings.get('$key.ls.$k') != null) return '已登入';
+    }
+    return null;
+  }
+
+  Future<void> logout(InstalledAidoku s, Map item) async {
+    final rt = await runtime(s.id);
+    final key = '${item['key'] ?? ''}';
+    for (final k in ['$key.username', '$key.password', '$key.keys', '$key.values', key]) {
+      rt.settings.set(k, null);
+    }
+    for (final k in (item['localStorageKeys'] as List? ?? const [])) {
+      rt.settings.set('$key.ls.$k', null);
+    }
+    final n = '${item['notification'] ?? ''}';
+    if (n.isNotEmpty) await rt.notify(n);
   }
 
   /// 下載圖片（給封面等需要書源標頭的地方用）

@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 
+import '../aidoku/aidoku_manager.dart';
 import '../engine/kv_store.dart';
 import '../engine/web_book.dart';
 import '../models/book.dart';
@@ -11,6 +12,7 @@ import '../store.dart';
 import '../ui/app_host.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+import 'aidoku_discover.dart';
 import 'book_detail_page.dart';
 import 'search_page.dart';
 
@@ -24,6 +26,22 @@ class ExplorePage extends StatefulWidget {
 
 class _ExplorePageState extends State<ExplorePage> {
   BookSource? _source;
+
+  /// 選的是 Aidoku 書源時（用書源自己的首頁版面）
+  InstalledAidoku? _aidoku;
+
+  List<InstalledAidoku> get _aidokuSources => AidokuManager.instance.installed.where((s) => s.enabled).toList();
+
+  void _selectAidoku(InstalledAidoku s) {
+    KvStore.instance.put('exploreSource', '$aidokuOriginPrefix${s.id}');
+    setState(() {
+      _aidoku = s;
+      _source = null;
+      _kinds = [];
+      _kind = null;
+      _books.clear();
+    });
+  }
   List<ExploreKind> _kinds = [];
   ExploreKind? _kind;
   Map<String, dynamic> _info = {};
@@ -45,8 +63,18 @@ class _ExplorePageState extends State<ExplorePage> {
     exploreRefresh.addListener(_onRefreshRequest);
     final last = KvStore.instance.get('exploreSource');
     final list = _sources;
+    AidokuManager.instance.load();
+    final a = last != null && last.startsWith(aidokuOriginPrefix)
+        ? _aidokuSources.where((x) => '$aidokuOriginPrefix${x.id}' == last).firstOrNull
+        : null;
     final s = list.where((x) => x.url == last).firstOrNull ?? list.firstOrNull;
-    if (s != null) _selectSource(s);
+    if (a != null) {
+      _aidoku = a;
+    } else if (s != null) {
+      _selectSource(s);
+    } else if (_aidokuSources.isNotEmpty) {
+      _aidoku = _aidokuSources.first;
+    }
   }
 
   @override
@@ -68,6 +96,7 @@ class _ExplorePageState extends State<ExplorePage> {
     }
     setState(() {
       _source = s;
+      _aidoku = null;
       _kinds = [];
       _kind = null;
       _books.clear();
@@ -169,16 +198,46 @@ class _ExplorePageState extends State<ExplorePage> {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: AppStore.instance,
+      listenable: Listenable.merge([AppStore.instance, AidokuManager.instance]),
       builder: (context, _) {
         final sources = _sources;
+        final aidoku = _aidokuSources;
         if (_source != null && !sources.any((s) => s.url == _source!.url)) {
           _source = null;
           if (sources.isNotEmpty) scheduleMicrotask(() => _selectSource(sources.first));
         }
+        if (_aidoku != null && !aidoku.any((s) => s.id == _aidoku!.id)) {
+          _aidoku = null;
+          if (sources.isNotEmpty && _source == null) scheduleMicrotask(() => _selectSource(sources.first));
+        }
         final cs = Theme.of(context).colorScheme;
+        final picker = _SourcePicker(
+          sources: sources,
+          current: _source,
+          onPick: _selectSource,
+          loading: _loadingKinds,
+          aidoku: aidoku,
+          currentAidoku: _aidoku,
+          onPickAidoku: _selectAidoku,
+        );
+        if (_aidoku != null) {
+          return Scaffold(
+            appBar: AppBar(
+              toolbarHeight: 64,
+              title: Text('發現', style: Theme.of(context).textTheme.headlineSmall),
+              actions: [
+                IconButton(
+                  icon: const Icon(Icons.search),
+                  onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SearchPage())),
+                ),
+              ],
+              bottom: PreferredSize(preferredSize: const Size.fromHeight(56), child: picker),
+            ),
+            body: AidokuDiscoverView(source: _aidoku!),
+          );
+        }
         return Scaffold(
-          body: sources.isEmpty
+          body: sources.isEmpty && aidoku.isEmpty
               ? const SafeArea(
                   child: EmptyHint(
                     icon: Icons.explore_off_outlined,
@@ -212,7 +271,7 @@ class _ExplorePageState extends State<ExplorePage> {
                         ],
                         bottom: PreferredSize(
                           preferredSize: const Size.fromHeight(56),
-                          child: _SourcePicker(sources: sources, current: _source, onPick: _selectSource, loading: _loadingKinds),
+                          child: picker,
                         ),
                       ),
                       ..._kindsPanel(cs),
@@ -534,7 +593,18 @@ class _SourcePicker extends StatelessWidget {
   final BookSource? current;
   final ValueChanged<BookSource> onPick;
   final bool loading;
-  const _SourcePicker({required this.sources, required this.current, required this.onPick, required this.loading});
+  final List<InstalledAidoku> aidoku;
+  final InstalledAidoku? currentAidoku;
+  final ValueChanged<InstalledAidoku> onPickAidoku;
+  const _SourcePicker({
+    required this.sources,
+    required this.current,
+    required this.onPick,
+    required this.loading,
+    this.aidoku = const [],
+    this.currentAidoku,
+    required this.onPickAidoku,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -547,12 +617,13 @@ class _SourcePicker extends StatelessWidget {
         child: InkWell(
           borderRadius: BorderRadius.circular(14),
           onTap: () async {
-            final s = await showModalBottomSheet<BookSource>(
+            final s = await showModalBottomSheet<Object>(
               context: context,
               isScrollControlled: true,
               builder: (c) => SizedBox(
                 height: MediaQuery.of(context).size.height * 0.6,
                 child: ListView(children: [
+                  if (aidoku.isNotEmpty && sources.isNotEmpty) const SectionTitle('閱讀書源'),
                   for (final s in sources)
                     ListTile(
                       leading: Icon(s.url == current?.url ? Icons.radio_button_checked : Icons.radio_button_off, color: cs.primary),
@@ -560,10 +631,19 @@ class _SourcePicker extends StatelessWidget {
                       subtitle: s.group.isEmpty ? null : Text(s.group, maxLines: 1, overflow: TextOverflow.ellipsis),
                       onTap: () => Navigator.pop(c, s),
                     ),
+                  if (aidoku.isNotEmpty) const SectionTitle('Aidoku 書源'),
+                  for (final a in aidoku)
+                    ListTile(
+                      leading: Icon(a.id == currentAidoku?.id ? Icons.radio_button_checked : Icons.radio_button_off, color: cs.primary),
+                      title: Text(a.name),
+                      subtitle: Text([a.novel ? '小說' : '漫畫', ...a.languages].join(' · ')),
+                      onTap: () => Navigator.pop(c, a),
+                    ),
                 ]),
               ),
             );
-            if (s != null) onPick(s);
+            if (s is BookSource) onPick(s);
+            if (s is InstalledAidoku) onPickAidoku(s);
           },
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
@@ -571,12 +651,12 @@ class _SourcePicker extends StatelessWidget {
               Icon(Icons.hub_outlined, size: 20, color: cs.primary),
               const SizedBox(width: 10),
               Expanded(
-                child: Text(current?.name ?? '選擇書源',
+                child: Text(currentAidoku?.name ?? current?.name ?? '選擇書源',
                     maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
               ),
               if (loading) const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
               const SizedBox(width: 8),
-              Text('${sources.length} 個書源', style: TextStyle(color: cs.onSurfaceVariant, fontSize: 12)),
+              Text('${sources.length + aidoku.length} 個書源', style: TextStyle(color: cs.onSurfaceVariant, fontSize: 12)),
               const Icon(Icons.expand_more),
             ]),
           ),

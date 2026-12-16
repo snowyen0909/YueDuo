@@ -1,5 +1,6 @@
 // 讀一章的正文：記憶體 → 離線快取 → 書源。閱讀器與朗讀共用。
 
+import '../aidoku/aidoku_manager.dart';
 import '../engine/web_book.dart';
 import '../models/book.dart';
 import '../store.dart';
@@ -37,6 +38,12 @@ class ChapterLoader {
       if (book.tocUrl.isEmpty && i == chapters.length - 1) {
         WebReader.extendChain(book, chapters, null).catchError((_) => false);
       }
+      return text;
+    }
+    if (book.origin.startsWith(aidokuOriginPrefix)) {
+      final text = await AidokuManager.instance.text(book, ch);
+      _mem[ch.url] = text;
+      BookCache.putContent(book, ch, text);
       return text;
     }
     final source = AppStore.instance.sourceOf(book.origin);

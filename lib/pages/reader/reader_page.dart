@@ -7,7 +7,11 @@ import 'package:flutter/services.dart';
 
 import 'package:screen_brightness/screen_brightness.dart';
 
+import '../../aidoku/aidoku_manager.dart';
+import '../../aidoku/runtime.dart' show AidokuChallenge;
+import '../../engine/analyze_url.dart';
 import '../../models/book.dart';
+import '../aidoku_verify.dart';
 import '../../services/chapter_loader.dart';
 import '../../services/book_cache.dart';
 import '../../services/bookmarks.dart';
@@ -52,6 +56,7 @@ class _ReaderPageState extends State<ReaderPage> {
   late int _ci = widget.index;
   String? _content;
   String? _error;
+  Object? _errorObj;
   bool _loading = true;
 
   // 分頁狀態
@@ -197,6 +202,7 @@ class _ReaderPageState extends State<ReaderPage> {
       if (mounted && _ci == i) {
         setState(() {
           _error = friendlyError(e);
+          _errorObj = e;
           _loading = false;
         });
       }
@@ -362,7 +368,10 @@ class _ReaderPageState extends State<ReaderPage> {
       final path = BookCache.localFile(_book, src.substring(10));
       return path == null ? null : FileImage(File(path));
     }
-    return src.startsWith('http') ? NetworkImage(src) : null;
+    if (!src.startsWith('http')) return null;
+    return _book.origin.startsWith(aidokuOriginPrefix)
+        ? NetworkImage(src, headers: {'User-Agent': AnalyzeUrl.defaultUA, ...AidokuManager.instance.headersFor(_book, src)})
+        : NetworkImage(src);
   }
 
   String _title(int i) => zh(ReplaceRules.instance.applyTitle(_book, _chapters[i].title));
@@ -450,9 +459,12 @@ class _ReaderPageState extends State<ReaderPage> {
           title: '這章載入失敗',
           message: _error,
           action: Wrap(spacing: 12, children: [
-            FilledButton(
-                onPressed: () => _open(_ci, refresh: true),
-                child: const Text('重試')),
+            if (_errorObj is AidokuChallenge)
+              AidokuErrorAction(error: _errorObj, retry: () => _open(_ci, refresh: true))
+            else
+              FilledButton(
+                  onPressed: () => _open(_ci, refresh: true),
+                  child: const Text('重試')),
             OutlinedButton(onPressed: _changeSource, child: const Text('換源')),
           ]),
         ),

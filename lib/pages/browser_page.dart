@@ -16,10 +16,10 @@ const desktopUA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/6
 bool get browserDesktop => AppStore.instance.getB('browserDesktop');
 
 /// 內建瀏覽器設定：依「電腦版／手機版」切換 User-Agent 與排版模式
-InAppWebViewSettings browserSettings() {
-  final desktop = browserDesktop;
+InAppWebViewSettings browserSettings({String? userAgent}) {
+  final desktop = browserDesktop && userAgent == null;
   return InAppWebViewSettings(
-    userAgent: desktop ? desktopUA : AnalyzeUrl.defaultUA,
+    userAgent: userAgent ?? (desktop ? desktopUA : AnalyzeUrl.defaultUA),
     preferredContentMode: desktop ? UserPreferredContentMode.DESKTOP : UserPreferredContentMode.MOBILE,
     useWideViewPort: true,
     loadWithOverviewMode: desktop,
@@ -74,7 +74,37 @@ class BrowserPage extends StatefulWidget {
 
   /// 顯示 [html] 時，相對網址（圖片、連結）用這個網址解析
   final String? baseUrl;
-  const BrowserPage({super.key, required this.url, this.html, this.title = '', this.awaitResult = false, this.baseUrl});
+
+  /// 固定用這個 User-Agent（真人驗證時要和書源請求一致）
+  final String? userAgent;
+
+  /// 出現這個 Cookie 時自動關閉（例如 Cloudflare 的 cf_clearance）
+  final String? closeOnCookie;
+
+  /// 關閉時讀回這些 localStorage 值，放在 [lastLocalStorage]
+  final List<String> localStorageKeys;
+
+  /// 頂端的說明文字
+  final String? hint;
+
+  const BrowserPage({
+    super.key,
+    required this.url,
+    this.html,
+    this.title = '',
+    this.awaitResult = false,
+    this.baseUrl,
+    this.userAgent,
+    this.closeOnCookie,
+    this.localStorageKeys = const [],
+    this.hint,
+  });
+
+  /// 最近一次讀到的 localStorage（[localStorageKeys]）
+  static Map<String, String> lastLocalStorage = {};
+
+  /// 最近一次關閉時的網頁 Cookie（名稱 → 值）
+  static Map<String, String> lastCookies = {};
 
   static bool get supported =>
       !kIsWeb && (Platform.isIOS || Platform.isAndroid || Platform.isMacOS || Platform.isWindows);
@@ -89,11 +119,7 @@ class _BrowserPageState extends State<BrowserPage> {
   String _current = '';
   String _pageTitle = '';
 
-  @override
-  void initState() {
-    super.initState();
-    _current = widget.url;
-  }
+  bool _closing = false;
 
   Future<void> _saveCookies() async {
     if (!_current.startsWith('http')) return;
@@ -101,8 +127,39 @@ class _BrowserPageState extends State<BrowserPage> {
       final list = await CookieManager.instance().getCookies(url: WebUri(_current));
       if (list.isNotEmpty) {
         CookieStore.instance.setCookie(_current, list.map((c) => '${c.name}=${c.value}').join('; '));
+        BrowserPage.lastCookies = {for (final c in list) c.name: '${c.value}'};
+      }
+      if (widget.localStorageKeys.isNotEmpty) {
+        final r = await _web?.evaluateJavascript(
+            source: 'JSON.stringify(Object.fromEntries(${jsonEncode(widget.localStorageKeys)}.map(k=>[k,localStorage.getItem(k)]).filter(e=>e[1]!=null)))');
+        if (r is String && r.isNotEmpty) {
+          final m = jsonDecode(r);
+          if (m is Map && m.isNotEmpty) BrowserPage.lastLocalStorage = m.map((k, v) => MapEntry('$k', '$v'));
+        }
+      }
+      final want = widget.closeOnCookie;
+      if (want != null && !_closing && list.any((c) => c.name == want) && mounted) {
+        _closing = true;
+        Navigator.pop(context, 'ok');
       }
     } catch (_) {}
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _current = widget.url;
+    BrowserPage.lastCookies = {};
+    BrowserPage.lastLocalStorage = {};
+    if (widget.closeOnCookie != null) _poll();
+  }
+
+  /// 驗證頁通過後不一定會重新載入頁面，定時檢查 Cookie
+  Future<void> _poll() async {
+    while (mounted && !_closing) {
+      await Future.delayed(const Duration(seconds: 2));
+      if (mounted && !_closing) await _saveCookies();
+    }
   }
 
   Future<void> _confirm() async {
@@ -132,7 +189,7 @@ class _BrowserPageState extends State<BrowserPage> {
               Text(Uri.tryParse(_current)?.host ?? '', style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant)),
           ]),
           actions: [
-            UaToggleButton(controller: () => _web),
+            if (widget.userAgent == null) UaToggleButton(controller: () => _web),
             IconButton(tooltip: '重新整理', icon: const Icon(Icons.refresh), onPressed: () => _web?.reload()),
             if (widget.awaitResult)
               Padding(
@@ -144,14 +201,27 @@ class _BrowserPageState extends State<BrowserPage> {
               ? PreferredSize(preferredSize: const Size.fromHeight(2), child: LinearProgressIndicator(value: _progress, minHeight: 2))
               : null,
         ),
-        body: !BrowserPage.supported
+        body: Column(children: [
+          if (widget.hint != null)
+            Container(
+              width: double.infinity,
+              color: cs.secondaryContainer,
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+              child: Row(children: [
+                Icon(Icons.verified_user_outlined, size: 18, color: cs.onSecondaryContainer),
+                const SizedBox(width: 10),
+                Expanded(child: Text(widget.hint!, style: TextStyle(fontSize: 13, color: cs.onSecondaryContainer))),
+              ]),
+            ),
+          Expanded(
+            child: !BrowserPage.supported
             ? const Center(child: Text('此平台不支援內嵌網頁'))
             : InAppWebView(
                 initialUrlRequest: widget.html == null ? URLRequest(url: WebUri(widget.url)) : null,
                 initialData: widget.html == null
                     ? null
                     : InAppWebViewInitialData(data: widget.html!, baseUrl: WebUri(widget.baseUrl ?? 'https://localhost/'), mimeType: 'text/html', encoding: 'utf-8'),
-                initialSettings: browserSettings(),
+                initialSettings: browserSettings(userAgent: widget.userAgent),
                 onWebViewCreated: (c) => _web = c,
                 onProgressChanged: (_, p) => setState(() => _progress = p / 100),
                 onTitleChanged: (_, t) => setState(() => _pageTitle = t ?? ''),
@@ -169,6 +239,8 @@ class _BrowserPageState extends State<BrowserPage> {
                   return NavigationActionPolicy.ALLOW;
                 },
               ),
+          ),
+        ]),
       ),
     );
   }

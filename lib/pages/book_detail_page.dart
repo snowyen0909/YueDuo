@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../aidoku/runtime.dart' show AidokuChallenge;
+import 'aidoku_verify.dart';
 import '../models/book.dart';
 import '../models/book_source.dart';
 import '../services/book_cache.dart';
@@ -24,6 +26,7 @@ class _BookDetailPageState extends State<BookDetailPage> {
   List<BookChapter>? _chapters;
   Set<String> _cached = {};
   String? _error;
+  Object? _errorObj;
   bool _introOpen = false;
   bool _reversed = false;
 
@@ -45,7 +48,12 @@ class _BookDetailPageState extends State<BookDetailPage> {
       setState(() => _chapters = toc);
       if (AppStore.instance.inShelf(book)) AppStore.instance.saveShelf();
     } catch (e) {
-      if (mounted) setState(() => _error = friendlyError(e));
+      if (mounted) {
+        setState(() {
+          _error = friendlyError(e);
+          _errorObj = e;
+        });
+      }
     }
   }
 
@@ -86,7 +94,7 @@ class _BookDetailPageState extends State<BookDetailPage> {
     final chapters = _chapters;
     final source = AppStore.instance.sourceOf(book.origin);
     // 網頁書沒有書源，用網頁閱讀模式抓
-    if (chapters == null || (source == null && !isWebBook(book))) return;
+    if (chapters == null || (source == null && !isWebBook(book) && !book.origin.startsWith('aidoku:'))) return;
     final dl = CacheDownloader.instance;
     showModalBottomSheet(
       context: context,
@@ -369,7 +377,7 @@ class _BookDetailPageState extends State<BookDetailPage> {
                   },
                 ),
                 action(Icons.swap_horiz, '換源', _changeSource),
-                if (book.origin != 'local' && !book.origin.startsWith('aidoku:'))
+                if (book.origin != 'local')
                   ValueListenableBuilder(
                     valueListenable: CacheDownloader.instance.progress,
                     builder: (_, p, __) {
@@ -437,8 +445,15 @@ class _BookDetailPageState extends State<BookDetailPage> {
                           child: Text(_error!,
                               style: TextStyle(
                                   color: cs.onPrimaryContainer, fontSize: 13))),
-                      TextButton(
-                          onPressed: _changeSource, child: const Text('換源')),
+                      if (_errorObj is AidokuChallenge)
+                        TextButton(
+                            onPressed: () async {
+                              if (await solveChallenge(context, _errorObj as AidokuChallenge)) _load();
+                            },
+                            child: const Text('驗證'))
+                      else
+                        TextButton(
+                            onPressed: _changeSource, child: const Text('換源')),
                     ]),
                   ),
                 ),

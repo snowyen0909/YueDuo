@@ -7,12 +7,16 @@ import 'package:flutter/services.dart';
 
 import '../engine/web_book.dart';
 import '../aidoku/aidoku_manager.dart';
+import '../aidoku/image_provider.dart';
 import '../models/book.dart';
 import 'reader/curl_pager.dart';
 import '../services/book_cache.dart';
 import '../services/reading_stats.dart';
 import '../ui/volume_keys.dart';
 import '../store.dart';
+import '../ui/theme.dart';
+import 'aidoku_verify.dart';
+import 'reader/reader_page.dart';
 
 /// 漫畫閱讀器（書源類型 2：正文是圖片）。上下捲動，捲到底自動接下一話。
 class MangaPage extends StatefulWidget {
@@ -39,6 +43,7 @@ class _MangaPageState extends State<MangaPage> {
   bool _loading = false;
   bool _menu = false;
   String? _error;
+  Object? _errorObj;
   late int _current = widget.index;
   double _pageMark = 0;
 
@@ -176,6 +181,8 @@ class _MangaPageState extends State<MangaPage> {
           _imgHeaders[parts.first] = Map<String, String>.from(jsonDecode(parts[1]) as Map);
         } catch (_) {}
       }
+      final mark = parts.length > 2 ? parseProcessMark(parts[2]) : null;
+      if (mark != null) _process[parts.first] = mark.$1;
     }
     return out;
   }
@@ -191,8 +198,16 @@ class _MangaPageState extends State<MangaPage> {
       if (!mounted) return;
       setState(() => _segments.add(_Segment(i, imgs)));
       _setCurrent(i);
+    } on AidokuTextChapter catch (e) {
+      // 小說書源：存好這章的正文，換成小說閱讀器
+      await BookCache.putContent(book, widget.chapters[i], e.text);
+      if (!mounted) return;
+      if (AppStore.instance.inShelf(book)) AppStore.instance.saveShelf();
+      Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => ReaderPage(book: book, chapters: widget.chapters, index: i)));
+      return;
     } catch (e) {
-      _error = '$e';
+      _error = friendlyError(e);
+      _errorObj = e;
     }
     if (mounted) setState(() => _loading = false);
   }
@@ -295,8 +310,10 @@ class _MangaPageState extends State<MangaPage> {
                         ? const CircularProgressIndicator(color: Colors.white54)
                         : _error != null
                             ? Column(children: [
-                                Text(_error!, style: const TextStyle(color: Colors.white54)),
-                                TextButton(onPressed: () => _append(_segments.isEmpty ? widget.index : _segments.last.chapter + 1), child: const Text('重試')),
+                                Text(_error!, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white54)),
+                                const SizedBox(height: 12),
+                                AidokuErrorAction(
+                                    error: _errorObj, retry: () => _append(_segments.isEmpty ? widget.index : _segments.last.chapter + 1)),
                               ])
                             : !_autoNext && _segments.isNotEmpty
                                 ? _nextChapterButton()
@@ -471,8 +488,14 @@ class _MangaPageState extends State<MangaPage> {
   }
 
   /// 網路圖片或本機漫畫（MOBI／AZW3／EPUB 匯入的）的圖片
+  /// 要交給書源重組的圖片（網址 → 頁面 context）
+  final _process = <String, Map<String, String>?>{};
+
   ImageProvider _provider(String url, Map<String, String> headers) {
     if (url.startsWith('localfile:')) return FileImage(File(BookCache.localFile(book, url.substring(10)) ?? ''));
+    if (_process.containsKey(url) && book.origin.startsWith(aidokuOriginPrefix)) {
+      return AidokuProcessedImage(book.origin.substring(aidokuOriginPrefix.length), url, headers, _process[url]);
+    }
     return NetworkImage(url, headers: headers);
   }
 
@@ -548,7 +571,15 @@ class _MangaPageState extends State<MangaPage> {
           child: _loading
               ? const CircularProgressIndicator(color: Colors.white54)
               : _error != null
-                  ? Text(_error!, style: const TextStyle(color: Colors.white54))
+                  ? Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Column(mainAxisSize: MainAxisSize.min, children: [
+                        Text(_error!, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white54)),
+                        const SizedBox(height: 12),
+                        AidokuErrorAction(
+                            error: _errorObj, retry: () => _append(_segments.isEmpty ? widget.index : _segments.last.chapter + 1)),
+                      ]),
+                    )
                   : !_autoNext
                       ? _nextChapterButton()
                       : const Text('已經是最後一話', style: TextStyle(color: Colors.white54)),

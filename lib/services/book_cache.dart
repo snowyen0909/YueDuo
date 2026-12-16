@@ -5,6 +5,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../aidoku/aidoku_manager.dart';
 import '../engine/web_book.dart';
 import '../models/book.dart';
 import 'web_reader.dart';
@@ -173,6 +174,16 @@ class CacheDownloader {
 
   bool isRunning(Book b) => progress.value.containsKey(b.bookUrl);
 
+  /// Aidoku 書：漫畫存圖片網址、小說存正文
+  static Future<String> _aidoku(Book book, BookChapter c) async {
+    if (book.type == 0) return AidokuManager.instance.text(book, c);
+    try {
+      return await AidokuManager.instance.pages(book, c);
+    } on AidokuTextChapter catch (e) {
+      return e.text;
+    }
+  }
+
   void cancel(Book b) => _cancel.add(b.bookUrl);
 
   Future<void> download(
@@ -199,7 +210,9 @@ class CacheDownloader {
         try {
           final c = chapters[i];
           final nextUrl = i + 1 < chapters.length ? chapters[i + 1].url : null;
-          final text = wb == null
+          final text = book.origin.startsWith(aidokuOriginPrefix)
+              ? await _aidoku(book, c)
+              : wb == null
               ? await WebReader.chapterText(book, c)
               : book.type == 0
                   ? await wb.getContent(c, book: book, nextChapterUrl: nextUrl)

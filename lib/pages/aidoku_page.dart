@@ -3,11 +3,16 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
+import 'package:flutter_inappwebview/flutter_inappwebview.dart' show CookieManager, WebUri;
+
 import '../aidoku/aidoku_manager.dart';
-import '../models/book.dart';
+import '../aidoku/runtime.dart' show VerifiedHosts;
+import '../engine/analyze_url.dart';
+import '../engine/cookie_store.dart';
+import 'browser_page.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
-import 'book_detail_page.dart';
+import 'aidoku_discover.dart';
 
 /// Aidoku 漫畫源：已安裝／從書源清單安裝
 class AidokuSourcesPage extends StatefulWidget {
@@ -287,132 +292,25 @@ class AidokuBrowsePage extends StatefulWidget {
 }
 
 class _AidokuBrowsePageState extends State<AidokuBrowsePage> {
-  final _books = <Book>[];
-  String _query = '';
-  int _page = 1;
-  bool _more = true, _loading = false;
-  String? _error;
-  int _req = 0;
-
-  @override
-  void initState() {
-    super.initState();
-    _load(reset: true);
-  }
-
-  Future<void> _load({bool reset = false}) async {
-    if (reset) {
-      _req++;
-      _books.clear();
-      _page = 1;
-      _more = true;
-      _error = null;
-      _loading = false;
-    }
-    if (_loading || !_more) return;
-    final id = _req;
-    setState(() => _loading = true);
-    try {
-      final (list, more) = await AidokuManager.instance.search(widget.source, _query, _page);
-      if (id != _req || !mounted) return;
-      final known = _books.map((b) => b.bookUrl).toSet();
-      setState(() {
-        _books.addAll(list.where((b) => known.add(b.bookUrl)));
-        _page++;
-        _more = more && list.isNotEmpty;
-        _loading = false;
-      });
-    } catch (e) {
-      if (id != _req || !mounted) return;
-      setState(() {
-        _error = friendlyError(e);
-        _loading = false;
-      });
-    }
-  }
+  int _gen = 0;
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(
         title: Text(widget.source.name),
         actions: [
           IconButton(
-            tooltip: '書源設定',
+            tooltip: '書源設定（登入、驗證）',
             icon: const Icon(Icons.tune),
             onPressed: () async {
               await Navigator.push(context, MaterialPageRoute(builder: (_) => AidokuSettingsPage(source: widget.source)));
-              _load(reset: true);
+              if (mounted) setState(() => _gen++);
             },
           ),
         ],
       ),
-      body: NotificationListener<ScrollNotification>(
-        onNotification: (n) {
-          if (n.metrics.pixels > n.metrics.maxScrollExtent - 600) _load();
-          return false;
-        },
-        child: CustomScrollView(slivers: [
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-              child: TextField(
-                textInputAction: TextInputAction.search,
-                decoration: InputDecoration(hintText: '在「${widget.source.name}」搜尋', prefixIcon: const Icon(Icons.search), isDense: true),
-                onSubmitted: (v) {
-                  _query = v.trim();
-                  _load(reset: true);
-                },
-              ),
-            ),
-          ),
-          if (_error != null && _books.isEmpty)
-            SliverFillRemaining(
-              hasScrollBody: false,
-              child: EmptyHint(
-                icon: Icons.error_outline,
-                title: '讀取失敗',
-                message: _error!,
-                action: FilledButton(onPressed: () => _load(reset: true), child: const Text('重試')),
-              ),
-            ),
-          SliverPadding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
-            sliver: SliverGrid(
-              gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                maxCrossAxisExtent: 130,
-                mainAxisSpacing: 16,
-                crossAxisSpacing: 14,
-                childAspectRatio: 0.52,
-              ),
-              delegate: SliverChildBuilderDelegate(
-                (context, i) {
-                  final b = _books[i];
-                  return GestureDetector(
-                    onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => BookDetailPage(book: b))),
-                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      LayoutBuilder(builder: (_, c) => BookCover(book: b, width: c.maxWidth)),
-                      const SizedBox(height: 8),
-                      Text(b.name, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-                    ]),
-                  );
-                },
-                childCount: _books.length,
-              ),
-            ),
-          ),
-          if (_loading)
-            const SliverToBoxAdapter(child: Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator()))),
-          if (!_loading && !_more && _books.isNotEmpty)
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.only(bottom: 40),
-                child: Center(child: Text('沒有更多了', style: TextStyle(color: cs.onSurfaceVariant))),
-              ),
-            ),
-        ]),
-      ),
+      body: AidokuDiscoverView(key: ValueKey(_gen), source: widget.source),
     );
   }
 }
@@ -465,6 +363,33 @@ class _AidokuSettingsPageState extends State<AidokuSettingsPage> {
     final key = '${it['key'] ?? ''}';
     final title = '${it['title'] ?? key}';
     if (type == 'header') return SectionTitle(title);
+    if (type == 'login') return _login(it, key, title);
+    final req = it['requires'];
+    if (req is String && req.isNotEmpty) {
+      // 要先登入（或先開某個開關）才能用的設定
+      return FutureBuilder<bool>(
+        future: _met(req),
+        builder: (context, snap) {
+          final child = _plainItem(it, type, key, title);
+          if (snap.data != false) return child;
+          return Opacity(opacity: 0.45, child: IgnorePointer(child: child));
+        },
+      );
+    }
+    return _plainItem(it, type, key, title);
+  }
+
+  Future<bool> _met(String key) async {
+    final rt = await AidokuManager.instance.runtime(widget.source.id);
+    final v = rt.settings.get(key);
+    if (v == true || (v is String && v.isNotEmpty)) return true;
+    final u = rt.settings.get('$key.username');
+    if (u != null && '$u'.isNotEmpty) return true;
+    final k = rt.settings.get('$key.keys');
+    return k is List && k.isNotEmpty;
+  }
+
+  Widget _plainItem(Map it, String type, String key, String title) {
     return FutureBuilder<Object?>(
       future: key.isEmpty ? Future.value(null) : _get(key),
       builder: (context, snap) {
@@ -561,6 +486,156 @@ class _AidokuSettingsPageState extends State<AidokuSettingsPage> {
         }
       },
     );
+  }
+
+  // ───────── 登入（帳號密碼／網頁登入／真人驗證）─────────
+
+  Widget _login(Map it, String key, String title) {
+    final method = '${it['method'] ?? 'basic'}';
+    final mgr = AidokuManager.instance;
+    return FutureBuilder<String?>(
+      future: mgr.loginState(widget.source, it),
+      builder: (context, snap) {
+        final state = snap.data;
+        final logged = state != null;
+        if (method == 'oauth') {
+          return ListTile(
+            leading: const Icon(Icons.key_outlined),
+            title: Text(title),
+            subtitle: const Text('這個書源用 OAuth 登入，目前還不支援；其他功能照常可用'),
+            enabled: false,
+          );
+        }
+        final verify = RegExp(r'verif|cloudflare|captcha|human', caseSensitive: false).hasMatch('$key $title');
+        return ListTile(
+          leading: Icon(verify ? Icons.verified_user_outlined : (logged ? Icons.account_circle : Icons.login)),
+          title: Text(logged ? '${it['logoutTitle'] ?? '登出'}' : title),
+          subtitle: Text(logged
+              ? (method == 'basic' ? '已登入：$state' : (verify ? '已驗證；網站又擋下時再按一次' : '已登入'))
+              : (method == 'basic' ? '用帳號密碼登入' : (verify ? '在網頁裡完成真人驗證' : '在網頁裡登入'))),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () async {
+            if (logged) {
+              final ok = await showDialog<bool>(
+                context: context,
+                builder: (d) => AlertDialog(
+                  title: Text('${it['logoutTitle'] ?? '登出'}？'),
+                  content: Text(verify ? '會清除驗證紀錄，接著重新驗證。' : '會清除這個書源存的登入資料。'),
+                  actions: [
+                    TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('取消')),
+                    FilledButton(onPressed: () => Navigator.pop(d, true), child: const Text('確定')),
+                  ],
+                ),
+              );
+              if (ok != true) return;
+              await mgr.logout(widget.source, it);
+              if (it['clearCookiesOnLogOut'] == true) await _clearCookies(it);
+              if (!mounted) return;
+              setState(() {});
+              if (!verify) return;
+            }
+            if (method == 'basic') {
+              await _basicLogin(it, key, title);
+            } else {
+              await _webLogin(it, key, title, verify);
+            }
+            if (mounted) setState(() {});
+          },
+        );
+      },
+    );
+  }
+
+  Future<void> _basicLogin(Map it, String key, String title) async {
+    final user = TextEditingController(), pass = TextEditingController();
+    final email = it['useEmail'] == true;
+    final r = await showDialog<bool>(
+      context: context,
+      builder: (d) => AlertDialog(
+        title: Text(title),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          TextField(
+            controller: user,
+            autofocus: true,
+            keyboardType: email ? TextInputType.emailAddress : TextInputType.text,
+            autofillHints: [email ? AutofillHints.email : AutofillHints.username],
+            decoration: InputDecoration(labelText: email ? '電子郵件' : '帳號'),
+          ),
+          const SizedBox(height: 8),
+          TextField(
+            controller: pass,
+            obscureText: true,
+            autofillHints: const [AutofillHints.password],
+            decoration: const InputDecoration(labelText: '密碼'),
+          ),
+          const SizedBox(height: 8),
+          Text('帳號密碼只存在這台裝置，交給書源登入用。', style: TextStyle(fontSize: 12, color: Theme.of(d).colorScheme.onSurfaceVariant)),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('取消')),
+          FilledButton(onPressed: () => Navigator.pop(d, true), child: const Text('登入')),
+        ],
+      ),
+    );
+    if (r != true || user.text.trim().isEmpty || !mounted) return;
+    try {
+      final ok = await AidokuManager.instance
+          .basicLogin(widget.source, key, user.text.trim(), pass.text, notification: '${it['notification'] ?? ''}');
+      if (mounted) toast(context, ok ? '登入成功' : '登入失敗：帳號或密碼不對');
+    } catch (e) {
+      if (mounted) toast(context, '登入失敗：${friendlyError(e)}');
+    }
+  }
+
+  Future<void> _webLogin(Map it, String key, String title, bool verify) async {
+    if (!BrowserPage.supported) {
+      toast(context, '這個平台沒有內建瀏覽器，無法網頁登入');
+      return;
+    }
+    var url = '${it['url'] ?? ''}';
+    final urlKey = '${it['urlKey'] ?? ''}';
+    if (urlKey.isNotEmpty) {
+      final v = await _get(urlKey);
+      if (v != null && '$v'.startsWith('http')) url = '$v';
+    }
+    if (url.isEmpty && widget.source.urls.isNotEmpty) url = widget.source.urls.first;
+    if (url.isEmpty || !mounted) return;
+    final lsKeys = ((it['localStorageKeys'] as List?) ?? const []).map((e) => '$e').toList();
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => BrowserPage(
+          url: url,
+          title: title,
+          localStorageKeys: lsKeys,
+          userAgent: verify ? AnalyzeUrl.defaultUA : null,
+          hint: verify ? '完成網頁上的驗證後，按左上角 ✕ 回到 App。' : '在網頁裡登入，看到登入成功後按左上角 ✕ 回到 App。',
+        ),
+      ),
+    );
+    if (!mounted) return;
+    final cookies = {...BrowserPage.lastCookies};
+    final ls = {...BrowserPage.lastLocalStorage};
+    try {
+      final ok = await AidokuManager.instance
+          .webLogin(widget.source, key, cookies, localStorage: ls, notification: '${it['notification'] ?? ''}');
+      if (ok && verify) {
+        final host = Uri.tryParse(url)?.host ?? '';
+        if (host.isNotEmpty) VerifiedHosts.set(host, AnalyzeUrl.defaultUA);
+      }
+      if (mounted) toast(context, ok ? (verify ? '驗證完成' : '登入成功') : (verify ? '還沒通過驗證，請再試一次' : '還沒登入成功，請再試一次'));
+    } catch (e) {
+      if (mounted) toast(context, '登入失敗：${friendlyError(e)}');
+    }
+  }
+
+  Future<void> _clearCookies(Map it) async {
+    final url = '${it['url'] ?? (widget.source.urls.isEmpty ? '' : widget.source.urls.first)}';
+    if (!url.startsWith('http')) return;
+    CookieStore.instance.removeCookie(url);
+    try {
+      await CookieManager.instance().deleteCookies(url: WebUri(url));
+    } catch (_) {}
   }
 
   Widget? _sub(Map it) => (it['subtitle'] ?? '').toString().isEmpty ? null : Text('${it['subtitle']}');

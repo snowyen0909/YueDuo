@@ -9,16 +9,68 @@ import 'dart:typed_data';
 import 'package:flutter_js/flutter_js.dart';
 import 'package:html/dom.dart';
 import 'package:html/parser.dart' as html_parser;
+import 'package:image/image.dart' as img;
 import 'package:http/http.dart' as http;
 import 'package:intl/intl.dart';
 
 import '../engine/analyze_url.dart';
 import '../engine/cookie_store.dart';
 import '../engine/kv_store.dart';
+import 'home.dart';
 import 'models.dart';
 import 'postcard.dart';
 import 'selector.dart';
 import 'wasm.dart';
+
+/// 網站擋下請求、要求真人驗證（Cloudflare 等）。介面可以開瀏覽器讓使用者通過後重試。
+class AidokuChallenge implements Exception {
+  final String url;
+
+  /// 被擋下的請求用的 User-Agent（驗證時瀏覽器要用同一個，Cookie 才有效）
+  final String userAgent;
+  AidokuChallenge(this.url, this.userAgent);
+  @override
+  String toString() => '網站要求真人驗證（${Uri.tryParse(url)?.host ?? url}），請按「驗證」在瀏覽器裡通過後再試';
+}
+
+/// 判斷回應是不是真人驗證頁
+bool isChallengeResponse(int status, Map<String, String> headers, Uint8List body) {
+  if ((headers['cf-mitigated'] ?? '').toLowerCase() == 'challenge') return true;
+  if (status != 403 && status != 503 && status != 429) return false;
+  final head = utf8.decode(body.length > 20000 ? Uint8List.sublistView(body, 0, 20000) : body, allowMalformed: true);
+  return head.contains('challenge-platform') ||
+      head.contains('cf-browser-verification') ||
+      head.contains('cf_chl_') ||
+      head.contains('<title>Just a moment') ||
+      head.contains('Attention Required! | Cloudflare') ||
+      head.contains('ddos-guard') ||
+      head.contains('DDoS-Guard');
+}
+
+/// 已經通過驗證的網站要沿用驗證時的 User-Agent（Cookie 綁定 UA）
+class VerifiedHosts {
+  static const _key = 'aidoku.verifiedUA';
+  static Map<String, String> _all() {
+    try {
+      final raw = KvStore.instance.get(_key);
+      if (raw != null) return Map<String, String>.from(jsonDecode(raw) as Map);
+    } catch (_) {}
+    return {};
+  }
+
+  static void set(String host, String ua) => KvStore.instance.put(_key, jsonEncode({..._all(), host: ua}));
+  static void remove(String host) => KvStore.instance.put(_key, jsonEncode(_all()..remove(host)));
+
+  static String? uaFor(String url) {
+    final host = Uri.tryParse(url)?.host ?? '';
+    if (host.isEmpty) return null;
+    final all = _all();
+    for (final e in all.entries) {
+      if (host == e.key || host.endsWith('.${e.key}')) return e.value;
+    }
+    return null;
+  }
+}
 
 class AidokuError implements Exception {
   final String message;
@@ -41,6 +93,12 @@ class _NetReq {
   Uint8List? data;
   bool failed = false;
   _NetReq(this.method);
+}
+
+/// canvas 的畫布
+class _Canvas {
+  final img.Image image;
+  _Canvas(this.image);
 }
 
 /// 書源設定（對應 Aidoku 的 UserDefaults，鍵名為「書源ID.鍵」）
@@ -121,6 +179,12 @@ class AidokuRuntime {
 
   Future<void> _lock = Future.value();
 
+  /// 這次呼叫遇到的真人驗證（網址, UA）
+  (String, String)? _challenge;
+
+  /// get_home 執行中時，接收 send_partial_result
+  void Function(Uint8List)? _partial;
+
   AidokuRuntime(this.sourceId, Uint8List wasm, this.settings, {this.log}) : module = WasmModule(wasm);
 
   /// 建立 instance 並執行 start()
@@ -153,19 +217,27 @@ class AidokuRuntime {
   }
 
   /// 依序執行（同一個書源一次只跑一個呼叫）；出錯（trap）時重新建立 instance
-  Future<T> _serial<T>(Future<T> Function() job) {
+  Future<T> _serial<T>(Future<T> Function() job, {bool Function(T)? empty}) {
     final c = Completer<T>();
     _lock = _lock.then((_) async {
+      _challenge = null;
       try {
-        c.complete(await job());
+        final v = await job();
+        final ch = _challenge;
+        if (ch != null && (empty?.call(v) ?? false)) {
+          c.completeError(AidokuChallenge(ch.$1, ch.$2));
+        } else {
+          c.complete(v);
+        }
       } catch (e, st) {
+        final ch = _challenge;
         if (e is WasmTrap) {
           log?.call('[$sourceId] wasm 錯誤：$e，重新啟動書源');
           try {
             await init();
           } catch (_) {}
         }
-        c.completeError(e, st);
+        c.completeError(ch != null ? AidokuChallenge(ch.$1, ch.$2) : e, st);
       }
     });
     return c.future;
@@ -215,7 +287,7 @@ class AidokuRuntime {
           _remove(q);
           _remove(f);
         }
-      });
+      }, empty: (r) => r.entries.isEmpty);
 
   Future<MangaPageResult> mangaList(AListing listing, int page) => _serial(() async {
         final l = _putEncoded(listing.write);
@@ -225,7 +297,7 @@ class AidokuRuntime {
         } finally {
           _remove(l);
         }
-      });
+      }, empty: (r) => r.entries.isEmpty);
 
   Future<AManga> mangaUpdate(AManga manga, {bool details = true, bool chapters = true}) => _serial(() async {
         final m = _putEncoded(manga.write);
@@ -249,7 +321,78 @@ class AidokuRuntime {
           _remove(m);
           _remove(c);
         }
+      }, empty: (r) => r.isEmpty);
+
+  /// 首頁版面（get_home）。[onPartial] 會收到書源一塊一塊送出的內容。
+  Future<AHomeLayout> home({void Function(AHomeLayout)? onPartial}) => _serial(() async {
+        var layout = AHomeLayout(const []);
+        _partial = (data) {
+          try {
+            layout = layout.merge(PostcardReader(data));
+            onPartial?.call(layout);
+          } catch (e) {
+            log?.call('[$sourceId] 首頁部分結果解析失敗：$e');
+          }
+        };
+        try {
+          final data = await _callResult('get_home', []);
+          final full = AHomeLayout.read(PostcardReader(data));
+          return full.components.isNotEmpty ? full : layout;
+        } finally {
+          _partial = null;
+        }
+      }, empty: (l) => l.components.every((c) => c.isEmpty));
+
+  /// 網址 → 作品／章節／清單
+  Future<ADeepLink?> deepLink(String url) => _serial(() async {
+        final u = _putEncoded((w) => w.string(url));
+        try {
+          return ADeepLink.read(PostcardReader(await _callResult('handle_deep_link', [u])));
+        } finally {
+          _remove(u);
+        }
       });
+
+  /// 帳號密碼登入，回傳是否成功
+  Future<bool> basicLogin(String key, String username, String password) => _serial(() async {
+        final k = _putEncoded((w) => w.string(key));
+        final u = _putEncoded((w) => w.string(username));
+        final p = _putEncoded((w) => w.string(password));
+        try {
+          return PostcardReader(await _callResult('handle_basic_login', [k, u, p])).boolean();
+        } finally {
+          _remove(k);
+          _remove(u);
+          _remove(p);
+        }
+      });
+
+  /// 網頁登入（把瀏覽器的 Cookie 交給書源判斷），回傳是否成功
+  Future<bool> webLogin(String key, Map<String, String> cookies) => _serial(() async {
+        final k = _putEncoded((w) => w.string(key));
+        final ks = _putEncoded((w) => w.stringList(cookies.keys.toList()));
+        final vs = _putEncoded((w) => w.stringList(cookies.values.toList()));
+        try {
+          return PostcardReader(await _callResult('handle_web_login', [k, ks, vs])).boolean();
+        } finally {
+          _remove(k);
+          _remove(ks);
+          _remove(vs);
+        }
+      });
+
+  /// 通知書源（登入狀態改變等）
+  Future<void> notify(String notification) async {
+    if (!has('handle_notification')) return;
+    await _serial(() async {
+      final n = _putEncoded((w) => w.string(notification));
+      try {
+        await _inst.call('handle_notification', [n]);
+      } finally {
+        _remove(n);
+      }
+    });
+  }
 
   Future<List<AListing>> listings() => _serial(() async {
         final data = await _callResult('get_listings', []);
@@ -304,7 +447,15 @@ class AidokuRuntime {
           return null;
         },
         'sleep': (i, a) => Future.delayed(Duration(seconds: a[0].clamp(0, 30))),
-        'send_partial_result': (i, a) => null,
+        'send_partial_result': (i, a) {
+          final sink = _partial;
+          if (sink == null || a[0] <= 0) return null;
+          try {
+            final len = i.readU32(a[0]);
+            if (len >= 8) sink(i.readBytes(a[0] + 8, len - 8));
+          } catch (_) {}
+          return null;
+        },
       },
       'std': {
         'destroy': (i, a) {
@@ -394,15 +545,117 @@ class AidokuRuntime {
       'net': _netImports(str),
       'html': _htmlImports(str),
       'js': _jsImports(str),
-      'canvas': {
-        for (final n in [
-          'new_context', 'set_transform', 'draw_image', 'copy_image', 'fill', 'stroke', 'draw_text', 'get_image',
-          'new_font', 'system_font', 'load_font', 'new_image', 'get_image_data', 'get_image_width', 'get_image_height',
-        ])
-          n: (i, a) => -1,
-      },
+      'canvas': _canvasImports(str),
     };
   }
+
+  // ───────────────────────── canvas（重組打亂的圖片）─────────────────────────
+
+  /// 取出圖片（原始檔案位元組第一次用到時才解碼，解碼後放回原位）
+  img.Image? _imageAt(int rid) {
+    final o = _store[rid];
+    if (o is img.Image) return o;
+    if (o is _Canvas) return o.image;
+    if (o is Uint8List) {
+      final d = img.decodeImage(o);
+      if (d != null) _store[rid] = d;
+      return d;
+    }
+    return null;
+  }
+
+  Map<String, HostFunction> _canvasImports(String Function(WasmInstance, int, int) str) {
+    double f(int v) => WasmInstance.bitsF32(v);
+    int r(double v) => v.round();
+    _Canvas? ctx(int d) => _store[d] is _Canvas ? _store[d] as _Canvas : null;
+    return {
+      'new_context': (i, a) {
+        final w = r(f(a[0])), h = r(f(a[1]));
+        if (w <= 0 || h <= 0 || w > 20000 || h > 60000) return -6;
+        return _put(_Canvas(img.Image(width: w, height: h, numChannels: 4)));
+      },
+      'set_transform': (i, a) => 0, // 只有極少數書源用到，先不處理
+      'copy_image': (i, a) {
+        final c = ctx(a[0]);
+        if (c == null) return -1;
+        final src = _imageAt(a[1]);
+        if (src == null) return -2;
+        final sw = r(f(a[4])), sh = r(f(a[5])), dw = r(f(a[8])), dh = r(f(a[9]));
+        if (sw <= 0 || sh <= 0) return -4;
+        if (dw <= 0 || dh <= 0) return 0;
+        img.compositeImage(c.image, src,
+            srcX: r(f(a[2])), srcY: r(f(a[3])), srcW: sw, srcH: sh,
+            dstX: r(f(a[6])), dstY: r(f(a[7])), dstW: dw, dstH: dh,
+            blend: img.BlendMode.direct);
+        return 0;
+      },
+      'draw_image': (i, a) {
+        final c = ctx(a[0]);
+        if (c == null) return -1;
+        final src = _imageAt(a[1]);
+        if (src == null) return -2;
+        final dw = r(f(a[4])), dh = r(f(a[5]));
+        if (dw <= 0 || dh <= 0) return 0;
+        img.compositeImage(c.image, src, dstX: r(f(a[2])), dstY: r(f(a[3])), dstW: dw, dstH: dh, blend: img.BlendMode.alpha);
+        return 0;
+      },
+      'fill': (i, a) => 0,
+      'stroke': (i, a) => 0,
+      'draw_text': (i, a) => 0,
+      'get_image': (i, a) {
+        final c = ctx(a[0]);
+        return c == null ? -1 : _put(c.image);
+      },
+      'new_font': (i, a) => _put('font'),
+      'system_font': (i, a) => _put('font'),
+      'load_font': (i, a) => _put('font'),
+      'new_image': (i, a) {
+        if (a[1] <= 0) return -2;
+        final d = img.decodeImage(i.readBytes(a[0], a[1]));
+        return d == null ? -3 : _put(d);
+      },
+      'get_image_data': (i, a) {
+        final o = _store[a[0]];
+        if (o is Uint8List) return _put(o);
+        final im = _imageAt(a[0]);
+        return im == null ? -2 : _put(Uint8List.fromList(img.encodePng(im, level: 1)));
+      },
+      'get_image_width': (i, a) => WasmInstance.f32Bits((_imageAt(a[0])?.width ?? 0).toDouble()),
+      'get_image_height': (i, a) => WasmInstance.f32Bits((_imageAt(a[0])?.height ?? 0).toDouble()),
+    };
+  }
+
+  /// 書源要自己處理的圖片（打亂重組）：傳入下載到的圖，回傳處理後的圖檔（JPEG／原檔）
+  Future<Uint8List> processPageImage(Uint8List data,
+          {int code = 200,
+          Map<String, String> headers = const {},
+          String? url,
+          Map<String, String> requestHeaders = const {},
+          Map<String, String>? context}) =>
+      _serial(() async {
+        final image = _put(data);
+        final resp = _putEncoded((w) {
+          w.varint(code);
+          w.stringMap(headers);
+          w.option(url, w.string);
+          w.stringMap(requestHeaders);
+          w.i32(image);
+        });
+        final ctx = context == null ? -1 : _putEncoded((w) => w.stringMap(context));
+        try {
+          final out = await _callResult('process_page_image', [resp, ctx]);
+          final rid = PostcardReader(out).i32();
+          final o = _store[rid];
+          if (o is Uint8List) return o;
+          final im = o is _Canvas ? o.image : (o is img.Image ? o : null);
+          if (im == null) throw AidokuError('書源處理圖片失敗');
+          return Uint8List.fromList(img.encodeJpg(im, quality: 92));
+        } finally {
+          _store.removeWhere((k, v) => v is img.Image || v is _Canvas || k == image);
+          _remove(resp);
+          if (ctx >= 0) _remove(ctx);
+        }
+      });
 
   Map<String, HostFunction> _netImports(String Function(WasmInstance, int, int) str) {
     _NetReq? req(int d) => _store[d] is _NetReq ? _store[d] as _NetReq : null;
@@ -554,6 +807,20 @@ class AidokuRuntime {
       final hasCookie = r.headers.keys.any((k) => k.toLowerCase() == 'cookie');
       if (cookie.isNotEmpty && !hasCookie) rq.headers['Cookie'] = cookie;
       rq.headers.addAll(r.headers);
+      // 通過真人驗證的網站：沿用驗證時的 UA，Cookie 才不會失效
+      final verifiedUa = VerifiedHosts.uaFor(url);
+      if (verifiedUa != null) {
+        rq.headers.removeWhere((k, _) => k.toLowerCase() == 'user-agent');
+        rq.headers['User-Agent'] = verifiedUa;
+      }
+      if (hasCookie && cookie.isNotEmpty) {
+        // 書源自己帶了 Cookie 時，補上瀏覽器存下的（驗證、登入用）
+        final k = rq.headers.keys.firstWhere((k) => k.toLowerCase() == 'cookie');
+        final own = rq.headers[k]!;
+        final names = own.split(';').map((e) => e.split('=').first.trim()).toSet();
+        final extra = cookie.split(';').map((e) => e.trim()).where((e) => e.isNotEmpty && !names.contains(e.split('=').first.trim()));
+        if (extra.isNotEmpty) rq.headers[k] = [own, ...extra].join('; ');
+      }
       if (r.body != null) rq.bodyBytes = r.body!;
       final timeout = Duration(milliseconds: ((r.timeout ?? 30) * 1000).round().clamp(1000, 120000));
       final resp = await AnalyzeUrl.client.send(rq).timeout(timeout);
@@ -563,6 +830,11 @@ class AidokuRuntime {
       r.finalUrl = resp is http.BaseResponseWithUrl ? (resp as http.BaseResponseWithUrl).url.toString() : url;
       r.data = body;
       CookieStore.instance.saveResponse(url, resp.headers['set-cookie']);
+      if (isChallengeResponse(resp.statusCode, r.respHeaders, body)) {
+        final ua = rq.headers.entries.firstWhere((e) => e.key.toLowerCase() == 'user-agent', orElse: () => const MapEntry('', '')).value;
+        _challenge ??= (url, ua.isEmpty ? AnalyzeUrl.defaultUA : ua);
+        log?.call('[$sourceId] 網站要求真人驗證：$url');
+      }
     } catch (e) {
       log?.call('[$sourceId] 網路錯誤 $url：$e');
       r.failed = true;

@@ -332,6 +332,55 @@ void main() {
     await shot(t, '28_aidoku_detail');
   }, skip: !enabled);
 
+  testWidgets('Aidoku 首頁版面、登入、真人驗證', (t) async {
+    // 本機截圖用：/tmp/zmh_rec.json 是錄下來的書源 API 回應（不進版本庫）
+    final recFile = File('/tmp/zmh_rec.json');
+    await prepare(t);
+    final rec = (jsonDecode(recFile.readAsStringSync()) as Map).cast<String, String>();
+    var blocked = false;
+    final fallback = server();
+    AnalyzeUrl.client = MockClient((req) async {
+      if (blocked) {
+        return http.Response('<title>Just a moment...</title><script src="/cdn-cgi/challenge-platform/x"></script>', 403,
+            headers: {'cf-mitigated': 'challenge'});
+      }
+      final hit = rec[req.url.toString()];
+      if (hit == null) return fallback.send(req).then(http.Response.fromStream);
+      final parts = hit.split('|');
+      return http.Response.bytes(base64Decode(parts[2]), int.parse(parts[0]), headers: {'content-type': parts[1]});
+    });
+    AidokuManager.rootOverride = Directory.systemTemp.createTempSync('aidoku_home_shot').path;
+    final s = (await t.runAsync(() => AidokuManager.instance.installBytes(File('/tmp/aix/zh.zaimanhuanovel-v1.aix').readAsBytesSync())))!;
+    await t.pumpWidget(MaterialApp(debugShowCheckedModeBanner: false, theme: AppTheme.light(), home: AidokuBrowsePage(source: s)));
+    for (var i = 0; i < 10; i++) {
+      await settle(t);
+    }
+    await shot(t, '64_aidoku_home');
+    await t.drag(find.byType(ListView).last, const Offset(0, -900));
+    await settle(t);
+    await shot(t, '65_aidoku_home_more');
+    await t.drag(find.byType(ListView).last, const Offset(0, -1400));
+    await settle(t);
+    await shot(t, '66_aidoku_home_filters');
+    await t.pumpWidget(MaterialApp(debugShowCheckedModeBanner: false, theme: AppTheme.light(), home: AidokuSettingsPage(source: s)));
+    for (var i = 0; i < 4; i++) {
+      await settle(t);
+    }
+    await shot(t, '67_aidoku_login');
+    await t.tap(find.text('登录'));
+    await settle(t);
+    await shot(t, '68_aidoku_login_dialog');
+    await t.tap(find.text('取消'));
+    await settle(t);
+    blocked = true;
+    await t.pumpWidget(MaterialApp(
+        debugShowCheckedModeBanner: false, theme: AppTheme.light(), home: AidokuBrowsePage(key: UniqueKey(), source: s)));
+    for (var i = 0; i < 6; i++) {
+      await settle(t);
+    }
+    await shot(t, '69_aidoku_verify');
+  }, skip: !enabled || !File('/tmp/zmh_rec.json').existsSync() || !File('/tmp/aix/zh.zaimanhuanovel-v1.aix').existsSync());
+
   testWidgets('朗讀聲音', (t) async {
     await prepare(t);
     final mgr = OfflineVoiceManager.instance;
