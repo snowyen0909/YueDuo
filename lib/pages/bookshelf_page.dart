@@ -7,7 +7,6 @@ import 'package:flutter/services.dart';
 import '../engine/web_book.dart';
 import '../models/book.dart';
 import '../services/book_cache.dart';
-import '../services/reading_stats.dart';
 import '../store.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
@@ -60,13 +59,20 @@ class _BookshelfPageState extends State<BookshelfPage> {
     if (mounted) setState(() => _checking = false);
   }
 
-  /// 「12 月 16 日・週三・今日已讀 42 分鐘」
+  static String _greeting() {
+    final h = DateTime.now().hour;
+    if (h < 5) return '夜深了，再讀一章就睡';
+    if (h < 11) return '早安，今天讀點什麼？';
+    if (h < 14) return '午安，休息一下';
+    if (h < 18) return '午後，適合讀書';
+    if (h < 22) return '晚上好，翻開一本書';
+    return '夜深了，再讀一章就睡';
+  }
+
   static String _date() {
     final n = DateTime.now();
     const w = ['一', '二', '三', '四', '五', '六', '日'];
-    final sec = ReadingStats.instance.days[ReadingStats.dayKey(n)]?.seconds ?? 0;
-    final read = sec < 60 ? '' : '・今日已讀 ${sec ~/ 3600 > 0 ? '${sec ~/ 3600} 小時 ' : ''}${sec % 3600 ~/ 60} 分鐘';
-    return '${n.month} 月 ${n.day} 日・週${w[n.weekday - 1]}$read';
+    return '${n.month} 月 ${n.day} 日　星期${w[n.weekday - 1]}';
   }
 
   @override
@@ -99,22 +105,21 @@ class _BookshelfPageState extends State<BookshelfPage> {
                     child: SafeArea(
                       bottom: false,
                       child: Padding(
-                        padding: const EdgeInsets.fromLTRB(20, 14, 20, 4),
-                        child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                        padding: const EdgeInsets.fromLTRB(22, 18, 14, 6),
+                        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                           Expanded(
                             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                              Text(_date(), style: TextStyle(fontSize: 13, color: Theme.of(context).colorScheme.onSurfaceVariant)),
-                              const SizedBox(height: 2),
-                              Text('書架', style: serifStyle(size: 30, letterSpacing: 1, color: Theme.of(context).colorScheme.onSurface)),
+                              Text(_date(), style: sectionLabelOf(context)),
+                              const SizedBox(height: 6),
+                              Text(_greeting(), style: Theme.of(context).textTheme.headlineSmall),
                             ]),
                           ),
+                          _RoundButton(icon: Icons.note_add_outlined, onTap: () => importLocalBooks(context)),
+                          const SizedBox(width: 10),
                           _RoundButton(
                             icon: Icons.search,
-                            tooltip: '搜尋',
                             onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SearchPage())),
                           ),
-                          const SizedBox(width: 8),
-                          _RoundButton(icon: Icons.file_download_outlined, tooltip: '匯入本機書籍', onTap: () => importLocalBooks(context)),
                         ]),
                       ),
                     ),
@@ -563,22 +568,20 @@ class _PinnedHeader extends SliverPersistentHeaderDelegate {
 class _RoundButton extends StatelessWidget {
   final IconData icon;
   final VoidCallback onTap;
-  final String? tooltip;
-  const _RoundButton({required this.icon, required this.onTap, this.tooltip});
+  const _RoundButton({required this.icon, required this.onTap});
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final b = Material(
+    return Material(
       color: cs.surfaceContainerLow,
-      shape: const CircleBorder(),
+      shape: CircleBorder(side: BorderSide(color: cs.outlineVariant)),
       child: InkWell(
         customBorder: const CircleBorder(),
         onTap: onTap,
-        child: SizedBox(width: 44, height: 44, child: Icon(icon, size: 21, color: cs.onSurface)),
+        child: Padding(padding: const EdgeInsets.all(11), child: Icon(icon, size: 22, color: cs.onSurface)),
       ),
     );
-    return tooltip == null ? b : Tooltip(message: tooltip!, child: b);
   }
 }
 
@@ -694,71 +697,54 @@ class _ContinueCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
     final sf = AppSurfaces.of(context);
     final bg = sf.heroBg;
     final fg = sf.heroFg;
-    // 深色卡片上用琥珀色當重點；淺色卡片（自訂配色）用主色
-    final hot = bg.computeLuminance() < 0.3 ? amber : Theme.of(context).colorScheme.primary;
     final pct = _pct(book);
-    final left = book.totalChapters > 0 ? book.totalChapters - book.durChapterIndex - 1 : 0;
-    final status = [
-      if (book.durChapterTitle.isNotEmpty) _pctText(pct),
-      if (book.durChapterTitle.isNotEmpty && left > 0) '還有 $left ${book.type == 2 ? '話' : '章'}',
-      if (book.durChapterTitle.isEmpty) '還沒開始讀',
-    ].join('・');
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
       child: Material(
         color: bg,
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(26),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: () => continueReading(context, book),
           onLongPress: () => ShelfSelect.instance.start(book),
           child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              BookCover(book: book, width: 76),
-              const SizedBox(width: 16),
+            padding: const EdgeInsets.fromLTRB(18, 18, 18, 18),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+              BookCover(book: book, width: 84),
+              const SizedBox(width: 18),
               Expanded(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(minHeight: 105),
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text(book.type == 1 ? '繼續收聽' : '繼續閱讀',
-                        style: TextStyle(fontSize: 12, letterSpacing: 2, color: fg.withValues(alpha: 0.72))),
-                    const SizedBox(height: 4),
-                    Text(book.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: serifStyle(size: 20, color: fg)),
-                    const SizedBox(height: 2),
-                    Text(
-                      book.durChapterTitle.isEmpty ? (book.author.isEmpty ? book.originName : book.author) : book.durChapterTitle,
-                      maxLines: 1,
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('繼續閱讀', style: TextStyle(fontSize: 12, letterSpacing: 2.4, fontWeight: FontWeight.w700, color: _legible(cs.primary, bg))),
+                  const SizedBox(height: 8),
+                  Text(book.name,
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 13, color: fg.withValues(alpha: 0.82)),
-                    ),
-                    const SizedBox(height: 10),
-                    Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-                      Expanded(
-                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                          ThinProgress(pct, color: hot, track: fg.withValues(alpha: 0.18)),
-                          const SizedBox(height: 6),
-                          Text(status, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11, color: fg.withValues(alpha: 0.82))),
-                        ]),
-                      ),
-                      const SizedBox(width: 12),
-                      FilledButton(
-                        style: FilledButton.styleFrom(
-                          backgroundColor: hot,
-                          foregroundColor: AppSurfaces.onColor(hot),
-                          minimumSize: const Size(0, 44),
-                          padding: const EdgeInsets.symmetric(horizontal: 18),
-                          shape: const StadiumBorder(),
-                        ),
-                        onPressed: () => continueReading(context, book),
-                        child: Text(book.durChapterTitle.isEmpty ? '開始' : '繼續'),
-                      ),
-                    ]),
+                      style: TextStyle(fontSize: 21, height: 1.25, fontWeight: FontWeight.w800, color: fg)),
+                  const SizedBox(height: 4),
+                  Text(
+                    book.durChapterTitle.isEmpty ? (book.author.isEmpty ? '尚未開始' : book.author) : book.durChapterTitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 13, color: fg.withValues(alpha: 0.65)),
+                  ),
+                  const SizedBox(height: 16),
+                  Row(children: [
+                    Expanded(child: ThinProgress(pct, track: fg.withValues(alpha: 0.15))),
+                    const SizedBox(width: 10),
+                    Text(_pctText(pct), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: fg.withValues(alpha: 0.8))),
                   ]),
-                ),
+                ]),
+              ),
+              const SizedBox(width: 14),
+              Container(
+                width: 46,
+                height: 46,
+                decoration: BoxDecoration(color: cs.primary, shape: BoxShape.circle),
+                child: Icon(book.type == 1 ? Icons.headphones : Icons.play_arrow_rounded, color: Colors.white, size: 26),
               ),
             ]),
           ),
@@ -766,6 +752,13 @@ class _ContinueCard extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 主色放在深色卡片上太暗時調亮一點
+Color _legible(Color c, Color bg) {
+  final l1 = c.computeLuminance(), l2 = bg.computeLuminance();
+  final ratio = (l1 > l2 ? l1 + 0.05 : l2 + 0.05) / (l1 > l2 ? l2 + 0.05 : l1 + 0.05);
+  return ratio >= 3 ? c : Color.lerp(c, Colors.white, 0.5)!;
 }
 
 class _Badge extends StatelessWidget {
