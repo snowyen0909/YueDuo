@@ -12,6 +12,7 @@ import 'pages/rss_page.dart';
 import 'pages/settings_page.dart';
 import 'pages/sources_page.dart';
 import 'pages/stats_page.dart';
+import 'pages/web_browser_page.dart';
 import 'aidoku/aidoku_manager.dart';
 import 'services/book_cache.dart';
 import 'engine/js_engine.dart';
@@ -113,6 +114,7 @@ class _HomePageState extends State<HomePage> {
     (Icons.hub_outlined, Icons.hub, '書源'),
     (Icons.insights_outlined, Icons.insights, '統計'),
     (Icons.person_outline, Icons.person, '我的'),
+    (Icons.travel_explore_outlined, Icons.travel_explore, '瀏覽'),
   ];
 
   @override
@@ -135,6 +137,7 @@ class _HomePageState extends State<HomePage> {
                 _opened.contains(3) ? const SourcesPage() : const SizedBox(),
                 _opened.contains(4) ? const StatsPage() : const SizedBox(),
                 _opened.contains(5) ? const SettingsPage() : const SizedBox(),
+                _opened.contains(6) ? const BrowserTab() : const SizedBox(),
               ],
             )),
             // 朗讀中：導覽列上方的迷你播放器
@@ -161,10 +164,13 @@ class _HomePageState extends State<HomePage> {
   }
 }
 
-/// 導覽列要顯示的分頁（書架與我的一定顯示；發現、訂閱、書源、統計可以在設定裡關掉）
+/// 導覽列的順序（數字是分頁編號；「瀏覽」排在書架後面）
+const tabOrder = [0, 6, 1, 2, 3, 4, 5];
+
+/// 導覽列要顯示的分頁（書架與我的一定顯示；其他可以在設定裡關掉）
 List<int> visibleTabs() {
   final hidden = (AppStore.instance.get<List?>('hiddenTabs') ?? const []).whereType<num>().map((e) => e.toInt()).toSet();
-  return [for (var i = 0; i < 6; i++) if (i == 0 || i == 5 || !hidden.contains(i)) i];
+  return [for (final i in tabOrder) if (i == 0 || i == 5 || !hidden.contains(i)) i];
 }
 
 /// 浮在畫面底部的墨色膠囊導覽列

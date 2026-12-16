@@ -77,7 +77,11 @@ class WebReader {
     final doc = parse(body);
     final base = Uri.tryParse(url) ?? Uri();
     final metaName = _meta(doc, ['og:novel:book_name', 'og:title']);
-    final author = _meta(doc, ['og:novel:author', 'author']);
+    var author = _meta(doc, ['og:novel:author', 'author']);
+    if (author.isEmpty) {
+      final head = doc.body?.text ?? '';
+      author = RegExp(r'作\s*者\s*[:：]\s*([^\s|<&，,/]{1,20})').firstMatch(head.length > 4000 ? head.substring(0, 4000) : head)?.group(1) ?? '';
+    }
     final cover = _abs(base, _meta(doc, ['og:image']));
     final intro = _meta(doc, ['og:description', 'description']);
 
@@ -187,7 +191,8 @@ class WebReader {
       if (u == null || u.host != base.host) continue;
       // 往上找到包含多個連結的容器（<li>、<dd> 這類只包一個連結的跳過）
       var p = a.parent;
-      while (p != null && const {'li', 'dd', 'dt', 'span', 'td', 'p', 'b', 'strong', 'em'}.contains(p.localName)) {
+      // 表格排版（一格一章）也一路往上到 <table>
+      while (p != null && const {'li', 'dd', 'dt', 'span', 'td', 'th', 'tr', 'tbody', 'thead', 'p', 'b', 'strong', 'em', 'font'}.contains(p.localName)) {
         p = p.parent;
       }
       if (p == null) continue;
@@ -303,7 +308,11 @@ class WebReader {
       l = l.replaceAll(RegExp(r'[ \t\r]+'), ' ').trim();
       if (l.isEmpty) continue;
       if (l.length < 40 && _junkLine.hasMatch(l)) continue;
-      if (lines.isEmpty && t0.isNotEmpty && l.replaceAll(RegExp(r'\s+'), '') == t0) continue;
+      // 正文開頭重複的章名（有時前面還帶書名）
+      if (lines.isEmpty && t0.isNotEmpty) {
+        final c = l.replaceAll(RegExp(r'\s+'), '');
+        if (c == t0 || (c.contains(t0) && c.length < t0.length + 30)) continue;
+      }
       lines.add(l);
     }
     return lines.join('\n');

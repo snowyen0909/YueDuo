@@ -11,7 +11,6 @@ import '../store.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'book_detail_page.dart';
-import 'web_browser_page.dart';
 import '../services/web_reader.dart';
 import 'reader_launcher.dart';
 import 'search_page.dart';
@@ -113,11 +112,6 @@ class _BookshelfPageState extends State<BookshelfPage> {
                               Text(_greeting(), style: t.headlineSmall),
                             ]),
                           ),
-                          _RoundButton(
-                            icon: Icons.public,
-                            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const WebBrowserPage())),
-                          ),
-                          const SizedBox(width: 10),
                           _RoundButton(icon: Icons.note_add_outlined, onTap: () => importLocalBooks(context)),
                           const SizedBox(width: 10),
                           _RoundButton(

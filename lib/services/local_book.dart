@@ -22,8 +22,43 @@ class ParsedBook {
   final List<(String, String)> chapters;
   final Uint8List? cover;
   final String coverExt;
+
+  /// 書裡的圖片（檔名 → 內容），正文用 `<img src="localfile:img/檔名">` 一行表示
+  final Map<String, Uint8List> images;
+
+  /// 幾乎只有圖片（漫畫）：用漫畫閱讀器開
+  final bool comic;
   ParsedBook(this.name, this.author, this.chapters,
-      {this.intro = '', this.cover, this.coverExt = 'jpg'});
+      {this.intro = '', this.cover, this.coverExt = 'jpg', this.images = const {}, this.comic = false});
+}
+
+/// 正文裡代表一張圖片的那一行
+String imgLine(String name) => '<img src="localfile:img/$name">';
+
+final _imgLineRe = RegExp(r'^\s*<img\s+src="([^"]+)"[^>]*>\s*$');
+
+/// 這一行是圖片的話回傳圖片位址
+String? imageOfLine(String line) => line.contains('<img') ? _imgLineRe.firstMatch(line)?.group(1) : null;
+
+/// 圖片很多、文字很少：當成漫畫
+bool looksLikeComic(List<(String, String)> chapters, int imageCount) {
+  if (imageCount < 5) return false;
+  var text = 0;
+  for (final c in chapters) {
+    for (final l in c.$2.split('\n')) {
+      if (imageOfLine(l) == null) text += l.trim().length;
+    }
+  }
+  return text < imageCount * 30;
+}
+
+/// 圖片的副檔名（依檔頭判斷）
+String imageExt(Uint8List b) {
+  if (b.length > 3 && b[0] == 0x89 && b[1] == 0x50) return 'png';
+  if (b.length > 3 && b[0] == 0x47 && b[1] == 0x49) return 'gif';
+  if (b.length > 11 && b[8] == 0x57 && b[9] == 0x45 && b[10] == 0x42 && b[11] == 0x50) return 'webp';
+  if (b.length > 2 && b[0] == 0xFF && b[1] == 0xD8) return 'jpg';
+  return '';
 }
 
 /// 可以匯入的本機格式
@@ -49,6 +84,7 @@ class LocalBook {
       _ => parseTxt(bytes, fileName),
     };
     if (parsed.chapters.isEmpty) throw Exception('讀不到內容');
+    final comic = parsed.comic;
     final book = Book(
       name: parsed.name,
       author: parsed.author,
@@ -59,14 +95,30 @@ class LocalBook {
       originName: '本機 ${ext.isEmpty ? 'TXT' : ext.toUpperCase()}',
       totalChapters: parsed.chapters.length,
       lastChapter: parsed.chapters.last.$1,
+      type: comic ? 2 : 0,
     );
+    final dir = (await BookCache.dirOf(book)).path;
+    if (parsed.images.isNotEmpty) {
+      await Directory('$dir/img').create(recursive: true);
+      for (final e in parsed.images.entries) {
+        await File('$dir/img/${e.key}').writeAsBytes(e.value);
+      }
+    }
     final toc = <BookChapter>[];
     for (var i = 0; i < parsed.chapters.length; i++) {
       final ch = BookChapter(parsed.chapters[i].$1, '${book.bookUrl}#$i', i);
       toc.add(ch);
-      await BookCache.putContent(book, ch, parsed.chapters[i].$2);
+      var body = parsed.chapters[i].$2;
+      // 漫畫：每行一張圖（漫畫閱讀器的格式）
+      if (comic) {
+        body = [for (final l in body.split('\n')) if (imageOfLine(l) != null) imageOfLine(l)!].join('\n');
+      }
+      await BookCache.putContent(book, ch, body);
     }
     await BookCache.saveToc(book, toc);
+    if (parsed.cover == null && comic && parsed.images.isNotEmpty) {
+      book.coverUrl = 'localfile:img/${parsed.images.keys.first}';
+    }
     if (parsed.cover != null) {
       final name = 'cover.${parsed.coverExt}';
       await File('${(await BookCache.dirOf(book)).path}/$name')
@@ -112,7 +164,11 @@ class LocalBook {
     try {
       return utf8.decode(b);
     } catch (_) {
-      return gbk.decode(b);
+      try {
+        return gbk.decode(b);
+      } catch (_) {
+        return utf8.decode(b, allowMalformed: true);
+      }
     }
   }
 
@@ -307,6 +363,23 @@ class LocalBook {
     }
 
     final chapters = <(String, String)>[];
+    final images = <String, Uint8List>{};
+    final imageNames = <String, String>{}; // 檔案路徑 → 存檔名
+    String? Function(String) imageIn(String chapterPath) => (src) {
+          if (src.startsWith('data:') || src.startsWith('http')) return null;
+          final dir = chapterPath.contains('/') ? chapterPath.substring(0, chapterPath.lastIndexOf('/') + 1) : '';
+          final path = _normalize(dir + Uri.decodeFull(src.split('#').first));
+          final have = imageNames[path];
+          if (have != null) return have;
+          final f = file(path);
+          if (f == null) return null;
+          final bytes = f.content;
+          final ext = imageExt(bytes);
+          if (ext.isEmpty) return null;
+          final name = '${(images.length + 1).toString().padLeft(4, '0')}.$ext';
+          images[name] = bytes;
+          return imageNames[path] = name;
+        };
     final navPath = navItem == null ? null : _normalize(base + navItem.$1);
     for (final ref in opf.getElementsByTagName('itemref')) {
       final item = manifest[ref.attributes['idref']];
@@ -316,7 +389,7 @@ class LocalBook {
       final f = file(path);
       if (f == null) continue;
       final doc = html.parse(read(f));
-      final body = htmlToText(doc.body);
+      final body = htmlToText(doc.body, image: imageIn(path));
       final title = titles[path] ??
           doc.querySelector('h1, h2, h3')?.text.trim() ??
           doc.getElementsByTagName('title').firstOrNull?.text.trim() ??
@@ -334,7 +407,7 @@ class LocalBook {
       ));
     }
     return ParsedBook(name, author, chapters,
-        intro: intro, cover: cover, coverExt: coverExt);
+        intro: intro, cover: cover, coverExt: coverExt, images: images, comic: looksLikeComic(chapters, images.length));
   }
 
   static String _dropLeadingTitle(String body, String title) {
@@ -380,7 +453,8 @@ class LocalBook {
   };
 
   /// 把 HTML 轉成一段一行的純文字
-  static String htmlToText(dom.Element? root) {
+  /// [image]：把圖片的 src 換成存好的檔名（回傳 null 就略過這張圖）
+  static String htmlToText(dom.Element? root, {String? Function(String src)? image}) {
     if (root == null) return '';
     final buf = StringBuffer();
     void walk(dom.Node n) {
@@ -389,6 +463,15 @@ class LocalBook {
       } else if (n is dom.Element) {
         final tag = n.localName ?? '';
         if (tag == 'script' || tag == 'style') return;
+        if (image != null && (tag == 'img' || tag == 'image')) {
+          // SVG 的 xlink:href 在 html 套件裡的屬性名稱不是一般字串，用名稱比對
+          String? attr(String suffix) =>
+              n.attributes.entries.where((e) => e.key.toString().toLowerCase().endsWith(suffix)).firstOrNull?.value;
+          final src = n.attributes['src'] ?? attr('href') ?? n.attributes['recindex'] ?? '';
+          final name = src.isEmpty ? null : image(src);
+          if (name != null) buf.write('\n${imgLine(name)}\n');
+          return;
+        }
         final block = _blocks.contains(tag);
         if (block) buf.write('\n');
         for (final c in n.nodes) {

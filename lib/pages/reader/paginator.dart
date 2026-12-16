@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../services/local_book.dart' show imageOfLine;
+
 /// 一頁裡的一段文字（可能是完整段落，也可能是跨頁段落的一部分）。
 class PageItem {
   final String text;
@@ -8,7 +10,10 @@ class PageItem {
 
   /// 這段文字第一個字在正文中的位置（標題為 -1），朗讀高亮用
   final int offset;
-  PageItem(this.text, {this.isTitle = false, this.gapAfter = 0, this.offset = -1});
+
+  /// 插圖（整頁顯示）
+  final String? image;
+  PageItem(this.text, {this.isTitle = false, this.gapAfter = 0, this.offset = -1, this.image});
 }
 
 class TextPage {
@@ -150,7 +155,15 @@ List<TextPage> paginate(String title, String content, Size size, ReaderStyle sty
   }
   var offset = 0;
   for (final para in content.split('\n')) {
-    if (para.trim().isNotEmpty) {
+    final img = imageOfLine(para);
+    if (img != null) {
+      // 插圖自己一頁
+      flush();
+      pageStart = offset;
+      items.add(PageItem('', image: img, offset: offset));
+      lastEnd = offset + para.length;
+      flush();
+    } else if (para.trim().isNotEmpty) {
       addBlock(para, style.body, style.bodyStrut, false, style.gap, offset);
     }
     offset += para.length + 1;
@@ -168,10 +181,28 @@ class PageView2 extends StatelessWidget {
   /// 朗讀中的範圍（正文位置 start, end），畫上底色
   final (int, int)? highlight;
   final Color? highlightColor;
-  const PageView2({super.key, required this.page, required this.style, this.highlight, this.highlightColor});
+
+  /// 插圖位址 → 圖片
+  final ImageProvider? Function(String src)? image;
+  const PageView2({super.key, required this.page, required this.style, this.highlight, this.highlightColor, this.image});
 
   @override
   Widget build(BuildContext context) {
+    final img = page.items.length == 1 ? page.items.first.image : null;
+    if (img != null) {
+      final provider = image?.call(img);
+      return Center(
+        child: provider == null
+            ? Icon(Icons.image_not_supported_outlined, color: style.color.withValues(alpha: 0.4))
+            : Image(
+                image: provider,
+                width: double.infinity,
+                height: double.infinity,
+                fit: BoxFit.contain,
+                errorBuilder: (_, __, ___) => Icon(Icons.broken_image_outlined, color: style.color.withValues(alpha: 0.4)),
+              ),
+      );
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [

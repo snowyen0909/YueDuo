@@ -70,7 +70,7 @@ class ReadAloud extends ChangeNotifier {
 
   /// 線上神經語音（Edge／Azure）按整句切，離線與系統語音到逗號就切
   static List<(int, String)> split(String text) =>
-      sentenceRanges(text, minLen: _online ? 12 : 4, splitComma: !_online);
+      sentenceRanges(text, minLen: _online ? 12 : 4, splitComma: !_online).where((r) => !r.$2.trimLeft().startsWith('<img')).toList();
 
   // ───────────────────────── 控制 ─────────────────────────
 

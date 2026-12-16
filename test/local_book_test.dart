@@ -70,4 +70,44 @@ void main() {
     expect(b.chapters[0].$2, '第一段\n第二段\n續頁內容');
     expect(b.chapters[1].$2, '最後\n一行');
   });
+
+  Uint8List epubWith(List<(String, String)> pages, Map<String, List<int>> imgs) {
+    final a = Archive();
+    void add(String name, List<int> b) => a.addFile(ArchiveFile(name, b.length, b));
+    add('META-INF/container.xml', utf8.encode('<container><rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>'));
+    add('OEBPS/content.opf', utf8.encode('<package><metadata><dc:title>插圖書</dc:title></metadata><manifest>'
+        '${[for (var i = 0; i < pages.length; i++) '<item id="p$i" href="t/$i.xhtml" media-type="application/xhtml+xml"/>'].join()}'
+        '</manifest><spine>${[for (var i = 0; i < pages.length; i++) '<itemref idref="p$i"/>'].join()}</spine></package>'));
+    for (var i = 0; i < pages.length; i++) {
+      add('OEBPS/t/$i.xhtml', utf8.encode('<html><body><h1>${pages[i].$1}</h1>${pages[i].$2}</body></html>'));
+    }
+    imgs.forEach((k, v) => add('OEBPS/$k', v));
+    return Uint8List.fromList(ZipEncoder().encode(a));
+  }
+
+  final jpg = [0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3, 4];
+  final png = [0x89, 0x50, 0x4E, 0x47, 5, 6, 7, 8];
+
+  test('EPUB 插圖：圖片存起來，正文用一行 <img> 表示', () {
+    final b = LocalBook.parseEpub(
+        epubWith([
+          ('第一章', '<p>文字一。</p><p><img src="../img/a.jpg"/></p><p>文字二。</p>'),
+          ('第二章', '<p>還有字。</p><svg><image xlink:href="../img/b.png"/></svg>'),
+        ], {'img/a.jpg': jpg, 'img/b.png': png}),
+        'x.epub');
+    expect(b.comic, isFalse);
+    expect(b.images.keys, ['0001.jpg', '0002.png']);
+    final lines = b.chapters[0].$2.split('\n');
+    expect(lines, ['文字一。', imgLine('0001.jpg'), '文字二。']);
+    expect(imageOfLine(lines[1]), 'localfile:img/0001.jpg');
+    expect(b.chapters[1].$2, contains(imgLine('0002.png')));
+  });
+
+  test('只有圖片的 EPUB 當成漫畫', () {
+    final b = LocalBook.parseEpub(
+        epubWith([for (var i = 0; i < 6; i++) ('', '<div><img src="../img/$i.jpg"/></div>')], {for (var i = 0; i < 6; i++) 'img/$i.jpg': [...jpg, i]}),
+        'comic.epub');
+    expect(b.comic, isTrue);
+    expect(b.images, hasLength(6));
+  });
 }

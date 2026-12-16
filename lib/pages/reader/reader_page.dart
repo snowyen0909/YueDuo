@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -8,7 +9,9 @@ import 'package:screen_brightness/screen_brightness.dart';
 
 import '../../models/book.dart';
 import '../../services/chapter_loader.dart';
+import '../../services/book_cache.dart';
 import '../../services/bookmarks.dart';
+import '../../services/local_book.dart' show imageOfLine;
 import '../../services/chinese_convert.dart';
 import '../../services/custom_fonts.dart';
 import '../../services/debug_log.dart';
@@ -353,6 +356,15 @@ class _ReaderPageState extends State<ReaderPage> {
     }
   }
 
+  /// 插圖：本機書的圖存在書的資料夾裡；網頁上的圖直接載
+  ImageProvider? _imageOf(String src) {
+    if (src.startsWith('localfile:')) {
+      final path = BookCache.localFile(_book, src.substring(10));
+      return path == null ? null : FileImage(File(path));
+    }
+    return src.startsWith('http') ? NetworkImage(src) : null;
+  }
+
   String _title(int i) => zh(ReplaceRules.instance.applyTitle(_book, _chapters[i].title));
 
   ReaderStyle get _style => ReaderStyle(
@@ -690,7 +702,9 @@ class _ReaderPageState extends State<ReaderPage> {
     final lastShown = (index + _spread - 1).clamp(0, _pages.length - 1);
     final pct = _chapters.isEmpty ? 0 : ((_ci + (lastShown + 1) / _pages.length) / _chapters.length * 100);
     Widget page(int i) => i < _pages.length
-        ? ClipRect(child: PageView2(page: _pages[i], style: style, highlight: _speaking ? _hl : null, highlightColor: _hlColor))
+        ? ClipRect(
+            child: PageView2(
+                page: _pages[i], style: style, highlight: _speaking ? _hl : null, highlightColor: _hlColor, image: _imageOf))
         : const SizedBox();
     final pageNo = _spread == 1 || lastShown == index ? '${index + 1}' : '${index + 1}-${lastShown + 1}';
     return Container(
@@ -774,8 +788,13 @@ class _ReaderPageState extends State<ReaderPage> {
             Text(_title(_ci), style: style.title),
             SizedBox(height: style.gap * 2),
             for (final (o, p) in paras) ...[
-              Text.rich(highlightSpan(p, o, _speaking ? _hl : null, _hlColor),
-                  key: _paraKeys.putIfAbsent(o, GlobalKey.new), style: style.body, strutStyle: style.bodyStrut),
+              if (imageOfLine(p) case final src?)
+                _imageOf(src) == null
+                    ? const SizedBox()
+                    : Image(image: _imageOf(src)!, fit: BoxFit.fitWidth, errorBuilder: (_, __, ___) => const SizedBox())
+              else
+                Text.rich(highlightSpan(p, o, _speaking ? _hl : null, _hlColor),
+                    key: _paraKeys.putIfAbsent(o, GlobalKey.new), style: style.body, strutStyle: style.bodyStrut),
               SizedBox(height: style.gap),
             ],
           ])),
@@ -1282,16 +1301,18 @@ class _ReaderPageState extends State<ReaderPage> {
           child: Row(children: [
             const Icon(Icons.translate),
             const SizedBox(width: 16),
-            const Text('簡繁轉換'),
-            const Spacer(),
+            const Expanded(child: Text('簡繁轉換\n再點一次取消', style: TextStyle(height: 1.3))),
+            // 再點一次已選的就取消（不轉換）
             SegmentedButton<String>(
               showSelectedIcon: false,
+              emptySelectionAllowed: true,
               style: const ButtonStyle(visualDensity: VisualDensity.compact),
               segments: [for (final e in ChineseConvert.modes.entries) ButtonSegment(value: e.key, label: Text(e.value))],
-              selected: {ChineseConvert.mode},
+              selected: {if (ChineseConvert.mode.isNotEmpty) ChineseConvert.mode},
               onSelectionChanged: (v) async {
-                await ChineseConvert.instance.ensure(v.first);
-                await store.set('chineseConvert', v.first);
+                final m = v.isEmpty ? '' : v.first;
+                await ChineseConvert.instance.ensure(m);
+                await store.set('chineseConvert', m);
                 if (mounted) await _open(_ci, pos: _pos);
               },
             ),
@@ -1386,9 +1407,9 @@ class _ReaderPageState extends State<ReaderPage> {
           color: cs.inverseSurface.withValues(alpha: 0.88),
           borderRadius: BorderRadius.circular(22),
           child: Row(mainAxisSize: MainAxisSize.min, children: [
-            IconButton(icon: Icon(Icons.remove, size: 18, color: fg), onPressed: () => change(paged ? 1 : -1), tooltip: '慢一點'),
+            IconButton(icon: Icon(Icons.remove, size: 18, color: fg), onPressed: () => change(-1), tooltip: paged ? '秒數減少（翻快一點）' : '慢一點'),
             Text(paged ? '自動翻頁・${v.round()} 秒' : '自動捲動・${v.round()}', style: TextStyle(color: fg, fontSize: 13)),
-            IconButton(icon: Icon(Icons.add, size: 18, color: fg), onPressed: () => change(paged ? -1 : 1), tooltip: '快一點'),
+            IconButton(icon: Icon(Icons.add, size: 18, color: fg), onPressed: () => change(1), tooltip: paged ? '秒數增加（翻慢一點）' : '快一點'),
             IconButton(icon: Icon(Icons.close, size: 18, color: fg), onPressed: _stopAuto, tooltip: '停止自動閱讀'),
           ]),
         ),

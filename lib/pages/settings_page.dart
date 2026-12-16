@@ -17,6 +17,7 @@ import '../ui/widgets.dart';
 import 'cookie_page.dart';
 import 'explore_page.dart';
 import 'history_page.dart';
+import 'web_browser_page.dart';
 import 'replace_rules_page.dart';
 import 'rss_page.dart';
 import 'sources_page.dart';
@@ -214,7 +215,7 @@ class _SettingsPageState extends State<SettingsPage> {
               subtitle: Padding(
                 padding: const EdgeInsets.only(top: 8),
                 child: Wrap(spacing: 8, children: [
-                  for (final (i, name) in const [(1, '發現'), (2, '訂閱'), (3, '書源'), (4, '統計')])
+                  for (final (i, name) in const [(6, '瀏覽'), (1, '發現'), (2, '訂閱'), (3, '書源'), (4, '統計')])
                     FilterChip(
                       label: Text(name),
                       selected: !_hidden.contains(i),
@@ -235,6 +236,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 (2, '訂閱', Icons.rss_feed_outlined, () => const RssPage()),
                 (3, '書源', Icons.hub_outlined, () => const SourcesPage()),
                 (4, '閱讀統計', Icons.insights_outlined, () => const StatsPage()),
+                (6, '閱讀瀏覽器', Icons.travel_explore_outlined, () => const WebBrowserPage()),
               ])
                 if (_hidden.contains(i))
                   ListTile(

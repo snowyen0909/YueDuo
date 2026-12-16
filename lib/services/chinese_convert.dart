@@ -10,9 +10,13 @@ class ChineseConvert {
   static final instance = ChineseConvert._();
 
   /// 模式：'' 不轉換、's2t' 轉繁體、's2tw' 轉繁體（台灣用語）、't2s' 轉簡體
-  static String get mode => AppStore.instance.getS('chineseConvert');
+  static String get mode {
+    final m = AppStore.instance.getS('chineseConvert');
+    return m == 's2t' ? 's2tw' : m; // 舊版的「繁體」併進台灣繁體
+  }
 
-  static const modes = {'': '不轉換', 's2t': '繁體', 's2tw': '台灣繁體', 't2s': '簡體'};
+  /// 選項只有繁體（台灣用字）與簡體；都不選就不轉換
+  static const modes = {'s2tw': '繁體', 't2s': '簡體'};
 
   final _dicts = <String, _Dict>{};
 

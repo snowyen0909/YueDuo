@@ -93,6 +93,19 @@ void main() {
     expect(text, contains('座鐘'));
   });
 
+  test('表格排版的目錄（一格一章）也認得出來；作者從頁面文字找', () {
+    final rows = [
+      for (var r = 0; r < 4; r++)
+        '<tr>${[for (var c = 1; c <= 4; c++) '<td><a href="/Book/Read/9,${r * 4 + c}">第${r * 4 + c}章 標題</a></td>'].join()}</tr>'
+    ].join();
+    final body = '<html><body><h1>表格書</h1><table><tr><td>作者:<a href="/List/x">某人</a> 分類: 遊戲</td></tr></table>'
+        '<div id="tbchapterlist"><table>$rows</table></div></body></html>';
+    final p = WebReader.analyze(body, 'https://t.test/Book/Chapter/9');
+    expect(p.chapters, hasLength(16));
+    expect(p.bookName, '表格書');
+    expect(p.author, '某人');
+  });
+
   test('同一章分好幾頁時接起來', () async {
     String part(int n, bool more) => '''<html><body><h1>第一章</h1><div id="content">這是第$n頁的正文，內容很長很長，足夠被當成正文。這是第$n頁的正文，內容很長很長，足夠被當成正文。
 這是第$n頁的正文，內容很長很長，足夠被當成正文。這是第$n頁的正文，內容很長很長，足夠被當成正文。</div>

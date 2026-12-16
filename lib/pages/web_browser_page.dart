@@ -60,13 +60,14 @@ class _WebBrowserPageState extends State<WebBrowserPage> {
     final u = widget.url;
     if (u != null && u.isNotEmpty) {
       _url = u;
-      _addr.text = u;
+      _addr.text = _display;
     }
     _focus.addListener(() {
       if (_focus.hasFocus) {
+        _addr.text = _url;
         _addr.selection = TextSelection(baseOffset: 0, extentOffset: _addr.text.length);
       } else {
-        _addr.text = _url;
+        _addr.text = _display;
       }
       setState(() {});
     });
@@ -85,10 +86,13 @@ class _WebBrowserPageState extends State<WebBrowserPage> {
     _focus.unfocus();
     setState(() {
       _url = u;
-      _addr.text = u;
+      _addr.text = _display;
     });
     _web?.loadUrl(urlRequest: URLRequest(url: WebUri(u)));
   }
+
+  /// 網址列沒在編輯時只顯示網域，比較清爽
+  String get _display => _url.isEmpty ? '' : WebBlocks.hostOf(_url).replaceFirst(RegExp(r'^www\.'), '');
 
   Future<String> _html() async {
     final r = await _web?.evaluateJavascript(source: 'document.documentElement.outerHTML');
@@ -243,7 +247,15 @@ class _WebBrowserPageState extends State<WebBrowserPage> {
       book.lastReadTime = DateTime.now().millisecondsSinceEpoch;
       await store.addToShelf(book);
       if (mounted && !quiet) {
-        toast(context, book.tocUrl.isEmpty ? '已加入書架《${book.name}》（找不到目錄，讀的時候會沿著下一章接下去）' : '已加入書架《${book.name}》，共 ${toc.length} 章');
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(SnackBar(
+            content: Text(book.tocUrl.isEmpty
+                ? '已加入書架《${book.name}》（找不到目錄頁，讀的時候會沿著下一章接下去）'
+                : '已加入書架《${book.name}》，共 ${toc.length} 章'),
+            action: SnackBarAction(label: '開始讀', onPressed: () => continueReading(context, book)),
+            duration: const Duration(seconds: 4),
+          ));
       }
     } else if (mounted && !quiet) {
       toast(context, '《${book.name}》已經在書架上了');
@@ -365,6 +377,7 @@ class _WebBrowserPageState extends State<WebBrowserPage> {
                             hintText: '搜尋或輸入網址',
                             hintStyle: TextStyle(color: cs.onSurfaceVariant),
                           ),
+                          textAlign: _focus.hasFocus || _url.isEmpty ? TextAlign.start : TextAlign.center,
                           onSubmitted: _go,
                         ),
                       ),
@@ -414,13 +427,13 @@ class _WebBrowserPageState extends State<WebBrowserPage> {
                           onLoadStart: (_, u) {
                             if (u != null && !_focus.hasFocus) {
                               _url = u.toString();
-                              _addr.text = _url;
+                              _addr.text = _display;
                             }
                           },
                           onLoadStop: (c, u) async {
                             if (u != null) {
                               _url = u.toString();
-                              if (!_focus.hasFocus) _addr.text = _url;
+                              if (!_focus.hasFocus) _addr.text = _display;
                             }
                             await _applyBlocks();
                             if (_blockMode) await c.evaluateJavascript(source: _pickJs);
@@ -433,7 +446,7 @@ class _WebBrowserPageState extends State<WebBrowserPage> {
                           },
                         ),
                 ),
-                if (home) Positioned.fill(child: _Home(onOpen: _go)),
+                if (home) Positioned.fill(child: BrowserHome(onOpen: _go)),
                 if (_busy) const Positioned.fill(child: ColoredBox(color: Colors.black26, child: Center(child: CircularProgressIndicator()))),
               ]),
             ),
@@ -484,103 +497,296 @@ class _ReadButton extends StatelessWidget {
   }
 }
 
-/// 瀏覽器首頁：搜尋引擎、導航捷徑、收藏、瀏覽紀錄
-class _Home extends StatelessWidget {
+/// 導覽列的「瀏覽」分頁：瀏覽器首頁，點了網址就打開瀏覽器
+class BrowserTab extends StatelessWidget {
+  const BrowserTab({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    void open(String input) {
+      final u = urlFromInput(input);
+      if (u.isEmpty) return;
+      Navigator.push(context, MaterialPageRoute(builder: (_) => WebBrowserPage(url: u)));
+    }
+
+    return Scaffold(
+      body: SafeArea(bottom: false, child: BrowserHome(onOpen: open, showSearch: true)),
+    );
+  }
+}
+
+/// 瀏覽器首頁：搜尋框、網頁書、導航、收藏與紀錄
+class BrowserHome extends StatefulWidget {
   final ValueChanged<String> onOpen;
-  const _Home({required this.onOpen});
+
+  /// 分頁裡自己顯示搜尋框（瀏覽器頁面上方已經有網址列時不用）
+  final bool showSearch;
+  const BrowserHome({super.key, required this.onOpen, this.showSearch = false});
+
+  @override
+  State<BrowserHome> createState() => _BrowserHomeState();
+}
+
+class _BrowserHomeState extends State<BrowserHome> {
+  final _q = TextEditingController();
+  int _list = 0; // 0 收藏、1 紀錄
+
+  @override
+  void initState() {
+    super.initState();
+    WebBlocks.instance.load();
+  }
+
+  @override
+  void dispose() {
+    _q.dispose();
+    super.dispose();
+  }
+
+  Future<void> _addShortcut() async {
+    final name = TextEditingController(), url = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('新增導航'),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          TextField(controller: name, decoration: const InputDecoration(labelText: '名稱')),
+          const SizedBox(height: 10),
+          TextField(controller: url, keyboardType: TextInputType.url, decoration: const InputDecoration(labelText: '網址', hintText: 'https://')),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('取消')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('新增')),
+        ],
+      ),
+    );
+    final u = urlFromInput(url.text);
+    if (ok == true && u.isNotEmpty) {
+      await WebBlocks.instance.addShortcut(name.text.trim().isEmpty ? WebBlocks.hostOf(u) : name.text.trim(), u);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final data = WebBlocks.instance;
     final cs = Theme.of(context).colorScheme;
+    final t = Theme.of(context).textTheme;
     return ListenableBuilder(
       listenable: Listenable.merge([data, AppStore.instance]),
       builder: (context, _) {
-        final engine = AppStore.instance.getS('searchEngine').isEmpty ? 'bing' : AppStore.instance.getS('searchEngine');
-        Widget linkTile(WebLink l, VoidCallback onDelete) => ListTile(
-              dense: true,
-              leading: _Favicon(url: l.url),
-              title: Text(l.title.isEmpty ? l.url : l.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-              subtitle: Text(WebBlocks.hostOf(l.url), maxLines: 1),
-              onTap: () => onOpen(l.url),
-              trailing: IconButton(icon: const Icon(Icons.close, size: 18), onPressed: onDelete, tooltip: '刪除'),
-            );
+        final engineKey = AppStore.instance.getS('searchEngine').isEmpty ? 'bing' : AppStore.instance.getS('searchEngine');
+        final engine = searchEngines[engineKey] ?? searchEngines['bing']!;
+        final webBooks = AppStore.instance.shelf.where(isWebBook).take(10).toList();
+        final list = _list == 0 ? data.bookmarks : data.history;
         return MaxWidth(
-          child: ListView(padding: const EdgeInsets.only(bottom: 24), children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 18, 20, 4),
-              child: Text('閱讀瀏覽器', style: Theme.of(context).textTheme.headlineSmall),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
-              child: Text('打開任何小說網站，按下方「閱讀模式」就能用閱讀器讀；也能加入書架、下載整本。',
-                  style: TextStyle(color: cs.onSurfaceVariant, fontSize: 13)),
-            ),
+          child: ListView(padding: const EdgeInsets.only(bottom: 120), children: [
+            if (widget.showSearch) ...[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(22, 18, 22, 2),
+                child: Text('瀏覽', style: t.headlineSmall),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(22, 0, 22, 14),
+                child: Text('任何小說網站都能用閱讀模式讀', style: TextStyle(color: cs.onSurfaceVariant, fontSize: 13)),
+              ),
+            ] else
+              const SizedBox(height: 12),
+            // 搜尋框＋搜尋引擎
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Wrap(spacing: 8, children: [
-                for (final e in searchEngines.entries)
-                  ChoiceChip(label: Text(e.value.$1), selected: engine == e.key, onSelected: (_) => AppStore.instance.set('searchEngine', e.key)),
-              ]),
-            ),
-            SectionTitle('導航', trailing: data.shortcuts.isEmpty ? null : Text('長按刪除', style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant))),
-            if (data.shortcuts.isEmpty)
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 24),
-                child: Text('常去的網站可以在網頁的「更多 → 加到導航」放到這裡。', style: TextStyle(color: cs.onSurfaceVariant)),
-              )
-            else
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                child: Wrap(children: [
-                  for (final l in data.shortcuts)
-                    SizedBox(
-                      width: 82,
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(12),
-                        onTap: () => onOpen(l.url),
-                        onLongPress: () {
-                          data.shortcuts.remove(l);
-                          data.save();
+              child: Material(
+                color: cs.surfaceContainerHigh,
+                borderRadius: BorderRadius.circular(18),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 6, 4),
+                  child: Row(children: [
+                    Icon(Icons.search, color: cs.onSurfaceVariant),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: TextField(
+                        controller: _q,
+                        textInputAction: TextInputAction.go,
+                        keyboardType: TextInputType.url,
+                        autocorrect: false,
+                        decoration: InputDecoration(
+                          border: InputBorder.none,
+                          filled: false,
+                          hintText: '用 ${engine.$1} 搜尋，或輸入網址',
+                          hintStyle: TextStyle(color: cs.onSurfaceVariant),
+                        ),
+                        onSubmitted: (v) {
+                          widget.onOpen(v);
+                          _q.clear();
                         },
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 10),
-                          child: Column(children: [
-                            _Favicon(url: l.url, size: 40),
+                      ),
+                    ),
+                    PopupMenuButton<String>(
+                      tooltip: '搜尋引擎',
+                      initialValue: engineKey,
+                      onSelected: (k) => AppStore.instance.set('searchEngine', k),
+                      itemBuilder: (_) => [for (final e in searchEngines.entries) PopupMenuItem(value: e.key, child: Text(e.value.$1))],
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                        decoration: BoxDecoration(color: cs.surface, borderRadius: BorderRadius.circular(12)),
+                        child: Row(mainAxisSize: MainAxisSize.min, children: [
+                          Text(engine.$1, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+                          const Icon(Icons.expand_more, size: 16),
+                        ]),
+                      ),
+                    ),
+                  ]),
+                ),
+              ),
+            ),
+            // 書架上的網頁書
+            if (webBooks.isNotEmpty) ...[
+              const SectionTitle('網頁書'),
+              SizedBox(
+                height: 150,
+                child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 16), children: [
+                  for (final b in webBooks)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 14),
+                      child: GestureDetector(
+                        onTap: () => continueReading(context, b),
+                        child: SizedBox(
+                          width: 78,
+                          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                            BookCover(book: b, width: 78, radius: 8),
                             const SizedBox(height: 6),
-                            Text(l.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)),
+                            Text(b.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
                           ]),
                         ),
                       ),
                     ),
                 ]),
               ),
-            if (data.bookmarks.isNotEmpty) ...[
-              const SectionTitle('收藏'),
-              GroupCard(children: [
-                for (final l in data.bookmarks.take(30))
-                  linkTile(l, () {
-                    data.bookmarks.remove(l);
-                    data.save();
-                  }),
-              ]),
             ],
-            if (data.history.isNotEmpty) ...[
-              SectionTitle('瀏覽紀錄',
-                  trailing: TextButton(
+            // 導航
+            SectionTitle('導航', trailing: data.shortcuts.isEmpty ? null : Text('長按刪除', style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant))),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: LayoutBuilder(builder: (context, c) {
+                final cols = (c.maxWidth / 86).floor().clamp(4, 8);
+                final w = c.maxWidth / cols;
+                Widget tile(Widget icon, String label, VoidCallback onTap, {VoidCallback? onLong}) => SizedBox(
+                      width: w,
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(14),
+                        onTap: onTap,
+                        onLongPress: onLong,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 10),
+                          child: Column(children: [
+                            icon,
+                            const SizedBox(height: 6),
+                            Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)),
+                          ]),
+                        ),
+                      ),
+                    );
+                return Wrap(children: [
+                  for (final l in data.shortcuts)
+                    tile(_Favicon(url: l.url, size: 46), l.title, () => widget.onOpen(l.url), onLong: () async {
+                      final ok = await showDialog<bool>(
+                        context: context,
+                        builder: (d) => AlertDialog(
+                          title: Text('刪除「${l.title}」？'),
+                          actions: [
+                            TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('取消')),
+                            FilledButton(onPressed: () => Navigator.pop(d, true), child: const Text('刪除')),
+                          ],
+                        ),
+                      );
+                      if (ok == true) {
+                        data.shortcuts.remove(l);
+                        await data.save();
+                      }
+                    }),
+                  tile(
+                    Container(
+                      width: 46,
+                      height: 46,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(13),
+                        border: Border.all(color: cs.outlineVariant, width: 1.4),
+                      ),
+                      child: Icon(Icons.add, color: cs.onSurfaceVariant),
+                    ),
+                    '新增',
+                    _addShortcut,
+                  ),
+                ]);
+              }),
+            ),
+            // 收藏／紀錄
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 18, 16, 8),
+              child: Row(children: [
+                SegmentedButton<int>(
+                  showSelectedIcon: false,
+                  style: const ButtonStyle(visualDensity: VisualDensity.compact),
+                  segments: [
+                    ButtonSegment(value: 0, icon: const Icon(Icons.star_outline, size: 18), label: Text('收藏 ${data.bookmarks.length}')),
+                    ButtonSegment(value: 1, icon: const Icon(Icons.history, size: 18), label: Text('紀錄 ${data.history.length}')),
+                  ],
+                  selected: {_list},
+                  onSelectionChanged: (v) => setState(() => _list = v.first),
+                ),
+                const Spacer(),
+                if (_list == 1 && data.history.isNotEmpty)
+                  TextButton(
+                    onPressed: () {
+                      data.history.clear();
+                      data.save();
+                    },
+                    child: const Text('清除'),
+                  ),
+              ]),
+            ),
+            if (list.isEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(24, 8, 24, 0),
+                child: Text(
+                  _list == 0 ? '網頁的「更多 → 收藏這個網頁」會放在這裡。' : '還沒有瀏覽紀錄。',
+                  style: TextStyle(color: cs.onSurfaceVariant),
+                ),
+              )
+            else
+              GroupCard(children: [
+                for (final l in list.take(40))
+                  ListTile(
+                    dense: true,
+                    leading: _Favicon(url: l.url),
+                    title: Text(l.title.isEmpty ? l.url : l.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+                    subtitle: Text(WebBlocks.hostOf(l.url), maxLines: 1),
+                    onTap: () => widget.onOpen(l.url),
+                    trailing: IconButton(
+                      icon: const Icon(Icons.close, size: 18),
+                      tooltip: '刪除',
                       onPressed: () {
-                        data.history.clear();
+                        list.remove(l);
                         data.save();
                       },
-                      child: const Text('清除'))),
-              GroupCard(children: [
-                for (final l in data.history.take(20))
-                  linkTile(l, () {
-                    data.history.remove(l);
-                    data.save();
-                  }),
+                    ),
+                  ),
               ]),
-            ],
+            if (data.shortcuts.isEmpty && data.bookmarks.isEmpty && data.history.isEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 20, 16, 0),
+                child: Card(
+                  color: cs.secondaryContainer,
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text('怎麼用', style: TextStyle(fontWeight: FontWeight.w700, color: cs.onSecondaryContainer)),
+                      const SizedBox(height: 6),
+                      Text('1. 搜尋書名，打開小說網站的章節或目錄頁\n2. 按下方「閱讀模式」用閱讀器讀\n3. 按「加入書架」，之後在書架就能繼續讀、檢查更新、下載整本',
+                          style: TextStyle(color: cs.onSecondaryContainer, height: 1.6)),
+                    ]),
+                  ),
+                ),
+              ),
           ]),
         );
       },

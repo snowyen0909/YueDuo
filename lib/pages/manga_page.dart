@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -167,7 +168,7 @@ class _MangaPageState extends State<MangaPage> {
     final out = <String>[];
     for (final line in raw.split('\n')) {
       final parts = line.trim().split('\t');
-      if (!parts.first.startsWith('http')) continue;
+      if (!parts.first.startsWith('http') && !parts.first.startsWith('localfile:')) continue;
       out.add(parts.first);
       if (book.origin.startsWith(aidokuOriginPrefix)) _imgHeaders.putIfAbsent(parts.first, () => {});
       if (parts.length > 1) {
@@ -272,9 +273,8 @@ class _MangaPageState extends State<MangaPage> {
                   itemCount: seg.images.length,
                   itemBuilder: (_, i) {
                     if (i == 0) WidgetsBinding.instance.addPostFrameCallback((_) => _setCurrent(seg.chapter));
-                    return Image.network(
-                      seg.images[i],
-                      headers: _imgHeaders[seg.images[i]] ?? {...headers, 'Referer': widget.chapters[seg.chapter].url},
+                    return Image(
+                      image: _provider(seg.images[i], _imgHeaders[seg.images[i]] ?? {...headers, 'Referer': widget.chapters[seg.chapter].url}),
                       fit: BoxFit.fitWidth,
                       loadingBuilder: (_, child, p) => p == null
                           ? child
@@ -470,10 +470,15 @@ class _MangaPageState extends State<MangaPage> {
     );
   }
 
+  /// 網路圖片或本機漫畫（MOBI／AZW3／EPUB 匯入的）的圖片
+  ImageProvider _provider(String url, Map<String, String> headers) {
+    if (url.startsWith('localfile:')) return FileImage(File(BookCache.localFile(book, url.substring(10)) ?? ''));
+    return NetworkImage(url, headers: headers);
+  }
+
   Widget _pageImage(int ch, int index, String url, Map<String, String> headers, {bool zoom = true, Alignment align = Alignment.center}) {
-    final img = Image.network(
-      url,
-      headers: _imgHeaders[url] ?? {...headers, 'Referer': widget.chapters[ch].url},
+    final img = Image(
+      image: _provider(url, _imgHeaders[url] ?? {...headers, 'Referer': widget.chapters[ch].url}),
       fit: BoxFit.contain,
       frameBuilder: (_, child, frame, __) {
         // 仿真翻頁要等圖片出來再截圖
@@ -530,7 +535,7 @@ class _MangaPageState extends State<MangaPage> {
     for (final k in [i + 1, i + 2]) {
       if (k < flat.length) {
         final (ch, _, url) = flat[k];
-        precacheImage(NetworkImage(url, headers: _imgHeaders[url] ?? {...headers, 'Referer': widget.chapters[ch].url}), context)
+        precacheImage(_provider(url, _imgHeaders[url] ?? {...headers, 'Referer': widget.chapters[ch].url}), context)
             .ignore();
       }
     }

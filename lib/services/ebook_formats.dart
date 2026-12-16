@@ -245,18 +245,58 @@ class MobiBook {
       if (img.length > 4 && ((img[0] == 0xFF && img[1] == 0xD8) || (img[0] == 0x89 && img[1] == 0x50))) cover = Uint8List.fromList(img);
     }
 
-    final chapters = version >= 8 ? _kf8Chapters(text, encoding) : _mobi6Chapters(text, encoding);
-    if (chapters.length >= 2) {
-      return ParsedBook(name, author, chapters, intro: intro, cover: cover, coverExt: cover != null && cover[0] == 0x89 ? 'png' : 'jpg');
+    // 書裡的圖片：MOBI 6 用 recindex，KF8 用 kindle:embed:XXXX（32 進位，從 1 起算）
+    final images = <String, Uint8List>{};
+    final names = <int, String>{};
+    String? img(String src) {
+      if (firstImage == 0xFFFFFFFF) return null;
+      final m = RegExp(r'kindle:embed:([0-9A-Va-v]+)').firstMatch(src);
+      final idx = m != null ? int.tryParse(m.group(1)!, radix: 32) : int.tryParse(src.trim());
+      if (idx == null || idx < 1) return null;
+      final have = names[idx];
+      if (have != null) return have;
+      final r = firstImage + idx - 1;
+      if (r >= pdb.count) return null;
+      final b = pdb.record(r);
+      final ext = imageExt(b);
+      if (ext.isEmpty) return null;
+      final name = '${(images.length + 1).toString().padLeft(4, '0')}.$ext';
+      images[name] = Uint8List.fromList(b);
+      return names[idx] = name;
     }
-    final plain = LocalBook.htmlToText(html.parse(_decode(text, encoding)).body);
-    return LocalBook.splitText(plain, name, author, intro: intro, cover: cover, coverExt: cover != null && cover[0] == 0x89 ? 'png' : 'jpg');
+
+    final coverExt = cover != null && cover[0] == 0x89 ? 'png' : 'jpg';
+    var chapters = version >= 8 ? _kf8Chapters(text, encoding, img) : _mobi6Chapters(text, encoding, img);
+    // 圖片沒被引用到（少數漫畫檔）：依序收所有圖片
+    if (images.isEmpty && chapters.fold<int>(0, (a, c) => a + c.$2.trim().length) < 200 && firstImage != 0xFFFFFFFF) {
+      final lines = <String>[];
+      for (var r = firstImage; r < pdb.count; r++) {
+        final n = img('${r - firstImage + 1}');
+        if (n == null) break;
+        lines.add(imgLine(n));
+      }
+      if (lines.isNotEmpty) chapters = [(name, lines.join('\n'))];
+    }
+    final comic = looksLikeComic(chapters, images.length);
+    if (chapters.length >= 2 || comic) {
+      if (comic && chapters.length > 1) {
+        // 漫畫：沒有圖片的章（版權頁之類）略過；一頁一章的就合成一章
+        chapters = chapters.where((c) => c.$2.contains('<img')).toList();
+        if (images.length < chapters.length * 2) {
+          chapters = [(name, chapters.map((c) => c.$2).join('\n'))];
+        }
+      }
+      return ParsedBook(name, author, chapters, intro: intro, cover: cover, coverExt: coverExt, images: images, comic: comic);
+    }
+    final plain = LocalBook.htmlToText(html.parse(_decode(text, encoding)).body, image: img);
+    final split = LocalBook.splitText(plain, name, author, intro: intro, cover: cover, coverExt: coverExt);
+    return ParsedBook(split.name, split.author, split.chapters, intro: intro, cover: cover, coverExt: coverExt, images: images);
   }
 
   static String _decode(List<int> b, int encoding) => encoding == 65001 ? utf8.decode(b, allowMalformed: true) : latin1.decode(b, allowInvalid: true);
 
   /// MOBI 6：依書內目錄（<a filepos=…>）的位置切章；沒有目錄就依分頁符號切
-  static List<(String, String)> _mobi6Chapters(Uint8List text, int encoding) {
+  static List<(String, String)> _mobi6Chapters(Uint8List text, int encoding, String? Function(String) img) {
     final s = latin1.decode(text, allowInvalid: true);
     final links = RegExp(r'''<a[^>]*filepos=["']?0*(\d+)["']?[^>]*>(.*?)</a>''', caseSensitive: false, dotAll: true).allMatches(s);
     final marks = <int, String>{};
@@ -270,7 +310,7 @@ class MobiBook {
       final keys = marks.keys.toList()..sort();
       for (var i = 0; i < keys.length; i++) {
         final end = i + 1 < keys.length ? keys[i + 1] : text.length;
-        final body = LocalBook.htmlToText(html.parse(_decode(text.sublist(keys[i], end), encoding)).body);
+        final body = LocalBook.htmlToText(html.parse(_decode(text.sublist(keys[i], end), encoding)).body, image: img);
         if (body.trim().isNotEmpty) out.add((marks[keys[i]]!, _dropTitle(body, marks[keys[i]]!)));
       }
       return out;
@@ -278,30 +318,33 @@ class MobiBook {
     final parts = _decode(text, encoding).split(RegExp(r'<mbp:pagebreak\s*/?>', caseSensitive: false));
     for (final p in parts) {
       final doc = html.parse(p);
-      final body = LocalBook.htmlToText(doc.body);
+      final body = LocalBook.htmlToText(doc.body, image: img);
       if (body.trim().isEmpty) continue;
       final head = doc.querySelector('h1, h2, h3')?.text.trim();
-      final title = head != null && head.isNotEmpty ? head : body.trim().split('\n').first;
+      final title = head != null && head.isNotEmpty ? head : _firstText(body, out.length + 1);
       out.add((title.length > 40 ? '${title.substring(0, 40)}…' : title, body));
     }
     return out;
   }
 
   /// KF8（AZW3）：每個內部 HTML 檔當成一章
-  static List<(String, String)> _kf8Chapters(Uint8List text, int encoding) {
+  static List<(String, String)> _kf8Chapters(Uint8List text, int encoding, String? Function(String) img) {
     final s = _decode(text, encoding);
     final parts = s.split(RegExp(r'(?=<\?xml|<html)', caseSensitive: false));
     final out = <(String, String)>[];
     for (final p in parts) {
       final doc = html.parse(p);
-      final body = LocalBook.htmlToText(doc.body);
+      final body = LocalBook.htmlToText(doc.body, image: img);
       if (body.trim().length < 2) continue;
       final head = doc.querySelector('h1, h2, h3')?.text.trim();
-      final title = head != null && head.isNotEmpty ? head : body.trim().split('\n').first;
+      final title = head != null && head.isNotEmpty ? head : _firstText(body, out.length + 1);
       out.add((title.length > 40 ? '${title.substring(0, 40)}…' : title, _dropTitle(body, title)));
     }
     return out;
   }
+
+  static String _firstText(String body, int n) =>
+      body.split('\n').map((l) => l.trim()).firstWhere((l) => l.isNotEmpty && imageOfLine(l) == null, orElse: () => '第 $n 部分');
 
   static String _dropTitle(String body, String title) {
     final t = body.trimLeft();
