@@ -9,6 +9,13 @@ import '../engine/analyze_url.dart';
 import '../engine/cookie_store.dart';
 import '../store.dart';
 
+/// 檢查頁面是不是真人驗證頁：回傳「載入完成(1/0)」＋「還在驗證(1/0)」，例如 '10' 代表已通過
+const challengeCheckJs = '''(function(){
+var t=document.title||'';
+var c=!!document.querySelector('#challenge-error-title,#challenge-error-text,#challenge-stage,#challenge-running,#cf-challenge-running,form#challenge-form,#turnstile-wrapper')
+ ||/Just a moment|Attention Required|請稍候|请稍候|DDoS-Guard|Checking your browser/i.test(t);
+return (document.readyState=='complete'?'1':'0')+(c?'1':'0');})()''';
+
 /// 電腦版瀏覽器的 User-Agent（macOS Safari）
 const desktopUA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 '
     '(KHTML, like Gecko) Version/17.0 Safari/605.1.15';
@@ -78,8 +85,8 @@ class BrowserPage extends StatefulWidget {
   /// 固定用這個 User-Agent（真人驗證時要和書源請求一致）
   final String? userAgent;
 
-  /// 出現這個 Cookie 時自動關閉（例如 Cloudflare 的 cf_clearance）
-  final String? closeOnCookie;
+  /// 真人驗證：頁面不再是驗證頁時自動關閉（回傳 'ok'）
+  final bool closeWhenPassed;
 
   /// 關閉時讀回這些 localStorage 值，放在 [lastLocalStorage]
   final List<String> localStorageKeys;
@@ -95,7 +102,7 @@ class BrowserPage extends StatefulWidget {
     this.awaitResult = false,
     this.baseUrl,
     this.userAgent,
-    this.closeOnCookie,
+    this.closeWhenPassed = false,
     this.localStorageKeys = const [],
     this.hint,
   });
@@ -120,6 +127,7 @@ class _BrowserPageState extends State<BrowserPage> {
   String _pageTitle = '';
 
   bool _closing = false;
+  bool _loaded = false;
 
   Future<void> _saveCookies() async {
     if (!_current.startsWith('http')) return;
@@ -137,10 +145,12 @@ class _BrowserPageState extends State<BrowserPage> {
           if (m is Map && m.isNotEmpty) BrowserPage.lastLocalStorage = m.map((k, v) => MapEntry('$k', '$v'));
         }
       }
-      final want = widget.closeOnCookie;
-      if (want != null && !_closing && list.any((c) => c.name == want) && mounted) {
-        _closing = true;
-        Navigator.pop(context, 'ok');
+      if (widget.closeWhenPassed && !_closing && _loaded && mounted) {
+        final r = await _web?.evaluateJavascript(source: challengeCheckJs);
+        if ('$r' == '10' && mounted && !_closing) {
+          _closing = true;
+          Navigator.pop(context, 'ok');
+        }
       }
     } catch (_) {}
   }
@@ -151,7 +161,7 @@ class _BrowserPageState extends State<BrowserPage> {
     _current = widget.url;
     BrowserPage.lastCookies = {};
     BrowserPage.lastLocalStorage = {};
-    if (widget.closeOnCookie != null) _poll();
+    if (widget.closeWhenPassed) _poll();
   }
 
   /// 驗證頁通過後不一定會重新載入頁面，定時檢查 Cookie
@@ -227,6 +237,7 @@ class _BrowserPageState extends State<BrowserPage> {
                 onTitleChanged: (_, t) => setState(() => _pageTitle = t ?? ''),
                 onLoadStop: (_, u) {
                   if (u != null) _current = u.toString();
+                  _loaded = true;
                   _saveCookies();
                 },
                 shouldOverrideUrlLoading: (_, action) async {

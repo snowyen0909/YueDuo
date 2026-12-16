@@ -796,13 +796,25 @@ class AidokuRuntime {
     }
   }
 
-  Future<void> _send(_NetReq r) async {
+  /// 書源請求用的連線（iPhone 上換成系統網路層，比較不會被當成機器人）
+  static http.Client? nativeClient;
+  static http.Client get client => nativeClient ?? AnalyzeUrl.client;
+
+  /// 裝置瀏覽器真正的 User-Agent（App 啟動時從 WebView 讀出來）
+  static String? systemUA;
+  static String get defaultUA => systemUA ?? AnalyzeUrl.defaultUA;
+
+  /// 遇到真人驗證時呼叫：先在背景自動通過，不行再跳出網頁給使用者點。
+  /// 通過回傳 true，請求會自動重送（和原版 Aidoku 一樣）。
+  static Future<bool> Function(String url, String userAgent)? challengeSolver;
+
+  Future<void> _send(_NetReq r, {bool retried = false}) async {
     await _waitRate();
     final url = r.url!;
     try {
       final rq = http.Request(r.method, Uri.parse(url));
       final hasUa = r.headers.keys.any((k) => k.toLowerCase() == 'user-agent');
-      if (!hasUa) rq.headers['User-Agent'] = AnalyzeUrl.defaultUA;
+      if (!hasUa) rq.headers['User-Agent'] = defaultUA;
       final cookie = CookieStore.instance.getCookie(url);
       final hasCookie = r.headers.keys.any((k) => k.toLowerCase() == 'cookie');
       if (cookie.isNotEmpty && !hasCookie) rq.headers['Cookie'] = cookie;
@@ -823,7 +835,7 @@ class AidokuRuntime {
       }
       if (r.body != null) rq.bodyBytes = r.body!;
       final timeout = Duration(milliseconds: ((r.timeout ?? 30) * 1000).round().clamp(1000, 120000));
-      final resp = await AnalyzeUrl.client.send(rq).timeout(timeout);
+      final resp = await client.send(rq).timeout(timeout);
       final body = await resp.stream.toBytes().timeout(timeout);
       r.status = resp.statusCode;
       r.respHeaders = {for (final e in resp.headers.entries) e.key.toLowerCase(): e.value};
@@ -831,9 +843,29 @@ class AidokuRuntime {
       r.data = body;
       CookieStore.instance.saveResponse(url, resp.headers['set-cookie']);
       if (isChallengeResponse(resp.statusCode, r.respHeaders, body)) {
-        final ua = rq.headers.entries.firstWhere((e) => e.key.toLowerCase() == 'user-agent', orElse: () => const MapEntry('', '')).value;
-        _challenge ??= (url, ua.isEmpty ? AnalyzeUrl.defaultUA : ua);
+        final ua0 = rq.headers.entries.firstWhere((e) => e.key.toLowerCase() == 'user-agent', orElse: () => const MapEntry('', '')).value;
+        final ua = ua0.isEmpty ? defaultUA : ua0;
         log?.call('[$sourceId] 網站要求真人驗證：$url');
+        final solver = challengeSolver;
+        if (!retried && solver != null) {
+          bool ok;
+          try {
+            ok = await solver(url, ua);
+          } catch (_) {
+            ok = false;
+          }
+          if (ok) {
+            log?.call('[$sourceId] 驗證通過，重新送出請求');
+            r
+              ..status = null
+              ..data = null
+              ..respHeaders = {}
+              ..finalUrl = null;
+            await _send(r, retried: true);
+            return;
+          }
+        }
+        _challenge ??= (url, ua);
       }
     } catch (e) {
       log?.call('[$sourceId] 網路錯誤 $url：$e');

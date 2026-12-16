@@ -1,7 +1,7 @@
 name: legado_flutter
 description: 相容 Legado（開源閱讀）書源的跨平台閱讀器（iOS / Android / Windows）
 publish_to: 'none'
-version: 0.19.1+33
+version: 0.19.2+34
 
 environment:
   sdk: ^3.5.0
@@ -35,6 +35,7 @@ dependencies:
   xml: ^6.5.0
   screen_brightness: ^2.1.12
   image: ^4.13.1
+  cupertino_http: ^3.3.0
 dev_dependencies:
   flutter_test:
     sdk: flutter

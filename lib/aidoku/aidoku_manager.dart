@@ -9,6 +9,7 @@ import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
 import '../engine/analyze_url.dart';
+import '../engine/cookie_store.dart';
 import '../engine/js_engine.dart';
 import '../engine/kv_store.dart';
 import '../models/book.dart';
@@ -687,5 +688,15 @@ class AidokuManager extends ChangeNotifier {
 
   /// 下載圖片（給封面等需要書源標頭的地方用）
   static Future<http.Response> fetch(String url, Map<String, String> headers) =>
-      AnalyzeUrl.client.get(Uri.parse(url), headers: {'User-Agent': AnalyzeUrl.defaultUA, ...headers});
+      AidokuRuntime.client.get(Uri.parse(url), headers: {
+        'User-Agent': VerifiedHosts.uaFor(url) ?? AidokuRuntime.defaultUA,
+        ...headers,
+        if (_cookieFor(url, headers) != null) 'Cookie': _cookieFor(url, headers)!,
+      });
+
+  static String? _cookieFor(String url, Map<String, String> headers) {
+    if (headers.keys.any((k) => k.toLowerCase() == 'cookie')) return headers.entries.firstWhere((e) => e.key.toLowerCase() == 'cookie').value;
+    final c = CookieStore.instance.getCookie(url);
+    return c.isEmpty ? null : c;
+  }
 }

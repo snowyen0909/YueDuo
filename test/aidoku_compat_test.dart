@@ -217,6 +217,35 @@ void main() {
     VerifiedHosts.remove('suduguu.com');
   });
 
+  test('真人驗證自動處理：通過後請求自動重送（同原版 Aidoku）', () async {
+    final mgr = AidokuManager.instance;
+    final s = mgr.byId('zh.suduguu')!;
+    final calls = <String>[];
+    blocked = true;
+    AidokuRuntime.challengeSolver = (url, ua) async {
+      calls.add(url);
+      blocked = false; // 模擬在網頁裡通過驗證
+      return true;
+    };
+    try {
+      final (books, _) = await mgr.search(s, '斩神', 1);
+      expect(books, isNotEmpty);
+      expect(calls.length, 1);
+      // 驗證沒過：只問一次，接著丟出 AidokuChallenge 讓畫面顯示「驗證」按鈕
+      blocked = true;
+      calls.clear();
+      AidokuRuntime.challengeSolver = (url, ua) async {
+        calls.add(url);
+        return false;
+      };
+      await expectLater(mgr.search(s, '斩神', 1), throwsA(isA<AidokuChallenge>()));
+      expect(calls.length, 1);
+    } finally {
+      blocked = false;
+      AidokuRuntime.challengeSolver = null;
+    }
+  });
+
   test('登入狀態：帳號登入、網頁登入、登出', () async {
     final mgr = AidokuManager.instance;
     final s = mgr.byId('zh.suduguu')!;

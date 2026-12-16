@@ -6,8 +6,8 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
 
-import '../engine/analyze_url.dart';
 import 'aidoku_manager.dart';
+import 'runtime.dart';
 
 /// 章節圖片行的第三欄：「P:{頁面 context JSON}」代表這張圖要交給書源處理
 const aidokuProcessMark = 'P:';
@@ -46,8 +46,10 @@ class AidokuProcessedImage extends ImageProvider<AidokuProcessedImage> {
 Future<Uint8List> processedBytes(String sourceId, String url, Map<String, String> headers, Map<String, String>? context) async {
   final hit = _processed[url];
   if (hit != null) return hit;
-  final req = {'User-Agent': AnalyzeUrl.defaultUA, ...headers};
-  final resp = await AnalyzeUrl.client.get(Uri.parse(url), headers: req);
+  final req = {'User-Agent': AidokuRuntime.defaultUA, ...headers};
+  final ua = VerifiedHosts.uaFor(url);
+  if (ua != null) req['User-Agent'] = ua;
+  final resp = await AidokuRuntime.client.get(Uri.parse(url), headers: req);
   if (resp.statusCode >= 400) throw Exception('圖片下載失敗（HTTP ${resp.statusCode}）');
   final rt = await AidokuManager.instance.runtime(sourceId);
   final out = await rt.processPageImage(resp.bodyBytes,

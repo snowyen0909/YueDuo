@@ -15,6 +15,11 @@ import 'pages/stats_page.dart';
 import 'ui/nav_tabs.dart';
 import 'pages/web_browser_page.dart';
 import 'aidoku/aidoku_manager.dart';
+import 'aidoku/runtime.dart' show AidokuRuntime;
+import 'engine/native_client.dart';
+import 'pages/aidoku_verify.dart' show installChallengeSolver;
+import 'pages/browser_page.dart' show BrowserPage;
+import 'package:flutter_inappwebview/flutter_inappwebview.dart' show InAppWebViewController;
 import 'services/book_cache.dart';
 import 'engine/js_engine.dart';
 import 'services/debug_log.dart';
@@ -53,6 +58,14 @@ void main() async {
   AppLifecycleListener(
       onStateChange: (st) => DebugLog.add('app', '狀態：${st.name}'));
   AppJsHost.install();
+  // Aidoku 書源：用系統網路層與裝置真正的瀏覽器 UA，遇到真人驗證自動處理（同原版 Aidoku）
+  AidokuRuntime.nativeClient = createNativeClient();
+  installChallengeSolver();
+  if (BrowserPage.supported) {
+    InAppWebViewController.getDefaultUserAgent().then((ua) {
+      if (ua.isNotEmpty) AidokuRuntime.systemUA = ua;
+    }).catchError((_) {});
+  }
   ReadingStats.instance.load().ignore();
   JsLogSource.lines = () => List.of(JsEngine.instance.logs);
   JsLogSource.clear = JsEngine.instance.logs.clear;

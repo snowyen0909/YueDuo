@@ -6,8 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart' show CookieManager, WebUri;
 
 import '../aidoku/aidoku_manager.dart';
-import '../aidoku/runtime.dart' show AidokuChallenge, VerifiedHosts;
-import '../engine/analyze_url.dart';
+import '../aidoku/runtime.dart' show AidokuChallenge, AidokuRuntime, VerifiedHosts;
 import '../engine/cookie_store.dart';
 import 'browser_page.dart';
 import '../ui/theme.dart';
@@ -613,7 +612,7 @@ class _AidokuSettingsPageState extends State<AidokuSettingsPage> {
       subtitle: Text('${Uri.tryParse(url)?.host ?? url}・被擋下、登入失敗或一直載入不出來時用'),
       trailing: const Icon(Icons.chevron_right),
       onTap: () async {
-        if (await solveChallenge(context, AidokuChallenge(url, AnalyzeUrl.defaultUA)) && mounted) setState(() {});
+        if (await solveChallenge(context, AidokuChallenge(url, AidokuRuntime.defaultUA)) && mounted) setState(() {});
       },
     );
   }
@@ -639,7 +638,7 @@ class _AidokuSettingsPageState extends State<AidokuSettingsPage> {
           url: url,
           title: title,
           localStorageKeys: lsKeys,
-          userAgent: verify ? AnalyzeUrl.defaultUA : null,
+          userAgent: verify ? AidokuRuntime.defaultUA : null,
           hint: verify ? '完成網頁上的驗證後，按左上角 ✕ 回到 App。' : '在網頁裡登入，看到登入成功後按左上角 ✕ 回到 App。',
         ),
       ),
@@ -661,7 +660,7 @@ class _AidokuSettingsPageState extends State<AidokuSettingsPage> {
       }
       if (ok && verify) {
         final host = Uri.tryParse(url)?.host ?? '';
-        if (host.isNotEmpty) VerifiedHosts.set(host, AnalyzeUrl.defaultUA);
+        if (host.isNotEmpty) VerifiedHosts.set(host, AidokuRuntime.defaultUA);
       }
       if (mounted) toast(context, ok ? (verify ? '驗證完成' : '登入成功') : (verify ? '還沒通過驗證，請再試一次' : '還沒登入成功，請再試一次'));
     } catch (e) {
