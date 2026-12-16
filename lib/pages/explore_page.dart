@@ -37,7 +37,7 @@ class _ExplorePageState extends State<ExplorePage> {
   int _req = 0;
 
   List<BookSource> get _sources =>
-      AppStore.instance.sources.where((s) => s.enabled && s.enabledExplore && s.exploreUrl.isNotEmpty).toList();
+      AppStore.instance.sources.where((s) => s.enabled && s.enabledExplore && s.exploreUrl.isNotEmpty && !AppStore.instance.isHidden(s)).toList();
 
   @override
   void initState() {

@@ -15,8 +15,11 @@ import 'package:legado_flutter/services/reading_stats.dart';
 import 'package:legado_flutter/tts/read_aloud.dart';
 import 'package:legado_flutter/pages/listen_page.dart';
 import 'package:legado_flutter/pages/palette_editor_page.dart';
+import 'package:legado_flutter/pages/bookshelf_page.dart';
+import 'package:legado_flutter/pages/history_page.dart';
+import 'package:legado_flutter/pages/reader/tap_zone_page.dart';
 import 'package:legado_flutter/pages/replace_rules_page.dart';
-import 'package:legado_flutter/pages/shelf_manage_page.dart';
+import 'package:legado_flutter/services/custom_fonts.dart';
 import 'package:legado_flutter/services/replace_rules.dart';
 import 'package:video_player_platform_interface/video_player_platform_interface.dart';
 
@@ -415,6 +418,21 @@ void main() {
     await t.tap(find.text('設定'));
     await settle(t);
     await shot(t, '47_reader_panel');
+    // 自訂字體：匯入一個宋體，在「字體與間距」選用
+    await t.runAsync(() async {
+      final bytes = await File('/usr/share/fonts/opentype/noto/NotoSerifCJK-Regular.ttc').readAsBytes();
+      await CustomFonts.instance.add('思源宋體.ttc', bytes);
+    });
+    await AppStore.instance.set('readerFont', CustomFonts.instance.fonts.last.family);
+    await t.tap(find.text('字體與間距'));
+    await settle(t);
+    await shot(t, '56_reader_fonts');
+    await t.tapAt(const Offset(196, 120));
+    await settle(t);
+    await AppStore.instance.set('readerFont', '');
+    await AppStore.instance.set('customFonts', []);
+    await t.tap(find.text('設定'));
+    await settle(t);
     await t.tapAt(const Offset(196, 200));
     await settle(t);
     // 長按選字 → 選單有「淨化」
@@ -524,15 +542,39 @@ void main() {
     await AppStore.instance.set('useCustomPalette', false);
     await AppStore.instance.set('navLabels', 'selected');
     // 書架管理、淨化規則、關掉部分導覽列分頁
-    await t.pumpWidget(MaterialApp(key: UniqueKey(), debugShowCheckedModeBanner: false, theme: AppTheme.light(), home: const ShelfManagePage()));
+    await t.pumpWidget(MaterialApp(key: UniqueKey(), debugShowCheckedModeBanner: false, theme: AppTheme.light(), home: const HomePage()));
     await settle(t);
-    await t.tap(find.text('全選'));
+    await t.drag(find.byType(CustomScrollView).first, const Offset(0, -420));
     await settle(t);
-    await shot(t, '53_shelf_manage');
+    // 長按書本放開 → 進入多選
+    await t.longPress(find.text('异兽迷城').last);
+    await settle(t);
+    expect(ShelfSelect.instance.active, isTrue);
+    await t.tap(find.text('十日终焉之余念已安').last);
+    await settle(t);
+    await shot(t, '53_shelf_select');
+    ShelfSelect.instance.end();
+    await settle(t);
     await ReplaceRules.instance.import('[{"name":"去掉廣告","pattern":"最新章節請到.*?閱讀","isRegex":true,"group":"廣告"},{"name":"十日終焉－山羊頭","pattern":"山羊頭","replacement":"羊頭人","scope":"十日终焉"}]');
     await t.pumpWidget(MaterialApp(key: UniqueKey(), debugShowCheckedModeBanner: false, theme: AppTheme.light(), home: const ReplaceRulesPage()));
     await settle(t);
     await shot(t, '52_replace_rules');
+    await t.pumpWidget(MaterialApp(
+        key: UniqueKey(), debugShowCheckedModeBanner: false, theme: AppTheme.light(), home: const TapZonePage(bg: Color(0xFFA0805A), fg: Colors.white)));
+    await settle(t);
+    await shot(t, '55_tap_zones');
+    final rs = ReadingStats.instance;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    for (final (i, b) in AppStore.instance.shelf.take(5).indexed) {
+      rs.names[b.bookUrl] = (b.name, b.author, b.coverUrl, b.origin);
+      rs.lastRead[b.bookUrl] = now - i * 20 * 3600 * 1000;
+      rs.days.putIfAbsent(ReadingStats.dayKey(DateTime.now()), DayStat.new).books[b.bookUrl] = 600 + i * 900;
+    }
+    rs.names['https://x.com/b/9'] = ('詭秘之主', '愛潛水的烏賊', '', 'https://x.com');
+    rs.lastRead['https://x.com/b/9'] = now - 9 * 86400 * 1000;
+    await t.pumpWidget(MaterialApp(key: UniqueKey(), debugShowCheckedModeBanner: false, theme: AppTheme.light(), home: const HistoryPage()));
+    await settle(t);
+    await shot(t, '57_history');
     await AppStore.instance.set('hiddenTabs', [1, 2]);
     await t.pumpWidget(MaterialApp(key: UniqueKey(), debugShowCheckedModeBanner: false, theme: AppTheme.light(), home: const HomePage()));
     await settle(t);

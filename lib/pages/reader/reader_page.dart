@@ -8,6 +8,7 @@ import 'package:screen_brightness/screen_brightness.dart';
 
 import '../../models/book.dart';
 import '../../services/chapter_loader.dart';
+import '../../services/custom_fonts.dart';
 import '../../services/debug_log.dart';
 import '../../services/reading_stats.dart';
 import '../../services/replace_rules.dart';
@@ -23,6 +24,7 @@ import '../change_source_sheet.dart';
 import '../reader_launcher.dart';
 import 'curl_pager.dart';
 import 'paginator.dart';
+import 'tap_zone_page.dart';
 
 /// 文字閱讀器：滑動 / 覆蓋 / 無動畫 三種翻頁，或上下捲動；含目錄、外觀設定、朗讀。
 class ReaderPage extends StatefulWidget {
@@ -355,8 +357,15 @@ class _ReaderPageState extends State<ReaderPage> {
         lineHeight: store.getD('lineHeight'),
         paraSpacing: store.getD('paraSpacing'),
         color: readerThemeOf(_themeIndex, store.settings).$3,
-        fontFamily: Theme.of(context).textTheme.bodyMedium?.fontFamily,
+        fontFamily: _fontFamily,
       );
+
+  /// 閱讀字體：選了自訂字體而且已載入就用它，否則跟 App 一樣
+  String? get _fontFamily {
+    final f = store.getS('readerFont');
+    if (f.isNotEmpty && CustomFonts.instance.isLoaded(f)) return f;
+    return Theme.of(context).textTheme.bodyMedium?.fontFamily;
+  }
 
   void _relayout(Size size, ReaderStyle style) {
     final key =
@@ -454,7 +463,7 @@ class _ReaderPageState extends State<ReaderPage> {
         _downAt = null;
         if (at == null || time == null) return;
         if ((e.position - at).distance > 14 || DateTime.now().difference(time) > const Duration(milliseconds: 350)) return;
-        _onTap(e.position.dx, media.size.width);
+        _onTap(e.position, media.size);
       },
       child: _paged
           ? LayoutBuilder(builder: (context, c) {
@@ -517,7 +526,7 @@ class _ReaderPageState extends State<ReaderPage> {
     );
   }
 
-  void _onTap(double x, double w) {
+  void _onTap(Offset p, Size size) {
     if (_hasSel) {
       _clearSel();
       return;
@@ -527,12 +536,15 @@ class _ReaderPageState extends State<ReaderPage> {
         _menu = false;
         _panel = false;
       });
-    } else if (x < w * 0.3) {
-      _turn(-1);
-    } else if (x > w * 0.7) {
-      _turn(1);
-    } else {
-      setState(() => _menu = true);
+      return;
+    }
+    switch (TapZones.load().actionAt(p.dx, p.dy, size)) {
+      case 'prev':
+        _turn(-1);
+      case 'next':
+        _turn(1);
+      case 'menu':
+        setState(() => _menu = true);
     }
   }
 
@@ -1125,11 +1137,59 @@ class _ReaderPageState extends State<ReaderPage> {
       ]);
 
   void _showSpacing() => _sheet('字體與間距', (cs) => [
+        _fontPicker(cs),
+        const SizedBox(height: 8),
         _slider('字級', 'fontSize', 12, 36, 24, (v) => v.round().toString()),
         _slider('行距', 'lineHeight', 1.2, 2.8, 16, (v) => v.toStringAsFixed(1)),
         _slider('段距', 'paraSpacing', 0, 2, 20, (v) => v.toStringAsFixed(1)),
         _slider('邊距', 'padding', 8, 48, 20, (v) => v.round().toString()),
       ]);
+
+  Widget _fontPicker(ColorScheme cs) {
+    final cur = store.getS('readerFont');
+    final fonts = CustomFonts.instance.fonts;
+    return Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+      ChoiceChip(label: const Text('系統字體'), selected: cur.isEmpty || !fonts.any((f) => f.family == cur), onSelected: (_) => store.set('readerFont', '')),
+      for (final f in fonts)
+        GestureDetector(
+          onLongPress: () async {
+            final ok = await showDialog<bool>(
+              context: context,
+              builder: (d) => AlertDialog(
+                title: Text('刪除字體「${f.name}」？'),
+                actions: [
+                  TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('取消')),
+                  FilledButton(onPressed: () => Navigator.pop(d, true), child: const Text('刪除')),
+                ],
+              ),
+            );
+            if (ok == true) await CustomFonts.instance.remove(f);
+          },
+          child: ChoiceChip(
+            label: Text(f.name, style: TextStyle(fontFamily: CustomFonts.instance.isLoaded(f.family) ? f.family : null)),
+            selected: cur == f.family,
+            onSelected: (_) => store.set('readerFont', f.family),
+          ),
+        ),
+      ActionChip(
+        avatar: const Icon(Icons.add, size: 18),
+        label: const Text('匯入字體'),
+        onPressed: () async {
+          try {
+            final name = await CustomFonts.instance.import();
+            if (name != null && mounted) {
+              final f = CustomFonts.instance.fonts.last;
+              await store.set('readerFont', f.family);
+              if (mounted) toast(context, '已匯入字體「$name」');
+            }
+          } catch (e) {
+            if (mounted) toast(context, '匯入失敗：不是可用的字體檔');
+          }
+        },
+      ),
+      if (fonts.isNotEmpty) Text('長按字體可刪除', style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant)),
+    ]);
+  }
 
   Widget _volumeSwitch() => SwitchListTile(
         contentPadding: EdgeInsets.zero,
@@ -1168,6 +1228,18 @@ class _ReaderPageState extends State<ReaderPage> {
             ),
         ]),
         const SizedBox(height: 8),
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.touch_app_outlined),
+          title: const Text('點擊翻頁區'),
+          subtitle: const Text('調整左、中、右和底部各區的大小與動作'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () {
+            final t = readerThemeOf(_themeIndex, store.settings);
+            Navigator.pop(context);
+            Navigator.push(context, MaterialPageRoute(fullscreenDialog: true, builder: (_) => TapZonePage(bg: t.$2, fg: t.$3)));
+          },
+        ),
         _volumeSwitch(),
         if (_paged)
           _slider('自動翻頁', 'autoReadSec', 3, 60, 57, (v) => '${v.round()} 秒')

@@ -43,10 +43,15 @@ void main() {
     await tester.tapAt(const Offset(10, 10));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byIcon(Icons.person_outline));
+    // 統計分頁
+    await tester.tap(find.byIcon(Icons.insights_outlined));
     await tester.pumpAndSettle();
     expect(find.text('閱讀統計'), findsOneWidget);
-    await tester.drag(find.text('閱讀統計'), const Offset(0, -500));
+
+    await tester.tap(find.byIcon(Icons.person_outline));
+    await tester.pumpAndSettle();
+    expect(find.text('閱讀紀錄'), findsOneWidget);
+    await tester.drag(find.text('閱讀紀錄'), const Offset(0, -500));
     await tester.pumpAndSettle();
     expect(find.text('WebDAV 同步'), findsOneWidget);
     expect(tester.takeException(), isNull);

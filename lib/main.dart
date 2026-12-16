@@ -2,11 +2,13 @@ import 'package:audio_session/audio_session.dart';
 import 'package:flutter/material.dart';
 
 import 'pages/bookshelf_page.dart';
+import 'services/custom_fonts.dart';
 import 'pages/explore_page.dart';
 import 'pages/listen_page.dart';
 import 'pages/rss_page.dart';
 import 'pages/settings_page.dart';
 import 'pages/sources_page.dart';
+import 'pages/stats_page.dart';
 import 'aidoku/aidoku_manager.dart';
 import 'services/book_cache.dart';
 import 'engine/js_engine.dart';
@@ -21,6 +23,7 @@ import 'ui/theme.dart';
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await AppStore.instance.load();
+  await CustomFonts.instance.loadAll();
   try {
     await BookCache.localRoot();
     await AidokuManager.instance.init();
@@ -102,13 +105,14 @@ class _HomePageState extends State<HomePage> {
     (Icons.explore_outlined, Icons.explore, '發現'),
     (Icons.rss_feed_outlined, Icons.rss_feed, '訂閱'),
     (Icons.hub_outlined, Icons.hub, '書源'),
+    (Icons.insights_outlined, Icons.insights, '統計'),
     (Icons.person_outline, Icons.person, '我的'),
   ];
 
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: AppStore.instance,
+      listenable: Listenable.merge([AppStore.instance, ShelfSelect.instance]),
       builder: (context, _) {
         final visible = visibleTabs();
         if (!visible.contains(_tab)) _tab = 0;
@@ -123,7 +127,8 @@ class _HomePageState extends State<HomePage> {
                 _opened.contains(1) ? const ExplorePage() : const SizedBox(),
                 _opened.contains(2) ? const RssPage() : const SizedBox(),
                 _opened.contains(3) ? const SourcesPage() : const SizedBox(),
-                _opened.contains(4) ? const SettingsPage() : const SizedBox(),
+                _opened.contains(4) ? const StatsPage() : const SizedBox(),
+                _opened.contains(5) ? const SettingsPage() : const SizedBox(),
               ],
             )),
             // 朗讀中：導覽列上方的迷你播放器
@@ -133,10 +138,13 @@ class _HomePageState extends State<HomePage> {
               child: const MiniPlayer(),
             ),
           ]),
-          bottomNavigationBar: _FloatingNav(
+          bottomNavigationBar: _tab == 0 && ShelfSelect.instance.active
+              ? const ShelfActionBar()
+              : _FloatingNav(
             index: visible.indexOf(_tab),
             items: [for (final i in visible) _items[i]],
             onTap: (k) => setState(() {
+              ShelfSelect.instance.end();
               _tab = visible[k];
               _opened.add(_tab);
             }),
@@ -147,10 +155,10 @@ class _HomePageState extends State<HomePage> {
   }
 }
 
-/// 導覽列要顯示的分頁（書架與我的一定顯示；發現、訂閱、書源可以在設定裡關掉）
+/// 導覽列要顯示的分頁（書架與我的一定顯示；發現、訂閱、書源、統計可以在設定裡關掉）
 List<int> visibleTabs() {
   final hidden = (AppStore.instance.get<List?>('hiddenTabs') ?? const []).whereType<num>().map((e) => e.toInt()).toSet();
-  return [for (var i = 0; i < 5; i++) if (i == 0 || i == 4 || !hidden.contains(i)) i];
+  return [for (var i = 0; i < 6; i++) if (i == 0 || i == 5 || !hidden.contains(i)) i];
 }
 
 /// 浮在畫面底部的墨色膠囊導覽列

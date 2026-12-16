@@ -11,12 +11,12 @@ import 'palette_editor_page.dart';
 import '../services/book_cache.dart';
 import '../services/webdav.dart';
 import '../services/debug_log.dart';
-import '../services/reading_stats.dart';
 import '../store.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'cookie_page.dart';
 import 'explore_page.dart';
+import 'history_page.dart';
 import 'replace_rules_page.dart';
 import 'rss_page.dart';
 import 'sources_page.dart';
@@ -113,17 +113,18 @@ class _SettingsPageState extends State<SettingsPage> {
           const SizedBox(height: 8),
           GroupCard(children: [
             ListTile(
-              leading: const Icon(Icons.insights_outlined),
-              title: const Text('閱讀統計'),
-              subtitle: ListenableBuilder(
-                listenable: ReadingStats.instance,
-                builder: (_, __) {
-                  final n = ReadingStats.instance.currentStreak;
-                  return Text(n > 0 ? '已連續閱讀 $n 天' : '連續天數、每日紀錄、今年讀了多少');
-                },
-              ),
+              leading: const Icon(Icons.history),
+              title: const Text('閱讀紀錄'),
+              subtitle: const Text('讀過的書，依日期排列；和統計分開管理'),
               trailing: const Icon(Icons.chevron_right),
-              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const StatsPage())),
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const HistoryPage())),
+            ),
+            SwitchListTile(
+              secondary: const Icon(Icons.visibility_off_outlined),
+              title: const Text('無痕模式'),
+              subtitle: const Text('不留閱讀紀錄、不算進統計；書架上的書仍會記住讀到哪'),
+              value: store.getB('incognito'),
+              onChanged: (v) => store.set('incognito', v),
             ),
           ]),
           const SectionTitle('外觀'),
@@ -213,7 +214,7 @@ class _SettingsPageState extends State<SettingsPage> {
               subtitle: Padding(
                 padding: const EdgeInsets.only(top: 8),
                 child: Wrap(spacing: 8, children: [
-                  for (final (i, name) in const [(1, '發現'), (2, '訂閱'), (3, '書源')])
+                  for (final (i, name) in const [(1, '發現'), (2, '訂閱'), (3, '書源'), (4, '統計')])
                     FilterChip(
                       label: Text(name),
                       selected: !_hidden.contains(i),
@@ -233,6 +234,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 (1, '發現', Icons.explore_outlined, () => const ExplorePage()),
                 (2, '訂閱', Icons.rss_feed_outlined, () => const RssPage()),
                 (3, '書源', Icons.hub_outlined, () => const SourcesPage()),
+                (4, '閱讀統計', Icons.insights_outlined, () => const StatsPage()),
               ])
                 if (_hidden.contains(i))
                   ListTile(

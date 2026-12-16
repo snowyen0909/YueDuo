@@ -59,6 +59,17 @@ class AppStore extends ChangeNotifier {
   String getS(String k) => '${settings[k] ?? defaults[k] ?? ''}';
   bool getB(String k) => (settings[k] ?? defaults[k]) == true;
 
+  /// 隱藏的書源（不出現在書源清單和發現頁，但仍可搜尋、閱讀）
+  Set<String> get hiddenSources => {...((settings['hiddenSources'] as List?) ?? const []).map((e) => '$e')};
+  bool isHidden(BookSource s) => hiddenSources.contains(s.url);
+  Future<void> setHidden(Iterable<BookSource> list, bool hidden) {
+    final h = hiddenSources;
+    for (final s in list) {
+      hidden ? h.add(s.url) : h.remove(s.url);
+    }
+    return set('hiddenSources', h.toList());
+  }
+
   Future<void> set(String k, dynamic v) async {
     settings[k] = v;
     notifyListeners();

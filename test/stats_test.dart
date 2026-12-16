@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:legado_flutter/models/book.dart';
 import 'package:legado_flutter/pages/stats_page.dart';
 import 'package:legado_flutter/services/reading_stats.dart';
+import 'package:legado_flutter/store.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 String ago(int d) => ReadingStats.dayKey(DateTime.now().subtract(Duration(days: d)));
@@ -47,6 +48,8 @@ void main() {
     s.days[ago(1)] = DayStat(seconds: 200, books: {'a': 200});
     s.names['a'] = ('甲', '', '', '');
     s.names['b'] = ('乙', '', '', '');
+    s.lastRead['a'] = 2;
+    s.lastRead['b'] = 1;
     expect(s.history().map((h) => h.$1).toSet(), {'a', 'b'});
     await s.removeBook('a');
     expect(s.days[ago(0)]!.seconds, 300);
@@ -55,6 +58,33 @@ void main() {
     await s.clearAll();
     expect(s.days, isEmpty);
     expect(s.history(), isEmpty);
+  });
+
+  test('閱讀紀錄和統計分開：刪紀錄不動統計，清統計不動紀錄', () async {
+    final s = ReadingStats.instance;
+    s.days[ago(0)] = DayStat(seconds: 900, books: {'a': 600, 'b': 300});
+    s.lastRead['a'] = 2;
+    s.lastRead['b'] = 1;
+    await s.removeHistory('a');
+    expect(s.history().map((h) => h.$1), ['b']);
+    expect(s.days[ago(0)]!.seconds, 900);
+    await s.clearStats();
+    expect(s.days, isEmpty);
+    expect(s.history().map((h) => h.$1), ['b']);
+    await s.clearHistory();
+    expect(s.history(), isEmpty);
+  });
+
+  testWidgets('無痕模式不留紀錄、不算統計', (t) async {
+    final s = ReadingStats.instance;
+    await AppStore.instance.set('incognito', true);
+    s.start(Book(name: '偷偷看', bookUrl: 'secret', origin: 'o'));
+    s.page();
+    s.chapter();
+    s.stop();
+    expect(s.lastRead.containsKey('secret'), isFalse);
+    expect(s.days[ago(0)]?.pages ?? 0, 0);
+    await AppStore.instance.set('incognito', false);
   });
 
   testWidgets('統計頁畫得出來', (t) async {

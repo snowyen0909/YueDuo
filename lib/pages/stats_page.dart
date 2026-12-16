@@ -4,9 +4,9 @@ import 'dart:math';
 
 import 'package:flutter/material.dart';
 
-import '../models/book.dart';
 import '../services/reading_stats.dart';
 import '../ui/widgets.dart';
+import 'history_page.dart';
 
 class StatsPage extends StatefulWidget {
   const StatsPage({super.key});
@@ -80,7 +80,6 @@ class _StatsPageState extends State<StatsPage> {
       e.value.books.forEach((k, v) => perBook[k] = (perBook[k] ?? 0) + v);
     }
     final years = {DateTime.now().year, ...stats.days.keys.map((k) => int.parse(k.substring(0, 4)))}.toList()..sort();
-    final history = stats.history();
 
     final (bigValue, bigUnit) = switch (_metric) {
       _Metric.chapters => ('$chapters', '章'),
@@ -90,7 +89,20 @@ class _StatsPageState extends State<StatsPage> {
     };
 
     return Scaffold(
-      appBar: AppBar(title: const Text('閱讀統計')),
+      appBar: AppBar(
+        title: const Text('閱讀統計'),
+        actions: [
+          IconButton(
+            tooltip: '閱讀紀錄',
+            icon: const Icon(Icons.history),
+            onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const HistoryPage())),
+          ),
+          PopupMenuButton<String>(
+            onSelected: (_) => _clearAll(),
+            itemBuilder: (_) => const [PopupMenuItem(value: 'clear', child: Text('清除統計資料'))],
+          ),
+        ],
+      ),
       body: MaxWidth(child: ListView(padding: const EdgeInsets.only(bottom: 32), children: [
         const SectionTitle('連續閱讀天數'),
         _card(cs, _streakCard(cs)),
@@ -130,95 +142,24 @@ class _StatsPageState extends State<StatsPage> {
             ],
           ]),
         ),
-        SectionTitle('閱讀紀錄',
-            trailing: stats.names.isEmpty && stats.days.isEmpty
-                ? null
-                : TextButton(onPressed: _clearAll, child: const Text('全部清除'))),
-        if (history.isEmpty)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(24, 4, 24, 0),
-            child: Text('還沒有紀錄', style: TextStyle(color: cs.onSurfaceVariant)),
-          )
-        else
-          GroupCard(children: [
-            for (final (url, secs, last) in history)
-              Dismissible(
-                key: ValueKey('h-$url'),
-                direction: DismissDirection.endToStart,
-                background: Container(
-                  color: cs.error,
-                  alignment: Alignment.centerRight,
-                  padding: const EdgeInsets.only(right: 20),
-                  child: Icon(Icons.delete_outline, color: cs.onError),
-                ),
-                confirmDismiss: (_) => _confirmRemove(url),
-                child: ListTile(
-                  leading: BookCover(
-                    book: Book(origin: stats.names[url]?.$4 ?? '', name: stats.names[url]?.$1 ?? '', author: stats.names[url]?.$2 ?? '', bookUrl: url,
-                        coverUrl: stats.names[url]?.$3 ?? ''),
-                    width: 36,
-                    radius: 4,
-                  ),
-                  title: Text(stats.names[url]?.$1 ?? url, maxLines: 1, overflow: TextOverflow.ellipsis),
-                  subtitle: Text('${_when(last)}・共 ${_duration(secs)}', maxLines: 1, style: const TextStyle(fontSize: 12)),
-                  trailing: IconButton(
-                    tooltip: '刪除這本的紀錄',
-                    icon: const Icon(Icons.close, size: 20),
-                    onPressed: () => _confirmRemove(url),
-                  ),
-                ),
-              ),
-          ]),
       ])),
     );
-  }
-
-  String _when(int ms) {
-    if (ms == 0) return '很久以前';
-    final t = DateTime.fromMillisecondsSinceEpoch(ms);
-    final now = DateTime.now();
-    final days = DateTime(now.year, now.month, now.day).difference(DateTime(t.year, t.month, t.day)).inDays;
-    final hm = '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
-    if (days == 0) return '今天 $hm';
-    if (days == 1) return '昨天 $hm';
-    if (t.year == now.year) return '${t.month}/${t.day}';
-    return '${t.year}/${t.month}/${t.day}';
-  }
-
-  Future<bool> _confirmRemove(String url) async {
-    final name = stats.names[url]?.$1 ?? '這本書';
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (d) => AlertDialog(
-        title: Text('刪除「$name」的閱讀紀錄？'),
-        content: const Text('它的閱讀時間也會從統計裡扣掉。書架和閱讀進度不受影響。'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('取消')),
-          FilledButton(onPressed: () => Navigator.pop(d, true), child: const Text('刪除')),
-        ],
-      ),
-    );
-    if (ok == true) {
-      await stats.removeBook(url);
-      if (mounted) setState(() {});
-    }
-    return false; // 清單會重畫，不用讓 Dismissible 自己移除
   }
 
   Future<void> _clearAll() async {
     final ok = await showDialog<bool>(
       context: context,
       builder: (d) => AlertDialog(
-        title: const Text('清除全部閱讀紀錄？'),
-        content: const Text('所有閱讀時間、連續天數和每日紀錄都會清除，無法復原。書架和閱讀進度不受影響。'),
+        title: const Text('清除統計資料？'),
+        content: const Text('所有閱讀時間、連續天數和每日紀錄都會清除，無法復原。閱讀紀錄、書架和閱讀進度不受影響。'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('取消')),
-          FilledButton(onPressed: () => Navigator.pop(d, true), child: const Text('全部清除')),
+          FilledButton(onPressed: () => Navigator.pop(d, true), child: const Text('清除')),
         ],
       ),
     );
     if (ok == true) {
-      await stats.clearAll();
+      await stats.clearStats();
       if (mounted) setState(() {});
     }
   }

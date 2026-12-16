@@ -53,6 +53,14 @@ class _SourcesPageState extends State<SourcesPage> {
         for (final s in targets) {
           s.raw['bookSourceGroup'] = name;
         }
+      case 'hide':
+      case 'unhide':
+        await store.setHidden(targets, action == 'hide');
+        if (mounted) {
+          toast(context, action == 'hide' ? '已隱藏 ${targets.length} 個書源（仍可搜尋、閱讀）' : '已取消隱藏 ${targets.length} 個書源');
+          setState(() => _sel = null);
+        }
+        return;
       case 'save':
         await _saveFile(targets);
         return;
@@ -117,13 +125,20 @@ class _SourcesPageState extends State<SourcesPage> {
 
   AppStore get store => AppStore.instance;
 
-  List<BookSource> get _filtered => store.sources.where((s) {
+  /// 顯示隱藏的書源（只在這次瀏覽有效）
+  bool _showHidden = false;
+
+  List<BookSource> get _filtered {
+    final hidden = store.hiddenSources;
+    return store.sources.where((s) {
+        if (!_showHidden && hidden.contains(s.url)) return false;
         if (_group == '__off') return !s.enabled;
         if (_group.isNotEmpty && !s.group.contains(_group)) return false;
         if (_query.isEmpty) return true;
         final q = _query.toLowerCase();
         return s.name.toLowerCase().contains(q) || s.url.toLowerCase().contains(q) || s.group.toLowerCase().contains(q);
       }).toList();
+  }
 
   // ───────────────────────── 匯入 ─────────────────────────
 
@@ -354,6 +369,8 @@ class _SourcesPageState extends State<SourcesPage> {
                         PopupMenuItem(value: 'on', child: ListTile(leading: Icon(Icons.toggle_on_outlined), title: Text('啟用'))),
                         PopupMenuItem(value: 'off', child: ListTile(leading: Icon(Icons.toggle_off_outlined), title: Text('停用'))),
                         PopupMenuItem(value: 'group', child: ListTile(leading: Icon(Icons.label_outline), title: Text('設定分組'))),
+                        PopupMenuItem(value: 'hide', child: ListTile(leading: Icon(Icons.visibility_off_outlined), title: Text('隱藏'))),
+                        PopupMenuItem(value: 'unhide', child: ListTile(leading: Icon(Icons.visibility_outlined), title: Text('取消隱藏'))),
                         PopupMenuItem(value: 'save', child: ListTile(leading: Icon(Icons.file_download_outlined), title: Text('匯出成檔案'))),
                         PopupMenuItem(value: 'export', child: ListTile(leading: Icon(Icons.copy), title: Text('複製 JSON'))),
                       ],
@@ -404,6 +421,9 @@ class _SourcesPageState extends State<SourcesPage> {
                           case 'save':
                             await _saveFile(targets);
                             return;
+                          case 'showHidden':
+                            setState(() => _showHidden = !_showHidden);
+                            return;
                           case 'delOff':
                             store.sources.removeWhere((s) => !s.enabled);
                           case 'clear':
@@ -411,13 +431,18 @@ class _SourcesPageState extends State<SourcesPage> {
                         }
                         await store.saveSources();
                       },
-                      itemBuilder: (_) => const [
-                        PopupMenuItem(value: 'on', child: Text('啟用目前清單')),
-                        PopupMenuItem(value: 'off', child: Text('停用目前清單')),
-                        PopupMenuItem(value: 'save', child: Text('匯出目前清單成檔案')),
-                        PopupMenuDivider(),
-                        PopupMenuItem(value: 'delOff', child: Text('刪除所有停用的書源')),
-                        PopupMenuItem(value: 'clear', child: Text('清空所有書源')),
+                      itemBuilder: (_) => [
+                        if (store.hiddenSources.isNotEmpty)
+                          PopupMenuItem(
+                            value: 'showHidden',
+                            child: Text(_showHidden ? '不顯示隱藏的書源' : '顯示隱藏的書源（${store.hiddenSources.length}）'),
+                          ),
+                        const PopupMenuItem(value: 'on', child: Text('啟用目前清單')),
+                        const PopupMenuItem(value: 'off', child: Text('停用目前清單')),
+                        const PopupMenuItem(value: 'save', child: Text('匯出目前清單成檔案')),
+                        const PopupMenuDivider(),
+                        const PopupMenuItem(value: 'delOff', child: Text('刪除所有停用的書源')),
+                        const PopupMenuItem(value: 'clear', child: Text('清空所有書源')),
                       ],
                     ),
                   ],
@@ -489,6 +514,7 @@ class _SourcesPageState extends State<SourcesPage> {
                                 subtitle: Padding(
                                   padding: const EdgeInsets.only(top: 6),
                                   child: Wrap(spacing: 4, runSpacing: 4, children: [
+                                    if (_showHidden && store.isHidden(s)) Tag('已隱藏', color: cs.tertiaryContainer),
                                     if (s.group.isNotEmpty) Tag(_groupLabel(s.group)),
                                     if (s.type == 1 && !s.group.contains('有聲')) const Tag('有聲'),
                                     if (s.type == 2 && !s.group.contains('漫畫')) const Tag('漫畫'),

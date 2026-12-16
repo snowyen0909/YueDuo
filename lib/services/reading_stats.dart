@@ -9,6 +9,7 @@ import 'package:flutter/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/book.dart';
+import '../store.dart';
 
 class DayStat {
   int seconds;
@@ -92,6 +93,13 @@ class ReadingStats extends ChangeNotifier {
   void start(Book b, {bool media = false}) {
     load();
     _tick();
+    // 無痕模式：不留閱讀紀錄，也不算進統計
+    if (AppStore.instance.getB('incognito')) {
+      _timer?.cancel();
+      _timer = null;
+      _book = null;
+      return;
+    }
     _book = b.bookUrl;
     _media = media;
     _playing = false;
@@ -158,16 +166,36 @@ class ReadingStats extends ChangeNotifier {
 
   // ───────────────────────── 閱讀紀錄 ─────────────────────────
 
-  /// 每本書：(網址, 總秒數, 最後閱讀時間)，最近讀的在前
+  /// 閱讀紀錄（和統計分開）：每本書 (網址, 總秒數, 最後閱讀時間)，最近讀的在前
   List<(String, int, int)> history() {
     final total = <String, int>{};
     for (final d in days.values) {
       d.books.forEach((k, v) => total[k] = (total[k] ?? 0) + v);
     }
-    final urls = {...names.keys, ...total.keys};
-    final out = [for (final u in urls) (u, total[u] ?? 0, lastRead[u] ?? 0)];
+    final out = [for (final e in lastRead.entries) (e.key, total[e.key] ?? 0, e.value)];
     out.sort((a, b) => b.$3 - a.$3);
     return out;
+  }
+
+  /// 從閱讀紀錄拿掉一本書（統計不受影響）
+  Future<void> removeHistory(String url) async {
+    lastRead.remove(url);
+    await _save();
+    notifyListeners();
+  }
+
+  /// 清空閱讀紀錄（統計不受影響）
+  Future<void> clearHistory() async {
+    lastRead.clear();
+    await _save();
+    notifyListeners();
+  }
+
+  /// 清除統計（閱讀紀錄保留）
+  Future<void> clearStats() async {
+    days.clear();
+    await _save();
+    notifyListeners();
   }
 
   /// 刪掉一本書的閱讀紀錄（連同它在每天統計裡的時間）

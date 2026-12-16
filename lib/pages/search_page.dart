@@ -294,7 +294,7 @@ class _SearchPageState extends State<SearchPage> {
     aidoku.load();
     // 一般書源與 Aidoku 漫畫源放在同一個清單：(鍵, 名稱, 說明)
     final all = <(String, String, String)>[
-      for (final s in (AppStore.instance.sources.where((s) => s.searchUrl.isNotEmpty).toList()
+      for (final s in (AppStore.instance.sources.where((s) => s.searchUrl.isNotEmpty && !AppStore.instance.isHidden(s)).toList()
         ..sort((a, b) => (kindMatches(b, _kind) ? 1 : 0) - (kindMatches(a, _kind) ? 1 : 0))))
         (s.url, s.name, [if (!s.enabled) '已停用', if (s.group.isNotEmpty) s.group].join(' · ')),
       for (final s in aidoku.installed) ('aidoku:${s.id}', s.name, ['Aidoku 漫畫源', if (!s.enabled) '已停用'].join(' · ')),
