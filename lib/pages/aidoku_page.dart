@@ -6,13 +6,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart' show CookieManager, WebUri;
 
 import '../aidoku/aidoku_manager.dart';
-import '../aidoku/runtime.dart' show VerifiedHosts;
+import '../aidoku/runtime.dart' show AidokuChallenge, VerifiedHosts;
 import '../engine/analyze_url.dart';
 import '../engine/cookie_store.dart';
 import 'browser_page.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'aidoku_discover.dart';
+import 'aidoku_verify.dart';
 
 /// Aidoku 漫畫源：已安裝／從書源清單安裝
 class AidokuSourcesPage extends StatefulWidget {
@@ -350,11 +351,16 @@ class _AidokuSettingsPageState extends State<AidokuSettingsPage> {
       appBar: AppBar(title: Text('${widget.source.name} 設定')),
       body: items == null
           ? const Center(child: CircularProgressIndicator())
-          : items.isEmpty
-              ? const EmptyHint(icon: Icons.tune, title: '這個書源沒有設定')
-              : ListView(padding: const EdgeInsets.fromLTRB(0, 8, 0, 40), children: [
-                  for (final it in items) _item(it),
-                ]),
+          : ListView(padding: const EdgeInsets.fromLTRB(0, 8, 0, 40), children: [
+              for (final it in items) _item(it),
+              if (items.isNotEmpty) const Divider(height: 24),
+              _verifyTile(),
+              if (items.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.only(top: 60),
+                  child: EmptyHint(icon: Icons.tune, title: '這個書源沒有其他設定'),
+                ),
+            ]),
     );
   }
 
@@ -578,13 +584,38 @@ class _AidokuSettingsPageState extends State<AidokuSettingsPage> {
       ),
     );
     if (r != true || user.text.trim().isEmpty || !mounted) return;
+    Future<bool> login() => AidokuManager.instance
+        .basicLogin(widget.source, key, user.text.trim(), pass.text, notification: '${it['notification'] ?? ''}');
     try {
-      final ok = await AidokuManager.instance
-          .basicLogin(widget.source, key, user.text.trim(), pass.text, notification: '${it['notification'] ?? ''}');
+      bool ok;
+      try {
+        ok = await login();
+      } on AidokuChallenge catch (e) {
+        // 登入頁被機器人驗證擋下：先開瀏覽器過驗證，再用同一組帳密重試
+        if (!mounted) return;
+        toast(context, '登入前要先通過網站的真人驗證');
+        if (!await solveChallenge(context, e) || !mounted) return;
+        ok = await login();
+      }
       if (mounted) toast(context, ok ? '登入成功' : '登入失敗：帳號或密碼不對');
     } catch (e) {
       if (mounted) toast(context, '登入失敗：${friendlyError(e)}');
     }
+  }
+
+  /// 不管書源有沒有寫「驗證」選項，都可以手動開瀏覽器過網站的真人驗證
+  Widget _verifyTile() {
+    final url = widget.source.urls.firstOrNull ?? '';
+    if (!url.startsWith('http')) return const SizedBox.shrink();
+    return ListTile(
+      leading: const Icon(Icons.verified_user_outlined),
+      title: const Text('網站真人驗證'),
+      subtitle: Text('${Uri.tryParse(url)?.host ?? url}・被擋下、登入失敗或一直載入不出來時用'),
+      trailing: const Icon(Icons.chevron_right),
+      onTap: () async {
+        if (await solveChallenge(context, AidokuChallenge(url, AnalyzeUrl.defaultUA)) && mounted) setState(() {});
+      },
+    );
   }
 
   Future<void> _webLogin(Map it, String key, String title, bool verify) async {
@@ -617,8 +648,17 @@ class _AidokuSettingsPageState extends State<AidokuSettingsPage> {
     final cookies = {...BrowserPage.lastCookies};
     final ls = {...BrowserPage.lastLocalStorage};
     try {
-      final ok = await AidokuManager.instance
-          .webLogin(widget.source, key, cookies, localStorage: ls, notification: '${it['notification'] ?? ''}');
+      bool ok;
+      try {
+        ok = await AidokuManager.instance
+            .webLogin(widget.source, key, cookies, localStorage: ls, notification: '${it['notification'] ?? ''}');
+      } on AidokuChallenge catch (e) {
+        if (!mounted) return;
+        toast(context, '還要先通過網站的真人驗證');
+        if (!await solveChallenge(context, e) || !mounted) return;
+        ok = await AidokuManager.instance
+            .webLogin(widget.source, key, cookies, localStorage: ls, notification: '${it['notification'] ?? ''}');
+      }
       if (ok && verify) {
         final host = Uri.tryParse(url)?.host ?? '';
         if (host.isNotEmpty) VerifiedHosts.set(host, AnalyzeUrl.defaultUA);

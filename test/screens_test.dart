@@ -33,6 +33,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:legado_flutter/engine/analyze_url.dart';
 import 'package:legado_flutter/engine/kv_store.dart';
+import 'package:legado_flutter/pages/explore_page.dart';
 import 'package:legado_flutter/main.dart';
 import 'package:legado_flutter/models/book.dart';
 import 'package:legado_flutter/models/book_source.dart';
@@ -345,7 +346,13 @@ void main() {
             headers: {'cf-mitigated': 'challenge'});
       }
       final hit = rec[req.url.toString()];
-      if (hit == null) return fallback.send(req).then(http.Response.fromStream);
+      if (hit == null) {
+        if (req.url.host == 'c.com') {
+          return http.Response.bytes(utf8.encode('<html><body>${[for (final b in fixtureBooks().take(9)) '<li><a href="/b">${b.name}</a></li>'].join()}</body></html>'), 200,
+              headers: {'content-type': 'text/html; charset=utf-8'});
+        }
+        return fallback.send(http.Request(req.method, req.url)..headers.addAll(req.headers)).then(http.Response.fromStream);
+      }
       final parts = hit.split('|');
       return http.Response.bytes(base64Decode(parts[2]), int.parse(parts[0]), headers: {'content-type': parts[1]});
     });
@@ -379,6 +386,22 @@ void main() {
       await settle(t);
     }
     await shot(t, '69_aidoku_verify');
+    blocked = false;
+    KvStore.instance.put('exploreSource', 'aidoku:${s.id}');
+    AppStore.instance.sources.add(BookSource({
+      'bookSourceUrl': 'https://c.com', 'bookSourceName': '起點排行', 'bookSourceGroup': '小說',
+      'exploreUrl': '月票榜::https://c.com/r1\n暢銷榜::https://c.com/r2\n新書榜::https://c.com/r3\n完本榜::https://c.com/r4',
+    }));
+    await t.pumpWidget(MaterialApp(debugShowCheckedModeBanner: false, theme: AppTheme.light(), home: ExplorePage(key: UniqueKey())));
+    for (var i = 0; i < 10; i++) {
+      await settle(t);
+    }
+    await shot(t, '70_explore_aidoku');
+    await t.tap(find.text('一般書源'));
+    for (var i = 0; i < 6; i++) {
+      await settle(t);
+    }
+    await shot(t, '71_explore_legado');
   }, skip: !enabled || !File('/tmp/zmh_rec.json').existsSync() || !File('/tmp/aix/zh.zaimanhuanovel-v1.aix').existsSync());
 
   testWidgets('朗讀聲音', (t) async {
