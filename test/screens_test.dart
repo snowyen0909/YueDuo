@@ -12,6 +12,9 @@ import 'package:legado_flutter/pages/rss_page.dart';
 import 'package:legado_flutter/models/rss_source.dart';
 import 'package:legado_flutter/services/deep_link.dart';
 import 'package:legado_flutter/services/reading_stats.dart';
+import 'package:legado_flutter/tts/read_aloud.dart';
+import 'package:legado_flutter/pages/listen_page.dart';
+import 'package:legado_flutter/pages/palette_editor_page.dart';
 import 'package:video_player_platform_interface/video_player_platform_interface.dart';
 
 import 'fake_video.dart';
@@ -34,7 +37,6 @@ import 'package:legado_flutter/tts/offline_voices.dart';
 import 'package:legado_flutter/pages/aidoku_page.dart';
 import 'package:legado_flutter/aidoku/aidoku_manager.dart';
 import 'package:legado_flutter/pages/source_editor_page.dart';
-import 'package:legado_flutter/pages/palette_editor_page.dart';
 import 'package:legado_flutter/ui/widgets.dart';
 import 'package:legado_flutter/ui/app_host.dart';
 import 'package:legado_flutter/ui/theme.dart';
@@ -260,7 +262,7 @@ void main() {
     await prepare(t);
     final custom = {'accent': 0xFF00A6A6, 'bg': 0xFFFDF6E3, 'card': 0xFFFFFFFF, 'ink': 0xFF3C3A36};
     await AppStore.instance.set('customPalette', custom);
-    await t.pumpWidget(MaterialApp(debugShowCheckedModeBanner: false, theme: AppTheme.light(), home: const PaletteEditorPage()));
+    await t.pumpWidget(MaterialApp(key: UniqueKey(), debugShowCheckedModeBanner: false, theme: AppTheme.light(), home: const PaletteEditorPage()));
     await settle(t);
     await shot(t, '16_palette_editor');
     await t.tap(find.text('主色'));
@@ -435,10 +437,59 @@ void main() {
     state.debugTtsNext();
     await settle(t);
     await shot(t, '31_tts_highlight_next');
-    await t.tap(find.text('語速・音量・音調'));
+    // 使用者自己翻走 → 「回到朗讀處／從本頁讀」
+    final st = t.state(find.byType(ReaderPage)) as dynamic;
+    st.debugTurn(1);
     await settle(t);
-    await shot(t, '35_tts_sliders');
+    await shot(t, '40_tts_detached');
+    // 朗讀頁
+    await t.tap(find.descendant(of: find.byType(MiniPlayer), matching: find.byType(BookCover)));
+    for (var i = 0; i < 6; i++) {
+      await settle(t);
+    }
+    await shot(t, '41_listen_page');
+    await t.tap(find.text('定時'));
+    await settle(t);
+    await shot(t, '42_listen_sleep');
+    await t.tap(find.text('30 分鐘'));
+    await settle(t);
+    // 離開閱讀頁後，書架上還有迷你播放器
+    await t.pumpWidget(MaterialApp(key: UniqueKey(), debugShowCheckedModeBanner: false, theme: AppTheme.light(), home: const HomePage()));
+    await settle(t);
+    await shot(t, '43_home_miniplayer');
+    await ReadAloud.instance.stop();
+    await t.pump(const Duration(seconds: 1));
     t.binding.defaultBinaryMessenger.setMockMethodCallHandler(const MethodChannel('flutter_tts'), null);
+  }, skip: !enabled);
+
+  testWidgets('iPad 橫放兩頁並排、導覽列文字、自訂導覽列與卡片顏色', (t) async {
+    await prepare(t);
+    t.view.physicalSize = const Size(2360, 1640);
+    t.view.devicePixelRatio = 2;
+    final b = AppStore.instance.shelf[0]..durChapterPos = 0;
+    final toc = fixtureToc();
+    final chapters = [for (var i = 0; i < toc.length; i++) BookChapter(toc[i], 'https://a.com/c/$i', i)];
+    await t.pumpWidget(MaterialApp(debugShowCheckedModeBanner: false, theme: AppTheme.light(), home: ReaderPage(book: b, chapters: chapters, index: 6)));
+    await settle(t);
+    await shot(t, '44_ipad_reader');
+    await AppStore.instance.set('customPalette', {
+      'accent': 0xFF2E7D5B, 'bg': 0xFFF4F6F2, 'card': 0xFFFFFFFF, 'ink': 0xFF18221C, 'nav': 0xFF2E7D5B, 'hero': 0xFFDDE9E0,
+    });
+    await AppStore.instance.set('useCustomPalette', true);
+    await AppStore.instance.set('navLabels', 'all');
+    AppTheme.useCustom = true;
+    AppTheme.custom = paletteFromMap(AppStore.instance.get<Map?>('customPalette'));
+    t.view.physicalSize = const Size(1179, 2556);
+    t.view.devicePixelRatio = 3;
+    await t.pumpWidget(MaterialApp(key: UniqueKey(), debugShowCheckedModeBanner: false, theme: AppTheme.light(), home: const HomePage()));
+    await settle(t);
+    await shot(t, '45_custom_nav_hero');
+    await t.pumpWidget(MaterialApp(key: UniqueKey(), debugShowCheckedModeBanner: false, theme: AppTheme.light(), home: const PaletteEditorPage()));
+    await settle(t);
+    await shot(t, '46_palette_editor');
+    AppTheme.useCustom = false;
+    await AppStore.instance.set('useCustomPalette', false);
+    await AppStore.instance.set('navLabels', 'selected');
   }, skip: !enabled);
 
   for (final mode in ['slide', 'curl', 'scroll']) {
@@ -467,6 +518,8 @@ void main() {
       } else {
         expect(state.debugPageIndex, greaterThan(0));
       }
+      await ReadAloud.instance.stop();
+      await t.pump(const Duration(seconds: 1));
       await AppStore.instance.set('pageMode', 'slide');
       t.binding.defaultBinaryMessenger.setMockMethodCallHandler(const MethodChannel('flutter_tts'), null);
     });

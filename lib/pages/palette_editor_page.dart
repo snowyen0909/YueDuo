@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../store.dart';
+import '../ui/widgets.dart';
 import '../ui/theme.dart';
 
 /// 自訂配色：挑主色、背景、卡片、文字四種顏色（日間／夜間各一組，夜間可交給系統自動推算）。
@@ -12,9 +13,19 @@ class PaletteEditorPage extends StatefulWidget {
   State<PaletteEditorPage> createState() => _PaletteEditorPageState();
 }
 
-const _keys = ['accent', 'bg', 'card', 'ink'];
-const _labels = {'accent': '主色', 'bg': '背景', 'card': '卡片', 'ink': '文字'};
-const _hints = {'accent': '按鈕、進度條、選取狀態', 'bg': '整個畫面的底色', 'card': '書籍卡片、設定群組', 'ink': '標題與內文'};
+const _keys = ['accent', 'bg', 'card', 'ink', 'nav', 'hero'];
+const _labels = {'accent': '主色', 'bg': '背景', 'card': '卡片', 'ink': '文字', 'nav': '下方導覽列', 'hero': '繼續閱讀卡片'};
+const _hints = {
+  'accent': '按鈕、進度條、選取狀態',
+  'bg': '整個畫面的底色',
+  'card': '書籍卡片、設定群組',
+  'ink': '標題與內文',
+  'nav': '書架、發現、訂閱…那排膠囊',
+  'hero': '書架最上方的大卡片',
+};
+
+/// 這兩項預設跟著文字色（深色膠囊），可以另外指定
+const _optional = {'nav', 'hero'};
 
 class _PaletteEditorPageState extends State<PaletteEditorPage> {
   late Map<String, int> _m;
@@ -45,9 +56,23 @@ class _PaletteEditorPageState extends State<PaletteEditorPage> {
   Color _colorOf(String key, {required bool night}) {
     final p = _palette;
     if (!night) {
-      return switch (key) { 'accent' => p.accent, 'bg' => p.bg, 'card' => p.card, _ => p.ink };
+      return switch (key) {
+        'accent' => p.accent,
+        'bg' => p.bg,
+        'card' => p.card,
+        'nav' => p.nav ?? p.ink,
+        'hero' => p.hero ?? p.ink,
+        _ => p.ink
+      };
     }
-    return switch (key) { 'accent' => p.nAccent, 'bg' => p.nBg, 'card' => p.nCard, _ => p.nInk };
+    return switch (key) {
+      'accent' => p.nAccent,
+      'bg' => p.nBg,
+      'card' => p.nCard,
+      'nav' => p.nNav ?? p.nInk,
+      'hero' => p.nHero ?? p.nInk,
+      _ => p.nInk
+    };
   }
 
   String _nKey(String k) => 'n${k[0].toUpperCase()}${k.substring(1)}';
@@ -79,7 +104,7 @@ class _PaletteEditorPageState extends State<PaletteEditorPage> {
           ),
         ],
       ),
-      body: ListView(padding: const EdgeInsets.fromLTRB(16, 4, 16, 32), children: [
+      body: MaxWidth(child: ListView(padding: const EdgeInsets.fromLTRB(16, 4, 16, 32), children: [
         Row(children: [
           Expanded(child: _Preview(palette: p, night: false, active: !_night, onTap: () => setState(() => _night = false))),
           const SizedBox(width: 12),
@@ -104,16 +129,20 @@ class _PaletteEditorPageState extends State<PaletteEditorPage> {
                 leading: _Dot(color: _colorOf(k, night: _night)),
                 title: Text(_labels[k]!),
                 subtitle: Text(
-                  _night && _m[_nKey(k)] == null ? '自動（依日間配色推算）' : _hints[k]!,
+                  _optional.contains(k) && _m[_night ? _nKey(k) : k] == null
+                      ? '${_hints[k]}（自動：跟文字色一樣）'
+                      : _night && _m[_nKey(k)] == null
+                          ? '自動（依日間配色推算）'
+                          : _hints[k]!,
                   style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
                 ),
                 trailing: Row(mainAxisSize: MainAxisSize.min, children: [
                   Text(hexOf(_colorOf(k, night: _night)), style: TextStyle(fontFamily: monoFamily, fontFamilyFallback: monoFallback, fontSize: 13, color: cs.onSurfaceVariant)),
-                  if (_night && _m[_nKey(k)] != null)
+                  if ((_night || _optional.contains(k)) && _m[_night ? _nKey(k) : k] != null)
                     IconButton(
                       tooltip: '改回自動',
                       icon: const Icon(Icons.restart_alt, size: 20),
-                      onPressed: () => setState(() => _m.remove(_nKey(k))),
+                      onPressed: () => setState(() => _m.remove(_night ? _nKey(k) : k)),
                     )
                   else
                     const Icon(Icons.chevron_right),
@@ -134,7 +163,7 @@ class _PaletteEditorPageState extends State<PaletteEditorPage> {
         ]),
         const SizedBox(height: 8),
         Text('小提醒：文字和背景的對比要夠，長時間閱讀才不累。', style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant)),
-      ]),
+      ])),
     );
   }
 }

@@ -35,6 +35,7 @@ class AppStore extends ChangeNotifier {
     'paraSpacing': 0.6, // 段距（字高倍數）
     'padding': 22.0,
     'readerTheme': 0,
+    'readerFollowApp': true, // 閱讀器跟著 App 的日夜模式
     'pageMode': 'slide', // slide / cover / scroll / none
     'ttsRate': 0.5,
     'ttsPitch': 1.0,

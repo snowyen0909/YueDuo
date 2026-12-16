@@ -91,7 +91,7 @@ class _StatsPageState extends State<StatsPage> {
 
     return Scaffold(
       appBar: AppBar(title: const Text('閱讀統計')),
-      body: ListView(padding: const EdgeInsets.only(bottom: 32), children: [
+      body: MaxWidth(child: ListView(padding: const EdgeInsets.only(bottom: 32), children: [
         const SectionTitle('連續閱讀天數'),
         _card(cs, _streakCard(cs)),
         const SizedBox(height: 12),
@@ -169,7 +169,7 @@ class _StatsPageState extends State<StatsPage> {
                 ),
               ),
           ]),
-      ]),
+      ])),
     );
   }
 

@@ -178,7 +178,7 @@ void main() {
     expect(keeper.active, isTrue);
     expect(keeper.stops, 0);
 
-    // 暫停朗讀 → 保活停止
+    // 暫停朗讀（迷你播放器）→ 保活停止
     await tester.tap(find.byIcon(Icons.pause));
     await settle(tester);
     expect(keeper.active, isFalse);
@@ -195,9 +195,9 @@ void main() {
     await settle(tester);
     expect(keeper.active, isFalse);
 
-    // 離開閱讀頁 → 釋放資源
+    // 朗讀由全 App 共用，離開閱讀頁不影響（已停止就不會再啟動）
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
-    expect(keeper.disposed, isTrue);
+    expect(keeper.active, isFalse);
   });
 }

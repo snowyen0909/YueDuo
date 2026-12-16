@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import 'pages/bookshelf_page.dart';
 import 'pages/explore_page.dart';
+import 'pages/listen_page.dart';
 import 'pages/rss_page.dart';
 import 'pages/settings_page.dart';
 import 'pages/sources_page.dart';
@@ -25,21 +26,29 @@ void main() async {
     await AidokuManager.instance.init();
   } catch (_) {}
   // 朗讀用「播放」類別：鎖定螢幕、切到背景、靜音開關都不會中斷
-  AudioSession.instance.then((s) async {
-    await s.configure(const AudioSessionConfiguration.speech());
-    DebugLog.add('session', '已設定為朗讀（playback / spokenAudio）');
-    s.interruptionEventStream.listen((e) => DebugLog.add('session', '中斷 ${e.begin ? '開始' : '結束'}：${e.type.name}'));
-    s.becomingNoisyEventStream.listen((_) => DebugLog.add('session', '耳機拔出'));
-    s.devicesChangedEventStream.listen((e) => DebugLog.add('session', '音訊裝置變更'));
-  }).catchError((Object e) => DebugLog.add('session', '設定失敗：$e')).ignore();
-  AppLifecycleListener(onStateChange: (st) => DebugLog.add('app', '狀態：${st.name}'));
+  AudioSession.instance
+      .then((s) async {
+        await s.configure(const AudioSessionConfiguration.speech());
+        DebugLog.add('session', '已設定為朗讀（playback / spokenAudio）');
+        s.interruptionEventStream.listen((e) => DebugLog.add(
+            'session', '中斷 ${e.begin ? '開始' : '結束'}：${e.type.name}'));
+        s.becomingNoisyEventStream
+            .listen((_) => DebugLog.add('session', '耳機拔出'));
+        s.devicesChangedEventStream
+            .listen((e) => DebugLog.add('session', '音訊裝置變更'));
+      })
+      .catchError((Object e) => DebugLog.add('session', '設定失敗：$e'))
+      .ignore();
+  AppLifecycleListener(
+      onStateChange: (st) => DebugLog.add('app', '狀態：${st.name}'));
   AppJsHost.install();
   ReadingStats.instance.load().ignore();
   JsLogSource.lines = () => List.of(JsEngine.instance.logs);
   JsLogSource.clear = JsEngine.instance.logs.clear;
   Notifier.instance.inApp = (m) => messengerKey.currentState
     ?..hideCurrentSnackBar()
-    ..showSnackBar(SnackBar(content: Text(m), duration: const Duration(seconds: 4)));
+    ..showSnackBar(
+        SnackBar(content: Text(m), duration: const Duration(seconds: 4)));
   runApp(const MyApp());
   DeepLinks.init(navigatorKey);
 }
@@ -53,22 +62,23 @@ class MyApp extends StatelessWidget {
     return ListenableBuilder(
       listenable: store,
       builder: (_, __) {
-        AppTheme.useCustom = store.getB('useCustomPalette') && store.get<Map?>('customPalette') != null;
+        AppTheme.useCustom = store.getB('useCustomPalette') &&
+            store.get<Map?>('customPalette') != null;
         AppTheme.custom = paletteFromMap(store.get<Map?>('customPalette'));
         return MaterialApp(
-        title: '閱讀',
-        navigatorKey: navigatorKey,
-        scaffoldMessengerKey: messengerKey,
-        debugShowCheckedModeBanner: false,
-        theme: AppTheme.light(),
-        darkTheme: AppTheme.dark(),
-        themeMode: switch (store.getS('themeMode')) {
-          'light' => ThemeMode.light,
-          'dark' => ThemeMode.dark,
-          _ => ThemeMode.system,
-        },
-        home: const HomePage(),
-      );
+          title: '閱讀',
+          navigatorKey: navigatorKey,
+          scaffoldMessengerKey: messengerKey,
+          debugShowCheckedModeBanner: false,
+          theme: AppTheme.light(),
+          darkTheme: AppTheme.dark(),
+          themeMode: switch (store.getS('themeMode')) {
+            'light' => ThemeMode.light,
+            'dark' => ThemeMode.dark,
+            _ => ThemeMode.system,
+          },
+          home: const HomePage(),
+        );
       },
     );
   }
@@ -99,16 +109,25 @@ class _HomePageState extends State<HomePage> {
   Widget build(BuildContext context) {
     return Scaffold(
       extendBody: true,
-      body: IndexedStack(
-        index: _tab,
-        children: [
-          const BookshelfPage(),
-          _opened.contains(1) ? const ExplorePage() : const SizedBox(),
-          _opened.contains(2) ? const RssPage() : const SizedBox(),
-          _opened.contains(3) ? const SourcesPage() : const SizedBox(),
-          _opened.contains(4) ? const SettingsPage() : const SizedBox(),
-        ],
-      ),
+      body: Stack(children: [
+        Positioned.fill(
+            child: IndexedStack(
+          index: _tab,
+          children: [
+            const BookshelfPage(),
+            _opened.contains(1) ? const ExplorePage() : const SizedBox(),
+            _opened.contains(2) ? const RssPage() : const SizedBox(),
+            _opened.contains(3) ? const SourcesPage() : const SizedBox(),
+            _opened.contains(4) ? const SettingsPage() : const SizedBox(),
+          ],
+        )),
+        // 朗讀中：導覽列上方的迷你播放器
+        Positioned(
+          left: 16,
+          bottom: MediaQuery.of(context).padding.bottom + 84,
+          child: const MiniPlayer(),
+        ),
+      ]),
       bottomNavigationBar: _FloatingNav(
         index: _tab,
         items: _items,
@@ -126,52 +145,144 @@ class _FloatingNav extends StatelessWidget {
   final int index;
   final List<(IconData, IconData, String)> items;
   final ValueChanged<int> onTap;
-  const _FloatingNav({required this.index, required this.items, required this.onTap});
+  const _FloatingNav(
+      {required this.index, required this.items, required this.onTap});
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final bar = cs.inverseSurface;
-    final on = cs.onInverseSurface;
+    final sf = AppSurfaces.of(context);
+    final bar = sf.navBg;
+    final on = sf.navFg;
+    // 文字顯示方式：selected＝只有選中的顯示、all＝全部顯示在圖示下方、none＝只有圖示
+    final labels = AppStore.instance.getS('navLabels').isEmpty
+        ? 'selected'
+        : AppStore.instance.getS('navLabels');
+    if (labels == 'all') return _labelled(context, bar, on);
     return SafeArea(
       top: false,
       minimum: const EdgeInsets.only(bottom: 10),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 28),
-        child: Container(
-          height: 62,
-          padding: const EdgeInsets.all(6),
-          decoration: BoxDecoration(
-            color: bar,
-            borderRadius: BorderRadius.circular(31),
-            boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.18), blurRadius: 24, offset: const Offset(0, 8))],
-          ),
-          child: Row(children: [
-            for (var i = 0; i < items.length; i++)
-              Expanded(
-                flex: i == index ? 5 : 3,
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: () => onTap(i),
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 220),
-                    curve: Curves.easeOutCubic,
-                    decoration: BoxDecoration(
-                      color: i == index ? on : Colors.transparent,
-                      borderRadius: BorderRadius.circular(25),
-                    ),
-                    alignment: Alignment.center,
-                    child: Row(mainAxisSize: MainAxisSize.min, children: [
-                      Icon(i == index ? items[i].$2 : items[i].$1, size: 22, color: i == index ? bar : on.withValues(alpha: 0.7)),
-                      if (i == index) ...[
-                        const SizedBox(width: 6),
-                        Text(items[i].$3, style: TextStyle(color: bar, fontWeight: FontWeight.w700, fontSize: 14)),
-                      ],
-                    ]),
-                  ),
-                ),
+      child: Center(
+        heightFactor: 1,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 560),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 28),
+            child: Container(
+              height: 62,
+              padding: const EdgeInsets.all(6),
+              decoration: BoxDecoration(
+                color: bar,
+                borderRadius: BorderRadius.circular(31),
+                boxShadow: [
+                  BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.18),
+                      blurRadius: 24,
+                      offset: const Offset(0, 8))
+                ],
               ),
-          ]),
+              child: Row(children: [
+                for (var i = 0; i < items.length; i++)
+                  Expanded(
+                    flex: i == index && labels == 'selected' ? 5 : 3,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => onTap(i),
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 220),
+                        curve: Curves.easeOutCubic,
+                        decoration: BoxDecoration(
+                          color: i == index ? on : Colors.transparent,
+                          borderRadius: BorderRadius.circular(25),
+                        ),
+                        alignment: Alignment.center,
+                        child: Row(mainAxisSize: MainAxisSize.min, children: [
+                          Icon(i == index ? items[i].$2 : items[i].$1,
+                              size: 22,
+                              color:
+                                  i == index ? bar : on.withValues(alpha: 0.7)),
+                          if (i == index && labels == 'selected') ...[
+                            const SizedBox(width: 6),
+                            Text(items[i].$3,
+                                style: TextStyle(
+                                    color: bar,
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 14)),
+                          ],
+                        ]),
+                      ),
+                    ),
+                  ),
+              ]),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 每個圖示下方都有文字的樣式
+  Widget _labelled(BuildContext context, Color bar, Color on) {
+    return SafeArea(
+      top: false,
+      minimum: const EdgeInsets.only(bottom: 10),
+      child: Center(
+        heightFactor: 1,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 560),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            child: Container(
+              height: 64,
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+              decoration: BoxDecoration(
+                color: bar,
+                borderRadius: BorderRadius.circular(32),
+                boxShadow: [
+                  BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.18),
+                      blurRadius: 24,
+                      offset: const Offset(0, 8))
+                ],
+              ),
+              child: Row(children: [
+                for (var i = 0; i < items.length; i++)
+                  Expanded(
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => onTap(i),
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 220),
+                        decoration: BoxDecoration(
+                          color: i == index
+                              ? on.withValues(alpha: 0.14)
+                              : Colors.transparent,
+                          borderRadius: BorderRadius.circular(24),
+                        ),
+                        child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(i == index ? items[i].$2 : items[i].$1,
+                                  size: 22,
+                                  color: i == index
+                                      ? on
+                                      : on.withValues(alpha: 0.6)),
+                              const SizedBox(height: 2),
+                              Text(items[i].$3,
+                                  style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: i == index
+                                          ? FontWeight.w700
+                                          : FontWeight.w500,
+                                      color: i == index
+                                          ? on
+                                          : on.withValues(alpha: 0.6))),
+                            ]),
+                      ),
+                    ),
+                  ),
+              ]),
+            ),
+          ),
         ),
       ),
     );

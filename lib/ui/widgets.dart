@@ -327,3 +327,14 @@ void toast(BuildContext context, String msg) {
     ..hideCurrentSnackBar()
     ..showSnackBar(SnackBar(content: Text(msg)));
 }
+
+/// 寬螢幕（iPad）上限制內容寬度並置中，避免一行拉得太長
+class MaxWidth extends StatelessWidget {
+  final Widget child;
+  final double max;
+  const MaxWidth({super.key, required this.child, this.max = 720});
+
+  @override
+  Widget build(BuildContext context) =>
+      Align(alignment: Alignment.topCenter, child: ConstrainedBox(constraints: BoxConstraints(maxWidth: max), child: child));
+}

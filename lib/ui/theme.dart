@@ -5,8 +5,41 @@ class Palette {
   final String name;
   final Color bg, card, deep, ink, inkSoft, accent;
   final Color nBg, nCard, nDeep, nInk, nInkSoft, nAccent;
+
+  /// 下方導覽列、書架「繼續閱讀」卡片的底色（null = 用文字色，也就是深色膠囊）
+  final Color? nav, nNav, hero, nHero;
   const Palette(this.name, this.bg, this.card, this.deep, this.ink, this.inkSoft, this.accent, this.nBg, this.nCard, this.nDeep,
-      this.nInk, this.nInkSoft, this.nAccent);
+      this.nInk, this.nInkSoft, this.nAccent, {this.nav, this.nNav, this.hero, this.nHero});
+}
+
+/// 導覽列與「繼續閱讀」卡片的顏色（依配色與日夜計算）
+class AppSurfaces extends ThemeExtension<AppSurfaces> {
+  final Color navBg, navFg, heroBg, heroFg;
+  const AppSurfaces({required this.navBg, required this.navFg, required this.heroBg, required this.heroFg});
+
+  static AppSurfaces of(BuildContext context) {
+    final e = Theme.of(context).extension<AppSurfaces>();
+    if (e != null) return e;
+    final cs = Theme.of(context).colorScheme;
+    return AppSurfaces(navBg: cs.inverseSurface, navFg: cs.onInverseSurface, heroBg: cs.inverseSurface, heroFg: cs.onInverseSurface);
+  }
+
+  /// 依底色亮度挑黑或白字
+  static Color onColor(Color c) => c.computeLuminance() > 0.45 ? const Color(0xFF15181E) : Colors.white;
+
+  @override
+  AppSurfaces copyWith({Color? navBg, Color? navFg, Color? heroBg, Color? heroFg}) => AppSurfaces(
+      navBg: navBg ?? this.navBg, navFg: navFg ?? this.navFg, heroBg: heroBg ?? this.heroBg, heroFg: heroFg ?? this.heroFg);
+
+  @override
+  AppSurfaces lerp(AppSurfaces? other, double t) => other == null
+      ? this
+      : AppSurfaces(
+          navBg: Color.lerp(navBg, other.navBg, t)!,
+          navFg: Color.lerp(navFg, other.navFg, t)!,
+          heroBg: Color.lerp(heroBg, other.heroBg, t)!,
+          heroFg: Color.lerp(heroFg, other.heroFg, t)!,
+        );
 }
 
 /// 第一套「簡白」是預設外觀；其餘只當作自訂配色的起點範本。
@@ -24,7 +57,8 @@ const palettes = <Palette>[
 ];
 
 /// 自訂配色：只要挑日間的 主色／背景／卡片／文字，其餘（含夜間）自動推算。
-Palette customPalette(Color accent, Color bg, Color card, Color ink, {Color? nAccent, Color? nBg, Color? nCard, Color? nInk}) {
+Palette customPalette(Color accent, Color bg, Color card, Color ink,
+    {Color? nAccent, Color? nBg, Color? nCard, Color? nInk, Color? nav, Color? nNav, Color? hero, Color? nHero}) {
   final deep = Color.lerp(bg, ink, 0.07)!;
   final inkSoft = Color.lerp(ink, bg, 0.45)!;
   final hsl = HSLColor.fromColor(bg);
@@ -33,7 +67,7 @@ Palette customPalette(Color accent, Color bg, Color card, Color ink, {Color? nAc
   final ni = nInk ?? Color.lerp(nb, Colors.white, 0.9)!;
   final na = nAccent ?? (HSLColor.fromColor(accent).lightness < 0.6 ? Color.lerp(accent, Colors.white, 0.28)! : accent);
   return Palette('自訂', bg, card, deep, ink, inkSoft, accent, nb, nc, Color.lerp(nb, Colors.white, 0.1)!, ni,
-      Color.lerp(ni, nb, 0.4)!, na);
+      Color.lerp(ni, nb, 0.4)!, na, nav: nav, nNav: nNav, hero: hero, nHero: nHero);
 }
 
 /// 存在設定裡的自訂配色 → [Palette]
@@ -41,7 +75,8 @@ Palette paletteFromMap(Map? m) {
   Color c(String k, int d) => Color((m?[k] as num?)?.toInt() ?? d);
   Color? o(String k) => m?[k] == null ? null : Color((m![k] as num).toInt());
   return customPalette(c('accent', 0xFF2F6FED), c('bg', 0xFFF7F8FA), c('card', 0xFFFFFFFF), c('ink', 0xFF15181E),
-      nAccent: o('nAccent'), nBg: o('nBg'), nCard: o('nCard'), nInk: o('nInk'));
+      nAccent: o('nAccent'), nBg: o('nBg'), nCard: o('nCard'), nInk: o('nInk'),
+      nav: o('nav'), nNav: o('nNav'), hero: o('hero'), nHero: o('nHero'));
 }
 
 /// 等寬字（規則、色碼、日誌）。iOS 用 Menlo，找不到時退回一般字型。
@@ -92,7 +127,16 @@ class AppTheme {
       inverseSurface: fg,
       onInverseSurface: bg,
     );
-    final base = ThemeData(colorScheme: scheme, useMaterial3: true, brightness: b, fontFamily: fontFamily);
+    final navBg = (d ? p.nNav : p.nav) ?? fg;
+    final heroBg = (d ? p.nHero : p.hero) ?? fg;
+    final surfaces = AppSurfaces(
+      navBg: navBg,
+      navFg: (d ? p.nNav : p.nav) == null ? bg : AppSurfaces.onColor(navBg),
+      heroBg: heroBg,
+      heroFg: (d ? p.nHero : p.hero) == null ? bg : AppSurfaces.onColor(heroBg),
+    );
+    final base = ThemeData(
+        colorScheme: scheme, useMaterial3: true, brightness: b, fontFamily: fontFamily, extensions: [surfaces]);
     final t = base.textTheme.apply(bodyColor: fg, displayColor: fg);
     return base.copyWith(
       scaffoldBackgroundColor: bg,

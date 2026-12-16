@@ -94,7 +94,7 @@ class _SettingsPageState extends State<SettingsPage> {
       listenable: store,
       builder: (context, _) => Scaffold(
         appBar: AppBar(toolbarHeight: 64, title: Text('我的', style: Theme.of(context).textTheme.headlineSmall), bottom: _busy ? const PreferredSize(preferredSize: Size.fromHeight(3), child: LinearProgressIndicator(minHeight: 3)) : null),
-        body: ListView(padding: EdgeInsets.only(bottom: MediaQuery.of(context).padding.bottom + 24), children: [
+        body: MaxWidth(child: ListView(padding: EdgeInsets.only(bottom: MediaQuery.of(context).padding.bottom + 24), children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
             child: Row(children: [
@@ -182,6 +182,23 @@ class _SettingsPageState extends State<SettingsPage> {
               subtitle: const Text('書架最上方的大卡片'),
               value: store.getB('showContinueCard'),
               onChanged: (v) => store.set('showContinueCard', v),
+            ),
+            ListTile(
+              leading: const Icon(Icons.space_bar),
+              title: const Text('導覽列文字'),
+              subtitle: Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: SegmentedButton<String>(
+                  showSelectedIcon: false,
+                  segments: const [
+                    ButtonSegment(value: 'selected', label: Text('選中時')),
+                    ButtonSegment(value: 'all', label: Text('全部')),
+                    ButtonSegment(value: 'none', label: Text('不顯示')),
+                  ],
+                  selected: {store.getS('navLabels').isEmpty ? 'selected' : store.getS('navLabels')},
+                  onSelectionChanged: (v) => store.set('navLabels', v.first),
+                ),
+              ),
             ),
           ]),
           const SectionTitle('朗讀'),
@@ -315,7 +332,7 @@ class _SettingsPageState extends State<SettingsPage> {
               trailing: Text('$appVersion（$appBuild）', style: TextStyle(color: cs.onSurfaceVariant)),
             ),
           ]),
-        ]),
+        ])),
       ),
     );
   }

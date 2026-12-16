@@ -630,8 +630,9 @@ class _ContinueCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final bg = cs.inverseSurface;
-    final fg = cs.onInverseSurface;
+    final sf = AppSurfaces.of(context);
+    final bg = sf.heroBg;
+    final fg = sf.heroFg;
     final pct = _pct(book);
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),

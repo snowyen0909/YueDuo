@@ -1,20 +1,17 @@
 import 'dart:async';
-import 'dart:math';
 
-import 'package:audio_session/audio_session.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
-import '../../engine/web_book.dart';
 import '../../models/book.dart';
-import '../../services/book_cache.dart';
+import '../../services/chapter_loader.dart';
 import '../../services/debug_log.dart';
 import '../../services/reading_stats.dart';
 import '../../ui/volume_keys.dart';
 import '../../store.dart';
-import '../../tts/reader_speaker.dart';
-import '../tts_voices_page.dart';
+import '../../tts/read_aloud.dart';
+import '../listen_page.dart';
 import '../../ui/theme.dart';
 import '../palette_editor_page.dart' show showColorPicker, hexOf;
 import '../../ui/widgets.dart';
@@ -39,8 +36,6 @@ class ReaderPage extends StatefulWidget {
 }
 
 class _ReaderPageState extends State<ReaderPage> {
-  static final _mem = <String, String>{};
-
   late Book _book = widget.book;
   late List<BookChapter> _chapters = widget.chapters;
   late int _ci = widget.index;
@@ -60,36 +55,35 @@ class _ReaderPageState extends State<ReaderPage> {
 
   bool _menu = false;
 
-  // 朗讀
-  ReaderSpeaker? _tts;
-  bool _speaking = false;
-  String? _ttsVoice;
+  // 朗讀（由全 App 共用的 ReadAloud 負責唸，這裡只顯示高亮、跟著翻頁）
+  ReadAloud get _aloud => ReadAloud.instance;
+  bool get _speaking => _aloud.isBook(_book);
+  bool get _paused => _aloud.paused;
 
   /// 朗讀中的句子在正文的範圍
-  (int, int)? _hl;
+  (int, int)? get _hl => _speaking && _aloud.ci == _ci ? _aloud.highlight : null;
   static const _hlColor = Color(0x55FFC94D);
-  bool _paused = false;
-  List<(int, String)> _paras = [];
-  int _ttsIndex = 0;
   late final _volKeys = VolumeKeyPager(_turn);
-  late final BackgroundAudioKeeper _bgKeeper = BackgroundAudioKeeper.create();
-  StreamSubscription<AudioInterruptionEvent>? _interruptionSub;
-  bool _interrupted = false;
+  bool _wasSpeaking = false;
+
+  /// 朗讀中使用者自己翻走了：不再自動跟頁，顯示「回到朗讀處／從本頁讀」
+  bool _detached = false;
+  bool _autoTurning = false;
+  (int, int)? _lastHl;
 
   // 背景朗讀停住的偵測：回到前景時，如果在背景期間朗讀沒有前進，提示使用者把紀錄傳給開發者
-  DateTime _ttsProgressAt = DateTime.now();
   DateTime? _backgroundAt;
   late final AppLifecycleListener _life = AppLifecycleListener(
     onHide: () {
       _backgroundAt = DateTime.now();
-      if (_speaking && !_paused) DebugLog.add('閱讀', '切到背景，朗讀中（第 ${_ttsIndex + 1} 句）');
+      if (_speaking && !_paused) DebugLog.add('閱讀', '切到背景，朗讀中（第 ${_aloud.index + 1} 句）');
     },
     onShow: () {
       final bg = _backgroundAt;
       _backgroundAt = null;
       if (bg == null || !_speaking || _paused || !mounted) return;
       final away = DateTime.now().difference(bg);
-      final stalled = DateTime.now().difference(_ttsProgressAt);
+      final stalled = DateTime.now().difference(_aloud.progressAt);
       DebugLog.add('閱讀', '回到前景：離開 ${away.inSeconds} 秒，最後一句在 ${stalled.inSeconds} 秒前');
       if (away.inSeconds >= 25 && stalled.inSeconds >= 20) _reportStall();
     },
@@ -105,24 +99,31 @@ class _ReaderPageState extends State<ReaderPage> {
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     ReadingStats.instance.start(_book);
     _life; // 建立前後台監聽
-    _volKeys.start();
-    AudioSession.instance.then((session) {
-      if (!mounted) return;
-      _interruptionSub = session.interruptionEventStream.listen(_onAudioInterruption);
-    }).catchError((_) {});
-    _open(_ci, pos: _ci == _book.durChapterIndex ? _book.durChapterPos : 0);
+    _aloud.readersOpen++;
+    _aloud.addListener(_onAloud);
+    _wasSpeaking = _speaking;
+    if (!_speaking) _volKeys.start();
+    if (_speaking) {
+      _ci = _aloud.ci;
+      _open(_ci, pos: _aloud.highlight?.$1 ?? 0);
+    } else {
+      _open(_ci, pos: _ci == _book.durChapterIndex ? _book.durChapterPos : 0);
+    }
   }
 
   @override
   void dispose() {
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     ReadingStats.instance.stop();
+    _aloud.removeListener(_onAloud);
+    _aloud.readersOpen--;
+    // 離開閱讀頁後繼續朗讀：閱讀統計改由朗讀接手
+    if (_aloud.active && _aloud.book != null) {
+      ReadingStats.instance.start(_aloud.book!);
+      ReadingStats.instance.setPlaying(!_aloud.paused);
+    }
     _volKeys.stop();
-    _interruptionSub?.cancel();
     _life.dispose();
-    _tts?.stop();
-    _tts?.dispose();
-    _bgKeeper.dispose();
     _pc?.dispose();
     _scroll.dispose();
     super.dispose();
@@ -130,24 +131,7 @@ class _ReaderPageState extends State<ReaderPage> {
 
   // ───────────────────────── 載入章節 ─────────────────────────
 
-  Future<String> _fetch(int i, {bool refresh = false}) async {
-    final ch = _chapters[i];
-    if (!refresh || _book.origin == 'local') {
-      final m = _mem[ch.url];
-      if (m != null) return m;
-      final cached = await BookCache.getContent(_book, ch);
-      if (cached != null) return _mem[ch.url] = cached;
-    }
-    if (_book.origin == 'local') throw Exception('本機書籍的這一章不見了，請重新匯入');
-    final source = store.sourceOf(_book.origin);
-    if (source == null) throw Exception('找不到書源「${_book.originName}」，可以試試換源');
-    final next = i + 1 < _chapters.length ? _chapters[i + 1].url : null;
-    final text =
-        await WebBook(source).getContent(ch, book: _book, nextChapterUrl: next);
-    _mem[ch.url] = text;
-    BookCache.putContent(_book, ch, text);
-    return text;
-  }
+  Future<String> _fetch(int i, {bool refresh = false}) => ChapterLoader.load(_book, _chapters, i, refresh: refresh);
 
   Future<void> _open(int i,
       {int pos = 0, bool toLast = false, bool refresh = false}) async {
@@ -194,10 +178,22 @@ class _ReaderPageState extends State<ReaderPage> {
   // ───────────────────────── 翻頁 ─────────────────────────
 
   String get _mode => store.getS('pageMode');
+
+  /// 每個畫面顯示幾頁（iPad 橫放時兩頁並排）
+  int _spread = 1;
+
+  /// 第 p 頁在 PageView 裡的位置（0 是「上一章」過渡頁）
+  int _itemOfPage(int p) => p ~/ _spread + 1;
+
+  /// PageView 的項目數：前後各一個過渡頁
+  int get _itemCount => (_pages.length / _spread).ceil() + 2;
   bool get _paged => _mode != 'scroll';
 
   void _onPageChanged(int i) {
-    if (i >= 1 && i <= _pages.length && i - 1 != _pi) ReadingStats.instance.page();
+    final last = _itemCount - 1;
+    final page = (i - 1) * _spread;
+    if (i >= 1 && i < last && page != _pi) ReadingStats.instance.page();
+    if (_speaking && !_autoTurning && i >= 1 && i < last && page != _pi) _detached = true;
     if (i == 0) {
       if (_ci > 0) {
         _open(_ci - 1, toLast: true);
@@ -205,15 +201,15 @@ class _ReaderPageState extends State<ReaderPage> {
         _jumpPage(1);
         toast(context, '已經是第一章');
       }
-    } else if (i == _pages.length + 1) {
+    } else if (i == last) {
       if (_ci + 1 < _chapters.length) {
         _open(_ci + 1);
       } else {
-        _jumpPage(_pages.length);
+        _jumpPage(last - 1);
         toast(context, '已經是最後一章');
       }
     } else {
-      _pi = i - 1;
+      _pi = page.clamp(0, _pages.length - 1);
       _pos = _pages[_pi].start;
       _saveProgress();
       setState(() {});
@@ -265,17 +261,51 @@ class _ReaderPageState extends State<ReaderPage> {
 
   // ───────────────────────── 版面 ─────────────────────────
 
+  /// App 現在是夜間模式
+  bool get _appDark => Theme.of(context).brightness == Brightness.dark;
+
+  /// 實際使用的閱讀主題：跟隨 App 時，App 是夜間就用夜墨（自己選了深色主題則保留），日間用選的主題
+  int get _themeIndex {
+    final sel = store.get<int>('readerTheme');
+    final night = readerThemes.length - 1;
+    if (!store.getB('readerFollowApp')) return sel;
+    final selDark = readerThemeOf(sel, store.settings).$2.computeLuminance() < 0.2;
+    if (_appDark) return selDark ? sel : night;
+    return sel == night ? (store.get<int?>('lastDayTheme') ?? 0) : sel;
+  }
+
+  bool get _readerDark => readerThemeOf(_themeIndex, store.settings).$2.computeLuminance() < 0.2;
+
+  /// 夜間按鈕：跟隨 App 時切換整個 App 的日夜，否則只切換閱讀主題
+  void _toggleNight() {
+    final night = _readerDark;
+    if (store.getB('readerFollowApp')) {
+      store.set('themeMode', night ? 'light' : 'dark');
+      // 自己選的是深色主題時，切到日間要換回淺色
+      if (night && store.get<int>('readerTheme') == readerThemes.length - 1) {
+        store.set('readerTheme', store.get<int?>('lastDayTheme') ?? 0);
+      }
+      return;
+    }
+    if (night) {
+      store.set('readerTheme', store.get<int?>('lastDayTheme') ?? 0);
+    } else {
+      store.set('lastDayTheme', store.get<int>('readerTheme'));
+      store.set('readerTheme', readerThemes.length - 1);
+    }
+  }
+
   ReaderStyle get _style => ReaderStyle(
         fontSize: store.getD('fontSize'),
         lineHeight: store.getD('lineHeight'),
         paraSpacing: store.getD('paraSpacing'),
-        color: readerThemeOf(store.get<int>('readerTheme'), store.settings).$3,
+        color: readerThemeOf(_themeIndex, store.settings).$3,
         fontFamily: Theme.of(context).textTheme.bodyMedium?.fontFamily,
       );
 
   void _relayout(Size size, ReaderStyle style) {
     final key =
-        '$_ci|${size.width.round()}x${size.height.round()}|${style.fontSize}|${style.lineHeight}|'
+        '$_ci|$_spread|${size.width.round()}x${size.height.round()}|${style.fontSize}|${style.lineHeight}|'
         '${style.paraSpacing}|${style.fontFamily}|${_content.hashCode}';
     if (key == _layoutKey) return;
     _layoutKey = key;
@@ -290,7 +320,7 @@ class _ReaderPageState extends State<ReaderPage> {
     }
     _curlKey = GlobalKey();
     final old = _pc;
-    _pc = PageController(initialPage: _pi + 1);
+    _pc = PageController(initialPage: _itemOfPage(_pi));
     if (old != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) => old.dispose());
     }
@@ -329,7 +359,7 @@ class _ReaderPageState extends State<ReaderPage> {
     return ListenableBuilder(
       listenable: store,
       builder: (context, _) {
-        final theme = readerThemeOf(store.get<int>('readerTheme'), store.settings);
+        final theme = readerThemeOf(_themeIndex, store.settings);
         final bg = theme.$2, fg = theme.$3;
         return AnnotatedRegion<SystemUiOverlayStyle>(
           value: bg.computeLuminance() > 0.5
@@ -341,7 +371,13 @@ class _ReaderPageState extends State<ReaderPage> {
               Positioned.fill(child: _buildBody(bg, fg)),
               _buildTopBar(),
               _buildBottomBar(),
-              if (_speaking && !_menu) _buildTtsBar(),
+              if (!_menu && _aloud.active)
+                Positioned(
+                  left: 14,
+                  bottom: MediaQuery.of(context).padding.bottom + 34,
+                  child: const MiniPlayer(fromReader: true),
+                ),
+              if (_speaking && _detached && !_menu) _buildDetachedButtons(),
             ]),
           ),
         );
@@ -392,11 +428,16 @@ class _ReaderPageState extends State<ReaderPage> {
       },
       child: _paged
           ? LayoutBuilder(builder: (context, c) {
-              final size =
-                  Size(c.maxWidth - pad * 2, c.maxHeight - top - bottom);
+              // iPad 等寬螢幕橫放：一個畫面兩頁並排
+              final two = c.maxWidth >= 700 && c.maxWidth > c.maxHeight * 1.05;
+              _spread = two ? 2 : 1;
+              final gutter = two ? pad * 2 : 0.0;
+              final colW = two ? (c.maxWidth - pad * 2 - gutter) / 2 : c.maxWidth - pad * 2;
+              final size = Size(colW, c.maxHeight - top - bottom);
               _relayout(size, style);
+              final count = _itemCount;
               Widget itemAt(int i) {
-                if (i == 0 || i == _pages.length + 1) {
+                if (i == 0 || i == count - 1) {
                   return Container(
                     color: bg,
                     alignment: Alignment.center,
@@ -407,16 +448,16 @@ class _ReaderPageState extends State<ReaderPage> {
                         style: TextStyle(color: fg.withValues(alpha: 0.5))),
                   );
                 }
-                return _pageFrame(
-                    _pages[i - 1], i - 1, bg, fg, pad, top, bottom, style);
+                final p = (i - 1) * _spread;
+                return _pageFrame(p, bg, fg, pad, top, bottom, style, gutter);
               }
 
               return Stack(children: [
                 if (_mode == 'curl')
                   CurlPager(
                     key: _curlKey,
-                    itemCount: _pages.length + 2,
-                    initialPage: _pi + 1,
+                    itemCount: count,
+                    initialPage: _itemOfPage(_pi),
                     onPageChanged: _onPageChanged,
                     itemBuilder: (_, i) => itemAt(i),
                   )
@@ -427,7 +468,7 @@ class _ReaderPageState extends State<ReaderPage> {
                     physics: _mode == 'none'
                         ? const NeverScrollableScrollPhysics()
                         : const PageScrollPhysics(),
-                    itemCount: _pages.length + 2,
+                    itemCount: count,
                     onPageChanged: _onPageChanged,
                     itemBuilder: (_, i) => _mode == 'cover'
                         ? _coverEffect(i, itemAt(i), c.maxWidth)
@@ -475,12 +516,15 @@ class _ReaderPageState extends State<ReaderPage> {
     );
   }
 
-  Widget _pageFrame(TextPage page, int index, Color bg, Color fg, double pad,
-      double top, double bottom, ReaderStyle style) {
+  /// 一個畫面：頁首章名、一頁（或並排兩頁）、頁尾時間與頁碼
+  Widget _pageFrame(int index, Color bg, Color fg, double pad, double top, double bottom, ReaderStyle style, double gutter) {
     final dim = TextStyle(fontSize: 11.5, color: fg.withValues(alpha: 0.45));
-    final pct = _chapters.isEmpty
-        ? 0
-        : ((_ci + (index + 1) / _pages.length) / _chapters.length * 100);
+    final lastShown = (index + _spread - 1).clamp(0, _pages.length - 1);
+    final pct = _chapters.isEmpty ? 0 : ((_ci + (lastShown + 1) / _pages.length) / _chapters.length * 100);
+    Widget page(int i) => i < _pages.length
+        ? ClipRect(child: PageView2(page: _pages[i], style: style, highlight: _speaking ? _hl : null, highlightColor: _hlColor))
+        : const SizedBox();
+    final pageNo = _spread == 1 || lastShown == index ? '${index + 1}' : '${index + 1}-${lastShown + 1}';
     return Container(
       color: bg,
       padding: EdgeInsets.symmetric(horizontal: pad),
@@ -491,12 +535,22 @@ class _ReaderPageState extends State<ReaderPage> {
             alignment: Alignment.bottomLeft,
             child: Padding(
               padding: const EdgeInsets.only(bottom: 10),
-              child: Text(_chapters[_ci].title,
-                  style: dim, maxLines: 1, overflow: TextOverflow.ellipsis),
+              child: Text(_chapters[_ci].title, style: dim, maxLines: 1, overflow: TextOverflow.ellipsis),
             ),
           ),
         ),
-        Expanded(child: ClipRect(child: PageView2(page: page, style: style, highlight: _speaking ? _hl : null, highlightColor: _hlColor))),
+        Expanded(
+          child: _spread == 1
+              ? page(index)
+              : Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  Expanded(child: page(index)),
+                  SizedBox(
+                    width: gutter,
+                    child: Center(child: Container(width: 1, margin: const EdgeInsets.symmetric(vertical: 12), color: fg.withValues(alpha: 0.12))),
+                  ),
+                  Expanded(child: page(index + 1)),
+                ]),
+        ),
         SizedBox(
           height: bottom,
           child: Align(
@@ -506,9 +560,7 @@ class _ReaderPageState extends State<ReaderPage> {
               child: Row(children: [
                 Text(TimeOfDay.now().format(context), style: dim),
                 const Spacer(),
-                Text(
-                    '${index + 1}/${_pages.length}    ${pct.toStringAsFixed(1)}%',
-                    style: dim),
+                Text('$pageNo/${_pages.length}    ${pct.toStringAsFixed(1)}%', style: dim),
               ]),
             ),
           ),
@@ -627,7 +679,7 @@ class _ReaderPageState extends State<ReaderPage> {
 
   Widget _buildBottomBar() {
     final cs = Theme.of(context).colorScheme;
-    final night = store.get<int>('readerTheme') == readerThemes.length - 1;
+    final night = _readerDark;
     return AnimatedPositioned(
       duration: const Duration(milliseconds: 220),
       curve: Curves.easeOutCubic,
@@ -673,9 +725,9 @@ class _ReaderPageState extends State<ReaderPage> {
                     onTap: _showToc),
                 _MenuButton(
                     icon: _speaking
-                        ? Icons.stop_circle_outlined
-                        : Icons.record_voice_over_outlined,
-                    label: _speaking ? '停止朗讀' : '朗讀',
+                        ? Icons.graphic_eq
+                        : Icons.headphones_outlined,
+                    label: _speaking ? '朗讀頁' : '朗讀',
                     onTap: _toggleTts),
                 _MenuButton(
                     icon: Icons.text_fields, label: '外觀', onTap: _showStyle),
@@ -684,15 +736,7 @@ class _ReaderPageState extends State<ReaderPage> {
                       ? Icons.light_mode_outlined
                       : Icons.dark_mode_outlined,
                   label: night ? '日間' : '夜間',
-                  onTap: () {
-                    if (night) {
-                      store.set(
-                          'readerTheme', store.get<int?>('lastDayTheme') ?? 0);
-                    } else {
-                      store.set('lastDayTheme', store.get<int>('readerTheme'));
-                      store.set('readerTheme', readerThemes.length - 1);
-                    }
-                  },
+                  onTap: _toggleNight,
                 ),
               ]),
             ]),
@@ -853,6 +897,17 @@ class _ReaderPageState extends State<ReaderPage> {
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   dense: true,
+                  secondary: const Icon(Icons.brightness_6_outlined),
+                  title: const Text('跟隨 App 的日夜模式'),
+                  subtitle: Text(store.getB('readerFollowApp') && _appDark
+                      ? 'App 現在是夜間，閱讀用夜間配色；上面選的配色在日間使用'
+                      : 'App 切到夜間時，閱讀也自動換成夜間配色'),
+                  value: store.getB('readerFollowApp'),
+                  onChanged: (v) => store.set('readerFollowApp', v),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  dense: true,
                   secondary: const Icon(Icons.volume_up_outlined),
                   title: const Text('音量鍵翻頁'),
                   subtitle: const Text('音量－下一頁，音量＋上一頁（朗讀時不作用）'),
@@ -877,114 +932,109 @@ class _ReaderPageState extends State<ReaderPage> {
   // ───────────────────────── 朗讀 ─────────────────────────
 
   Future<void> _toggleTts() async {
+    setState(() => _menu = false);
     if (_speaking) {
-      await _stopTts();
+      openListenPage(context, fromReader: true);
     } else {
-      setState(() => _menu = false);
       await _startTts();
     }
   }
 
-  Future<ReaderSpeaker> _engine() async {
-    final existing = _tts;
-    if (existing != null) return existing;
-    final t = ReaderSpeaker.create()
-      ..onDone = _ttsNext
-      ..onError = (e) {
-        if (!mounted) return;
-        toast(context, '朗讀失敗：${friendlyError(e)}');
-        _stopTts();
-      };
-    return _tts = t;
-  }
-
-  void _buildParas() {
-    final id = store.getS('ttsVoice');
-    final online = id.startsWith('edge:') || id.startsWith('azure:');
-    // 線上神經語音（Edge／Azure）按完整句號切分，讓語音模型自然處理逗號停頓，
-    // 避免每個逗號都開新連線與停頓；離線語音維持逗號切分以降低單句合成延遲。
-    _paras = sentenceRanges(
-      _content ?? '',
-      minLen: online ? 12 : 4,
-      splitComma: !online,
-    );
-  }
-
-  Future<void> _activateBackgroundAudio() async {
-    try {
-      await (await AudioSession.instance).configure(const AudioSessionConfiguration.speech());
-      final ok = await (await AudioSession.instance).setActive(true);
-      DebugLog.add('session', ok ? '已啟用' : '啟用被拒絕');
-    } catch (e) {
-      DebugLog.add('session', '啟用失敗：$e');
-    }
-    await _bgKeeper.start();
-  }
-
   Future<void> _startTts() async {
-    // 換過朗讀聲音就重建引擎
-    final want = store.getS('ttsVoice');
-    if (_tts != null && _ttsVoice != want) {
-      _tts!.dispose();
-      _tts = null;
-    }
-    _ttsVoice = want;
-    // 朗讀時音量鍵要拿來調音量；監聽音量會改動音訊工作階段，先停掉再重新設定
+    if (_content == null) return;
+    // 朗讀時音量鍵要拿來調音量；監聽音量會改動音訊工作階段，先停掉
     await _volKeys.stop(restore: false);
-    final t = await _engine();
-    await _applyTtsSettings(t);
-    // 在前景時先把音訊工作階段打開並啟動獨立保活播放器：
-    // iOS 不允許 App 在背景時才打開「不混音」播放，且句子間只要短暫無聲就會被系統暫停 App。
-    _interrupted = false;
-    await _activateBackgroundAudio();
-    _buildParas();
-    // 從目前頁面（或捲動位置）的第一句開始
     final from = _paged && _pages.isNotEmpty ? _pages[_pi.clamp(0, _pages.length - 1)].start : _pos;
-    _ttsIndex = _paras.indexWhere((p) => p.$1 + p.$2.length > from);
-    if (_ttsIndex < 0) _ttsIndex = 0;
-    setState(() {
-      _speaking = true;
-      _paused = false;
-    });
-    ReadingStats.instance.setPlaying(true);
-    _speakCurrent();
+    _detached = false;
+    await _aloud.start(_book, _chapters, _ci, _content!, from);
+    if (mounted) setState(() {});
   }
 
-  Future<void> _speakCurrent() async {
-    if (!_speaking || _paused) return;
-    if (_ttsIndex >= _paras.length) {
-      if (_ci + 1 >= _chapters.length) return _stopTts();
-      _tts?.hold().ignore();
-      await _open(_ci + 1);
-      _buildParas();
-      _ttsIndex = 0;
-      if (!_speaking) return;
-    }
-    final (off, text) = _paras[_ttsIndex];
-    _ttsProgressAt = DateTime.now();
-    DebugLog.add('閱讀', '第 ${_ci + 1} 章 第 ${_ttsIndex + 1}/${_paras.length} 句');
-    // 自動翻到朗讀中的段落
-    if (_paged && _pages.isNotEmpty && off >= _pages[_pi].end) {
-      final target = _pages.indexWhere((p) => off < p.end);
-      if (target >= 0) {
-        if (_mode == 'curl') {
-          // 仿真翻頁的 jumpTo 不會回報換頁，要自己更新目前頁碼
-          _curlKey.currentState?.jumpTo(target + 1);
-          _onPageChanged(target + 1);
-        } else {
-          _pc?.jumpToPage(target + 1);
-        }
+  /// 朗讀狀態改變：跟著換章、翻頁、重畫高亮
+  void _onAloud() {
+    if (!mounted) return;
+    if (!_speaking) {
+      if (_wasSpeaking) {
+        _wasSpeaking = false;
+        _detached = false;
+        _volKeys.start();
       }
+      setState(() {});
+      return;
     }
-    setState(() => _hl = (off, off + text.length));
-    if (!_paged) WidgetsBinding.instance.addPostFrameCallback((_) => _followScroll(off));
-    await _tts?.speak(text);
-    for (var k = 1; k <= 3 && _ttsIndex + k < _paras.length; k++) {
-      _tts?.prepare(_paras[_ttsIndex + k].$2);
+    _wasSpeaking = true;
+    // 朗讀換到別章（自動下一章、從朗讀頁選章）
+    if (_aloud.ci != _ci && !_aloud.loading && _aloud.content.isNotEmpty) {
+      _showChapter(_aloud.ci, _aloud.content);
+      return;
     }
-    // 快唸完這章時先把下一章抓下來，換章時才不會停太久
-    if (_ttsIndex + 5 >= _paras.length && _ci + 1 < _chapters.length) {
-      _fetch(_ci + 1).then((_) {}, onError: (_) {});
+    final hl = _hl;
+    if (hl != null && hl != _lastHl) {
+      _lastHl = hl;
+      if (!_detached) _follow(hl.$1);
+    }
+    setState(() {});
+  }
+
+  /// 顯示朗讀已經載好的章節（不用再抓）
+  void _showChapter(int i, String text) {
+    setState(() {
+      _ci = i;
+      _content = text;
+      _pos = 0;
+      _toLast = false;
+      _layoutKey = '';
+      _loading = false;
+      _error = null;
+      _detached = false;
+    });
+    if (_scroll.hasClients) _scroll.jumpTo(0);
+    _saveProgress();
+  }
+
+  /// 翻到第 off 個字所在的頁（或捲過去）
+  void _follow(int off) {
+    if (!_paged) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _followScroll(off));
+      return;
+    }
+    if (_pages.isEmpty) return;
+    // 目前畫面上看得到的頁（並排時兩頁）
+    final first = (_pi ~/ _spread) * _spread;
+    final lastVisible = (first + _spread - 1).clamp(0, _pages.length - 1);
+    if (off >= _pages[first.clamp(0, _pages.length - 1)].start && off < _pages[lastVisible].end) return;
+    final target = _pages.indexWhere((p) => off < p.end);
+    if (target < 0) return;
+    _autoTurning = true;
+    if (_mode == 'curl') {
+      // 仿真翻頁的 jumpTo 不會回報換頁，要自己更新目前頁碼
+      _curlKey.currentState?.jumpTo(_itemOfPage(target));
+      _onPageChanged(_itemOfPage(target));
+    } else {
+      _pc?.jumpToPage(_itemOfPage(target));
+    }
+    _autoTurning = false;
+  }
+
+  /// 「回到朗讀處」
+  void _backToReading() {
+    setState(() => _detached = false);
+    final hl = _hl;
+    if (hl != null) {
+      _follow(hl.$1);
+    } else if (_aloud.ci != _ci) {
+      _showChapter(_aloud.ci, _aloud.content);
+    }
+  }
+
+  /// 「從本頁讀」
+  Future<void> _readFromHere() async {
+    setState(() => _detached = false);
+    final from = _paged && _pages.isNotEmpty ? _pages[_pi.clamp(0, _pages.length - 1)].start : _pos;
+    if (_aloud.ci == _ci) {
+      await _aloud.restartAt(from);
+    } else {
+      await _aloud.start(_book, _chapters, _ci, _content ?? '', from);
     }
   }
 
@@ -1016,14 +1066,13 @@ class _ReaderPageState extends State<ReaderPage> {
   @visibleForTesting
   bool get debugSpeaking => _speaking;
 
+  /// 測試用：翻頁
+  @visibleForTesting
+  void debugTurn(int dir) => _turn(dir);
+
   /// 測試用：模擬目前這句唸完
   @visibleForTesting
-  void debugTtsNext() => _ttsNext();
-
-  void _ttsNext() {
-    _ttsIndex++;
-    _speakCurrent();
-  }
+  void debugTtsNext() => _aloud.debugNext();
 
   Future<void> _reportStall() async {
     final log = await DebugLog.instance.fullText();
@@ -1048,194 +1097,30 @@ class _ReaderPageState extends State<ReaderPage> {
     );
   }
 
-  Future<void> _onAudioInterruption(AudioInterruptionEvent e) async {
-    if (e.begin) {
-      if ((e.type == AudioInterruptionType.pause || e.type == AudioInterruptionType.unknown) &&
-          _speaking &&
-          !_paused) {
-        _interrupted = true;
-        DebugLog.add('朗讀', '音訊中斷，暫停朗讀（${e.type.name}）');
-        await _tts?.stop();
-        await _bgKeeper.stop();
-        ReadingStats.instance.setPlaying(false);
-        if (mounted) setState(() => _paused = true);
-      }
-    } else {
-      final shouldResume = _interrupted && _speaking && e.type == AudioInterruptionType.pause;
-      _interrupted = false;
-      if (shouldResume && mounted) {
-        DebugLog.add('朗讀', '音訊中斷結束，恢復朗讀');
-        setState(() => _paused = false);
-        ReadingStats.instance.setPlaying(true);
-        await _activateBackgroundAudio();
-        _speakCurrent();
-      }
-    }
-  }
-
-  Future<void> _stopTts() async {
-    _interrupted = false;
-    ReadingStats.instance.setPlaying(false);
-    await _tts?.stop();
-    await _bgKeeper.stop();
-    _volKeys.start();
-    if (mounted) {
-      setState(() {
-        _speaking = false;
-        _hl = null;
-      });
-    }
-  }
-
-  bool _ttsSliders = false;
-
-  /// 朗讀設定的三條滑桿：語速、音量、音調（0~100）
-  Widget _ttsSlider(IconData icon, double value, ValueChanged<double> onChanged, ValueChanged<double> onEnd, Color fg) {
-    return SizedBox(
-      height: 40,
-      child: Row(children: [
-        Expanded(
-          child: SliderTheme(
-            data: SliderTheme.of(context).copyWith(
-              trackHeight: 3,
-              activeTrackColor: fg,
-              inactiveTrackColor: fg.withValues(alpha: 0.18),
-              thumbColor: fg,
-              overlayShape: const RoundSliderOverlayShape(overlayRadius: 16),
+  /// 朗讀中、使用者翻走時：「回到朗讀處」「從本頁讀」
+  Widget _buildDetachedButtons() {
+    final cs = Theme.of(context).colorScheme;
+    Widget chip(String label, VoidCallback onTap) => Material(
+          color: cs.inverseSurface.withValues(alpha: 0.88),
+          borderRadius: BorderRadius.circular(18),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(18),
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              child: Text(label, style: TextStyle(color: cs.onInverseSurface, fontSize: 13)),
             ),
-            child: Slider(value: value.clamp(0, 100), max: 100, onChanged: onChanged, onChangeEnd: onEnd),
           ),
-        ),
-        Icon(icon, size: 22, color: fg),
-        SizedBox(
-          width: 40,
-          child: Text('${value.round()}', textAlign: TextAlign.right, style: TextStyle(color: fg, fontSize: 16, fontFeatures: const [FontFeature.tabularFigures()])),
-        ),
+        );
+    return Positioned(
+      right: 14,
+      bottom: MediaQuery.of(context).padding.bottom + 40,
+      child: Row(children: [
+        chip('回到朗讀處', _backToReading),
         const SizedBox(width: 8),
+        chip('從本頁讀', _readFromHere),
       ]),
     );
-  }
-
-  // 語速：ttsRate 0.2~1.0（0.5 正常）↔ 20~100
-  // 音調：ttsPitch 0.5~2.0（1 正常）↔ 0~100（50 正常）
-  static double _pitchToUi(double p) => (50 + 50 * (log(p) / ln2)).clamp(0, 100);
-  static double _uiToPitch(double v) => pow(2, (v - 50) / 50).toDouble();
-
-  Future<void> _resumeAfterSetting() async {
-    // 改了語速或音調：從目前這句重新唸，讓設定馬上生效
-    if (!_speaking || _paused) return;
-    await _tts?.stop();
-    _speakCurrent();
-  }
-
-  Widget _buildTtsBar() {
-    final cs = Theme.of(context).colorScheme;
-    final fg = cs.onInverseSurface;
-    return Positioned(
-      left: 16,
-      right: 16,
-      bottom: MediaQuery.of(context).padding.bottom + 40,
-      child: Material(
-        color: cs.inverseSurface,
-        borderRadius: BorderRadius.circular(28),
-        elevation: 6,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8),
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            if (_ttsSliders) ...[
-              const SizedBox(height: 10),
-              _ttsSlider(Icons.speed, store.getD('ttsRate') * 100, (v) => store.set('ttsRate', (v / 100).clamp(0.2, 1.0)),
-                  (v) async {
-                await _tts?.setRate(store.getD('ttsRate'));
-                _resumeAfterSetting();
-              }, fg),
-              _ttsSlider(Icons.volume_up_outlined, store.getD('ttsVolume') * 100, (v) {
-                store.set('ttsVolume', v / 100);
-                _tts?.setVolume(v / 100);
-              }, (_) {}, fg),
-              _ttsSlider(Icons.music_note_outlined, _pitchToUi(store.getD('ttsPitch')), (v) => store.set('ttsPitch', _uiToPitch(v)),
-                  (v) async {
-                await _tts?.setPitch(store.getD('ttsPitch'));
-                _resumeAfterSetting();
-              }, fg),
-              TextButton(
-                onPressed: () async {
-                  await store.set('ttsRate', 0.5);
-                  await store.set('ttsVolume', 1.0);
-                  await store.set('ttsPitch', 1.0);
-                  await _tts?.setRate(0.5);
-                  await _tts?.setVolume(1.0);
-                  await _tts?.setPitch(1.0);
-                  _resumeAfterSetting();
-                },
-                child: Text('恢復預設', style: TextStyle(color: fg.withValues(alpha: 0.8))),
-              ),
-              Divider(height: 1, color: fg.withValues(alpha: 0.15)),
-            ],
-            Row(children: [
-              IconButton(
-                color: fg,
-                icon: Icon(_paused ? Icons.play_arrow : Icons.pause),
-                onPressed: () async {
-                  _interrupted = false;
-                  if (_paused) {
-                    setState(() => _paused = false);
-                    ReadingStats.instance.setPlaying(true);
-                    await _activateBackgroundAudio();
-                    _speakCurrent();
-                  } else {
-                    setState(() => _paused = true);
-                    ReadingStats.instance.setPlaying(false);
-                    await _tts?.stop();
-                    await _bgKeeper.stop();
-                  }
-                },
-              ),
-              const Spacer(),
-              TextButton.icon(
-                style: TextButton.styleFrom(foregroundColor: fg),
-                onPressed: () => setState(() => _ttsSliders = !_ttsSliders),
-                icon: Icon(_ttsSliders ? Icons.expand_more : Icons.tune, size: 20),
-                label: const Text('語速・音量・音調'),
-              ),
-              const Spacer(),
-              IconButton(
-                color: fg,
-                tooltip: '朗讀聲音',
-                icon: const Icon(Icons.record_voice_over_outlined),
-                onPressed: () async {
-                  await _tts?.stop();
-                  await _bgKeeper.stop();
-                  if (!mounted) return;
-                  await Navigator.push(context, MaterialPageRoute(builder: (_) => const TtsVoicesPage()));
-                  if (!mounted || !_speaking) return;
-                  // 回來後用新的聲音從目前段落繼續
-                  final curOff = _hl?.$1 ?? _pos;
-                  _tts?.dispose();
-                  _tts = null;
-                  _ttsVoice = store.getS('ttsVoice');
-                  _buildParas();
-                  final nextIdx = _paras.indexWhere((p) => p.$1 + p.$2.length > curOff);
-                  _ttsIndex = nextIdx < 0 ? 0 : nextIdx;
-                  await _applyTtsSettings(await _engine());
-                  if (!_paused) {
-                    await _activateBackgroundAudio();
-                    _speakCurrent();
-                  }
-                },
-              ),
-              IconButton(color: fg, icon: const Icon(Icons.close), onPressed: _stopTts),
-            ]),
-          ]),
-        ),
-      ),
-    );
-  }
-
-  Future<void> _applyTtsSettings(ReaderSpeaker t) async {
-    await t.setRate(store.getD('ttsRate'));
-    await t.setVolume(store.getD('ttsVolume'));
-    await t.setPitch(store.getD('ttsPitch'));
   }
 }
 
