@@ -38,6 +38,7 @@ class AppStore extends ChangeNotifier {
     'padding': 22.0,
     'readerTheme': 0,
     'readerFollowApp': true, // 閱讀器跟著 App 的日夜模式
+    'askAddToShelf': true, // 退出不在書架上的書時問要不要加入
     'pageMode': 'slide', // slide / cover / scroll / none
     'autoReadSec': 15.0, // 自動翻頁間隔（秒）
     'autoScrollSpeed': 30.0, // 自動捲動速度（每秒像素）

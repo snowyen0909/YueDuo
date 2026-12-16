@@ -97,7 +97,47 @@ Future<void> openReader(
     pdfBookType => PdfPage(book: book),
     _ => ReaderPage(book: book, chapters: chapters, index: i),
   };
-  return Navigator.push(context, MaterialPageRoute(builder: (_) => page));
+  return Navigator.push(context, MaterialPageRoute(builder: (_) => page)).then((_) {
+    if (context.mounted) askAddToShelf(context, book);
+  });
+}
+
+/// 讀完一本不在書架上的書（從搜尋、發現、瀏覽器打開的）時，問要不要加入書架
+Future<void> askAddToShelf(BuildContext context, Book book) async {
+  final store = AppStore.instance;
+  if (store.inShelf(book) || book.origin == 'local' || !store.getB('askAddToShelf')) return;
+  var never = false;
+  final r = await showDialog<String>(
+    context: context,
+    builder: (c) => StatefulBuilder(
+      builder: (c, set) => AlertDialog(
+        title: const Text('加入書架？'),
+        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('《${book.name}》還不在書架上。加入後會記住讀到哪裡，也能檢查更新、下載。'),
+          const SizedBox(height: 8),
+          InkWell(
+            onTap: () => set(() => never = !never),
+            child: Row(children: [
+              Checkbox(value: never, onChanged: (v) => set(() => never = v ?? false)),
+              const Text('以後不要再問'),
+            ]),
+          ),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, never ? 'never' : null), child: const Text('不用')),
+          FilledButton(onPressed: () => Navigator.pop(c, 'add'), child: const Text('加入書架')),
+        ],
+      ),
+    ),
+  );
+  if (r == 'never') {
+    await store.set('askAddToShelf', false);
+    if (context.mounted) toast(context, '之後不會再問；可以在「我的 → 閱讀」重新開啟');
+  } else if (r == 'add') {
+    book.lastReadTime = DateTime.now().millisecondsSinceEpoch;
+    await store.addToShelf(book);
+    if (context.mounted) toast(context, '已加入書架《${book.name}》');
+  }
 }
 
 /// 從書架直接繼續閱讀（目錄優先用快取，開得比較快）

@@ -543,6 +543,66 @@ class _BrowserHomeState extends State<BrowserHome> {
     super.dispose();
   }
 
+  /// 長按導航：移動位置、改名、刪除
+  Future<void> _shortcutMenu(WebLink l) async {
+    final data = WebBlocks.instance;
+    final list = data.shortcuts;
+    final i = list.indexOf(l);
+    final v = await showModalBottomSheet<String>(
+      context: context,
+      builder: (c) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          ListTile(leading: _Favicon(url: l.url), title: Text(l.title), subtitle: Text(l.url, maxLines: 1, overflow: TextOverflow.ellipsis)),
+          const Divider(height: 1),
+          if (i > 0) ...[
+            ListTile(leading: const Icon(Icons.first_page), title: const Text('移到最前面'), onTap: () => Navigator.pop(c, 'first')),
+            ListTile(leading: const Icon(Icons.chevron_left), title: const Text('往前移'), onTap: () => Navigator.pop(c, 'left')),
+          ],
+          if (i < list.length - 1) ...[
+            ListTile(leading: const Icon(Icons.chevron_right), title: const Text('往後移'), onTap: () => Navigator.pop(c, 'right')),
+            ListTile(leading: const Icon(Icons.last_page), title: const Text('移到最後面'), onTap: () => Navigator.pop(c, 'last')),
+          ],
+          ListTile(leading: const Icon(Icons.edit_outlined), title: const Text('改名稱'), onTap: () => Navigator.pop(c, 'rename')),
+          ListTile(
+            leading: Icon(Icons.delete_outline, color: Theme.of(c).colorScheme.error),
+            title: Text('刪除', style: TextStyle(color: Theme.of(c).colorScheme.error)),
+            onTap: () => Navigator.pop(c, 'delete'),
+          ),
+        ]),
+      ),
+    );
+    if (v == null || i < 0) return;
+    switch (v) {
+      case 'first':
+        list.insert(0, list.removeAt(i));
+      case 'left':
+        list.insert(i - 1, list.removeAt(i));
+      case 'right':
+        list.insert(i + 1, list.removeAt(i));
+      case 'last':
+        list.add(list.removeAt(i));
+      case 'delete':
+        list.removeAt(i);
+      case 'rename':
+        if (!mounted) return;
+        final ctl = TextEditingController(text: l.title);
+        final name = await showDialog<String>(
+          context: context,
+          builder: (d) => AlertDialog(
+            title: const Text('改名稱'),
+            content: TextField(controller: ctl, autofocus: true),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(d), child: const Text('取消')),
+              FilledButton(onPressed: () => Navigator.pop(d, ctl.text.trim()), child: const Text('確定')),
+            ],
+          ),
+        );
+        if (name == null || name.isEmpty) return;
+        list[i] = WebLink(name, l.url, l.time);
+    }
+    await data.save();
+  }
+
   Future<void> _addShortcut() async {
     final name = TextEditingController(), url = TextEditingController();
     final ok = await showDialog<bool>(
@@ -663,7 +723,7 @@ class _BrowserHomeState extends State<BrowserHome> {
               ),
             ],
             // 導航
-            SectionTitle('導航', trailing: data.shortcuts.isEmpty ? null : Text('長按刪除', style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant))),
+            SectionTitle('導航', trailing: data.shortcuts.isEmpty ? null : Text('長按可移動或刪除', style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant))),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12),
               child: LayoutBuilder(builder: (context, c) {
@@ -687,22 +747,7 @@ class _BrowserHomeState extends State<BrowserHome> {
                     );
                 return Wrap(children: [
                   for (final l in data.shortcuts)
-                    tile(_Favicon(url: l.url, size: 46), l.title, () => widget.onOpen(l.url), onLong: () async {
-                      final ok = await showDialog<bool>(
-                        context: context,
-                        builder: (d) => AlertDialog(
-                          title: Text('刪除「${l.title}」？'),
-                          actions: [
-                            TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('取消')),
-                            FilledButton(onPressed: () => Navigator.pop(d, true), child: const Text('刪除')),
-                          ],
-                        ),
-                      );
-                      if (ok == true) {
-                        data.shortcuts.remove(l);
-                        await data.save();
-                      }
-                    }),
+                    tile(_Favicon(url: l.url, size: 46), l.title, () => widget.onOpen(l.url), onLong: () => _shortcutMenu(l)),
                   tile(
                     Container(
                       width: 46,

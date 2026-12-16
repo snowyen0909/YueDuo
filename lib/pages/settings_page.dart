@@ -17,6 +17,7 @@ import '../ui/widgets.dart';
 import 'cookie_page.dart';
 import 'explore_page.dart';
 import 'history_page.dart';
+import '../ui/nav_tabs.dart';
 import 'web_browser_page.dart';
 import 'replace_rules_page.dart';
 import 'rss_page.dart';
@@ -121,6 +122,13 @@ class _SettingsPageState extends State<SettingsPage> {
               onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const HistoryPage())),
             ),
             SwitchListTile(
+              secondary: const Icon(Icons.library_add_outlined),
+              title: const Text('退出時詢問加入書架'),
+              subtitle: const Text('讀完不在書架上的書，問要不要加入'),
+              value: store.getB('askAddToShelf'),
+              onChanged: (v) => store.set('askAddToShelf', v),
+            ),
+            SwitchListTile(
               secondary: const Icon(Icons.visibility_off_outlined),
               title: const Text('無痕模式'),
               subtitle: const Text('不留閱讀紀錄、不算進統計；書架上的書仍會記住讀到哪'),
@@ -211,22 +219,10 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
             ListTile(
               leading: const Icon(Icons.tab_outlined),
-              title: const Text('導覽列分頁'),
-              subtitle: Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Wrap(spacing: 8, children: [
-                  for (final (i, name) in const [(6, '瀏覽'), (1, '發現'), (2, '訂閱'), (3, '書源'), (4, '統計')])
-                    FilterChip(
-                      label: Text(name),
-                      selected: !_hidden.contains(i),
-                      onSelected: (on) {
-                        final h = {..._hidden};
-                        on ? h.remove(i) : h.add(i);
-                        store.set('hiddenTabs', h.toList()..sort());
-                      },
-                    ),
-                ]),
-              ),
+              title: const Text('調整導覽列'),
+              subtitle: Text(visibleTabs().map((i) => navTabs[i].$3).join('・')),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const NavTabsPage())),
             ),
           ]),
           if (_hidden.isNotEmpty)

@@ -12,6 +12,7 @@ import 'pages/rss_page.dart';
 import 'pages/settings_page.dart';
 import 'pages/sources_page.dart';
 import 'pages/stats_page.dart';
+import 'ui/nav_tabs.dart';
 import 'pages/web_browser_page.dart';
 import 'aidoku/aidoku_manager.dart';
 import 'services/book_cache.dart';
@@ -107,15 +108,6 @@ class _HomePageState extends State<HomePage> {
   /// 分頁第一次被打開才建立（發現頁會連網，不要一開 App 就載入）
   final _opened = <int>{0};
 
-  static const _items = [
-    (Icons.auto_stories_outlined, Icons.auto_stories, '書架'),
-    (Icons.explore_outlined, Icons.explore, '發現'),
-    (Icons.rss_feed_outlined, Icons.rss_feed, '訂閱'),
-    (Icons.hub_outlined, Icons.hub, '書源'),
-    (Icons.insights_outlined, Icons.insights, '統計'),
-    (Icons.person_outline, Icons.person, '我的'),
-    (Icons.travel_explore_outlined, Icons.travel_explore, '瀏覽'),
-  ];
 
   @override
   Widget build(BuildContext context) {
@@ -151,7 +143,7 @@ class _HomePageState extends State<HomePage> {
               ? const ShelfActionBar()
               : _FloatingNav(
             index: visible.indexOf(_tab),
-            items: [for (final i in visible) _items[i]],
+            items: [for (final i in visible) navTabs[i]],
             onTap: (k) => setState(() {
               ShelfSelect.instance.end();
               _tab = visible[k];
@@ -164,14 +156,7 @@ class _HomePageState extends State<HomePage> {
   }
 }
 
-/// 導覽列的順序（數字是分頁編號；「瀏覽」排在書架後面）
-const tabOrder = [0, 6, 1, 2, 3, 4, 5];
 
-/// 導覽列要顯示的分頁（書架與我的一定顯示；其他可以在設定裡關掉）
-List<int> visibleTabs() {
-  final hidden = (AppStore.instance.get<List?>('hiddenTabs') ?? const []).whereType<num>().map((e) => e.toInt()).toSet();
-  return [for (final i in tabOrder) if (i == 0 || i == 5 || !hidden.contains(i)) i];
-}
 
 /// 浮在畫面底部的墨色膠囊導覽列
 class _FloatingNav extends StatelessWidget {
