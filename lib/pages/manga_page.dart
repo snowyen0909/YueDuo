@@ -16,8 +16,12 @@ import '../ui/volume_keys.dart';
 import 'reader/tap_zone_page.dart';
 import '../store.dart';
 import '../ui/theme.dart';
+import '../ui/widgets.dart';
 import 'aidoku_verify.dart';
+import 'change_source_sheet.dart';
+import 'download_sheet.dart';
 import 'reader/reader_page.dart';
+import 'reader_launcher.dart';
 
 /// 漫畫閱讀器（書源類型 2：正文是圖片）。上下捲動，捲到底自動接下一話。
 class MangaPage extends StatefulWidget {
@@ -45,9 +49,12 @@ class _MangaPageState extends State<MangaPage> with WidgetsBindingObserver {
   bool _menu = false;
   String? _error;
   Object? _errorObj;
+  late Book _book = widget.book;
+  late List<BookChapter> _chapters = widget.chapters;
   late int _current = widget.index;
   int _currentPage = 0;
   int? _restorePage;
+  bool _scrollRestoring = false;
   double _pageMark = 0;
 
   /// 仿真翻頁
@@ -67,12 +74,83 @@ class _MangaPageState extends State<MangaPage> with WidgetsBindingObserver {
   /// 翻頁方式（捲動／滑動／仿真）與方向（左→右／右→左）組合成 mangaMode
   void _setMode(String style, bool rtl) {
     final m = switch (style) { 'scroll' => 'scroll', 'curl' => rtl ? 'curl_rtl' : 'curl', _ => rtl ? 'rtl' : 'ltr' };
+    final targetCh = _current;
+    final targetPage = _currentPage;
     if (_autoScroll) _toggleAutoScroll();
     AppStore.instance.set('mangaMode', m);
     _pc?.dispose();
     _pc = null;
     _curlGen++;
-    setState(() {});
+    if (style == 'scroll') {
+      _scrollRestoring = true;
+      _scrollAt = (targetCh, targetPage);
+      setState(() {});
+      _scrollToPage(targetCh, targetPage);
+    } else {
+      final flat = _flat;
+      final idx = flat.indexWhere((e) => e.$1 == targetCh && e.$2 == targetPage);
+      if (idx >= 0) _flatIndex = idx;
+      setState(() {});
+    }
+  }
+
+  /// 上下捲動模式跳到指定話數與頁碼（用於初次恢復進度或從翻頁模式切回上下捲動）
+  void _scrollToPage(int ch, int page) {
+    _scrollRestoring = true;
+    _scrollAt = (ch, page);
+    var beforeImgs = 0;
+    var beforeHeaders = 1;
+    for (final seg in _segments) {
+      if (seg.chapter == ch) {
+        beforeImgs += page.clamp(0, seg.images.length);
+        break;
+      }
+      beforeImgs += seg.images.length;
+      beforeHeaders++;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scroll.hasClients) {
+        _scrollRestoring = false;
+        return;
+      }
+      final est = beforeHeaders * 44.0 + beforeImgs * MediaQuery.of(context).size.width * 1.42;
+      _scroll.jumpTo(est.clamp(0.0, _scroll.position.maxScrollExtent));
+      void align(int retries) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || !_scroll.hasClients) {
+            _scrollRestoring = false;
+            return;
+          }
+          final ctx = _itemKeys[(ch, page)]?.currentContext;
+          if (ctx != null) {
+            Scrollable.ensureVisible(ctx, alignment: 0.0, duration: Duration.zero);
+            _scrollRestoring = false;
+            return;
+          }
+          if (retries > 0) {
+            // 若圖片實際高度與估計差距較大，依目前已顯示的頁碼往目標方向微調
+            (int, int)? vis;
+            for (final e in _itemKeys.entries) {
+              final box = e.value.currentContext?.findRenderObject();
+              if (box is RenderBox && box.attached) {
+                vis = e.key;
+                break;
+              }
+            }
+            if (vis != null) {
+              final delta = (ch != vis.$1 ? (ch - vis.$1) * 5 : page - vis.$2);
+              final step = delta * MediaQuery.of(context).size.height * 0.6;
+              _scroll.jumpTo((_scroll.offset + step).clamp(0.0, _scroll.position.maxScrollExtent));
+              align(retries - 1);
+              return;
+            }
+          }
+          _scrollRestoring = false;
+        });
+      }
+
+      align(3);
+    });
   }
 
   /// 圖片還沒載好：佔一個畫面高的位置，中間是下載進度圈（同 Aidoku）
@@ -99,7 +177,7 @@ class _MangaPageState extends State<MangaPage> with WidgetsBindingObserver {
   GlobalKey _itemKey(int ch, int i) => _itemKeys.putIfAbsent((ch, i), GlobalKey.new);
 
   void _trackScroll() {
-    if (_restorePage != null) return;
+    if (_restorePage != null || _scrollRestoring) return;
     final mid = MediaQuery.of(context).size.height * 0.5;
     (int, int)? best;
     for (final e in _itemKeys.entries) {
@@ -139,7 +217,7 @@ class _MangaPageState extends State<MangaPage> with WidgetsBindingObserver {
   bool get _autoNext => AppStore.instance.getS('mangaChapterMode') != 'manual';
   double get _autoSpeed => AppStore.instance.get<double?>('mangaAutoSpeed') ?? 80;
 
-  Book get book => widget.book;
+  Book get book => _book;
 
   @override
   void initState() {
@@ -163,12 +241,64 @@ class _MangaPageState extends State<MangaPage> with WidgetsBindingObserver {
   }
 
   void _saveProgressNow() {
-    if (_segments.isEmpty) return;
+    if (_segments.isEmpty || _current < 0 || _current >= _chapters.length) return;
     book.durChapterIndex = _current;
-    book.durChapterTitle = widget.chapters[_current].title;
+    book.durChapterTitle = _chapters[_current].title;
     book.durChapterPos = _currentPage;
-    book.totalChapters = widget.chapters.length;
+    book.totalChapters = _chapters.length;
     AppStore.instance.saveProgress(book);
+  }
+
+  Future<void> _toggleShelf(bool inShelf) async {
+    final store = AppStore.instance;
+    if (!inShelf) {
+      removedInReader.remove(book.bookUrl);
+      book.lastReadTime = DateTime.now().millisecondsSinceEpoch;
+      await store.addToShelf(book);
+      if (mounted) toast(context, '已加入書架');
+      return;
+    }
+    if (book.origin == 'local') {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (d) => AlertDialog(
+          title: const Text('移出書架？'),
+          content: const Text('會一併刪除匯入的檔案。'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('取消')),
+            FilledButton(onPressed: () => Navigator.pop(d, true), child: const Text('移出')),
+          ],
+        ),
+      );
+      if (ok != true) return;
+    }
+    removedInReader.add(book.bookUrl);
+    await store.removeFromShelf(book);
+    if (mounted) toast(context, '已移出書架');
+  }
+
+  Future<void> _changeSource() async {
+    setState(() => _menu = false);
+    final picked = await showChangeSource(context, book);
+    if (picked == null || !mounted) return;
+    setState(() => _loading = true);
+    try {
+      final (neu, toc) = await switchSource(book, picked);
+      if (!mounted) return;
+      _book = neu;
+      _chapters = toc;
+      _imgHeaders.clear();
+      _process.clear();
+      _curlReady.clear();
+      _loading = false;
+      _jump(neu.durChapterIndex);
+      toast(context, '已換到 ${neu.originName}');
+    } catch (e) {
+      if (mounted) {
+        setState(() => _loading = false);
+        toast(context, '換源失敗：${friendlyError(e)}');
+      }
+    }
   }
 
   void _toggleAutoScroll() {
@@ -183,7 +313,7 @@ class _MangaPageState extends State<MangaPage> with WidgetsBindingObserver {
       if (!_scroll.hasClients || dt <= 0 || dt > 0.5) return;
       final p = _scroll.position;
       final to = (p.pixels + _autoSpeed * dt).clamp(0.0, p.maxScrollExtent);
-      if (to >= p.maxScrollExtent && !_loading && (!_autoNext || _segments.isEmpty || _segments.last.chapter + 1 >= widget.chapters.length)) {
+      if (to >= p.maxScrollExtent && !_loading && (!_autoNext || _segments.isEmpty || _segments.last.chapter + 1 >= _chapters.length)) {
         // 到底了：停下來
         _ticker?.stop();
         if (mounted) setState(() => _autoScroll = false);
@@ -272,7 +402,7 @@ class _MangaPageState extends State<MangaPage> with WidgetsBindingObserver {
   final _imgHeaders = <String, Map<String, String>>{};
 
   Future<List<String>> _images(int i) async {
-    final ch = widget.chapters[i];
+    final ch = _chapters[i];
     var raw = await BookCache.getContent(book, ch);
     if (raw == null && book.origin.startsWith(aidokuOriginPrefix)) {
       raw = await AidokuManager.instance.pages(book, ch);
@@ -281,7 +411,7 @@ class _MangaPageState extends State<MangaPage> with WidgetsBindingObserver {
     if (raw == null) {
       final source = AppStore.instance.sourceOf(book.origin);
       if (source == null) throw Exception('找不到書源');
-      final next = i + 1 < widget.chapters.length ? widget.chapters[i + 1].url : null;
+      final next = i + 1 < _chapters.length ? _chapters[i + 1].url : null;
       raw = await WebBook(source).getContentRaw(ch, book: book, nextChapterUrl: next);
       BookCache.putContent(book, ch, raw);
     }
@@ -303,7 +433,7 @@ class _MangaPageState extends State<MangaPage> with WidgetsBindingObserver {
   }
 
   Future<void> _append(int i) async {
-    if (_loading || i >= widget.chapters.length) return;
+    if (_loading || i >= _chapters.length) return;
     setState(() {
       _loading = true;
       _error = null;
@@ -331,27 +461,15 @@ class _MangaPageState extends State<MangaPage> with WidgetsBindingObserver {
         }
       });
       if (restored != null && _mode == 'scroll' && restored > 0) {
-        final target = restored;
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!mounted || !_scroll.hasClients) return;
-          final est = 44.0 + target * MediaQuery.of(context).size.width * 1.42;
-          _scroll.jumpTo(est.clamp(0.0, _scroll.position.maxScrollExtent));
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (!mounted) return;
-            final ctx = _itemKeys[(i, target)]?.currentContext;
-            if (ctx != null) {
-              Scrollable.ensureVisible(ctx, alignment: 0.0, duration: Duration.zero);
-            }
-          });
-        });
+        _scrollToPage(i, restored);
       }
       _setCurrent(i, page: restored ?? (_segments.length == 1 ? 0 : null));
     } on AidokuTextChapter catch (e) {
       // 小說書源：存好這章的正文，換成小說閱讀器
-      await BookCache.putContent(book, widget.chapters[i], e.text);
+      await BookCache.putContent(book, _chapters[i], e.text);
       if (!mounted) return;
       if (AppStore.instance.inShelf(book)) AppStore.instance.saveShelf();
-      Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => ReaderPage(book: book, chapters: widget.chapters, index: i)));
+      Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => ReaderPage(book: book, chapters: _chapters, index: i)));
       return;
     } catch (e) {
       _error = friendlyError(e);
@@ -376,8 +494,8 @@ class _MangaPageState extends State<MangaPage> with WidgetsBindingObserver {
 
   /// 手動換話模式的「下一話」按鈕
   Widget _nextChapterButton() {
-    final next = _segments.isEmpty ? widget.index : _segments.last.chapter + 1;
-    if (next >= widget.chapters.length) {
+    final next = _segments.isEmpty ? _current : _segments.last.chapter + 1;
+    if (next >= _chapters.length) {
       return Text('已經是最後一話', style: TextStyle(color: _dim));
     }
     return Column(mainAxisSize: MainAxisSize.min, children: [
@@ -386,22 +504,22 @@ class _MangaPageState extends State<MangaPage> with WidgetsBindingObserver {
       FilledButton.icon(
         onPressed: () => _jump(next),
         icon: const Icon(Icons.skip_next),
-        label: Text('下一話：${widget.chapters[next].title}', maxLines: 1, overflow: TextOverflow.ellipsis),
+        label: Text('下一話：${_chapters[next].title}', maxLines: 1, overflow: TextOverflow.ellipsis),
       ),
     ]);
   }
 
   void _setCurrent(int i, {int? page}) {
-    if (_restorePage != null) return;
+    if (_restorePage != null || _scrollRestoring || i < 0 || i >= _chapters.length) return;
     final nextPage = page ?? (i != _current ? 0 : _currentPage);
     if (i == _current && nextPage == _currentPage && book.durChapterTitle.isNotEmpty) return;
     if (i == _current + 1) ReadingStats.instance.chapter();
     _current = i;
     _currentPage = nextPage;
     book.durChapterIndex = i;
-    book.durChapterTitle = widget.chapters[i].title;
+    book.durChapterTitle = _chapters[i].title;
     book.durChapterPos = nextPage;
-    book.totalChapters = widget.chapters.length;
+    book.totalChapters = _chapters.length;
     AppStore.instance.saveProgress(book);
   }
 
@@ -438,7 +556,7 @@ class _MangaPageState extends State<MangaPage> with WidgetsBindingObserver {
                 SliverToBoxAdapter(
                   child: Padding(
                     padding: const EdgeInsets.symmetric(vertical: 12),
-                    child: Text(widget.chapters[seg.chapter].title,
+                    child: Text(_chapters[seg.chapter].title,
                         textAlign: TextAlign.center, style: TextStyle(color: _dim)),
                   ),
                 ),
@@ -450,7 +568,7 @@ class _MangaPageState extends State<MangaPage> with WidgetsBindingObserver {
                     return KeyedSubtree(
                       key: _itemKey(seg.chapter, i),
                       child: Image(
-                        image: _provider(seg.images[i], _imgHeaders[seg.images[i]] ?? {...headers, 'Referer': widget.chapters[seg.chapter].url}),
+                        image: _provider(seg.images[i], _imgHeaders[seg.images[i]] ?? {...headers, 'Referer': _chapters[seg.chapter].url}),
                         fit: BoxFit.fitWidth,
                         width: double.infinity,
                         frameBuilder: (_, child, frame, sync) => frame == null && !sync ? _placeholder(null, h) : child,
@@ -475,11 +593,11 @@ class _MangaPageState extends State<MangaPage> with WidgetsBindingObserver {
                                 Text(_error!, textAlign: TextAlign.center, style: TextStyle(color: _dim)),
                                 const SizedBox(height: 12),
                                 AidokuErrorAction(
-                                    error: _errorObj, retry: () => _append(_segments.isEmpty ? widget.index : _segments.last.chapter + 1)),
+                                    error: _errorObj, retry: () => _append(_segments.isEmpty ? _current : _segments.last.chapter + 1)),
                               ])
                             : !_autoNext && _segments.isNotEmpty
                                 ? _nextChapterButton()
-                                : Text(_segments.isNotEmpty && _segments.last.chapter + 1 >= widget.chapters.length ? '已經是最後一話' : '',
+                                : Text(_segments.isNotEmpty && _segments.last.chapter + 1 >= _chapters.length ? '已經是最後一話' : '',
                                     style: TextStyle(color: _dim)),
                   ),
                 ),
@@ -499,7 +617,42 @@ class _MangaPageState extends State<MangaPage> with WidgetsBindingObserver {
                 bottom: false,
                 child: Row(children: [
                   const BackButton(),
-                  Expanded(child: Text('${book.name} · ${widget.chapters[_current].title}', maxLines: 1, overflow: TextOverflow.ellipsis)),
+                  Expanded(child: Text('${book.name} · ${_chapters[_current].title}', maxLines: 1, overflow: TextOverflow.ellipsis)),
+                  ListenableBuilder(
+                    listenable: AppStore.instance,
+                    builder: (_, __) {
+                      final inShelf = AppStore.instance.inShelf(book);
+                      return IconButton(
+                        visualDensity: VisualDensity.compact,
+                        tooltip: inShelf ? '移出書架' : '加入書架',
+                        icon: Icon(inShelf ? Icons.library_add_check : Icons.library_add_outlined, color: inShelf ? cs.primary : null),
+                        onPressed: () => _toggleShelf(inShelf),
+                      );
+                    },
+                  ),
+                  ValueListenableBuilder(
+                    valueListenable: CacheDownloader.instance.progress,
+                    builder: (_, p, __) {
+                      final v = p[book.bookUrl];
+                      return IconButton(
+                        visualDensity: VisualDensity.compact,
+                        tooltip: v == null ? '下載章節' : '下載中 ${v.$1}/${v.$2}',
+                        icon: v == null
+                            ? const Icon(Icons.download_outlined)
+                            : SizedBox(
+                                width: 20,
+                                height: 20,
+                                child: CircularProgressIndicator(strokeWidth: 2.5, value: v.$2 == 0 ? null : v.$1 / v.$2)),
+                        onPressed: () => showDownloadSheet(context, book, _chapters, from: _current),
+                      );
+                    },
+                  ),
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    tooltip: '換源',
+                    icon: const Icon(Icons.swap_horiz),
+                    onPressed: _changeSource,
+                  ),
                 ]),
               ),
             ),
@@ -636,14 +789,14 @@ class _MangaPageState extends State<MangaPage> with WidgetsBindingObserver {
                   TextButton(onPressed: _current > 0 ? () => _jump(_current - 1) : null, child: const Text('上一話')),
                   Expanded(
                     child: Slider(
-                      value: _current.toDouble(),
-                      max: (widget.chapters.length - 1).clamp(0, 1 << 30).toDouble(),
+                      value: _current.toDouble().clamp(0, (_chapters.length - 1).clamp(0, 1 << 30).toDouble()),
+                      max: (_chapters.length - 1).clamp(0, 1 << 30).toDouble(),
                       onChanged: (v) => setState(() => _current = v.round()),
                       onChangeEnd: (v) => _jump(v.round()),
                     ),
                   ),
                   TextButton(
-                    onPressed: _current + 1 < widget.chapters.length ? () => _jump(_current + 1) : null,
+                    onPressed: _current + 1 < _chapters.length ? () => _jump(_current + 1) : null,
                     child: const Text('下一話'),
                   ),
                 ]),
@@ -674,7 +827,7 @@ class _MangaPageState extends State<MangaPage> with WidgetsBindingObserver {
 
   Widget _pageImage(int ch, int index, String url, Map<String, String> headers, {bool zoom = true, Alignment align = Alignment.center}) {
     final img = Image(
-      image: _provider(url, _imgHeaders[url] ?? {...headers, 'Referer': widget.chapters[ch].url}),
+      image: _provider(url, _imgHeaders[url] ?? {...headers, 'Referer': _chapters[ch].url}),
       fit: BoxFit.contain,
       frameBuilder: (_, child, frame, sync) {
         // 仿真翻頁要等圖片出來再截圖
@@ -731,7 +884,7 @@ class _MangaPageState extends State<MangaPage> with WidgetsBindingObserver {
     for (final k in [i + 1, i + 2]) {
       if (k < flat.length) {
         final (ch, _, url) = flat[k];
-        precacheImage(_provider(url, _imgHeaders[url] ?? {...headers, 'Referer': widget.chapters[ch].url}), context)
+        precacheImage(_provider(url, _imgHeaders[url] ?? {...headers, 'Referer': _chapters[ch].url}), context)
             .ignore();
       }
     }
@@ -750,7 +903,7 @@ class _MangaPageState extends State<MangaPage> with WidgetsBindingObserver {
                         Text(_error!, textAlign: TextAlign.center, style: TextStyle(color: _dim)),
                         const SizedBox(height: 12),
                         AidokuErrorAction(
-                            error: _errorObj, retry: () => _append(_segments.isEmpty ? widget.index : _segments.last.chapter + 1)),
+                            error: _errorObj, retry: () => _append(_segments.isEmpty ? _current : _segments.last.chapter + 1)),
                       ]),
                     )
                   : !_autoNext
@@ -822,7 +975,7 @@ class _MangaPageState extends State<MangaPage> with WidgetsBindingObserver {
     if (flat.isEmpty || _flatIndex >= flat.length) return const SizedBox.shrink();
     final (ch, i, _) = flat[_flatIndex];
     final seg = _segments.where((s) => s.chapter == ch).firstOrNull;
-    return _counter(widget.chapters[ch].title, i + 1, seg?.images.length ?? 0);
+    return _counter(_chapters[ch].title, i + 1, seg?.images.length ?? 0);
   }
 
   /// 上下捲動模式的頁碼
@@ -831,6 +984,6 @@ class _MangaPageState extends State<MangaPage> with WidgetsBindingObserver {
     if (at == null || _menu) return const SizedBox.shrink();
     final seg = _segments.where((s) => s.chapter == at.$1).firstOrNull;
     if (seg == null) return const SizedBox.shrink();
-    return _counter(widget.chapters[at.$1].title, at.$2 + 1, seg.images.length);
+    return _counter(_chapters[at.$1].title, at.$2 + 1, seg.images.length);
   }
 }
