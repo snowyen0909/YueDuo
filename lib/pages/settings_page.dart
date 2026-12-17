@@ -126,6 +126,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 () => Navigator.push(context, MaterialPageRoute(builder: (_) => const TtsVoicesPage()))),
             _row(Icons.notes, '淨化規則', '${ReplaceRules.instance.rules.where((r) => r.isEnabled).length} 條',
                 () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ReplaceRulesPage()))),
+            _row(Icons.format_list_numbered, 'TXT 目錄規則', '', () => Navigator.push(context, MaterialPageRoute(builder: (_) => const TxtTocRulesPage()))),
             _row(Icons.space_dashboard_outlined, '調整導覽列', '',
                 () => Navigator.push(context, MaterialPageRoute(builder: (_) => const NavTabsPage()))),
           ]),
@@ -315,12 +316,6 @@ class _SettingsPageState extends State<SettingsPage> {
           ]),
           const SectionTitle('閱讀紀錄與書架'),
           GroupCard(children: [
-            ListTile(
-              leading: const Icon(Icons.format_list_numbered),
-              title: const Text('TXT 目錄規則'),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const TxtTocRulesPage())),
-            ),
             SwitchListTile(
               secondary: const Icon(Icons.library_add_outlined),
               title: const Text('退出時詢問加入書架'),
