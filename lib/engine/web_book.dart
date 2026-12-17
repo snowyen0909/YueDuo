@@ -256,11 +256,12 @@ class WebBook {
       final res = await _fetch(url, book: book, throwOnHttpError: !jsRule, sourceRegex: sr.isEmpty ? null : sr);
       final (text, next) = await JsEngine.run(() {
         final ar = _rule(res.body, res.url, book: book, chapter: chapter);
-        final t = (source.type == 1 || source.type == 4)
+        final isMedia = source.type == 1 || source.type == 4 || book?.type == 1 || book?.type == 4;
+        final t = isMedia
             ? ar.getString(r['content'] ?? '', isUrl: true)
             : _absolutizeImages(ar.getString(r['content'] ?? ''), res.url);
         final nextRule = r['nextContentUrl'] ?? '';
-        final n = nextRule.isEmpty || source.type == 1 || source.type == 4 ? '' : ar.getString(nextRule, isUrl: true);
+        final n = nextRule.isEmpty || isMedia ? '' : ar.getString(nextRule, isUrl: true);
         return (t, n);
       });
       parts.add(text);

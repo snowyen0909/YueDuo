@@ -10,6 +10,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../engine/analyze_url.dart';
 import '../engine/cookie_store.dart';
+import '../engine/js_engine.dart';
 import '../services/debug_log.dart';
 import '../services/reading_stats.dart';
 
@@ -103,6 +104,7 @@ class _AudioPageState extends State<AudioPage> with WidgetsBindingObserver {
   double _speed = 1.0;
   bool _readyForSave = false;
   int _lastSavedSec = -1;
+  double? _draggingMs;
   final _subs = <StreamSubscription>[];
 
   late Book _book = widget.book;
@@ -180,6 +182,9 @@ class _AudioPageState extends State<AudioPage> with WidgetsBindingObserver {
       _log('播放中錯誤：$e');
       if (mounted) setState(() => _error = friendlyAudioError(e));
     }));
+    _subs.add(_player.durationStream.listen((_) {
+      if (mounted) setState(() {});
+    }));
     _subs.add(_player.processingStateStream.listen((st) => DebugLog.add('聽書', '播放器狀態：${st.name}')));
     _play(_ci, resume: _ci == book.durChapterIndex);
   }
@@ -226,7 +231,7 @@ class _AudioPageState extends State<AudioPage> with WidgetsBindingObserver {
   }
 
   /// 直接串流不行時：用 App 自己的連線（帶書源的標頭與 Cookie）下載整個檔案再播
-  Future<String> _downloadTo(Uri uri, Map<String, String> h, int ci) async {
+  Future<String> _downloadTo(Uri uri, Map<String, String> h, int ci, {bool showProgress = true}) async {
     final dir = await getTemporaryDirectory();
     var ext = RegExp(r'\.(mp3|m4a|m4s|aac|mp4|ogg|opus|flac|wav)$', caseSensitive: false).firstMatch(uri.path)?.group(1)?.toLowerCase() ?? 'mp3';
     if (ext == 'm4s' || ext == 'mp4') ext = 'm4a'; // B 站的 .m4s 是 MP4 容器的音訊
@@ -241,7 +246,7 @@ class _AudioPageState extends State<AudioPage> with WidgetsBindingObserver {
     await for (final chunk in resp.stream) {
       sink.add(chunk);
       got += chunk.length;
-      if (mounted && total > 0) setState(() => _download = got / total);
+      if (showProgress && mounted && total > 0) setState(() => _download = got / total);
       if (!mounted || _ci != ci) {
         await sink.close();
         throw Exception('已切換章節');
@@ -283,6 +288,12 @@ class _AudioPageState extends State<AudioPage> with WidgetsBindingObserver {
       }
       if (raw == null || raw.trim().isEmpty) raw = await BookCache.getContent(book, ch);
       if (raw == null || raw.trim().isEmpty) {
+        final recent = JsEngine.instance.logs;
+        if (recent.isNotEmpty) {
+          for (final line in recent.skip(recent.length > 6 ? recent.length - 6 : 0)) {
+            _log('JS：$line');
+          }
+        }
         throw fetchError ?? Exception(source == null ? '找不到書源' : '沒有取得音訊網址');
       }
       _log('書源回傳：${raw.length > 300 ? '${raw.substring(0, 300)}…' : raw}');
@@ -311,11 +322,13 @@ class _AudioPageState extends State<AudioPage> with WidgetsBindingObserver {
       ];
       Object? last;
       var ok = false;
+      var usedFile = false;
       for (final (name, run) in attempts) {
         try {
           await run().timeout(name == '下載後播放' ? const Duration(minutes: 5) : const Duration(seconds: 25));
           _log('$name：成功');
           ok = true;
+          usedFile = name == '下載後播放';
           break;
         } catch (e) {
           last = e;
@@ -337,6 +350,11 @@ class _AudioPageState extends State<AudioPage> with WidgetsBindingObserver {
       _lastSavedSec = targetMs ~/ 1000;
       _saveProgress(posMs: targetMs);
       _player.play();
+      // iOS AVPlayer 對部分沒有 Content-Length 的串流回報總長 00:00 且無法拖動進度條：
+      // 播起來後若仍沒有總長，背景下載為本機暫存檔並無縫切換，就能顯示真實總長度與拖曳進度
+      if (!usedFile) {
+        _upgradeStreamDuration(uri, full, i);
+      }
     } catch (e) {
       _log('錯誤：$e');
       _error = friendlyAudioError(e);
@@ -346,6 +364,38 @@ class _AudioPageState extends State<AudioPage> with WidgetsBindingObserver {
         _loading = false;
         _download = null;
       });
+    }
+  }
+
+  /// 串流成功但 iOS 未取得總時長（進度條卡 00:00）時，背景下載完無縫切成本機播放以取得總長度
+  Future<void> _upgradeStreamDuration(Uri uri, Map<String, String> headers, int ci) async {
+    final startedAt = DateTime.now();
+    await Future<void>.delayed(const Duration(seconds: 2));
+    if (!mounted || _ci != ci) return;
+    final curDur = _player.duration;
+    if (curDur != null && curDur.inSeconds > 0) return;
+    _log('串流未提供總時長，背景快取以啟用進度條');
+    try {
+      final path = await _downloadTo(uri, headers, ci, showProgress: false);
+      if (!mounted || _ci != ci) return;
+      final nowDur = _player.duration;
+      if (nowDur != null && nowDur.inSeconds > 0) return;
+      final wasPlaying = _player.playing;
+      final curPos = _player.position > Duration.zero
+          ? _player.position
+          : DateTime.now().difference(startedAt);
+      final newDur = await _player.setFilePath(path);
+      if (!mounted || _ci != ci) return;
+      final seekTo = (newDur != null && curPos > newDur - const Duration(seconds: 1))
+          ? Duration.zero
+          : curPos;
+      if (seekTo > Duration.zero) await _player.seek(seekTo);
+      await _player.setSpeed(_speed);
+      if (wasPlaying) _player.play();
+      if (mounted) setState(() => _download = null);
+    } catch (e) {
+      _log('背景快取略過：$e');
+      if (mounted) setState(() => _download = null);
     }
   }
 
@@ -450,18 +500,28 @@ class _AudioPageState extends State<AudioPage> with WidgetsBindingObserver {
           StreamBuilder<Duration>(
             stream: _player.positionStream,
             builder: (_, snap) {
-              final pos = snap.data ?? Duration.zero;
-              final dur = _player.duration ?? Duration.zero;
+              final rawPos = snap.data ?? _player.position;
+              final pos = _draggingMs != null ? Duration(milliseconds: _draggingMs!.round()) : rawPos;
+              final dur = _player.duration;
+              final hasDur = dur != null && dur.inMilliseconds > 0;
+              final maxMs = hasDur ? dur.inMilliseconds.toDouble() : 1.0;
+              final valMs = hasDur ? pos.inMilliseconds.clamp(0, dur.inMilliseconds).toDouble() : 0.0;
               return Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 24),
                 child: Column(children: [
                   Slider(
-                    value: pos.inMilliseconds.clamp(0, dur.inMilliseconds).toDouble(),
-                    max: dur.inMilliseconds.toDouble().clamp(1, double.infinity),
-                    onChanged: (v) => _player.seek(Duration(milliseconds: v.round())),
-                    onChangeEnd: (v) => _saveProgress(posMs: v.round()),
+                    value: valMs,
+                    max: maxMs,
+                    onChanged: hasDur ? (v) => setState(() => _draggingMs = v) : null,
+                    onChangeEnd: hasDur
+                        ? (v) {
+                            setState(() => _draggingMs = null);
+                            _player.seek(Duration(milliseconds: v.round()));
+                            _saveProgress(posMs: v.round());
+                          }
+                        : null,
                   ),
-                  Row(children: [Text(_fmt(pos)), const Spacer(), Text(_fmt(_player.duration))]),
+                  Row(children: [Text(_fmt(pos)), const Spacer(), Text(hasDur ? _fmt(dur) : '--:--')]),
                 ]),
               );
             },
