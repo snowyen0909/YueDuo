@@ -180,6 +180,17 @@ class _ListenPageState extends State<ListenPage> {
                     },
                   ),
               ]),
+              SwitchListTile(
+                contentPadding: const EdgeInsets.symmetric(horizontal: 20),
+                secondary: const Icon(Icons.music_note_outlined),
+                title: const Text('與背景音樂同時播放'),
+                subtitle: const Text('可邊放音樂邊聽書'),
+                value: store.getB('ttsMixWithOthers'),
+                onChanged: (v) async {
+                  await store.set('ttsMixWithOthers', v);
+                  await aloud.applyAudioMix();
+                },
+              ),
               TextButton(
                 onPressed: () async {
                   await store.set('ttsRate', 0.5);
@@ -358,6 +369,30 @@ class _ListenPageState extends State<ListenPage> {
                 Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
                   action(Icons.timer_outlined, _sleepLabel, _sleepSheet),
                   action(Icons.speed, '${(AppStore.instance.getD('ttsRate') / 0.5).toStringAsFixed(1)}x', _speedSheet),
+                  ListenableBuilder(
+                    listenable: AppStore.instance,
+                    builder: (_, __) {
+                      final mix = AppStore.instance.getB('ttsMixWithOthers');
+                      return InkWell(
+                        borderRadius: BorderRadius.circular(12),
+                        onTap: () async {
+                          final next = !mix;
+                          await AppStore.instance.set('ttsMixWithOthers', next);
+                          await aloud.applyAudioMix();
+                          if (mounted) toast(context, next ? '已開啟：可與背景音樂同時播放' : '已關閉與背景音樂混音');
+                        },
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                          child: Column(mainAxisSize: MainAxisSize.min, children: [
+                            Icon(mix ? Icons.music_note : Icons.music_off_outlined,
+                                color: mix ? const Color(0xFF7CB8FF) : fg.withValues(alpha: 0.85), size: 26),
+                            const SizedBox(height: 6),
+                            Text('背景混音', style: TextStyle(color: mix ? const Color(0xFF7CB8FF) : dim, fontSize: 12)),
+                          ]),
+                        ),
+                      );
+                    },
+                  ),
                   action(Icons.format_list_bulleted, '章節', _chapterSheet),
                   action(Icons.article_outlined, '原文', _openText),
                 ]),
