@@ -9,7 +9,9 @@ import 'package:flutter/services.dart';
 
 import '../models/book_source.dart';
 import '../services/backup.dart';
+import '../services/deep_link.dart' show showImportPreview;
 import '../store.dart';
+import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'cookie_page.dart';
 import 'login_page.dart';
@@ -142,19 +144,31 @@ class _SourcesPageState extends State<SourcesPage> {
 
   // ───────────────────────── 匯入 ─────────────────────────
 
-  Future<void> _import(Future<int> Function() job) async {
+  Future<void> _confirmAndImport(Future<List<BookSource>> Function() load) async {
     showDialog(context: context, barrierDismissible: false, builder: (_) => const Center(child: CircularProgressIndicator()));
+    List<BookSource> list;
     try {
-      final n = await job();
-      if (mounted) {
-        Navigator.pop(context);
-        toast(context, '匯入 $n 個書源');
-      }
+      list = await load();
     } catch (e) {
       if (mounted) {
         Navigator.pop(context);
-        toast(context, '匯入失敗：$e');
+        toast(context, '匯入失敗：${friendlyError(e)}');
       }
+      return;
+    }
+    if (!mounted) return;
+    Navigator.pop(context);
+    if (list.isEmpty) {
+      toast(context, '沒有找到書源');
+      return;
+    }
+    final ok = await showImportPreview(context, list, const []);
+    if (ok != true || !mounted) return;
+    try {
+      final n = await store.importBookSources(list);
+      if (mounted) toast(context, '匯入 $n 個書源');
+    } catch (e) {
+      if (mounted) toast(context, '匯入失敗：${friendlyError(e)}');
     }
   }
 
@@ -166,13 +180,16 @@ class _SourcesPageState extends State<SourcesPage> {
       allowMultiple: true,
     );
     if (r == null || r.files.isEmpty) return;
-    await _import(() async {
-      var n = 0;
+    await _confirmAndImport(() async {
+      final out = <BookSource>[];
       for (final f in r.files) {
         final bytes = f.bytes;
-        if (bytes != null) n += await store.importSourceBytes(bytes);
+        if (bytes == null) continue;
+        final text = utf8.decode(bytes, allowMalformed: true).replaceFirst('﻿', '');
+        out.addAll(BookSource.parseList(text));
       }
-      return n;
+      if (out.isEmpty) throw const FormatException('檔案裡沒有找到書源（需要 Legado 書源 JSON）');
+      return out;
     });
   }
 
@@ -191,11 +208,13 @@ class _SourcesPageState extends State<SourcesPage> {
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(c), child: const Text('取消')),
-          FilledButton(onPressed: () => Navigator.pop(c, ctrl.text), child: const Text('匯入')),
+          FilledButton(onPressed: () => Navigator.pop(c, ctrl.text), child: const Text('下一步')),
         ],
       ),
     );
-    if (text != null && text.trim().isNotEmpty) await _import(() => store.importSources(text));
+    if (text != null && text.trim().isNotEmpty) {
+      await _confirmAndImport(() => store.parseSourceInput(text));
+    }
   }
 
   Future<void> _importClipboard() async {
@@ -205,7 +224,7 @@ class _SourcesPageState extends State<SourcesPage> {
       if (mounted) toast(context, '剪貼簿是空的');
       return;
     }
-    await _import(() => store.importSources(text));
+    await _confirmAndImport(() => store.parseSourceInput(text));
   }
 
   void _importMenu() {

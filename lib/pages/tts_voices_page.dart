@@ -10,6 +10,7 @@ import '../services/debug_log.dart';
 import '../tts/azure_tts.dart';
 import '../tts/edge_tts.dart';
 import '../tts/offline_voices.dart';
+import '../tts/read_aloud.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 
@@ -276,6 +277,18 @@ class _TtsVoicesPageState extends State<TtsVoicesPage> {
                   Text('解壓縮並載入模型中…大檔案需要一點時間'),
                 ]),
               ),
+            const SectionTitle('播放模式'),
+            GroupCard(children: [
+              SwitchListTile(
+                title: const Text('與背景音樂同時播放'),
+                subtitle: const Text('可邊放音樂邊聽書'),
+                value: store.getB('ttsMixWithOthers'),
+                onChanged: (v) async {
+                  await store.set('ttsMixWithOthers', v);
+                  await ReadAloud.instance.applyAudioMix();
+                },
+              ),
+            ]),
             const SectionTitle('使用中的聲音'),
             GroupCard(children: [
               RadioListTile<String>(

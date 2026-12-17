@@ -81,6 +81,7 @@ class AidokuRepoSource {
   final List<String> languages;
   final int contentRating; // 0 安全 1 含暗示 2 成人
   final String repoUrl;
+  final bool legacy;
 
   AidokuRepoSource({
     required this.id,
@@ -93,7 +94,17 @@ class AidokuRepoSource {
     this.baseUrl,
     this.minAppVersion,
     this.contentRating = 0,
+    this.legacy = false,
   });
+
+  static bool _isLegacyMinApp(String? v) {
+    if (v == null || v.isEmpty) return false;
+    final m = RegExp(r'^(\d+)\.(\d+)').firstMatch(v.trim());
+    if (m == null) return false;
+    final major = int.tryParse(m.group(1)!) ?? 0;
+    final minor = int.tryParse(m.group(2)!) ?? 0;
+    return major == 0 && minor < 7;
+  }
 
   static AidokuRepoSource fromJson(Map j, String repoUrl) {
     final base = Uri.parse(repoUrl);
@@ -103,6 +114,10 @@ class AidokuRepoSource {
     }
 
     final langs = (j['languages'] as List?)?.map((e) => '$e').toList() ?? [if (j['lang'] != null) '${j['lang']}'];
+    final hasNewDownload = j['downloadURL'] is String && (j['downloadURL'] as String).isNotEmpty;
+    final hasLegacyFile = j['file'] is String && (j['file'] as String).isNotEmpty;
+    final minVer = j['minAppVersion'] as String?;
+    final isLegacy = (!hasNewDownload && hasLegacyFile) || (!hasNewDownload && _isLegacyMinApp(minVer));
     return AidokuRepoSource(
       id: '${j['id']}',
       name: '${j['name'] ?? j['id']}',
@@ -112,8 +127,9 @@ class AidokuRepoSource {
       iconUrl: rel(j['iconURL'] as String?, '') ?? rel(j['icon'] as String?, 'icons/'),
       downloadUrl: rel(j['downloadURL'] as String?, '') ?? rel(j['file'] as String?, 'sources/'),
       baseUrl: j['baseURL'] as String?,
-      minAppVersion: j['minAppVersion'] as String?,
+      minAppVersion: minVer,
       contentRating: (j['contentRating'] as num?)?.toInt() ?? (j['nsfw'] as num?)?.toInt() ?? 0,
+      legacy: isLegacy,
     );
   }
 }
@@ -268,11 +284,15 @@ class AidokuManager extends ChangeNotifier {
     if (resp.statusCode != 200) throw Exception('讀取書源清單失敗（HTTP ${resp.statusCode}）');
     final data = jsonDecode(utf8.decode(resp.bodyBytes));
     if (data is Map && data['sources'] is List) {
-      return AidokuRepo(u, '${data['name'] ?? u}',
-          (data['sources'] as List).whereType<Map>().map((e) => AidokuRepoSource.fromJson(e, u)).toList());
+      final list = (data['sources'] as List)
+          .whereType<Map>()
+          .map((e) => AidokuRepoSource.fromJson(e, u))
+          .where((s) => !s.legacy)
+          .toList();
+      return AidokuRepo(u, '${data['name'] ?? u}', list);
     }
     if (data is List) {
-      return AidokuRepo(u, '舊版書源清單', data.whereType<Map>().map((e) => AidokuRepoSource.fromJson(e, u)).toList());
+      throw Exception('這是舊版（Aidoku 0.6 以前）的書源清單，已不支援導入');
     }
     throw Exception('看不懂這個書源清單');
   }

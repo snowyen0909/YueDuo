@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../aidoku/aidoku_manager.dart';
 import '../aidoku/image_provider.dart' show AidokuNetImage;
 import '../services/book_cache.dart';
+import '../services/cover_cache.dart';
 
 import '../models/book.dart';
 import '../store.dart';
@@ -38,26 +39,36 @@ class BookCover extends StatelessWidget {
       }
     } else if (url.startsWith('http')) {
       final override = imageOverride?.call(url);
-      image = override != null
-          ? Image(
-              image: override,
-              fit: BoxFit.cover,
-              errorBuilder: (_, __, ___) => placeholder)
-          : aidoku != null
-              // Aidoku 書源：照書源的請求設定、用系統網路層下載（Cloudflare 才不會擋）
-              ? Image(
-                  image: AidokuNetImage(aidoku.id, url),
-                  fit: BoxFit.cover,
-                  errorBuilder: (_, __, ___) => placeholder,
-                  frameBuilder: (_, child, frame, sync) => frame == null && !sync ? placeholder : child,
-                )
-              : Image.network(
-                  url,
-                  headers: {...headers, 'Referer': book.bookUrl},
-                  fit: BoxFit.cover,
-                  errorBuilder: (_, __, ___) => placeholder,
-                  loadingBuilder: (_, child, p) => p == null ? child : placeholder,
-                );
+      if (override != null) {
+        image = Image(
+            image: override,
+            fit: BoxFit.cover,
+            errorBuilder: (_, __, ___) => placeholder);
+      } else if (AppStore.instance.inShelf(book)) {
+        // 書架上的書：封面快取到本機磁碟，之後秒開且離線也看得到
+        image = _CachedCoverImage(
+          url: url,
+          headers: {...headers, if (aidoku == null) 'Referer': book.bookUrl},
+          aidokuId: aidoku?.id,
+          placeholder: placeholder,
+        );
+      } else if (aidoku != null) {
+        // Aidoku 書源：照書源的請求設定、用系統網路層下載（Cloudflare 才不會擋）
+        image = Image(
+          image: AidokuNetImage(aidoku.id, url),
+          fit: BoxFit.cover,
+          errorBuilder: (_, __, ___) => placeholder,
+          frameBuilder: (_, child, frame, sync) => frame == null && !sync ? placeholder : child,
+        );
+      } else {
+        image = Image.network(
+          url,
+          headers: {...headers, 'Referer': book.bookUrl},
+          fit: BoxFit.cover,
+          errorBuilder: (_, __, ___) => placeholder,
+          loadingBuilder: (_, child, p) => p == null ? child : placeholder,
+        );
+      }
     }
     return Container(
       width: width,
@@ -346,4 +357,64 @@ class MaxWidth extends StatelessWidget {
   @override
   Widget build(BuildContext context) =>
       Align(alignment: Alignment.topCenter, child: ConstrainedBox(constraints: BoxConstraints(maxWidth: max), child: child));
+}
+
+/// 書架封面磁碟快取顯示元件：命中本機快取時同步秒開，未命中則背景下載存檔後顯示
+class _CachedCoverImage extends StatefulWidget {
+  final String url;
+  final Map<String, String> headers;
+  final String? aidokuId;
+  final Widget placeholder;
+  const _CachedCoverImage({
+    required this.url,
+    required this.headers,
+    required this.aidokuId,
+    required this.placeholder,
+  });
+
+  @override
+  State<_CachedCoverImage> createState() => _CachedCoverImageState();
+}
+
+class _CachedCoverImageState extends State<_CachedCoverImage> {
+  File? _file;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(covariant _CachedCoverImage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.url != widget.url || oldWidget.aidokuId != widget.aidokuId) {
+      _load();
+    }
+  }
+
+  void _load() {
+    final hit = CoverCache.instance.peek(widget.url);
+    _file = hit;
+    if (hit != null) return;
+    final url = widget.url;
+    CoverCache.instance
+        .getOrFetch(url, headers: widget.headers, aidokuId: widget.aidokuId)
+        .then((f) {
+      if (mounted && widget.url == url && f != null) {
+        setState(() => _file = f);
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final f = _file;
+    if (f == null) return widget.placeholder;
+    return Image.file(
+      f,
+      fit: BoxFit.cover,
+      errorBuilder: (_, __, ___) => widget.placeholder,
+    );
+  }
 }

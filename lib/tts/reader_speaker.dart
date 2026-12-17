@@ -39,6 +39,9 @@ abstract class ReaderSpeaker {
   /// 換章載入時先撐住聲音（播靜音），避免在背景被 iOS 暫停
   Future<void> hold() async {}
 
+  /// 套用音訊混音設定（例如開關「與背景音樂同時播放」）
+  Future<void> applyAudioSession() async {}
+
   void dispose() {}
 
   /// 依設定建立：ttsVoice 為空＝系統語音，edge:/azure: 為線上語音，其餘為離線聲音 ID
@@ -64,6 +67,24 @@ class SystemSpeaker extends ReaderSpeaker {
   /// 在背景或鎖定螢幕時，App 只要一停下聲音就可能被 iOS 暫停，排好佇列才能一直唸下去。
   final _queued = <String>[];
 
+  @override
+  Future<void> applyAudioSession() async {
+    try {
+      final mix = AppStore.instance.getB('ttsMixWithOthers');
+      await _tts.setIosAudioCategory(
+        IosTextToSpeechAudioCategory.playback,
+        [
+          if (mix) IosTextToSpeechAudioCategoryOptions.mixWithOthers,
+          IosTextToSpeechAudioCategoryOptions.allowBluetoothA2DP,
+          IosTextToSpeechAudioCategoryOptions.allowAirPlay,
+        ],
+        IosTextToSpeechAudioMode.spokenAudio,
+      );
+    } catch (e) {
+      DebugLog.add('系統語音', '套用音訊分類失敗：$e');
+    }
+  }
+
   Future<void> _init() async {
     if (_ready) return;
     _ready = true;
@@ -71,11 +92,7 @@ class SystemSpeaker extends ReaderSpeaker {
       await _tts.setSharedInstance(true);
       // flutter_tts 預設每唸完一句就把音訊工作階段關掉；在背景時一關掉 iOS 就會暫停 App，之後也開不回來
       await _tts.autoStopSharedSession(false);
-      // 不和其他 App 混音（跟 Podcast、有聲書 App 一樣），背景播放最穩定
-      await _tts.setIosAudioCategory(IosTextToSpeechAudioCategory.playback, [
-        IosTextToSpeechAudioCategoryOptions.allowBluetoothA2DP,
-        IosTextToSpeechAudioCategoryOptions.allowAirPlay,
-      ], IosTextToSpeechAudioMode.spokenAudio);
+      await applyAudioSession();
       await _tts.setLanguage('zh-TW');
       await _tts.setSpeechRate(AppStore.instance.getD('ttsRate'));
       await _tts.setPitch(AppStore.instance.getD('ttsPitch'));

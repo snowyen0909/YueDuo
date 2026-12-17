@@ -48,6 +48,20 @@ class _AidokuSourcesPageState extends State<AidokuSourcesPage> {
   Future<void> _install(AidokuRepoSource s) async {
     final url = s.downloadUrl;
     if (url == null) return;
+    final inst = mgr.byId(s.id);
+    final action = inst == null ? '安裝' : '更新';
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (d) => AlertDialog(
+        title: Text('$action書源？'),
+        content: Text('確定要$action「${s.name}」（v${s.version}）？'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('取消')),
+          FilledButton(onPressed: () => Navigator.pop(d, true), child: Text(action)),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
     setState(() => _installing.add(s.id));
     try {
       final r = await mgr.installFromUrl(url);
@@ -62,7 +76,19 @@ class _AidokuSourcesPageState extends State<AidokuSourcesPage> {
   Future<void> _installFile() async {
     final r = await FilePicker.pickFiles(type: FileType.any, withData: true);
     final f = r?.files.firstOrNull;
-    if (f == null) return;
+    if (f == null || !mounted) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (d) => AlertDialog(
+        title: const Text('導入書源？'),
+        content: Text('確定要導入「${f.name}」？'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('取消')),
+          FilledButton(onPressed: () => Navigator.pop(d, true), child: const Text('導入')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
     try {
       final bytes = f.bytes ?? await File(f.path!).readAsBytes();
       final s = await mgr.installBytes(bytes);

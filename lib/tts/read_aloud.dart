@@ -236,12 +236,34 @@ class ReadAloud extends ChangeNotifier {
     _tts = t;
   }
 
+  Future<void> applyAudioMix() async {
+    if (!active) return;
+    await _activate();
+    await _tts?.applyAudioSession();
+  }
+
   Future<void> _activate() async {
     try {
       final s = await AudioSession.instance;
-      await s.configure(const AudioSessionConfiguration.speech());
+      final mix = AppStore.instance.getB('ttsMixWithOthers');
+      if (mix) {
+        await s.configure(AudioSessionConfiguration(
+          avAudioSessionCategory: AVAudioSessionCategory.playback,
+          avAudioSessionCategoryOptions: AVAudioSessionCategoryOptions.mixWithOthers |
+              AVAudioSessionCategoryOptions.allowBluetoothA2dp |
+              AVAudioSessionCategoryOptions.allowAirPlay,
+          avAudioSessionMode: AVAudioSessionMode.spokenAudio,
+          androidAudioAttributes: const AndroidAudioAttributes(
+            contentType: AndroidAudioContentType.speech,
+            usage: AndroidAudioUsage.media,
+          ),
+          androidAudioFocusGainType: AndroidAudioFocusGainType.gainTransientMayDuck,
+        ));
+      } else {
+        await s.configure(const AudioSessionConfiguration.speech());
+      }
       final ok = await s.setActive(true);
-      DebugLog.add('session', ok ? '已啟用' : '啟用被拒絕');
+      DebugLog.add('session', '${ok ? '已啟用' : '啟用被拒絕'}${mix ? '（混音）' : ''}');
     } catch (e) {
       DebugLog.add('session', '啟用失敗：$e');
     }
@@ -262,6 +284,8 @@ class ReadAloud extends ChangeNotifier {
   }
 
   Future<void> _onInterruption(AudioInterruptionEvent e) async {
+    // 混音模式下允許與其他音樂 App 同時播放，不因其他音訊來源而暫停
+    if (AppStore.instance.getB('ttsMixWithOthers')) return;
     if (e.begin) {
       if ((e.type == AudioInterruptionType.pause || e.type == AudioInterruptionType.unknown) && active && !paused) {
         DebugLog.add('朗讀', '音訊中斷，暫停朗讀（${e.type.name}）');

@@ -46,6 +46,7 @@ class AppStore extends ChangeNotifier {
     'ttsRate': 0.5,
     'ttsPitch': 1.0,
     'ttsVolume': 1.0,
+    'ttsMixWithOthers': false,
     'themeMode': 'system', // system / light / dark
     'shelfLayout': 'grid', // grid / list
     'webdavUrl': '',
@@ -200,8 +201,8 @@ class AppStore extends ChangeNotifier {
 
   // ───────────────────────── 匯入書源 ─────────────────────────
 
-  /// 匯入書源：可以是 JSON 文字、網址或 legado:// 匯入連結。回傳新增/更新的數量。
-  Future<int> importSources(String input) async {
+  /// 僅解析書源輸入（JSON 文字、網址或 legado:// 連結），不直接寫入，供導入前確認預覽用。
+  Future<List<BookSource>> parseSourceInput(String input) async {
     var text = input.trim();
     if (text.startsWith('legado://') || text.startsWith('yuedu://')) {
       final src = Uri.tryParse(text)?.queryParameters['src'];
@@ -213,8 +214,28 @@ class AppStore extends ChangeNotifier {
       }).timeout(const Duration(seconds: 30));
       text = utf8.decode(res.bodyBytes, allowMalformed: true);
     }
-    return importSourceText(text);
+    final list = BookSource.parseList(text);
+    if (list.isEmpty) {
+      throw const FormatException('檔案裡沒有找到書源（需要 Legado 書源 JSON）');
+    }
+    return list;
   }
+
+  /// 直接寫入已解析的書源清單（同網址覆蓋）。
+  Future<int> importBookSources(List<BookSource> list) async {
+    if (list.isEmpty) {
+      throw const FormatException('檔案裡沒有找到書源（需要 Legado 書源 JSON）');
+    }
+    for (final s in list) {
+      final i = sources.indexWhere((e) => e.url == s.url);
+      i >= 0 ? sources[i] = s : sources.add(s);
+    }
+    await saveSources();
+    return list.length;
+  }
+
+  /// 匯入書源：可以是 JSON 文字、網址或 legado:// 匯入連結。回傳新增/更新的數量。
+  Future<int> importSources(String input) async => importBookSources(await parseSourceInput(input));
 
   /// 從本機檔案內容匯入（.json / .txt，可含 BOM）。
   Future<int> importSourceBytes(List<int> bytes) => importSourceText(
