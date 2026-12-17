@@ -15,10 +15,11 @@ void main() {
   });
 
   test('導覽列順序：照使用者排的，缺的補在後面，書架與我的不能隱藏', () async {
-    expect(visibleTabs(), defaultTabOrder);
+    // 閱讀統計不放在導覽列（從「我的」進入）
+    expect(visibleTabs(), defaultTabOrder.where((i) => i != 4).toList());
     await AppStore.instance.set('tabOrder', [5, 4, 0]);
     await AppStore.instance.set('hiddenTabs', [0, 5, 2]);
-    expect(visibleTabs(), [5, 4, 0, 6, 1, 3]);
+    expect(visibleTabs(), [5, 0, 6, 1, 3]);
   });
 
   testWidgets('拖曳排序的頁面畫得出來，開關會隱藏分頁', (t) async {

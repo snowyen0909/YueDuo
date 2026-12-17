@@ -128,7 +128,11 @@ class CurlPagerState extends State<CurlPager> with SingleTickerProviderStateMixi
   void _update(Offset p) {
     _pos = Offset(p.dx, p.dy.clamp(0.0, 1.0));
     final d = _start - _pos;
-    if (d.distance > 0.001) _dir = d / d.distance;
+    if (d.distance > 0.001) {
+      // 雙頁：紙繞書脊翻，捲曲軸不要斜太多
+      final v = widget.book ? Offset(d.dx, d.dy * 0.35) : d;
+      _dir = v / v.distance;
+    }
     _progress = (_reverse ? _pos.dx - _start.dx : _start.dx - _pos.dx).clamp(0.0, 1.0);
     setState(() {});
   }
@@ -161,7 +165,7 @@ class CurlPagerState extends State<CurlPager> with SingleTickerProviderStateMixi
     if (_curling || _anim.isAnimating) return;
     if (reverse ? !hasPrev : !hasNext) return;
     final target = reverse ? _page - 1 : _page + 1;
-    if (widget.book) {
+    if (widget.book && _shader == null) {
       _begin(reverse, 0.5);
       _animateEnd(true);
       return;
@@ -207,7 +211,9 @@ class CurlPagerState extends State<CurlPager> with SingleTickerProviderStateMixi
       }
 
       final target = _reverse ? _page - 1 : _page + 1;
-      final showCurl = widget.book || (_curling && _shader != null && _images[_page] != null && _images[target] != null);
+      final shaderReady = _curling && _shader != null && _images[_page] != null && _images[target] != null;
+      // 雙頁：有著色器就用和單頁一樣的捲曲（只捲右半頁），沒有才退回轉動的紙
+      final showCurl = shaderReady || (widget.book && _shader == null);
 
       Widget pageAt(int i) => RepaintBoundary(key: _key(i), child: widget.itemBuilder(context, i));
 
@@ -249,12 +255,12 @@ class CurlPagerState extends State<CurlPager> with SingleTickerProviderStateMixi
           }
           _animateEnd(commit);
         },
-        child: widget.book ? _bookView(context, size) : Stack(fit: StackFit.expand, children: [
+        child: widget.book && _shader == null ? _bookView(context, size) : Stack(fit: StackFit.expand, children: [
           if (_page > 0) pageAt(_page - 1),
           if (_page < widget.itemCount - 1) pageAt(_page + 1),
           // 翻頁中把被捲走的那頁換到最上層的著色器畫面
-          Opacity(opacity: showCurl ? 0 : 1, child: pageAt(_page)),
-          if (showCurl)
+          Opacity(opacity: shaderReady ? 0 : 1, child: pageAt(_page)),
+          if (shaderReady)
             CustomPaint(
               size: size,
               painter: _CurlPainter(
@@ -264,6 +270,7 @@ class CurlPagerState extends State<CurlPager> with SingleTickerProviderStateMixi
                 pos: _pos,
                 dir: _dir,
                 reverse: _reverse,
+                spine: widget.book ? 0.5 : 0,
               ),
             ),
         ]),
@@ -367,7 +374,9 @@ class _CurlPainter extends CustomPainter {
   final Offset pos;
   final Offset dir;
   final bool reverse;
-  _CurlPainter({required this.shader, required this.current, required this.next, required this.pos, required this.dir, required this.reverse});
+  final double spine;
+  _CurlPainter(
+      {required this.shader, required this.current, required this.next, required this.pos, required this.dir, required this.reverse, this.spine = 0});
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -379,10 +388,12 @@ class _CurlPainter extends CustomPainter {
       ..setFloat(i++, pos.dy)
       ..setFloat(i++, dir.dx)
       ..setFloat(i++, dir.dy)
-      ..setFloat(i++, 0.08 * math.min(1, size.width / size.height * 2)) // 半徑
-      ..setFloat(i++, 0.15) // 陰影
-      ..setFloat(i++, 0.55) // 背面透明度
+      // 半徑：約一頁寬的 10%（雙頁時一頁只有一半寬）
+      ..setFloat(i++, 0.1 * (1 - spine))
+      ..setFloat(i++, 0.2) // 陰影
+      ..setFloat(i++, 0.8) // 單頁背面：反字只透出兩成
       ..setFloat(i++, reverse ? 1.0 : 0.0)
+      ..setFloat(i++, spine)
       ..setImageSampler(0, current)
       ..setImageSampler(1, next);
     canvas.drawRect(Offset.zero & size, Paint()..shader = shader);

@@ -7,8 +7,8 @@ import 'package:flutter/material.dart';
 
 import '../aidoku/aidoku_manager.dart';
 import '../aidoku/home.dart';
+import '../aidoku/image_provider.dart' show AidokuNetImage;
 import '../aidoku/models.dart';
-import '../engine/analyze_url.dart';
 import '../models/book.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
@@ -350,11 +350,7 @@ class _Placeholder extends StatelessWidget {
 Widget aidokuImage(InstalledAidoku s, String? url, {BoxFit fit = BoxFit.cover}) {
   if (url == null || url.isEmpty) return const ColoredBox(color: Color(0x22888888));
   final o = BookCover.imageOverride?.call(url);
-  final ImageProvider p = o ??
-      NetworkImage(url, headers: {
-        'User-Agent': AnalyzeUrl.defaultUA,
-        if (s.urls.isNotEmpty) 'Referer': s.urls.first,
-      });
+  final ImageProvider p = o ?? AidokuNetImage(s.id, url);
   return Image(
     image: p,
     fit: fit,

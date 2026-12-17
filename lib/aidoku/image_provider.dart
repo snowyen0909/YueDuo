@@ -69,3 +69,48 @@ Future<Uint8List> processedBytes(String sourceId, String url, Map<String, String
   } catch (_) {}
   return (null,);
 }
+
+/// Aidoku 書源的一般圖片（封面、漫畫頁、插圖）：用書源的請求設定（Referer 等）、
+/// 系統網路層和驗證後的 Cookie／UA 下載，不會被 Cloudflare 當成機器人擋掉。
+class AidokuNetImage extends ImageProvider<AidokuNetImage> {
+  final String sourceId;
+  final String url;
+  final Map<String, String> headers;
+
+  /// 先問書源這張圖要帶什麼標頭（get_image_request）
+  final bool askSource;
+  const AidokuNetImage(this.sourceId, this.url, {this.headers = const {}, this.askSource = true});
+
+  @override
+  Future<AidokuNetImage> obtainKey(ImageConfiguration configuration) => SynchronousFuture(this);
+
+  @override
+  ImageStreamCompleter loadImage(AidokuNetImage key, ImageDecoderCallback decode) =>
+      MultiFrameImageStreamCompleter(codec: _load(decode), scale: 1, debugLabel: url);
+
+  Future<ui.Codec> _load(ImageDecoderCallback decode) async {
+    var h = headers;
+    if (askSource) {
+      try {
+        final rt = await AidokuManager.instance.runtime(sourceId);
+        if (rt.has('get_image_request')) {
+          final (_, hh) = await rt.imageRequest(url, null);
+          h = {...hh, ...headers};
+        }
+      } catch (_) {}
+    }
+    if (!h.keys.any((k) => k.toLowerCase() == 'referer')) {
+      final s = AidokuManager.instance.byId(sourceId);
+      if (s != null && s.urls.isNotEmpty) h = {...h, 'Referer': '${s.urls.first}/'};
+    }
+    final resp = await AidokuManager.fetch(url, h);
+    if (resp.statusCode >= 400 || resp.bodyBytes.isEmpty) throw Exception('圖片下載失敗（HTTP ${resp.statusCode}）');
+    return decode(await ui.ImmutableBuffer.fromUint8List(resp.bodyBytes));
+  }
+
+  @override
+  bool operator ==(Object other) => other is AidokuNetImage && other.sourceId == sourceId && other.url == url;
+
+  @override
+  int get hashCode => Object.hash('net', sourceId, url);
+}

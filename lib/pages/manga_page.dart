@@ -496,6 +496,10 @@ class _MangaPageState extends State<MangaPage> {
     if (_process.containsKey(url) && book.origin.startsWith(aidokuOriginPrefix)) {
       return AidokuProcessedImage(book.origin.substring(aidokuOriginPrefix.length), url, headers, _process[url]);
     }
+    if (book.origin.startsWith(aidokuOriginPrefix)) {
+      // 書源已經給好標頭了（get_image_request），用系統網路層下載
+      return AidokuNetImage(book.origin.substring(aidokuOriginPrefix.length), url, headers: headers, askSource: false);
+    }
     return NetworkImage(url, headers: headers);
   }
 

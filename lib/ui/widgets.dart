@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import '../aidoku/aidoku_manager.dart';
+import '../aidoku/image_provider.dart' show AidokuNetImage;
 import '../services/book_cache.dart';
 
 import '../models/book.dart';
@@ -42,13 +43,21 @@ class BookCover extends StatelessWidget {
               image: override,
               fit: BoxFit.cover,
               errorBuilder: (_, __, ___) => placeholder)
-          : Image.network(
-              url,
-              headers: aidoku != null ? headers : {...headers, 'Referer': book.bookUrl},
-              fit: BoxFit.cover,
-              errorBuilder: (_, __, ___) => placeholder,
-              loadingBuilder: (_, child, p) => p == null ? child : placeholder,
-            );
+          : aidoku != null
+              // Aidoku 書源：照書源的請求設定、用系統網路層下載（Cloudflare 才不會擋）
+              ? Image(
+                  image: AidokuNetImage(aidoku.id, url),
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, __, ___) => placeholder,
+                  frameBuilder: (_, child, frame, sync) => frame == null && !sync ? placeholder : child,
+                )
+              : Image.network(
+                  url,
+                  headers: {...headers, 'Referer': book.bookUrl},
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, __, ___) => placeholder,
+                  loadingBuilder: (_, child, p) => p == null ? child : placeholder,
+                );
     }
     return Container(
       width: width,

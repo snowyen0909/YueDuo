@@ -18,6 +18,9 @@ const navTabs = [
 /// 預設順序（「瀏覽」排在書架後面）
 const defaultTabOrder = [0, 6, 1, 2, 3, 4, 5];
 
+/// 不放在導覽列的分頁：閱讀統計改從「我的」上方的本週閱讀卡進入
+const notInNav = {4};
+
 /// 書架與「我的」一定要顯示（設定都在「我的」裡）
 bool tabRequired(int i) => i == 0 || i == 5;
 
@@ -26,10 +29,10 @@ List<int> tabOrder() {
   final saved = (AppStore.instance.get<List?>('tabOrder') ?? const []).whereType<num>().map((e) => e.toInt()).where((i) => i >= 0 && i < navTabs.length);
   final out = <int>[];
   for (final i in saved) {
-    if (!out.contains(i)) out.add(i);
+    if (!out.contains(i) && !notInNav.contains(i)) out.add(i);
   }
   for (final i in defaultTabOrder) {
-    if (!out.contains(i)) out.add(i);
+    if (!out.contains(i) && !notInNav.contains(i)) out.add(i);
   }
   return out;
 }
@@ -74,6 +77,24 @@ class NavTabsPage extends StatelessWidget {
               child: Text('按住右邊的把手上下拖曳調整順序；關掉的分頁可以從「我的」進入。書架和「我的」一定會顯示。',
                   style: TextStyle(color: cs.onSurfaceVariant, fontSize: 13, height: 1.5)),
             ),
+            ListTile(
+              leading: const Icon(Icons.space_bar),
+              title: const Text('導覽列文字'),
+              subtitle: Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: SegmentedButton<String>(
+                  showSelectedIcon: false,
+                  segments: const [
+                    ButtonSegment(value: 'selected', label: Text('選中時')),
+                    ButtonSegment(value: 'all', label: Text('全部')),
+                    ButtonSegment(value: 'none', label: Text('不顯示')),
+                  ],
+                  selected: {store.getS('navLabels').isEmpty ? 'selected' : store.getS('navLabels')},
+                  onSelectionChanged: (v) => store.set('navLabels', v.first),
+                ),
+              ),
+            ),
+            const Divider(height: 1),
             Expanded(
               child: ReorderableListView.builder(
                 buildDefaultDragHandles: false,

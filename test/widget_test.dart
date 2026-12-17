@@ -43,14 +43,16 @@ void main() {
     await tester.tapAt(const Offset(10, 10));
     await tester.pumpAndSettle();
 
-    // 統計分頁
-    await tester.tap(find.byIcon(Icons.insights_outlined));
-    await tester.pumpAndSettle();
-    expect(find.text('閱讀統計'), findsOneWidget);
-
+    // 閱讀統計不在導覽列，從「我的」上方的本週閱讀卡進入
+    expect(find.byIcon(Icons.insights_outlined), findsNothing);
     await tester.tap(find.byIcon(Icons.person_outline));
     await tester.pumpAndSettle();
     expect(find.text('閱讀紀錄'), findsOneWidget);
+    await tester.tap(find.text('本週閱讀'));
+    await tester.pumpAndSettle();
+    expect(find.text('閱讀統計'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
     expect(find.text('外觀與配色'), findsOneWidget);
     // 備份與同步在子頁裡
     await tester.tap(find.text('備份與 iCloud 同步'));

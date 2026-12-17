@@ -8,8 +8,8 @@ import 'package:flutter/services.dart';
 import 'package:screen_brightness/screen_brightness.dart';
 
 import '../../aidoku/aidoku_manager.dart';
+import '../../aidoku/image_provider.dart' show AidokuNetImage;
 import '../../aidoku/runtime.dart' show AidokuChallenge;
-import '../../engine/analyze_url.dart';
 import '../../models/book.dart';
 import '../aidoku_verify.dart';
 import '../download_sheet.dart';
@@ -87,6 +87,10 @@ class _ReaderPageState extends State<ReaderPage> {
   bool _hasSel = false;
   SelectableRegionState? _selRegion;
   Offset? _downAt;
+
+  /// 往下拉加書籤：目前往下拉了多少（像素）；null = 不是在拉
+  double? _pull;
+  static const _pullTrigger = 90.0;
   DateTime? _downTime;
 
   // 朗讀（由全 App 共用的 ReadAloud 負責唸，這裡只顯示高亮、跟著翻頁）
@@ -423,7 +427,7 @@ class _ReaderPageState extends State<ReaderPage> {
     }
     if (!src.startsWith('http')) return null;
     return _book.origin.startsWith(aidokuOriginPrefix)
-        ? NetworkImage(src, headers: {'User-Agent': AnalyzeUrl.defaultUA, ...AidokuManager.instance.headersFor(_book, src)})
+        ? AidokuNetImage(_book.origin.substring(aidokuOriginPrefix.length), src, headers: AidokuManager.instance.headersFor(_book, src))
         : NetworkImage(src);
   }
 
@@ -538,9 +542,32 @@ class _ReaderPageState extends State<ReaderPage> {
         _downAt = e.position;
         _downTime = DateTime.now();
       },
+      onPointerMove: (e) {
+        // 翻頁模式往下拉：拉到底放開就加／移除這頁的書籤
+        final at = _downAt;
+        if (!_paged || at == null || _menu || _hasSel) return;
+        final dx = e.position.dx - at.dx, dy = e.position.dy - at.dy;
+        if (_pull == null && (dy < 16 || dx.abs() > dy * 0.6)) return;
+        final v = dy.clamp(0.0, 160.0);
+        if (v != _pull) setState(() => _pull = v);
+      },
+      onPointerCancel: (_) {
+        if (_pull != null) setState(() => _pull = null);
+      },
       onPointerUp: (e) {
         final at = _downAt, time = _downTime;
         _downAt = null;
+        final pulled = _pull;
+        if (pulled != null) {
+          setState(() => _pull = null);
+          if (pulled >= _pullTrigger) {
+            HapticFeedback.selectionClick();
+            _toggleBookmark().then((_) {
+              if (mounted) setState(() {});
+            });
+          }
+          return;
+        }
         if (at == null || time == null) return;
         if ((e.position - at).distance > 14 || DateTime.now().difference(time) > const Duration(milliseconds: 350)) return;
         _onTap(e.position, media.size);
@@ -571,7 +598,30 @@ class _ReaderPageState extends State<ReaderPage> {
                 return _pageFrame(p, bg, fg, pad, top, bottom, style, gutter);
               }
 
+              final marked = _pageBookmark() != null;
+              final pull = _pull ?? 0;
               return Stack(children: [
+                // 往下拉時露出的提示
+                if (pull > 0)
+                  Positioned(
+                    top: media.padding.top + 4,
+                    left: 0,
+                    right: 0,
+                    child: Opacity(
+                      opacity: (pull / _pullTrigger).clamp(0.0, 1.0),
+                      child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                        Icon(marked ? Icons.bookmark_remove_outlined : Icons.bookmark_add_outlined, size: 18, color: fg.withValues(alpha: 0.7)),
+                        const SizedBox(width: 6),
+                        Text(
+                          pull >= _pullTrigger ? (marked ? '放開移除書籤' : '放開加入書籤') : (marked ? '下拉移除書籤' : '下拉加入書籤'),
+                          style: TextStyle(fontSize: 13, color: fg.withValues(alpha: 0.7)),
+                        ),
+                      ]),
+                    ),
+                  ),
+                Transform.translate(
+                  offset: Offset(0, pull * 0.45),
+                  child: Stack(children: [
                 if (_mode == 'curl')
                   CurlPager(
                     key: _curlKey,
@@ -593,6 +643,17 @@ class _ReaderPageState extends State<ReaderPage> {
                     itemBuilder: (_, i) => _mode == 'cover'
                         ? _coverEffect(i, itemAt(i), c.maxWidth)
                         : itemAt(i),
+                  ),
+                  ]),
+                ),
+                // 這頁有書籤：右上角的緞帶
+                if (marked || pull >= _pullTrigger)
+                  Positioned(
+                    top: pull * 0.45,
+                    right: pad + 4,
+                    child: IgnorePointer(
+                      child: CustomPaint(size: const Size(16, 30), painter: _RibbonPainter(Theme.of(context).colorScheme.primary)),
+                    ),
                   ),
                 if (_loading)
                   const Positioned(
@@ -916,12 +977,33 @@ class _ReaderPageState extends State<ReaderPage> {
                           overflow: TextOverflow.ellipsis),
                     ]),
               ),
+              // 加入書架（已在書架上就打勾）
+              ListenableBuilder(
+                listenable: store,
+                builder: (_, __) {
+                  final inShelf = store.inShelf(_book);
+                  return IconButton(
+                    visualDensity: VisualDensity.compact,
+                    tooltip: inShelf ? '已在書架上' : '加入書架',
+                    icon: Icon(inShelf ? Icons.library_add_check : Icons.library_add_outlined, color: inShelf ? cs.primary : null),
+                    onPressed: () {
+                      if (inShelf) {
+                        toast(context, '已在書架上');
+                        return;
+                      }
+                      store.addToShelf(_book);
+                      toast(context, '已加入書架');
+                    },
+                  );
+                },
+              ),
               ListenableBuilder(
                 listenable: Bookmarks.instance,
                 builder: (_, __) {
                   final on = _pageBookmark() != null;
                   return IconButton(
-                      tooltip: on ? '移除這頁的書籤' : '加書籤',
+                      visualDensity: VisualDensity.compact,
+                  tooltip: on ? '移除這頁的書籤' : '加書籤',
                       icon: Icon(on ? Icons.bookmark : Icons.bookmark_add_outlined, color: on ? cs.primary : null),
                       onPressed: _toggleBookmark);
                 },
@@ -931,6 +1013,7 @@ class _ReaderPageState extends State<ReaderPage> {
                 builder: (_, p, __) {
                   final v = p[_book.bookUrl];
                   return IconButton(
+                    visualDensity: VisualDensity.compact,
                     tooltip: v == null ? '下載章節' : '下載中 ${v.$1}/${v.$2}',
                     icon: v == null
                         ? const Icon(Icons.download_outlined)
@@ -943,10 +1026,12 @@ class _ReaderPageState extends State<ReaderPage> {
                 },
               ),
               IconButton(
+                  visualDensity: VisualDensity.compact,
                   tooltip: '換源',
                   icon: const Icon(Icons.swap_horiz),
                   onPressed: _changeSource),
               IconButton(
+                  visualDensity: VisualDensity.compact,
                   tooltip: '重新載入本章',
                   icon: const Icon(Icons.refresh),
                   onPressed: () => _open(_ci, pos: _pos, refresh: true)),
@@ -1845,6 +1930,26 @@ class _ReaderPageState extends State<ReaderPage> {
       ]),
     );
   }
+}
+
+/// 書籤緞帶（下緣有 V 形缺口）
+class _RibbonPainter extends CustomPainter {
+  final Color color;
+  _RibbonPainter(this.color);
+  @override
+  void paint(Canvas canvas, Size s) {
+    final path = Path()
+      ..moveTo(0, 0)
+      ..lineTo(s.width, 0)
+      ..lineTo(s.width, s.height)
+      ..lineTo(s.width / 2, s.height - s.width * 0.45)
+      ..lineTo(0, s.height)
+      ..close();
+    canvas.drawPath(path, Paint()..color = color);
+  }
+
+  @override
+  bool shouldRepaint(covariant _RibbonPainter old) => old.color != color;
 }
 
 class _MenuButton extends StatelessWidget {

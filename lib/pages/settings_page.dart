@@ -36,7 +36,8 @@ class SettingsPage extends StatefulWidget {
 }
 
 class _SettingsPageState extends State<SettingsPage> {
-  Set<int> get _hidden => (AppStore.instance.get<List?>('hiddenTabs') ?? const []).whereType<num>().map((e) => e.toInt()).toSet();
+  Set<int> get _hidden =>
+      (AppStore.instance.get<List?>('hiddenTabs') ?? const []).whereType<num>().map((e) => e.toInt()).where((i) => !notInNav.contains(i)).toSet();
 
   AppStore get store => AppStore.instance;
   int? _cacheBytes;
@@ -309,30 +310,6 @@ class _SettingsPageState extends State<SettingsPage> {
               subtitle: const Text('書架最上方的大卡片'),
               value: store.getB('showContinueCard'),
               onChanged: (v) => store.set('showContinueCard', v),
-            ),
-            ListTile(
-              leading: const Icon(Icons.space_bar),
-              title: const Text('導覽列文字'),
-              subtitle: Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: SegmentedButton<String>(
-                  showSelectedIcon: false,
-                  segments: const [
-                    ButtonSegment(value: 'selected', label: Text('選中時')),
-                    ButtonSegment(value: 'all', label: Text('全部')),
-                    ButtonSegment(value: 'none', label: Text('不顯示')),
-                  ],
-                  selected: {store.getS('navLabels').isEmpty ? 'selected' : store.getS('navLabels')},
-                  onSelectionChanged: (v) => store.set('navLabels', v.first),
-                ),
-              ),
-            ),
-            ListTile(
-              leading: const Icon(Icons.tab_outlined),
-              title: const Text('調整導覽列'),
-              subtitle: Text(visibleTabs().map((i) => navTabs[i].$3).join('・')),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const NavTabsPage())),
             ),
           ]),
           const SectionTitle('閱讀紀錄與書架'),
