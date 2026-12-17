@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
+import '../aidoku/runtime.dart' show AidokuRuntime;
 import '../engine/analyze_url.dart';
 import '../engine/cookie_store.dart';
 import '../engine/js_engine.dart';
@@ -216,11 +217,13 @@ class _AudioPageState extends State<AudioPage> with WidgetsBindingObserver {
     DebugLog.add('聽書', m);
   }
 
-  /// 先用自己的連線試一下網址（只抓前 2 個位元組），回傳 HTTP 狀態碼
+  http.Client get _netClient => AidokuRuntime.nativeClient ?? AnalyzeUrl.client;
+
+  /// 全部播放方式都失敗時才用來診斷連線狀態（避免在開播前誤攔可播放的一次性或無 Range 串流）
   Future<int?> _probe(Uri uri, Map<String, String> h) async {
     try {
       final req = http.Request('GET', uri)..headers.addAll({...h, 'Range': 'bytes=0-1'});
-      final resp = await AnalyzeUrl.client.send(req).timeout(const Duration(seconds: 15));
+      final resp = await _netClient.send(req).timeout(const Duration(seconds: 15));
       _log('測試連線：HTTP ${resp.statusCode}，${resp.headers['content-type'] ?? '?'}，${resp.headers['content-range'] ?? resp.headers['content-length'] ?? ''}');
       resp.stream.listen(null).cancel().ignore();
       return resp.statusCode;
@@ -230,14 +233,18 @@ class _AudioPageState extends State<AudioPage> with WidgetsBindingObserver {
     }
   }
 
-  /// 直接串流不行時：用 App 自己的連線（帶書源的標頭與 Cookie）下載整個檔案再播
+  /// 直接串流不行時：用 iOS 系統網路層（帶書源的標頭與 Cookie）下載整個檔案再播
   Future<String> _downloadTo(Uri uri, Map<String, String> h, int ci, {bool showProgress = true}) async {
     final dir = await getTemporaryDirectory();
     var ext = RegExp(r'\.(mp3|m4a|m4s|aac|mp4|ogg|opus|flac|wav)$', caseSensitive: false).firstMatch(uri.path)?.group(1)?.toLowerCase() ?? 'mp3';
     if (ext == 'm4s' || ext == 'mp4') ext = 'm4a'; // B 站的 .m4s 是 MP4 容器的音訊
     final f = File('${dir.path}/audiobook_${book.bookUrl.hashCode}_$ci.$ext');
     if (await f.exists() && await f.length() > 1024) return f.path;
-    final resp = await AnalyzeUrl.client.send(http.Request('GET', uri)..headers.addAll(h)).timeout(const Duration(seconds: 30));
+    var resp = await _netClient.send(http.Request('GET', uri)..headers.addAll(h)).timeout(const Duration(seconds: 30));
+    if (resp.statusCode >= 400 && h.isNotEmpty) {
+      resp.stream.listen(null).cancel().ignore();
+      resp = await _netClient.send(http.Request('GET', uri)).timeout(const Duration(seconds: 30));
+    }
     if (resp.statusCode >= 400) throw Exception('下載失敗：HTTP ${resp.statusCode}');
     final total = resp.contentLength ?? 0;
     final tmp = File('${f.path}.part');
@@ -304,20 +311,12 @@ class _AudioPageState extends State<AudioPage> with WidgetsBindingObserver {
       final cookie = CookieStore.instance.getCookie(uri.toString());
       if (cookie.isNotEmpty) extra['Cookie'] = cookie;
       final full = {'User-Agent': AnalyzeUrl.defaultUA, ...extra};
-      var status = await _probe(uri, full);
-      if (status != null && status >= 400) {
-        // 再試一次不帶任何標頭
-        status = await _probe(uri, const {});
-      }
-      if (status == 404 || status == 403) {
-        throw Exception('音訊伺服器拒絕了這支手機的連線（HTTP $status）。'
-            '網址本身是有效的，多半是伺服器依所在地區或網路擋下。可以試試切換 Wi-Fi／行動網路。');
-      }
-      // 1. 直接串流（沒有特別標頭時不經過 just_audio 的本機代理，最穩）
-      // 2. 帶標頭串流  3. 先下載再播
+      // 直接交給系統播放器（AVPlayer）嘗試播放，不再用 Range: bytes=0-1 提前攔截：
+      // 某些音訊 CDN（例如番茄聽書）不支援小範圍探測或只允許系統原生網路層直連
       final attempts = <(String, Future<void> Function())>[
         if (extra.isEmpty) ('直接串流', () => _player.setAudioSource(AudioSource.uri(uri))),
         ('帶標頭串流', () => _player.setAudioSource(AudioSource.uri(uri, headers: full))),
+        if (extra.isNotEmpty) ('直接串流', () => _player.setAudioSource(AudioSource.uri(uri))),
         ('下載後播放', () async => _player.setFilePath(await _downloadTo(uri, full, i))),
       ];
       Object? last;
@@ -336,7 +335,14 @@ class _AudioPageState extends State<AudioPage> with WidgetsBindingObserver {
           if (!mounted || _ci != i) return;
         }
       }
-      if (!ok) throw last ?? Exception('無法播放');
+      if (!ok) {
+        final status = await _probe(uri, full) ?? await _probe(uri, const {});
+        if (status == 404 || status == 403) {
+          throw Exception('音訊伺服器拒絕了這支手機的連線（HTTP $status）。'
+              '網址本身是有效的，多半是伺服器依所在地區或網路擋下。可以試試切換 Wi-Fi／行動網路。');
+        }
+        throw last ?? Exception('無法播放');
+      }
       var targetMs = resumeMs;
       if (targetMs > 0) {
         final durMs = _player.duration?.inMilliseconds ?? 0;
