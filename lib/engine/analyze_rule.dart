@@ -623,11 +623,20 @@ class AnalyzeRule {
     url = url.trim();
     if (url.isEmpty) return url;
     if (url.startsWith('data:') || url.startsWith('javascript:')) return url;
+    // HTML 內容（例如 404 錯誤頁）不是相對網址，不要拼到 baseUrl 後面
+    if (url.startsWith('<')) return url;
+    // 保留 Legado 網址選項 `,{...}`（例如 `/play/1.html,{webView:"true"}`），避免被 Uri.resolve 編碼成 %7B...%7D
+    String? optSuffix;
+    final m = RegExp(r',\s*\{[\s\S]*\}$').firstMatch(url);
+    if (m != null) {
+      optSuffix = url.substring(m.start);
+      url = url.substring(0, m.start).trim();
+    }
     try {
-      if (base.isEmpty) return url;
-      return Uri.parse(base).resolve(url).toString();
+      final resolved = base.isEmpty ? url : Uri.parse(base).resolve(url).toString();
+      return optSuffix == null ? resolved : '$resolved$optSuffix';
     } catch (_) {
-      return url;
+      return optSuffix == null ? url : '$url$optSuffix';
     }
   }
 }

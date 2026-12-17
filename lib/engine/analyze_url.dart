@@ -151,12 +151,18 @@ class AnalyzeUrl {
   }
 
   /// 找出網址後面的 `,{json 選項}`；網址本身可能含逗號（data:;base64,...），所以從第一個能解析成 JSON 的 ,{ 開始。
+  /// 也相容舊版快取裡已被百分號編碼的 `,%7B...%7D`。
   static (String, String)? _splitOptions(String s) {
     var from = 0;
     while (true) {
-      final i = s.indexOf(RegExp(r',\s*\{'), from);
+      final i = s.indexOf(RegExp(r',\s*(?:\{|%7[bB])'), from);
       if (i < 0) return null;
-      final rest = s.substring(i + 1).trim();
+      var rest = s.substring(i + 1).trim();
+      if (rest.startsWith('%7B') || rest.startsWith('%7b')) {
+        try {
+          rest = Uri.decodeComponent(rest);
+        } catch (_) {}
+      }
       if (rest.endsWith('}')) {
         try {
           if (lenientJson(rest) is Map) return (s.substring(0, i).trim(), rest);
@@ -171,7 +177,13 @@ class AnalyzeUrl {
       {Duration timeout = const Duration(seconds: 15), bool throwOnHttpError = true, String? sourceRegex}) async {
     // webView：交給 App 用 WebView 載入（執行網頁的 JS）；有 sourceRegex 時回傳網頁載入的、符合的資源網址
     if (webView && !url.startsWith('data:')) {
-      final got = await JsEngine.host.webView(url, headers, webJs: webJs, sourceRegex: sourceRegex);
+      final wvHeaders = Map<String, String>.from(headers);
+      final mergedCookie = CookieStore.merge(
+        CookieStore.instance.getCookie(url),
+        _headerValue(wvHeaders, 'cookie') ?? '',
+      );
+      if (mergedCookie.isNotEmpty) wvHeaders['Cookie'] = mergedCookie;
+      final got = await JsEngine.host.webView(url, wvHeaders, webJs: webJs, sourceRegex: sourceRegex);
       if (got != null) return StrResponse(url, got);
     }
     // data: 網址不連網：Legado 把解出來的位元組轉成十六進位字串交給規則（書源再用 java.hexDecodeToString 還原）

@@ -114,5 +114,20 @@ void main() {
       final u = AnalyzeUrl('https://a.com/s?q={{key}}<,&page={{page}}>', key: 'a', page: 2);
       expect(u.url, 'https://a.com/s?q=a&page=2');
     });
+    test('absoluteUrl 保留 ,{webView} 選項且相容已編碼的 %7B', () {
+      final resolved = AnalyzeRule.absoluteUrl('https://m.ting13.cc/book/1.html', '/play/1_1.html,{webView:“true”}');
+      expect(resolved, 'https://m.ting13.cc/play/1_1.html,{webView:“true”}');
+      final u = AnalyzeUrl(resolved);
+      expect(u.url, 'https://m.ting13.cc/play/1_1.html');
+      expect(u.webView, isTrue);
+
+      final legacyEncoded = AnalyzeUrl('https://m.ting13.cc/play/1_1.html,%7BwebView:%E2%80%9Ctrue%E2%80%9D%7D');
+      expect(legacyEncoded.url, 'https://m.ting13.cc/play/1_1.html');
+      expect(legacyEncoded.webView, isTrue);
+
+      // HTML 錯誤頁不應被當成相對網址拼到 baseUrl
+      expect(AnalyzeRule.absoluteUrl('https://m.ting13.cc/play/1.html', '<!DOCTYPE html><html>404</html>'),
+          '<!DOCTYPE html><html>404</html>');
+    });
   });
 }
