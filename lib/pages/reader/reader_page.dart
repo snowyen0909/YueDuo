@@ -15,8 +15,8 @@ import '../aidoku_verify.dart';
 import '../download_sheet.dart';
 import '../../services/chapter_loader.dart';
 import '../../services/book_cache.dart';
+import '../../services/local_book.dart';
 import '../../services/bookmarks.dart';
-import '../../services/local_book.dart' show imageOfLine;
 import '../../services/chinese_convert.dart';
 import '../../services/custom_fonts.dart';
 import '../../services/debug_log.dart';
@@ -32,6 +32,7 @@ import '../palette_editor_page.dart' show showColorPicker, hexOf;
 import '../../ui/widgets.dart';
 import '../change_source_sheet.dart';
 import '../reader_launcher.dart';
+import '../txt_toc_rules_page.dart';
 import 'curl_pager.dart';
 import 'paginator.dart';
 import 'tap_zone_page.dart';
@@ -1729,6 +1730,27 @@ class _ReaderPageState extends State<ReaderPage> {
     if (mounted) toast(context, '已加書籤');
   }
 
+  /// 匯入的 TXT（可以換目錄規則重新拆章）
+  bool get _localTxt => _book.origin == localOrigin && _book.originName.toUpperCase().endsWith('TXT');
+
+  Future<void> _resplit() async {
+    final pick = await pickTxtTocRule(context);
+    if (pick == null || !mounted) return;
+    try {
+      final title = _ci < _chapters.length ? _chapters[_ci].title : '';
+      final toc = await LocalBook.resplit(_book, pick.$2);
+      if (!mounted) return;
+      // 盡量回到同一章
+      final same = toc.indexWhere((c) => c.title == title);
+      setState(() => _chapters = toc);
+      if (store.inShelf(_book)) store.saveShelf();
+      toast(context, '已重新拆成 ${toc.length} 章');
+      _open(same >= 0 ? same : _ci.clamp(0, toc.length - 1));
+    } catch (e) {
+      if (mounted) toast(context, '重新拆章失敗：$e');
+    }
+  }
+
   void _showToc({int tab = 0}) {
     final ctrl = ScrollController(
         initialScrollOffset: (_ci * 48.0 - 200).clamp(0, double.infinity));
@@ -1742,6 +1764,18 @@ class _ReaderPageState extends State<ReaderPage> {
           length: 2,
           initialIndex: tab,
           child: Column(children: [
+            if (_localTxt)
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton.icon(
+                  icon: const Icon(Icons.format_list_numbered, size: 18),
+                  label: const Text('目錄規則'),
+                  onPressed: () {
+                    Navigator.pop(c);
+                    _resplit();
+                  },
+                ),
+              ),
             TabBar(tabs: [
               Tab(text: '目錄（${_chapters.length}）'),
               ListenableBuilder(

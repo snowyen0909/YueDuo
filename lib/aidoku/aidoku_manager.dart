@@ -3,6 +3,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart' show sha256;
@@ -864,6 +865,24 @@ class AidokuManager extends ChangeNotifier {
         ...headers,
         if (_cookieFor(url, headers) != null) 'Cookie': _cookieFor(url, headers)!,
       });
+
+  /// 下載並回報進度（漫畫圖片的進度圈用）
+  static Future<http.Response> fetchProgress(String url, Map<String, String> headers, void Function(int got, int? total) onProgress) async {
+    final rq = http.Request('GET', Uri.parse(url))
+      ..headers.addAll({
+        'User-Agent': VerifiedHosts.uaFor(url) ?? AidokuRuntime.defaultUA,
+        ...headers,
+        if (_cookieFor(url, headers) != null) 'Cookie': _cookieFor(url, headers)!,
+      });
+    final resp = await AidokuRuntime.client.send(rq);
+    final total = resp.contentLength;
+    final buf = BytesBuilder(copy: false);
+    await for (final chunk in resp.stream) {
+      buf.add(chunk);
+      onProgress(buf.length, total);
+    }
+    return http.Response.bytes(buf.takeBytes(), resp.statusCode, headers: resp.headers, request: rq);
+  }
 
   static String? _cookieFor(String url, Map<String, String> headers) {
     if (headers.keys.any((k) => k.toLowerCase() == 'cookie')) return headers.entries.firstWhere((e) => e.key.toLowerCase() == 'cookie').value;

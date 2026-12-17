@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import 'pages/bookshelf_page.dart';
 import 'services/bookmarks.dart';
+import 'services/txt_toc_rules.dart';
 import 'services/chinese_convert.dart';
 import 'services/custom_fonts.dart';
 import 'services/web_reader.dart';
@@ -47,6 +48,7 @@ void main() async {
   await CustomFonts.instance.loadAll();
   await WebBlocks.instance.load();
   await Bookmarks.instance.load();
+  TxtTocRules.instance.load();
   ChineseConvert.instance.ensure();
   try {
     await BookCache.localRoot();

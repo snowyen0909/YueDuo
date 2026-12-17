@@ -10,6 +10,7 @@ import 'package:html/parser.dart' as html;
 import '../models/book.dart';
 import 'book_cache.dart';
 import 'ebook_formats.dart';
+import 'txt_toc_rules.dart';
 
 /// 本機書籍的書源標記
 const localOrigin = 'local';
@@ -28,8 +29,14 @@ class ParsedBook {
 
   /// 幾乎只有圖片（漫畫）：用漫畫閱讀器開
   final bool comic;
+
+  /// TXT 拆章用的目錄規則（沒找到標題、按長度分段時是 null）
+  final TxtTocRule? tocRule;
+
+  /// TXT 原文（之後換目錄規則重新拆章用）
+  String? sourceText;
   ParsedBook(this.name, this.author, this.chapters,
-      {this.intro = '', this.cover, this.coverExt = 'jpg', this.images = const {}, this.comic = false});
+      {this.intro = '', this.cover, this.coverExt = 'jpg', this.images = const {}, this.comic = false, this.tocRule});
 }
 
 /// 正文裡代表一張圖片的那一行
@@ -84,6 +91,14 @@ class LocalBook {
       _ => parseTxt(bytes, fileName),
     };
     if (parsed.chapters.isEmpty) throw Exception('讀不到內容');
+    // 目錄規則有標題處理 JavaScript：改寫標題
+    final rule = parsed.tocRule;
+    if (rule != null && rule.titleJs.trim().isNotEmpty) {
+      final titles = await TxtTocRules.applyTitleJs(rule, [for (final c in parsed.chapters) c.$1]);
+      for (var i = 0; i < titles.length; i++) {
+        parsed.chapters[i] = (titles[i], parsed.chapters[i].$2);
+      }
+    }
     final comic = parsed.comic;
     final book = Book(
       name: parsed.name,
@@ -98,6 +113,7 @@ class LocalBook {
       type: comic ? 2 : 0,
     );
     final dir = (await BookCache.dirOf(book)).path;
+    if (parsed.sourceText != null) await File('$dir/source.txt').writeAsString(parsed.sourceText!);
     if (parsed.images.isNotEmpty) {
       await Directory('$dir/img').create(recursive: true);
       for (final e in parsed.images.entries) {
@@ -180,36 +196,77 @@ class LocalBook {
     return String.fromCharCodes(units);
   }
 
-  static final _chapterLine = RegExp(
-    r'^[ \t　]*('
-    r'第[0-9０-９零〇一二两兩三四五六七八九十百千万萬]+[章节節回卷集部篇話话幕][^\n]{0,30}'
-    r'|(?:chapter|Chapter|CHAPTER)\s*\d+[^\n]{0,30}'
-    r'|(?:序章|序言|序|楔子|引子|前言|尾声|尾聲|后记|後記|终章|終章|番外)[^\n]{0,24}'
-    r')[ \t　]*$',
-    multiLine: true,
-  );
-
   static ParsedBook parseTxt(Uint8List bytes, String fileName) {
     final text =
         decodeText(bytes).replaceAll('\r\n', '\n').replaceAll('\r', '\n');
     final (name, author) = _nameFromFile(fileName);
-    return splitText(text, name, author);
+    return splitText(text, name, author)..sourceText = text;
   }
 
-  /// 依章節標題（第X章、Chapter N…）把整段文字拆章；找不到就每 6000 字一段
+  /// 本機 TXT 換目錄規則重新拆章（[rule] 為 null 時自動挑）。回傳新的目錄。
+  static Future<List<BookChapter>> resplit(Book book, TxtTocRule? rule) async {
+    final dir = (await BookCache.dirOf(book)).path;
+    final src = File('$dir/source.txt');
+    final old = await BookCache.loadToc(book) ?? const <BookChapter>[];
+    String text;
+    if (await src.exists()) {
+      text = await src.readAsString();
+    } else {
+      // 舊版匯入的書沒存原文：用目前的章節接回去
+      final buf = StringBuffer();
+      for (final c in old) {
+        final body = await BookCache.getContent(book, c) ?? '';
+        if (c.title != '前言' && !RegExp(r'^第 \d+ 段$').hasMatch(c.title)) buf.writeln(c.title);
+        buf.writeln(body);
+      }
+      text = buf.toString();
+      await src.writeAsString(text);
+    }
+    final parsed = splitText(text, book.name, book.author, rule: rule);
+    if (parsed.chapters.isEmpty) throw Exception('讀不到內容');
+    var titles = [for (final c in parsed.chapters) c.$1];
+    final used = parsed.tocRule;
+    if (used != null) titles = await TxtTocRules.applyTitleJs(used, titles);
+    for (final c in old) {
+      try {
+        await File('$dir/${md5Key(c.url)}.txt').delete();
+      } catch (_) {}
+    }
+    final toc = <BookChapter>[];
+    for (var i = 0; i < parsed.chapters.length; i++) {
+      final ch = BookChapter(titles[i], '${book.bookUrl}#$i', i);
+      toc.add(ch);
+      await BookCache.putContent(book, ch, parsed.chapters[i].$2);
+    }
+    await BookCache.saveToc(book, toc);
+    book.totalChapters = toc.length;
+    book.lastChapter = toc.last.title;
+    if (book.durChapterIndex >= toc.length) book.durChapterIndex = toc.length - 1;
+    return toc;
+  }
+
+  /// 依 TXT 目錄規則把整段文字拆章：沒指定 [rule] 時自動挑找到最多標題的規則；
+  /// 都找不到（或規則是按長度分段）就每 6000 字一段
   static ParsedBook splitText(String text, String name, String author,
-      {String intro = '', Uint8List? cover, String coverExt = 'jpg'}) {
+      {String intro = '', Uint8List? cover, String coverExt = 'jpg', TxtTocRule? rule}) {
     final head = text.length > 3000 ? text.substring(0, 3000) : text;
     final a =
         RegExp(r'作\s*者\s*[:：]\s*([^\s\n]{1,20})').firstMatch(head)?.group(1);
     if (a != null && author.isEmpty) author = a;
 
-    final matches = _chapterLine
-        .allMatches(text)
-        .where((m) => m.group(0)!.trim().length <= 40)
-        .toList();
+    final used = rule ?? TxtTocRules.instance.pick(text);
+    final re = used?.regex;
+    List<RegExpMatch> matches = const [];
+    if (re != null) {
+      try {
+        matches = re.allMatches(text).where((m) {
+          final t = m.group(0)!.trim();
+          return t.isNotEmpty && t.length <= 60;
+        }).toList();
+      } catch (_) {}
+    }
     final chapters = <(String, String)>[];
-    if (matches.length >= 2) {
+    if (matches.length >= (rule != null ? 1 : 2)) {
       final pre = text.substring(0, matches.first.start).trim();
       if (pre.length > 30) chapters.add(('前言', pre));
       for (var i = 0; i < matches.length; i++) {
@@ -217,7 +274,7 @@ class LocalBook {
         final end = i + 1 < matches.length ? matches[i + 1].start : text.length;
         final body = text.substring(m.end, end).trim();
         if (body.isEmpty && i + 1 < matches.length) continue; // 卷名之類的空章
-        chapters.add((m.group(0)!.trim(), body));
+        chapters.add((used!.titleOf(m), body));
       }
     } else {
       // 沒有章節標題：每 6000 字左右切一段，盡量切在換行
@@ -233,7 +290,7 @@ class LocalBook {
         start = end;
       }
     }
-    return ParsedBook(name, author, chapters, intro: intro, cover: cover, coverExt: coverExt);
+    return ParsedBook(name, author, chapters, intro: intro, cover: cover, coverExt: coverExt, tocRule: matches.isEmpty ? null : used);
   }
 
   static (String, String) nameFromFile(String fileName) => _nameFromFile(fileName);

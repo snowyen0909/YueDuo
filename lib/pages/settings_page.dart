@@ -4,6 +4,7 @@ import '../services/backup.dart';
 import '../tts/offline_voices.dart';
 import 'downloads_page.dart';
 import 'stats_page.dart';
+import 'txt_toc_rules_page.dart';
 import 'tts_voices_page.dart';
 import '../version.dart';
 import 'palette_editor_page.dart';
@@ -314,6 +315,12 @@ class _SettingsPageState extends State<SettingsPage> {
           ]),
           const SectionTitle('閱讀紀錄與書架'),
           GroupCard(children: [
+            ListTile(
+              leading: const Icon(Icons.format_list_numbered),
+              title: const Text('TXT 目錄規則'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const TxtTocRulesPage())),
+            ),
             SwitchListTile(
               secondary: const Icon(Icons.library_add_outlined),
               title: const Text('退出時詢問加入書架'),

@@ -73,6 +73,62 @@ class _MangaPageState extends State<MangaPage> {
     setState(() {});
   }
 
+  /// 圖片還沒載好：佔一個畫面高的位置，中間是下載進度圈（同 Aidoku）
+  Widget _placeholder(ImageChunkEvent? p, double? height) {
+    final total = p?.expectedTotalBytes ?? 0;
+    final v = total > 0 ? (p!.cumulativeBytesLoaded / total).clamp(0.0, 1.0) : null;
+    final ring = SizedBox(
+      width: 34,
+      height: 34,
+      child: CircularProgressIndicator(
+        value: p == null ? 0 : v,
+        strokeWidth: 3,
+        backgroundColor: _fg.withValues(alpha: 0.12),
+        color: Theme.of(context).colorScheme.primary,
+      ),
+    );
+    return height == null ? Center(child: ring) : SizedBox(height: height, child: Center(child: ring));
+  }
+
+  /// 上下捲動模式：記住每張圖的位置，算出現在看到第幾張
+  final _itemKeys = <(int, int), GlobalKey>{};
+  (int, int)? _scrollAt;
+
+  GlobalKey _itemKey(int ch, int i) => _itemKeys.putIfAbsent((ch, i), GlobalKey.new);
+
+  void _trackScroll() {
+    final mid = MediaQuery.of(context).size.height * 0.5;
+    (int, int)? best;
+    for (final e in _itemKeys.entries) {
+      final box = e.value.currentContext?.findRenderObject();
+      if (box is! RenderBox || !box.attached) continue;
+      final top = box.localToGlobal(Offset.zero).dy;
+      if (top <= mid && top + box.size.height > mid) {
+        best = e.key;
+        break;
+      }
+    }
+    if (best != null && best != _scrollAt) setState(() => _scrollAt = best);
+  }
+
+  Widget _counter(String chapter, int n, int total) => Positioned(
+        left: 14,
+        bottom: MediaQuery.of(context).padding.bottom + 8,
+        child: IgnorePointer(
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            decoration: BoxDecoration(color: _bg.withValues(alpha: 0.72), borderRadius: BorderRadius.circular(10)),
+            child: Text('$chapter：$n/$total', style: TextStyle(color: _fg.withValues(alpha: 0.85), fontSize: 13)),
+          ),
+        ),
+      );
+
+  /// 背景跟著 App 的日夜：白天淺色、夜間黑色
+  bool get _light => Theme.of(context).brightness == Brightness.light;
+  Color get _bg => _light ? Theme.of(context).colorScheme.surface : Colors.black;
+  Color get _fg => _light ? Theme.of(context).colorScheme.onSurface : Colors.white;
+  Color get _dim => _fg.withValues(alpha: 0.5);
+
   /// 換話：auto 讀到底自動接下一話；manual 要手動點「下一話」
   bool get _autoNext => AppStore.instance.getS('mangaChapterMode') != 'manual';
   double get _autoSpeed => AppStore.instance.get<double?>('mangaAutoSpeed') ?? 80;
@@ -180,7 +236,7 @@ class _MangaPageState extends State<MangaPage> {
         context,
         MaterialPageRoute(
             fullscreenDialog: true,
-            builder: (_) => const TapZonePage(bg: Colors.black, fg: Colors.white, storeKey: mangaTapZonesKey)));
+            builder: (_) => TapZonePage(bg: _bg, fg: _fg, storeKey: mangaTapZonesKey)));
   }
 
   /// 個別圖片的請求標頭（Aidoku 書源會指定）
@@ -244,6 +300,8 @@ class _MangaPageState extends State<MangaPage> {
 
   void _jump(int i) {
     _segments.clear();
+    _itemKeys.clear();
+    _scrollAt = null;
     if (_scroll.hasClients) _scroll.jumpTo(0);
     _flatIndex = 0;
     if (_pc?.hasClients == true) _pc!.jumpToPage(0);
@@ -255,10 +313,10 @@ class _MangaPageState extends State<MangaPage> {
   Widget _nextChapterButton() {
     final next = _segments.isEmpty ? widget.index : _segments.last.chapter + 1;
     if (next >= widget.chapters.length) {
-      return const Text('已經是最後一話', style: TextStyle(color: Colors.white38));
+      return Text('已經是最後一話', style: TextStyle(color: _dim));
     }
     return Column(mainAxisSize: MainAxisSize.min, children: [
-      const Text('本話完', style: TextStyle(color: Colors.white54)),
+      Text('本話完', style: TextStyle(color: _dim)),
       const SizedBox(height: 12),
       FilledButton.icon(
         onPressed: () => _jump(next),
@@ -283,7 +341,7 @@ class _MangaPageState extends State<MangaPage> {
     final cs = Theme.of(context).colorScheme;
     final headers = {...?AppStore.instance.sourceOf(book.origin)?.headers};
     return Scaffold(
-      backgroundColor: Colors.black,
+      backgroundColor: _bg,
       body: Stack(children: [
         if (_mode != 'scroll') _pagedView(headers) else GestureDetector(
           onTap: () {
@@ -295,6 +353,7 @@ class _MangaPageState extends State<MangaPage> {
           },
           child: NotificationListener<ScrollNotification>(
             onNotification: (n) {
+              _trackScroll();
               // 捲動模式：每捲過一個畫面高度算一頁
               if ((n.metrics.pixels - _pageMark).abs() >= n.metrics.viewportDimension) {
                 _pageMark = n.metrics.pixels;
@@ -311,22 +370,26 @@ class _MangaPageState extends State<MangaPage> {
                   child: Padding(
                     padding: const EdgeInsets.symmetric(vertical: 12),
                     child: Text(widget.chapters[seg.chapter].title,
-                        textAlign: TextAlign.center, style: const TextStyle(color: Colors.white54)),
+                        textAlign: TextAlign.center, style: TextStyle(color: _dim)),
                   ),
                 ),
                 SliverList.builder(
                   itemCount: seg.images.length,
                   itemBuilder: (_, i) {
                     if (i == 0) WidgetsBinding.instance.addPostFrameCallback((_) => _setCurrent(seg.chapter));
-                    return Image(
-                      image: _provider(seg.images[i], _imgHeaders[seg.images[i]] ?? {...headers, 'Referer': widget.chapters[seg.chapter].url}),
-                      fit: BoxFit.fitWidth,
-                      loadingBuilder: (_, child, p) => p == null
-                          ? child
-                          : const SizedBox(height: 400, child: Center(child: CircularProgressIndicator(color: Colors.white38))),
-                      errorBuilder: (_, __, ___) => SizedBox(
-                        height: 200,
-                        child: Center(child: Text('圖片載入失敗 ${i + 1}', style: const TextStyle(color: Colors.white38))),
+                    final h = MediaQuery.of(context).size.width * 1.42;
+                    return KeyedSubtree(
+                      key: _itemKey(seg.chapter, i),
+                      child: Image(
+                        image: _provider(seg.images[i], _imgHeaders[seg.images[i]] ?? {...headers, 'Referer': widget.chapters[seg.chapter].url}),
+                        fit: BoxFit.fitWidth,
+                        width: double.infinity,
+                        frameBuilder: (_, child, frame, sync) => frame == null && !sync ? _placeholder(null, h) : child,
+                        loadingBuilder: (_, child, p) => p == null ? child : _placeholder(p, h),
+                        errorBuilder: (_, __, ___) => SizedBox(
+                          height: 200,
+                          child: Center(child: Text('圖片載入失敗 ${i + 1}', style: TextStyle(color: _dim))),
+                        ),
                       ),
                     );
                   },
@@ -337,10 +400,10 @@ class _MangaPageState extends State<MangaPage> {
                   padding: const EdgeInsets.all(32),
                   child: Center(
                     child: _loading
-                        ? const CircularProgressIndicator(color: Colors.white54)
+                        ? CircularProgressIndicator(color: _dim)
                         : _error != null
                             ? Column(children: [
-                                Text(_error!, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white54)),
+                                Text(_error!, textAlign: TextAlign.center, style: TextStyle(color: _dim)),
                                 const SizedBox(height: 12),
                                 AidokuErrorAction(
                                     error: _errorObj, retry: () => _append(_segments.isEmpty ? widget.index : _segments.last.chapter + 1)),
@@ -348,13 +411,14 @@ class _MangaPageState extends State<MangaPage> {
                             : !_autoNext && _segments.isNotEmpty
                                 ? _nextChapterButton()
                                 : Text(_segments.isNotEmpty && _segments.last.chapter + 1 >= widget.chapters.length ? '已經是最後一話' : '',
-                                    style: const TextStyle(color: Colors.white38)),
+                                    style: TextStyle(color: _dim)),
                   ),
                 ),
               ),
             ]),
           ),
         ),
+        if (_mode == 'scroll') _scrollCounter(),
         if (_menu)
           Positioned(
             top: 0,
@@ -543,17 +607,17 @@ class _MangaPageState extends State<MangaPage> {
     final img = Image(
       image: _provider(url, _imgHeaders[url] ?? {...headers, 'Referer': widget.chapters[ch].url}),
       fit: BoxFit.contain,
-      frameBuilder: (_, child, frame, __) {
+      frameBuilder: (_, child, frame, sync) {
         // 仿真翻頁要等圖片出來再截圖
         if (frame != null && _isCurl && _curlReady.add(url)) {
           WidgetsBinding.instance.addPostFrameCallback((_) => _curlKey.currentState?.invalidate(index ~/ _sp));
         }
-        return child;
+        return frame == null && !sync ? _placeholder(null, null) : child;
       },
-      loadingBuilder: (_, child, p) => p == null ? child : const Center(child: CircularProgressIndicator(color: Colors.white38)),
-      errorBuilder: (_, __, ___) => const Center(child: Text('圖片載入失敗', style: TextStyle(color: Colors.white38))),
+      loadingBuilder: (_, child, p) => p == null ? child : _placeholder(p, null),
+      errorBuilder: (_, __, ___) => Center(child: Text('圖片載入失敗', style: TextStyle(color: _dim))),
     );
-    final page = ColoredBox(color: Colors.black, child: Align(alignment: align, child: img));
+    final page = ColoredBox(color: _bg, child: Align(alignment: align, child: img));
     return zoom ? InteractiveViewer(maxScale: 3, child: page) : page;
   }
 
@@ -577,7 +641,7 @@ class _MangaPageState extends State<MangaPage> {
       return _pageImage(ch, a, url, headers, zoom: zoom);
     }
     Widget one(int i, Alignment align) {
-      if (i >= flat.length) return const ColoredBox(color: Colors.black);
+      if (i >= flat.length) return ColoredBox(color: _bg);
       final (ch, _, url) = flat[i];
       return _pageImage(ch, i, url, headers, zoom: false, align: align);
     }
@@ -606,15 +670,15 @@ class _MangaPageState extends State<MangaPage> {
   }
 
   Widget _endPage() => ColoredBox(
-        color: Colors.black,
+        color: _bg,
         child: Center(
           child: _loading
-              ? const CircularProgressIndicator(color: Colors.white54)
+              ? CircularProgressIndicator(color: _dim)
               : _error != null
                   ? Padding(
                       padding: const EdgeInsets.all(24),
                       child: Column(mainAxisSize: MainAxisSize.min, children: [
-                        Text(_error!, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white54)),
+                        Text(_error!, textAlign: TextAlign.center, style: TextStyle(color: _dim)),
                         const SizedBox(height: 12),
                         AidokuErrorAction(
                             error: _errorObj, retry: () => _append(_segments.isEmpty ? widget.index : _segments.last.chapter + 1)),
@@ -622,7 +686,7 @@ class _MangaPageState extends State<MangaPage> {
                     )
                   : !_autoNext
                       ? _nextChapterButton()
-                      : const Text('已經是最後一話', style: TextStyle(color: Colors.white54)),
+                      : Text('已經是最後一話', style: TextStyle(color: _dim)),
         ),
       );
 
@@ -687,17 +751,17 @@ class _MangaPageState extends State<MangaPage> {
 
   Widget _pageCounter(List<(int, int, String)> flat) {
     if (flat.isEmpty || _flatIndex >= flat.length) return const SizedBox.shrink();
-    return Positioned(
-            right: 14,
-            bottom: MediaQuery.of(context).padding.bottom + 10,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-              decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(10)),
-              child: Text(
-                '${widget.chapters[flat[_flatIndex].$1].title}  ${flat[_flatIndex].$2 + 1}/${_segments.firstWhere((s) => s.chapter == flat[_flatIndex].$1).images.length}',
-                style: const TextStyle(color: Colors.white70, fontSize: 12),
-              ),
-            ),
-          );
+    final (ch, i, _) = flat[_flatIndex];
+    final seg = _segments.where((s) => s.chapter == ch).firstOrNull;
+    return _counter(widget.chapters[ch].title, i + 1, seg?.images.length ?? 0);
+  }
+
+  /// 上下捲動模式的頁碼
+  Widget _scrollCounter() {
+    final at = _scrollAt;
+    if (at == null || _menu) return const SizedBox.shrink();
+    final seg = _segments.where((s) => s.chapter == at.$1).firstOrNull;
+    if (seg == null) return const SizedBox.shrink();
+    return _counter(widget.chapters[at.$1].title, at.$2 + 1, seg.images.length);
   }
 }

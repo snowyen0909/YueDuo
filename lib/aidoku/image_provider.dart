@@ -1,5 +1,6 @@
 // 需要書源自己處理（重組打亂的切片）的漫畫圖片：下載 → 交給書源的 process_page_image → 顯示。
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:ui' as ui;
 
@@ -27,12 +28,19 @@ class AidokuProcessedImage extends ImageProvider<AidokuProcessedImage> {
   Future<AidokuProcessedImage> obtainKey(ImageConfiguration configuration) => SynchronousFuture(this);
 
   @override
-  ImageStreamCompleter loadImage(AidokuProcessedImage key, ImageDecoderCallback decode) =>
-      MultiFrameImageStreamCompleter(codec: _load(decode), scale: 1, debugLabel: url);
+  ImageStreamCompleter loadImage(AidokuProcessedImage key, ImageDecoderCallback decode) {
+    final chunks = StreamController<ImageChunkEvent>();
+    return MultiFrameImageStreamCompleter(codec: _load(decode, chunks), chunkEvents: chunks.stream, scale: 1, debugLabel: url);
+  }
 
-  Future<ui.Codec> _load(ImageDecoderCallback decode) async {
-    final bytes = await processedBytes(sourceId, url, headers, context);
-    return decode(await ui.ImmutableBuffer.fromUint8List(bytes));
+  Future<ui.Codec> _load(ImageDecoderCallback decode, StreamController<ImageChunkEvent> chunks) async {
+    try {
+      final bytes = await processedBytes(sourceId, url, headers, context,
+          onProgress: (got, total) => chunks.add(ImageChunkEvent(cumulativeBytesLoaded: got, expectedTotalBytes: total)));
+      return await decode(await ui.ImmutableBuffer.fromUint8List(bytes));
+    } finally {
+      unawaited(chunks.close());
+    }
   }
 
   @override
@@ -43,13 +51,16 @@ class AidokuProcessedImage extends ImageProvider<AidokuProcessedImage> {
 }
 
 /// 下載並交給書源處理，回傳圖檔位元組
-Future<Uint8List> processedBytes(String sourceId, String url, Map<String, String> headers, Map<String, String>? context) async {
+Future<Uint8List> processedBytes(String sourceId, String url, Map<String, String> headers, Map<String, String>? context,
+    {void Function(int got, int? total)? onProgress}) async {
   final hit = _processed[url];
   if (hit != null) return hit;
   final req = {'User-Agent': AidokuRuntime.defaultUA, ...headers};
   final ua = VerifiedHosts.uaFor(url);
   if (ua != null) req['User-Agent'] = ua;
-  final resp = await AidokuRuntime.client.get(Uri.parse(url), headers: req);
+  final resp = onProgress == null
+      ? await AidokuRuntime.client.get(Uri.parse(url), headers: req)
+      : await AidokuManager.fetchProgress(url, req, onProgress);
   if (resp.statusCode >= 400) throw Exception('圖片下載失敗（HTTP ${resp.statusCode}）');
   final rt = await AidokuManager.instance.runtime(sourceId);
   final out = await rt.processPageImage(resp.bodyBytes,
@@ -85,10 +96,20 @@ class AidokuNetImage extends ImageProvider<AidokuNetImage> {
   Future<AidokuNetImage> obtainKey(ImageConfiguration configuration) => SynchronousFuture(this);
 
   @override
-  ImageStreamCompleter loadImage(AidokuNetImage key, ImageDecoderCallback decode) =>
-      MultiFrameImageStreamCompleter(codec: _load(decode), scale: 1, debugLabel: url);
+  ImageStreamCompleter loadImage(AidokuNetImage key, ImageDecoderCallback decode) {
+    final chunks = StreamController<ImageChunkEvent>();
+    return MultiFrameImageStreamCompleter(codec: _load(decode, chunks), chunkEvents: chunks.stream, scale: 1, debugLabel: url);
+  }
 
-  Future<ui.Codec> _load(ImageDecoderCallback decode) async {
+  Future<ui.Codec> _load(ImageDecoderCallback decode, StreamController<ImageChunkEvent> chunks) async {
+    try {
+      return await _loadInner(decode, chunks);
+    } finally {
+      unawaited(chunks.close());
+    }
+  }
+
+  Future<ui.Codec> _loadInner(ImageDecoderCallback decode, StreamController<ImageChunkEvent> chunks) async {
     var h = headers;
     if (askSource) {
       try {
@@ -103,7 +124,8 @@ class AidokuNetImage extends ImageProvider<AidokuNetImage> {
       final s = AidokuManager.instance.byId(sourceId);
       if (s != null && s.urls.isNotEmpty) h = {...h, 'Referer': '${s.urls.first}/'};
     }
-    final resp = await AidokuManager.fetch(url, h);
+    final resp = await AidokuManager.fetchProgress(
+        url, h, (got, total) => chunks.add(ImageChunkEvent(cumulativeBytesLoaded: got, expectedTotalBytes: total)));
     if (resp.statusCode >= 400 || resp.bodyBytes.isEmpty) throw Exception('圖片下載失敗（HTTP ${resp.statusCode}）');
     return decode(await ui.ImmutableBuffer.fromUint8List(resp.bodyBytes));
   }
