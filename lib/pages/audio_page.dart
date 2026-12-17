@@ -20,6 +20,9 @@ import '../models/book.dart';
 import '../services/book_cache.dart';
 import '../store.dart';
 import '../ui/widgets.dart';
+import 'change_source_sheet.dart';
+import 'download_sheet.dart';
+import 'reader_launcher.dart';
 
 /// 從書源正文規則的結果找出音訊網址（支援閱讀的「網址,{選項}」寫法、相對網址、夾在文字或 HTML 裡的網址）
 (Uri, Map<String, String>) resolveAudioUrl(String raw, String base) {
@@ -101,15 +104,50 @@ class _AudioPageState extends State<AudioPage> with WidgetsBindingObserver {
   int _lastSavedSec = -1;
   final _subs = <StreamSubscription>[];
 
-  Book get book => widget.book;
+  late Book _book = widget.book;
+  late List<BookChapter> _chapters = widget.chapters;
+  Book get book => _book;
+
+  Future<void> _toggleShelf(bool inShelf) async {
+    final store = AppStore.instance;
+    if (!inShelf) {
+      removedInReader.remove(book.bookUrl);
+      book.lastReadTime = DateTime.now().millisecondsSinceEpoch;
+      await store.addToShelf(book);
+      if (mounted) toast(context, '已加入書架');
+      return;
+    }
+    removedInReader.add(book.bookUrl);
+    await store.removeFromShelf(book);
+    if (mounted) toast(context, '已移出書架');
+  }
+
+  Future<void> _changeSource() async {
+    final picked = await showChangeSource(context, book);
+    if (picked == null || !mounted) return;
+    setState(() => _loading = true);
+    try {
+      final (neu, toc) = await switchSource(book, picked);
+      if (!mounted) return;
+      _book = neu;
+      _chapters = toc;
+      toast(context, '已換到 ${neu.originName}');
+      await _play(neu.durChapterIndex.clamp(0, toc.length - 1));
+    } catch (e) {
+      if (mounted) {
+        setState(() => _loading = false);
+        toast(context, '換源失敗：${friendlyError(e)}');
+      }
+    }
+  }
 
   void _saveProgress({int? posMs}) {
-    if (!_readyForSave || _ci < 0 || _ci >= widget.chapters.length) return;
+    if (!_readyForSave || _ci < 0 || _ci >= _chapters.length) return;
     final ms = posMs ?? _player.position.inMilliseconds;
     book.durChapterIndex = _ci;
-    book.durChapterTitle = widget.chapters[_ci].title;
+    book.durChapterTitle = _chapters[_ci].title;
     book.durChapterPos = ms;
-    book.totalChapters = widget.chapters.length;
+    book.totalChapters = _chapters.length;
     AppStore.instance.saveProgress(book);
   }
 
@@ -123,7 +161,7 @@ class _AudioPageState extends State<AudioPage> with WidgetsBindingObserver {
       if (!playing) _saveProgress();
     }));
     _subs.add(_player.playerStateStream.listen((s) {
-      if (s.processingState == ProcessingState.completed && _ci + 1 < widget.chapters.length) {
+      if (s.processingState == ProcessingState.completed && _ci + 1 < _chapters.length) {
         ReadingStats.instance.chapter();
         _play(_ci + 1);
       }
@@ -227,7 +265,7 @@ class _AudioPageState extends State<AudioPage> with WidgetsBindingObserver {
       _download = null;
     });
     _detail.clear();
-    final ch = widget.chapters[i];
+    final ch = _chapters[i];
     try {
       final source = AppStore.instance.sourceOf(book.origin);
       _log('第 ${i + 1} 章：${ch.title}');
@@ -341,7 +379,43 @@ class _AudioPageState extends State<AudioPage> with WidgetsBindingObserver {
     final t = Theme.of(context).textTheme;
     return Scaffold(
       appBar: AppBar(title: Text(book.name), actions: [
+        ListenableBuilder(
+          listenable: AppStore.instance,
+          builder: (_, __) {
+            final inShelf = AppStore.instance.inShelf(book);
+            return IconButton(
+              visualDensity: VisualDensity.compact,
+              tooltip: inShelf ? '移出書架' : '加入書架',
+              icon: Icon(inShelf ? Icons.library_add_check : Icons.library_add_outlined, color: inShelf ? cs.primary : null),
+              onPressed: () => _toggleShelf(inShelf),
+            );
+          },
+        ),
+        ValueListenableBuilder(
+          valueListenable: CacheDownloader.instance.progress,
+          builder: (_, p, __) {
+            final v = p[book.bookUrl];
+            return IconButton(
+              visualDensity: VisualDensity.compact,
+              tooltip: v == null ? '下載章節' : '下載中 ${v.$1}/${v.$2}',
+              icon: v == null
+                  ? const Icon(Icons.download_outlined)
+                  : SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2.5, value: v.$2 == 0 ? null : v.$1 / v.$2)),
+              onPressed: () => showDownloadSheet(context, book, _chapters, from: _ci),
+            );
+          },
+        ),
         IconButton(
+          visualDensity: VisualDensity.compact,
+          tooltip: '換源',
+          icon: const Icon(Icons.swap_horiz),
+          onPressed: _changeSource,
+        ),
+        IconButton(
+          visualDensity: VisualDensity.compact,
           tooltip: '聽書紀錄',
           icon: const Icon(Icons.receipt_long_outlined),
           onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const DebugLogPage())),
@@ -354,7 +428,7 @@ class _AudioPageState extends State<AudioPage> with WidgetsBindingObserver {
           const SizedBox(height: 24),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 32),
-            child: Text(widget.chapters[_ci].title, style: t.titleLarge, textAlign: TextAlign.center, maxLines: 2),
+            child: Text(_chapters[_ci].title, style: t.titleLarge, textAlign: TextAlign.center, maxLines: 2),
           ),
           const SizedBox(height: 4),
           Text(book.author, style: TextStyle(color: cs.onSurfaceVariant)),
@@ -426,7 +500,7 @@ class _AudioPageState extends State<AudioPage> with WidgetsBindingObserver {
             IconButton(
               iconSize: 32,
               icon: const Icon(Icons.skip_next_rounded),
-              onPressed: _ci + 1 < widget.chapters.length ? () => _play(_ci + 1) : null,
+              onPressed: _ci + 1 < _chapters.length ? () => _play(_ci + 1) : null,
             ),
           ]),
           const SizedBox(height: 8),
@@ -459,11 +533,11 @@ class _AudioPageState extends State<AudioPage> with WidgetsBindingObserver {
         child: ListView.builder(
           controller: ScrollController(initialScrollOffset: (_ci * 48.0 - 150).clamp(0, double.infinity)),
           itemExtent: 48,
-          itemCount: widget.chapters.length,
+          itemCount: _chapters.length,
           itemBuilder: (_, i) => ListTile(
             dense: true,
             selected: i == _ci,
-            title: Text(widget.chapters[i].title),
+            title: Text(_chapters[i].title),
             onTap: () {
               Navigator.pop(c);
               _play(i);

@@ -771,7 +771,7 @@ class _SourcePickerSheetState extends State<_SourcePickerSheet> {
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
           child: TextField(
-            autofocus: total > 12,
+            autofocus: false,
             textInputAction: TextInputAction.search,
             decoration: InputDecoration(
               prefixIcon: const Icon(Icons.search),

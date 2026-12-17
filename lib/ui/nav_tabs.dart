@@ -15,8 +15,11 @@ const navTabs = [
   (Icons.travel_explore_outlined, Icons.travel_explore, '瀏覽'),
 ];
 
-/// 預設順序（「瀏覽」排在書架後面）
-const defaultTabOrder = [0, 6, 1, 2, 3, 4, 5];
+/// 預設順序：書架、發現、瀏覽、書源、我的（訂閱預設隱藏）
+const defaultTabOrder = [0, 1, 6, 3, 2, 4, 5];
+
+/// 預設隱藏的分頁：訂閱（可從「我的」進入，或到「調整導覽列」開啟）
+const defaultHiddenTabs = [2];
 
 /// 不放在導覽列的分頁：閱讀統計改從「我的」上方的本週閱讀卡進入
 const notInNav = {4};
@@ -37,7 +40,11 @@ List<int> tabOrder() {
   return out;
 }
 
-Set<int> hiddenTabs() => (AppStore.instance.get<List?>('hiddenTabs') ?? const []).whereType<num>().map((e) => e.toInt()).toSet();
+Set<int> hiddenTabs() {
+  final saved = AppStore.instance.get<List?>('hiddenTabs');
+  if (saved == null) return defaultHiddenTabs.toSet();
+  return saved.whereType<num>().map((e) => e.toInt()).toSet();
+}
 
 /// 導覽列要顯示的分頁，依使用者的順序
 List<int> visibleTabs() {
@@ -65,7 +72,8 @@ class NavTabsPage extends StatelessWidget {
               TextButton(
                 onPressed: () {
                   store.settings.remove('tabOrder');
-                  store.set('hiddenTabs', <int>[]);
+                  store.settings.remove('navLabels');
+                  store.set('hiddenTabs', List<int>.from(defaultHiddenTabs));
                 },
                 child: const Text('恢復預設'),
               ),
@@ -89,7 +97,7 @@ class NavTabsPage extends StatelessWidget {
                     ButtonSegment(value: 'all', label: Text('全部')),
                     ButtonSegment(value: 'none', label: Text('不顯示')),
                   ],
-                  selected: {store.getS('navLabels').isEmpty ? 'selected' : store.getS('navLabels')},
+                  selected: {store.getS('navLabels').isEmpty ? 'all' : store.getS('navLabels')},
                   onSelectionChanged: (v) => store.set('navLabels', v.first),
                 ),
               ),

@@ -37,8 +37,7 @@ class SettingsPage extends StatefulWidget {
 }
 
 class _SettingsPageState extends State<SettingsPage> {
-  Set<int> get _hidden =>
-      (AppStore.instance.get<List?>('hiddenTabs') ?? const []).whereType<num>().map((e) => e.toInt()).where((i) => !notInNav.contains(i)).toSet();
+  Set<int> get _hidden => hiddenTabs().where((i) => !notInNav.contains(i)).toSet();
 
   AppStore get store => AppStore.instance;
   int? _cacheBytes;

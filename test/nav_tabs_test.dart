@@ -11,23 +11,23 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     await AppStore.instance.load();
     AppStore.instance.settings.remove('tabOrder');
-    await AppStore.instance.set('hiddenTabs', <int>[]);
+    AppStore.instance.settings.remove('hiddenTabs');
   });
 
   test('導覽列順序：照使用者排的，缺的補在後面，書架與我的不能隱藏', () async {
-    // 閱讀統計不放在導覽列（從「我的」進入）
-    expect(visibleTabs(), defaultTabOrder.where((i) => i != 4).toList());
+    // 預設：書架、發現、瀏覽、書源、我的（訂閱預設隱藏，閱讀統計不放導覽列）
+    expect(visibleTabs(), [0, 1, 6, 3, 5]);
     await AppStore.instance.set('tabOrder', [5, 4, 0]);
     await AppStore.instance.set('hiddenTabs', [0, 5, 2]);
-    expect(visibleTabs(), [5, 0, 6, 1, 3]);
+    expect(visibleTabs(), [5, 0, 1, 6, 3]);
   });
 
   testWidgets('拖曳排序的頁面畫得出來，開關會隱藏分頁', (t) async {
     await t.pumpWidget(const MaterialApp(home: NavTabsPage()));
     await t.pumpAndSettle();
     expect(find.text('瀏覽'), findsOneWidget);
-    // 第 3 個開關是「發現」（書架、瀏覽、發現…）
-    await t.tap(find.byType(Switch).at(2));
+    // 第 2 個開關是「發現」（書架、發現、瀏覽…）
+    await t.tap(find.byType(Switch).at(1));
     await t.pumpAndSettle();
     expect(visibleTabs(), isNot(contains(1)));
   });

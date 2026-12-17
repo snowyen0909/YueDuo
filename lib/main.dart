@@ -200,7 +200,7 @@ class _FloatingNav extends StatelessWidget {
     final on = sf.navFg;
     // 文字顯示方式：selected＝只有選中的顯示、all＝全部顯示在圖示下方、none＝只有圖示
     final labels = AppStore.instance.getS('navLabels').isEmpty
-        ? 'selected'
+        ? 'all'
         : AppStore.instance.getS('navLabels');
     if (labels == 'all') return _labelled(context, bar, on);
     // 淺色導覽列（紙本）：選中的是淡主色底＋主色字；深色導覽列：反白

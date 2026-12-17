@@ -12,7 +12,11 @@ import '../services/book_cache.dart';
 import '../services/debug_log.dart';
 import '../services/reading_stats.dart';
 import '../store.dart';
+import '../ui/widgets.dart';
 import 'audio_page.dart' show resolveAudioUrl;
+import 'change_source_sheet.dart';
+import 'download_sheet.dart';
+import 'reader_launcher.dart';
 
 class VideoPage extends StatefulWidget {
   final Book book;
@@ -48,7 +52,42 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
     _ui.value++;
   }
 
-  Book get book => widget.book;
+  late Book _book = widget.book;
+  late List<BookChapter> _chapters = widget.chapters;
+  Book get book => _book;
+
+  Future<void> _toggleShelf(bool inShelf) async {
+    final store = AppStore.instance;
+    if (!inShelf) {
+      removedInReader.remove(book.bookUrl);
+      book.lastReadTime = DateTime.now().millisecondsSinceEpoch;
+      await store.addToShelf(book);
+      if (mounted) toast(context, '已加入書架');
+      return;
+    }
+    removedInReader.add(book.bookUrl);
+    await store.removeFromShelf(book);
+    if (mounted) toast(context, '已移出書架');
+  }
+
+  Future<void> _changeSource() async {
+    final picked = await showChangeSource(context, book);
+    if (picked == null || !mounted) return;
+    setState(() => _loading = true);
+    try {
+      final (neu, toc) = await switchSource(book, picked);
+      if (!mounted) return;
+      _book = neu;
+      _chapters = toc;
+      toast(context, '已換到 ${neu.originName}');
+      await _play(neu.durChapterIndex.clamp(0, toc.length - 1));
+    } catch (e) {
+      if (mounted) {
+        setState(() => _loading = false);
+        toast(context, '換源失敗：${friendlyError(e)}');
+      }
+    }
+  }
 
   @override
   void initState() {
@@ -97,9 +136,9 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
       _resumeGuardMs = 0;
     }
     book.durChapterIndex = _ci;
-    book.durChapterTitle = widget.chapters[_ci].title;
+    book.durChapterTitle = _chapters[_ci].title;
     book.durChapterPos = ms;
-    book.totalChapters = widget.chapters.length;
+    book.totalChapters = _chapters.length;
     AppStore.instance.saveProgress(book);
   }
 
@@ -117,7 +156,7 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
     if (v.isInitialized && !_ended && v.duration > Duration.zero && v.position >= v.duration - const Duration(milliseconds: 300) && !v.isPlaying) {
       _ended = true;
       ReadingStats.instance.chapter();
-      if (_ci + 1 < widget.chapters.length) {
+      if (_ci + 1 < _chapters.length) {
         _play(_ci + 1);
         return;
       }
@@ -142,7 +181,7 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
     old?.removeListener(_onTick);
     old?.dispose();
     _detail.clear();
-    final ch = widget.chapters[i];
+    final ch = _chapters[i];
     try {
       final source = AppStore.instance.sourceOf(book.origin);
       _log('第 ${i + 1} 集：${ch.title}');
@@ -351,9 +390,45 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final chapters = widget.chapters;
+    final chapters = _chapters;
     return Scaffold(
-      appBar: AppBar(title: Text(book.name)),
+      appBar: AppBar(title: Text(book.name), actions: [
+        ListenableBuilder(
+          listenable: AppStore.instance,
+          builder: (_, __) {
+            final inShelf = AppStore.instance.inShelf(book);
+            return IconButton(
+              visualDensity: VisualDensity.compact,
+              tooltip: inShelf ? '移出書架' : '加入書架',
+              icon: Icon(inShelf ? Icons.library_add_check : Icons.library_add_outlined, color: inShelf ? cs.primary : null),
+              onPressed: () => _toggleShelf(inShelf),
+            );
+          },
+        ),
+        ValueListenableBuilder(
+          valueListenable: CacheDownloader.instance.progress,
+          builder: (_, p, __) {
+            final v = p[book.bookUrl];
+            return IconButton(
+              visualDensity: VisualDensity.compact,
+              tooltip: v == null ? '下載章節' : '下載中 ${v.$1}/${v.$2}',
+              icon: v == null
+                  ? const Icon(Icons.download_outlined)
+                  : SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2.5, value: v.$2 == 0 ? null : v.$1 / v.$2)),
+              onPressed: () => showDownloadSheet(context, book, _chapters, from: _ci),
+            );
+          },
+        ),
+        IconButton(
+          visualDensity: VisualDensity.compact,
+          tooltip: '換源',
+          icon: const Icon(Icons.swap_horiz),
+          onPressed: _changeSource,
+        ),
+      ]),
       body: Column(children: [
         SizedBox(
           width: double.infinity,
