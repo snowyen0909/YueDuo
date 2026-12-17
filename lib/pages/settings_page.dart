@@ -317,14 +317,13 @@ class _SettingsPageState extends State<SettingsPage> {
             SwitchListTile(
               secondary: const Icon(Icons.library_add_outlined),
               title: const Text('退出時詢問加入書架'),
-              subtitle: const Text('讀完不在書架上的書，問要不要加入'),
               value: store.getB('askAddToShelf'),
               onChanged: (v) => store.set('askAddToShelf', v),
             ),
             SwitchListTile(
               secondary: const Icon(Icons.visibility_off_outlined),
               title: const Text('無痕模式'),
-              subtitle: const Text('不留閱讀紀錄、不算進統計；書架上的書仍會記住讀到哪'),
+              subtitle: const Text('不留閱讀紀錄、不算進統計'),
               value: store.getB('incognito'),
               onChanged: (v) => store.set('incognito', v),
             ),
@@ -355,7 +354,7 @@ class _SettingsPageState extends State<SettingsPage> {
             SwitchListTile(
               secondary: const Icon(Icons.save_outlined),
               title: const Text('自動備份'),
-              subtitle: const Text('有變動就存一份到 檔案 App →「我的 iPhone」→「閱讀」'),
+              subtitle: const Text('存到 檔案 App →「我的 iPhone」→「閱讀」'),
               value: store.getB('autoBackup'),
               onChanged: (v) async {
                 await store.set('autoBackup', v);

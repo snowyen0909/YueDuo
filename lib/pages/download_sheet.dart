@@ -30,7 +30,7 @@ Future<void> showDownloadSheet(BuildContext context, Book book, List<BookChapter
     if (!AppStore.instance.inShelf(book)) AppStore.instance.addToShelf(book);
     Notifier.instance.askPermission();
     dl.download(book, source, chapters, from: start, count: count).then((_) => onChanged?.call());
-    toast(context, '開始下載，完成後會通知你；可以繼續閱讀');
+    toast(context, '開始下載，完成會通知你');
   }
 
   await showModalBottomSheet(

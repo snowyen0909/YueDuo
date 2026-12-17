@@ -71,7 +71,7 @@ class _HistoryPageState extends State<HistoryPage> {
       context: context,
       builder: (d) => AlertDialog(
         title: const Text('清空閱讀紀錄？'),
-        content: const Text('只清除這份清單；閱讀統計、書架和閱讀進度都不受影響。'),
+        content: const Text('書架和閱讀進度不受影響。'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('取消')),
           FilledButton(onPressed: () => Navigator.pop(d, true), child: const Text('清空')),
@@ -136,7 +136,7 @@ class _HistoryPageState extends State<HistoryPage> {
                   child: ListTile(
                     leading: Icon(Icons.visibility_off, color: cs.onSecondaryContainer),
                     title: Text('無痕模式開啟中', style: TextStyle(color: cs.onSecondaryContainer)),
-                    subtitle: Text('現在讀的書不會出現在這裡，也不算進閱讀統計；書架上的書仍會記住讀到哪。',
+                    subtitle: Text('不留紀錄，也不算進統計',
                         style: TextStyle(color: cs.onSecondaryContainer)),
                   ),
                 ),

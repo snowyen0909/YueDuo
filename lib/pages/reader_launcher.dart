@@ -117,7 +117,7 @@ Future<void> askAddToShelf(BuildContext context, Book book) async {
       builder: (c, set) => AlertDialog(
         title: const Text('加入書架？'),
         content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text('《${book.name}》還不在書架上。加入後會記住讀到哪裡，也能檢查更新、下載。'),
+          Text('《${book.name}》還不在書架上。'),
           const SizedBox(height: 8),
           InkWell(
             onTap: () => set(() => never = !never),
@@ -136,7 +136,7 @@ Future<void> askAddToShelf(BuildContext context, Book book) async {
   );
   if (r == 'never') {
     await store.set('askAddToShelf', false);
-    if (context.mounted) toast(context, '之後不會再問；可以在「我的 → 閱讀」重新開啟');
+    if (context.mounted) toast(context, '之後不再詢問');
   } else if (r == 'add') {
     book.lastReadTime = DateTime.now().millisecondsSinceEpoch;
     await store.addToShelf(book);

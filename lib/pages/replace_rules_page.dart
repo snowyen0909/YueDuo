@@ -159,7 +159,7 @@ class _ReplaceRulesPageState extends State<ReplaceRulesPage> {
                 ? const EmptyHint(
                     icon: Icons.cleaning_services_outlined,
                     title: '還沒有淨化規則',
-                    message: '把正文裡的廣告、亂碼、重複的字換掉或刪掉。\n閱讀時長按選字，選「淨化」就能直接新增；\n也可以從右上角匯入 Legado 的淨化規則。',
+                    message: '把正文的廣告、亂碼換掉或刪掉。\n閱讀時長按選字選「淨化」就能新增。',
                   )
                 : Column(children: [
                     if (groups.isNotEmpty)

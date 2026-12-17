@@ -155,7 +155,7 @@ class _MangaPageState extends State<MangaPage> {
     pc.animateToPage((pc.page ?? 0).round() + dir, duration: const Duration(milliseconds: 220), curve: Curves.easeOut);
   }
 
-  /// 點擊翻閱區（漫畫自己一組設定）；右→左時左右兩側的上一頁、下一頁對調
+  /// 點擊翻閱區（漫畫翻頁模式自己一組設定；上下捲動不用）；右→左時左右兩側的上一頁、下一頁對調
   void _onTap(TapUpDetails d, bool rtl) {
     if (_menu) {
       setState(() => _menu = false);
@@ -286,12 +286,12 @@ class _MangaPageState extends State<MangaPage> {
       backgroundColor: Colors.black,
       body: Stack(children: [
         if (_mode != 'scroll') _pagedView(headers) else GestureDetector(
-          onTapUp: (d) {
+          onTap: () {
             if (_autoScroll) {
               _toggleAutoScroll();
               return;
             }
-            _onTap(d, false);
+            setState(() => _menu = !_menu);
           },
           child: NotificationListener<ScrollNotification>(
             onNotification: (n) {
@@ -448,6 +448,7 @@ class _MangaPageState extends State<MangaPage> {
                           },
                         ),
                       ),
+                    if (_mode != 'scroll')
                     TextButton.icon(
                       onPressed: _openTapZones,
                       icon: const Icon(Icons.touch_app_outlined, size: 18),

@@ -688,6 +688,11 @@ void main() {
     await t.tap(find.byIcon(Icons.travel_explore_outlined));
     await settle(t);
     await shot(t, '60_browser_home');
+    await t.tap(find.byIcon(Icons.history));
+    await settle(t);
+    await shot(t, '60b_browser_history');
+    await t.pageBack();
+    await settle(t);
     // 本機書的插圖：自己一頁
     final lr = '/tmp/lr_test';
     BookCache.localRootPath = lr;

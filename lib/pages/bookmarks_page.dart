@@ -20,7 +20,7 @@ class BookmarksPage extends StatelessWidget {
         builder: (context, _) {
           final all = [...Bookmarks.instance.all]..sort((a, b) => b.time - a.time);
           if (all.isEmpty) {
-            return const EmptyHint(icon: Icons.bookmark_border, title: '還沒有書籤', message: '閱讀時點上方的書籤圖示，或選取文字後按「書籤」');
+            return const EmptyHint(icon: Icons.bookmark_border, title: '還沒有書籤', message: '閱讀時下拉頁面或點書籤圖示就能加');
           }
           // 依書分組，最近加的書在前
           final books = <String, List<Bookmark>>{};

@@ -330,7 +330,7 @@ class _ExplorePageState extends State<ExplorePage> {
                   child: EmptyHint(
                     icon: Icons.explore_off_outlined,
                     title: '沒有可用的發現頁',
-                    message: '匯入含有「發現」(exploreUrl) 的書源後，這裡會出現分類書單。',
+                    message: '匯入有「發現」的書源後，這裡會出現書單。',
                   ),
                 )
               : NotificationListener<ScrollNotification>(
@@ -554,7 +554,7 @@ class _ExplorePageState extends State<ExplorePage> {
               : EmptyHint(
                   icon: Icons.inbox_outlined,
                   title: _kind == null ? '選一個分類開始' : '這個分類沒有內容',
-                  message: _kind == null && _kinds.isNotEmpty ? '有些書源需要先登入或在上方設定後才有書單。' : null,
+                  message: _kind == null && _kinds.isNotEmpty ? '有些書源要先登入或設定才有書單。' : null,
                 ),
         ),
       ];

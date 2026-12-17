@@ -124,7 +124,7 @@ class _AidokuSourcesPageState extends State<AidokuSourcesPage> {
       return const EmptyHint(
         icon: Icons.extension_outlined,
         title: '還沒有安裝 Aidoku 漫畫源',
-        message: '到「可安裝」挑選書源，安裝後就能搜尋、看漫畫。\n搜尋頁選「漫畫」也會一起搜這些書源。',
+        message: '到「可安裝」挑選書源，安裝後就能搜尋、看漫畫。',
       );
     }
     return ListView(padding: const EdgeInsets.fromLTRB(0, 8, 0, 40), children: [
@@ -511,7 +511,7 @@ class _AidokuSettingsPageState extends State<AidokuSettingsPage> {
           return ListTile(
             leading: const Icon(Icons.key_outlined),
             title: Text(title),
-            subtitle: const Text('這個書源用 OAuth 登入，目前還不支援；其他功能照常可用'),
+            subtitle: const Text('OAuth 登入還不支援'),
             enabled: false,
           );
         }
@@ -578,7 +578,7 @@ class _AidokuSettingsPageState extends State<AidokuSettingsPage> {
             decoration: const InputDecoration(labelText: '密碼'),
           ),
           const SizedBox(height: 8),
-          Text('帳號密碼只存在這台裝置，交給書源登入用。', style: TextStyle(fontSize: 12, color: Theme.of(d).colorScheme.onSurfaceVariant)),
+          Text('帳號只存在這台裝置。', style: TextStyle(fontSize: 12, color: Theme.of(d).colorScheme.onSurfaceVariant)),
         ]),
         actions: [
           TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('取消')),
@@ -613,7 +613,7 @@ class _AidokuSettingsPageState extends State<AidokuSettingsPage> {
     return ListTile(
       leading: const Icon(Icons.verified_user_outlined),
       title: const Text('網站真人驗證'),
-      subtitle: Text('${Uri.tryParse(url)?.host ?? url}・被擋下、登入失敗或一直載入不出來時用'),
+      subtitle: Text('${Uri.tryParse(url)?.host ?? url}・被擋或登入失敗時用'),
       trailing: const Icon(Icons.chevron_right),
       onTap: () async {
         if (await solveChallenge(context, AidokuChallenge(url, AidokuRuntime.defaultUA)) && mounted) setState(() {});
@@ -643,7 +643,7 @@ class _AidokuSettingsPageState extends State<AidokuSettingsPage> {
           title: title,
           localStorageKeys: lsKeys,
           userAgent: verify ? AidokuRuntime.defaultUA : null,
-          hint: verify ? '完成網頁上的驗證後，按左上角 ✕ 回到 App。' : '在網頁裡登入，看到登入成功後按左上角 ✕ 回到 App。',
+          hint: verify ? '完成網頁上的驗證後，按左上角 ✕ 回到 App。' : '登入成功後按左上角 ✕ 回到 App。',
         ),
       ),
     );

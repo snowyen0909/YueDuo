@@ -151,7 +151,7 @@ class _StatsPageState extends State<StatsPage> {
       context: context,
       builder: (d) => AlertDialog(
         title: const Text('清除統計資料？'),
-        content: const Text('所有閱讀時間、連續天數和每日紀錄都會清除，無法復原。閱讀紀錄、書架和閱讀進度不受影響。'),
+        content: const Text('閱讀時間和每日紀錄都會清除，無法復原。'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('取消')),
           FilledButton(onPressed: () => Navigator.pop(d, true), child: const Text('清除')),

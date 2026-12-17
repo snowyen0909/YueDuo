@@ -162,7 +162,7 @@ class _DownloadsPageState extends State<DownloadsPage> {
                     context: c,
                     builder: (d) => AlertDialog(
                       title: Text('刪除「${b.name}」已下載的章節？'),
-                      content: const Text('書架與閱讀進度不受影響，之後閱讀會重新上網抓。'),
+                      content: const Text('書架和閱讀進度不受影響。'),
                       actions: [
                         TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('取消')),
                         FilledButton(onPressed: () => Navigator.pop(d, true), child: const Text('刪除')),

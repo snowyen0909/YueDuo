@@ -110,7 +110,7 @@ class _TapZonePageState extends State<TapZonePage> {
                   alignment: Alignment.center,
                   padding: const EdgeInsets.all(6),
                   child: Text(
-                    '點擊\n${TapZones.labels[action]}\n$hint',
+                    '點擊\n${TapZones.labels[action]}',
                     textAlign: TextAlign.center,
                     style: TextStyle(color: fg, fontSize: 14, height: 1.45),
                   ),
@@ -130,10 +130,10 @@ class _TapZonePageState extends State<TapZonePage> {
               ),
             );
         return Stack(children: [
-          zone('l', z.l, Rect.fromLTWH(0, 0, w * z.left, top), 0.10, '(左右拖曳邊線\n調整大小)'),
+          zone('l', z.l, Rect.fromLTWH(0, 0, w * z.left, top), 0.10, ''),
           zone('c', z.c, Rect.fromLTWH(w * z.left, 0, w * (z.right - z.left), top), 0.22, ''),
-          zone('r', z.r, Rect.fromLTWH(w * z.right, 0, w * (1 - z.right), top), 0.06, '(左右拖曳邊線\n調整大小)'),
-          if (hasBottom) zone('b', z.b, Rect.fromLTWH(0, top, w, h - top), 0.14, '(上下拖曳邊線調整大小)'),
+          zone('r', z.r, Rect.fromLTWH(w * z.right, 0, w * (1 - z.right), top), 0.06, ''),
+          if (hasBottom) zone('b', z.b, Rect.fromLTWH(0, top, w, h - top), 0.14, ''),
           vHandle(w * z.left, (v) => setState(() => z = z.copyWith(left: v.clamp(0.08, z.right - 0.12)))),
           vHandle(w * z.right, (v) => setState(() => z = z.copyWith(right: v.clamp(z.left + 0.12, 0.92)))),
           // 底部區域的上緣（拖到最下面就沒有底部區域）
@@ -166,7 +166,7 @@ class _TapZonePageState extends State<TapZonePage> {
               right: 0,
               bottom: media.padding.bottom + 22,
               child: IgnorePointer(
-                child: Text('往上拖曳下方的橫條，可以加一個底部點擊區',
+                child: Text('往上拖橫條可加底部點擊區',
                     textAlign: TextAlign.center, style: TextStyle(color: fg.withValues(alpha: 0.75), fontSize: 12.5)),
               ),
             ),

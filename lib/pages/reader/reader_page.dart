@@ -227,7 +227,7 @@ class _ReaderPageState extends State<ReaderPage> {
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             const Text('預先載入'),
-            Text(n == 0 ? '關閉；讀到哪章才抓哪章' : '讀的時候先在背景抓好後面 $n 章，翻頁不用等',
+            Text(n == 0 ? '關閉；讀到哪章才抓哪章' : '先抓好後面 $n 章',
                 style: TextStyle(fontSize: 12.5, color: cs.onSurfaceVariant)),
           ]),
         ),
@@ -1075,7 +1075,7 @@ class _ReaderPageState extends State<ReaderPage> {
         context: context,
         builder: (d) => AlertDialog(
           title: const Text('移出書架？'),
-          content: const Text('這是匯入的本機書，移出書架會一併刪除匯入的檔案，之後要重新匯入才能讀。'),
+          content: const Text('會一併刪除匯入的檔案。'),
           actions: [
             TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('取消')),
             FilledButton(onPressed: () => Navigator.pop(d, true), child: const Text('移出')),
@@ -1483,7 +1483,7 @@ class _ReaderPageState extends State<ReaderPage> {
         contentPadding: EdgeInsets.zero,
         secondary: const Icon(Icons.volume_up_outlined),
         title: const Text('音量鍵翻頁'),
-        subtitle: const Text('音量－下一頁，音量＋上一頁（朗讀時不作用）'),
+        subtitle: const Text('音量－下一頁，＋上一頁'),
         value: store.getB('volumeKeyTurn'),
         onChanged: (v) async {
           await store.set('volumeKeyTurn', v);
@@ -1520,7 +1520,7 @@ class _ReaderPageState extends State<ReaderPage> {
           contentPadding: EdgeInsets.zero,
           leading: const Icon(Icons.touch_app_outlined),
           title: const Text('點擊翻頁區'),
-          subtitle: const Text('調整左、中、右和底部各區的大小與動作'),
+          subtitle: const Text('調整各區大小與動作'),
           trailing: const Icon(Icons.chevron_right),
           onTap: () {
             final t = readerThemeOf(_themeIndex, store.settings);
@@ -1542,7 +1542,7 @@ class _ReaderPageState extends State<ReaderPage> {
           contentPadding: EdgeInsets.zero,
           secondary: const Icon(Icons.brightness_6_outlined),
           title: const Text('跟隨 App 的日夜模式'),
-          subtitle: const Text('App 是夜間就用夜間配色；在閱讀頁切換日夜也會一起切換 App'),
+          subtitle: const Text('和 App 一起切換日夜'),
           value: store.getB('readerFollowApp'),
           onChanged: (v) => store.set('readerFollowApp', v),
         ),
@@ -1573,7 +1573,7 @@ class _ReaderPageState extends State<ReaderPage> {
           contentPadding: EdgeInsets.zero,
           leading: const Icon(Icons.cleaning_services_outlined),
           title: const Text('淨化規則'),
-          subtitle: Text('已啟用 ${ReplaceRules.instance.rules.where((r) => r.isEnabled).length} 條；閱讀時長按選字也能新增'),
+          subtitle: Text('已啟用 ${ReplaceRules.instance.rules.where((r) => r.isEnabled).length} 條'),
           trailing: const Icon(Icons.chevron_right),
           onTap: () async {
             Navigator.pop(context);
@@ -1773,7 +1773,7 @@ class _ReaderPageState extends State<ReaderPage> {
                     if (marks.isEmpty) {
                       return Padding(
                         padding: const EdgeInsets.all(32),
-                        child: Text('還沒有書籤。\n按上方的書籤圖示，或長按選字選「書籤」就能加。',
+                        child: Text('還沒有書籤\n下拉頁面或點上方書籤圖示就能加',
                             textAlign: TextAlign.center, style: TextStyle(color: cs.onSurfaceVariant, height: 1.6)),
                       );
                     }

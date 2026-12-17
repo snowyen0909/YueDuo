@@ -74,7 +74,7 @@ class NavTabsPage extends StatelessWidget {
           body: Column(children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
-              child: Text('按住右邊的把手上下拖曳調整順序；關掉的分頁可以從「我的」進入。書架和「我的」一定會顯示。',
+              child: Text('拖曳把手排序；關掉的分頁可從「我的」進入。',
                   style: TextStyle(color: cs.onSurfaceVariant, fontSize: 13, height: 1.5)),
             ),
             ListTile(

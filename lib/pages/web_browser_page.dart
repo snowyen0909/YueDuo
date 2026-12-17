@@ -81,7 +81,9 @@ class _WebBrowserPageState extends State<WebBrowserPage> {
     super.dispose();
   }
 
-  void _go(String input) {
+  bool? _webIncognito;
+
+  Future<void> _go(String input) async {
     final u = urlFromInput(input);
     if (u.isEmpty) return;
     _focus.unfocus();
@@ -89,7 +91,13 @@ class _WebBrowserPageState extends State<WebBrowserPage> {
       _url = u;
       _addr.text = _display;
     });
-    _web?.loadUrl(urlRequest: URLRequest(url: WebUri(u)));
+    // 在首頁切換了無痕模式：先套用到網頁再開
+    final inc = browserIncognito;
+    if (_web != null && _webIncognito != null && _webIncognito != inc) {
+      await _web!.setSettings(settings: browserSettings()..incognito = inc);
+    }
+    _webIncognito = inc;
+    await _web?.loadUrl(urlRequest: URLRequest(url: WebUri(u)));
   }
 
   /// 網址列沒在編輯時只顯示網域，比較清爽
@@ -252,7 +260,7 @@ class _WebBrowserPageState extends State<WebBrowserPage> {
           ..hideCurrentSnackBar()
           ..showSnackBar(SnackBar(
             content: Text(book.tocUrl.isEmpty
-                ? '已加入書架《${book.name}》（找不到目錄頁，讀的時候會沿著下一章接下去）'
+                ? '已加入書架《${book.name}》（沒有目錄，會沿下一章讀）'
                 : '已加入書架《${book.name}》，共 ${toc.length} 章'),
             action: SnackBarAction(label: '開始讀', onPressed: () => continueReading(context, book)),
             duration: const Duration(seconds: 4),
@@ -321,7 +329,7 @@ class _WebBrowserPageState extends State<WebBrowserPage> {
         await _web?.reload();
       case 'ua':
         await AppStore.instance.set('browserDesktop', !browserDesktop);
-        await _web?.setSettings(settings: browserSettings());
+        await _web?.setSettings(settings: browserSettings()..incognito = browserIncognito);
         await _web?.reload();
       case 'copy':
         await Clipboard.setData(ClipboardData(text: _url));
@@ -361,7 +369,7 @@ class _WebBrowserPageState extends State<WebBrowserPage> {
                     decoration: BoxDecoration(color: cs.surfaceContainerHighest, borderRadius: BorderRadius.circular(21)),
                     padding: const EdgeInsets.symmetric(horizontal: 14),
                     child: Row(children: [
-                      Icon(_url.startsWith('https') ? Icons.lock_outline : Icons.search, size: 18, color: cs.onSurfaceVariant),
+                      Icon(browserIncognito ? Icons.visibility_off_outlined : _url.startsWith('https') ? Icons.lock_outline : Icons.search, size: 18, color: cs.onSurfaceVariant),
                       const SizedBox(width: 8),
                       Expanded(
                         child: TextField(
@@ -412,9 +420,10 @@ class _WebBrowserPageState extends State<WebBrowserPage> {
                       ? const Center(child: Text('此平台不支援內嵌網頁'))
                       : InAppWebView(
                           initialUrlRequest: _url.isEmpty ? null : URLRequest(url: WebUri(_url)),
-                          initialSettings: browserSettings(),
+                          initialSettings: browserSettings()..incognito = browserIncognito,
                           onWebViewCreated: (c) {
                             _web = c;
+                            _webIncognito = browserIncognito;
                             c.addJavaScriptHandler(
                               handlerName: 'blockPick',
                               callback: (args) {
@@ -447,7 +456,7 @@ class _WebBrowserPageState extends State<WebBrowserPage> {
                             }
                             await _applyBlocks();
                             if (_blockMode) await c.evaluateJavascript(source: _pickJs);
-                            data.visit(_title, _url);
+                            if (!browserIncognito) data.visit(_title, _url);
                             _syncNav();
                           },
                           onUpdateVisitedHistory: (_, u, __) {
@@ -539,7 +548,6 @@ class BrowserHome extends StatefulWidget {
 
 class _BrowserHomeState extends State<BrowserHome> {
   final _q = TextEditingController();
-  int _list = 0; // 0 收藏、1 紀錄
 
   @override
   void initState() {
@@ -636,6 +644,34 @@ class _BrowserHomeState extends State<BrowserHome> {
     }
   }
 
+  /// 上方的方塊按鈕（無痕、紀錄、收藏）
+  Widget _squareButton(IconData icon, String tip, VoidCallback onTap, {bool on = false}) {
+    final cs = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.only(left: 10),
+      child: Tooltip(
+        message: tip,
+        child: Material(
+          color: on ? cs.primary : cs.surface,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+            side: BorderSide(color: on ? cs.primary : cs.outlineVariant),
+          ),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(14),
+            onTap: onTap,
+            child: SizedBox(width: 46, height: 46, child: Icon(icon, size: 23, color: on ? cs.onPrimary : cs.onSurface)),
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _openList(int kind) => Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => WebLinksPage(history: kind == 1, onOpen: widget.onOpen)),
+      );
+
   @override
   Widget build(BuildContext context) {
     final data = WebBlocks.instance;
@@ -646,21 +682,23 @@ class _BrowserHomeState extends State<BrowserHome> {
       builder: (context, _) {
         final engineKey = AppStore.instance.getS('searchEngine').isEmpty ? 'bing' : AppStore.instance.getS('searchEngine');
         final engine = searchEngines[engineKey] ?? searchEngines['bing']!;
-        final webBooks = AppStore.instance.shelf.where(isWebBook).take(10).toList();
-        final list = _list == 0 ? data.bookmarks : data.history;
+        final incognito = browserIncognito;
         return MaxWidth(
           child: ListView(padding: const EdgeInsets.only(bottom: 120), children: [
-            if (widget.showSearch) ...[
-              Padding(
-                padding: const EdgeInsets.fromLTRB(22, 18, 22, 2),
-                child: Text('瀏覽', style: t.headlineSmall),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(22, 0, 22, 14),
-                child: Text('任何小說網站都能用閱讀模式讀', style: TextStyle(color: cs.onSurfaceVariant, fontSize: 13)),
-              ),
-            ] else
-              const SizedBox(height: 12),
+            // 標題＋無痕、紀錄、收藏
+            Padding(
+              padding: EdgeInsets.fromLTRB(22, widget.showSearch ? 16 : 12, 16, 14),
+              child: Row(children: [
+                if (widget.showSearch) Text('瀏覽', style: t.headlineSmall),
+                const Spacer(),
+                _squareButton(incognito ? Icons.visibility_off : Icons.visibility_off_outlined, incognito ? '關閉無痕模式' : '無痕模式', () {
+                  AppStore.instance.set('browserIncognito', !incognito);
+                  toast(context, incognito ? '已關閉無痕模式' : '無痕模式：不留紀錄');
+                }, on: incognito),
+                _squareButton(Icons.history, '歷史紀錄', () => _openList(1)),
+                _squareButton(Icons.bookmark_border, '收藏', () => _openList(0)),
+              ]),
+            ),
             // 搜尋框＋搜尋引擎
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -670,7 +708,7 @@ class _BrowserHomeState extends State<BrowserHome> {
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(16, 4, 6, 4),
                   child: Row(children: [
-                    Icon(Icons.search, color: cs.onSurfaceVariant),
+                    Icon(incognito ? Icons.visibility_off_outlined : Icons.search, color: cs.onSurfaceVariant),
                     const SizedBox(width: 10),
                     Expanded(
                       child: TextField(
@@ -681,7 +719,7 @@ class _BrowserHomeState extends State<BrowserHome> {
                         decoration: InputDecoration(
                           border: InputBorder.none,
                           filled: false,
-                          hintText: '用 ${engine.$1} 搜尋，或輸入網址',
+                          hintText: incognito ? '無痕搜尋或輸入網址' : '搜尋或輸入網址',
                           hintStyle: TextStyle(color: cs.onSurfaceVariant),
                         ),
                         onSubmitted: (v) {
@@ -708,32 +746,8 @@ class _BrowserHomeState extends State<BrowserHome> {
                 ),
               ),
             ),
-            // 書架上的網頁書
-            if (webBooks.isNotEmpty) ...[
-              const SectionTitle('網頁書'),
-              SizedBox(
-                height: 150,
-                child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 16), children: [
-                  for (final b in webBooks)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 14),
-                      child: GestureDetector(
-                        onTap: () => continueReading(context, b),
-                        child: SizedBox(
-                          width: 78,
-                          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                            BookCover(book: b, width: 78, radius: 8),
-                            const SizedBox(height: 6),
-                            Text(b.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-                          ]),
-                        ),
-                      ),
-                    ),
-                ]),
-              ),
-            ],
             // 導航
-            SectionTitle('導航', trailing: data.shortcuts.isEmpty ? null : Text('長按可移動或刪除', style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant))),
+            const SectionTitle('導航'),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12),
               child: LayoutBuilder(builder: (context, c) {
@@ -774,75 +788,82 @@ class _BrowserHomeState extends State<BrowserHome> {
                 ]);
               }),
             ),
-            // 收藏／紀錄
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 18, 16, 8),
-              child: Row(children: [
-                SegmentedButton<int>(
-                  showSelectedIcon: false,
-                  style: const ButtonStyle(visualDensity: VisualDensity.compact),
-                  segments: [
-                    ButtonSegment(value: 0, icon: const Icon(Icons.star_outline, size: 18), label: Text('收藏 ${data.bookmarks.length}')),
-                    ButtonSegment(value: 1, icon: const Icon(Icons.history, size: 18), label: Text('紀錄 ${data.history.length}')),
-                  ],
-                  selected: {_list},
-                  onSelectionChanged: (v) => setState(() => _list = v.first),
-                ),
-                const Spacer(),
-                if (_list == 1 && data.history.isNotEmpty)
-                  TextButton(
-                    onPressed: () {
-                      data.history.clear();
-                      data.save();
-                    },
-                    child: const Text('清除'),
-                  ),
-              ]),
-            ),
-            if (list.isEmpty)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(24, 8, 24, 0),
-                child: Text(
-                  _list == 0 ? '網頁的「更多 → 收藏這個網頁」會放在這裡。' : '還沒有瀏覽紀錄。',
-                  style: TextStyle(color: cs.onSurfaceVariant),
-                ),
-              )
-            else
-              GroupCard(children: [
-                for (final l in list.take(40))
-                  ListTile(
-                    dense: true,
-                    leading: _Favicon(url: l.url),
-                    title: Text(l.title.isEmpty ? l.url : l.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-                    subtitle: Text(WebBlocks.hostOf(l.url), maxLines: 1),
-                    onTap: () => widget.onOpen(l.url),
-                    trailing: IconButton(
-                      icon: const Icon(Icons.close, size: 18),
-                      tooltip: '刪除',
-                      onPressed: () {
-                        list.remove(l);
-                        data.save();
-                      },
-                    ),
-                  ),
-              ]),
-            if (data.shortcuts.isEmpty && data.bookmarks.isEmpty && data.history.isEmpty)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 20, 16, 0),
-                child: Card(
-                  color: cs.secondaryContainer,
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Text('怎麼用', style: TextStyle(fontWeight: FontWeight.w700, color: cs.onSecondaryContainer)),
-                      const SizedBox(height: 6),
-                      Text('1. 搜尋書名，打開小說網站的章節或目錄頁\n2. 按下方「閱讀模式」用閱讀器讀\n3. 按「加入書架」，之後在書架就能繼續讀、檢查更新、下載整本',
-                          style: TextStyle(color: cs.onSecondaryContainer, height: 1.6)),
-                    ]),
-                  ),
-                ),
-              ),
           ]),
+        );
+      },
+    );
+  }
+}
+
+/// 瀏覽器無痕模式：不留瀏覽紀錄，網頁的 Cookie 和快取也不保存
+bool get browserIncognito => AppStore.instance.getB('browserIncognito');
+
+/// 收藏／歷史紀錄
+class WebLinksPage extends StatelessWidget {
+  final bool history;
+  final ValueChanged<String> onOpen;
+  const WebLinksPage({super.key, required this.history, required this.onOpen});
+
+  @override
+  Widget build(BuildContext context) {
+    final data = WebBlocks.instance;
+    final cs = Theme.of(context).colorScheme;
+    return ListenableBuilder(
+      listenable: data,
+      builder: (context, _) {
+        final list = history ? data.history : data.bookmarks;
+        return Scaffold(
+          appBar: AppBar(
+            title: Text(history ? '歷史紀錄' : '收藏'),
+            actions: [
+              if (history && list.isNotEmpty)
+                TextButton(
+                  onPressed: () async {
+                    final ok = await showDialog<bool>(
+                      context: context,
+                      builder: (d) => AlertDialog(
+                        title: const Text('清除所有瀏覽紀錄？'),
+                        actions: [
+                          TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('取消')),
+                          FilledButton(onPressed: () => Navigator.pop(d, true), child: const Text('清除')),
+                        ],
+                      ),
+                    );
+                    if (ok != true) return;
+                    data.history.clear();
+                    await data.save();
+                  },
+                  child: const Text('清除'),
+                ),
+            ],
+          ),
+          body: list.isEmpty
+              ? Center(child: Text(history ? '沒有紀錄' : '還沒有收藏', style: TextStyle(color: cs.onSurfaceVariant)))
+              : MaxWidth(
+                  child: ListView(padding: const EdgeInsets.only(top: 4, bottom: 40), children: [
+                    GroupCard(children: [
+                      for (final l in list.take(300))
+                        ListTile(
+                          dense: true,
+                          leading: _Favicon(url: l.url),
+                          title: Text(l.title.isEmpty ? l.url : l.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+                          subtitle: Text(WebBlocks.hostOf(l.url), maxLines: 1),
+                          onTap: () {
+                            Navigator.pop(context);
+                            onOpen(l.url);
+                          },
+                          trailing: IconButton(
+                            icon: const Icon(Icons.close, size: 18),
+                            tooltip: '刪除',
+                            onPressed: () {
+                              list.remove(l);
+                              data.save();
+                            },
+                          ),
+                        ),
+                    ]),
+                  ]),
+                ),
         );
       },
     );

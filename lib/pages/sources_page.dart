@@ -464,7 +464,7 @@ class _SourcesPageState extends State<SourcesPage> {
               ? EmptyHint(
                   icon: Icons.hub_outlined,
                   title: '還沒有書源',
-                  message: '書源決定能從哪些網站找書。\n可以從本機檔案、網址或剪貼簿匯入 Legado 書源。',
+                  message: '書源決定能從哪些網站找書。',
                   action: FilledButton.icon(icon: const Icon(Icons.add), label: const Text('匯入書源'), onPressed: _importMenu),
                 )
               : Column(children: [

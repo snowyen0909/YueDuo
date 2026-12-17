@@ -36,7 +36,7 @@ class RssPage extends StatelessWidget {
               ? EmptyHint(
                   icon: Icons.rss_feed,
                   title: store.rssSources.isEmpty ? '還沒有訂閱源' : '訂閱源都停用了',
-                  message: '按右上角＋貼上訂閱源網址或 JSON，或在書源網站按「一鍵導入」',
+                  message: '按右上角＋加入訂閱源',
                 )
               : GridView.builder(
                   padding: const EdgeInsets.fromLTRB(16, 8, 16, 120),

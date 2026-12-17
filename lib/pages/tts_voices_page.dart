@@ -283,7 +283,7 @@ class _TtsVoicesPageState extends State<TtsVoicesPage> {
                 groupValue: current,
                 onChanged: (v) => store.set('ttsVoice', ''),
                 title: const Text('系統語音'),
-                subtitle: const Text('iPhone 內建，可到「設定 → 輔助使用 → 朗讀內容 → 聲音」下載更好的聲音'),
+                subtitle: const Text('iPhone 內建聲音'),
               ),
               if (current.startsWith('edge:'))
                 RadioListTile<String>(
@@ -315,8 +315,7 @@ class _TtsVoicesPageState extends State<TtsVoicesPage> {
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
               child: Text(
-                '曉曉、雲希、曉臻等微軟神經語音，免費且不需申請金鑰。'
-                '需要網路；屬非官方介面，微軟若調整驗證可能暫時失效。',
+                '免費、免金鑰，需要網路。',
                 style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant, height: 1.5),
               ),
             ),
@@ -332,8 +331,7 @@ class _TtsVoicesPageState extends State<TtsVoicesPage> {
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
               child: Text(
-                '曉曉、雲希、曉臻等微軟神經語音，透過微軟官方的 Azure 語音服務。'
-                '需要網路和你自己的 Azure 金鑰：免費方案每月可合成 50 萬字。',
+                '需要自己的 Azure 金鑰（免費方案每月 50 萬字）。',
                 style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant, height: 1.5),
               ),
             ),
@@ -357,8 +355,7 @@ class _TtsVoicesPageState extends State<TtsVoicesPage> {
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
               child: Text(
-                '在手機上直接合成，不用網路。可以下載下面的推薦模型，或按右上角匯入 Sherpa-ONNX 的語音模型壓縮檔'
-                '（.zip、.tar.bz2；VITS、MeloTTS、Kokoro、Matcha）。',
+                '不用網路。下載推薦模型，或從右上角匯入 Sherpa-ONNX 模型。',
                 style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant, height: 1.5),
               ),
             ),

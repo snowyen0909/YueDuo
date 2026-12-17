@@ -528,7 +528,7 @@ class _DebugSheetState extends State<_DebugSheet> {
         Expanded(
           child: _log.isEmpty
               ? Center(
-                  child: Text('會依序測試 搜尋 → 詳情 → 目錄 → 正文\n（用的是目前編輯中、還沒儲存的規則）',
+                  child: Text('依序測試 搜尋 → 詳情 → 目錄 → 正文',
                       textAlign: TextAlign.center, style: TextStyle(color: cs.onSurfaceVariant)))
               : ListView.separated(
                   itemCount: _log.length,

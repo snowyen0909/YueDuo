@@ -130,7 +130,7 @@ class _BookshelfPageState extends State<BookshelfPage> {
                     child: EmptyHint(
                       icon: Icons.menu_book_outlined,
                       title: '書架還是空的',
-                      message: '先到「書源」匯入書源，\n再搜尋或從「發現」找書；\n也可以匯入手機裡的 TXT／EPUB。',
+                      message: '匯入書源後就能搜尋找書，\n也可以匯入 TXT／EPUB。',
                       action: Wrap(spacing: 10, runSpacing: 10, alignment: WrapAlignment.center, children: [
                         FilledButton.icon(
                           icon: const Icon(Icons.search),

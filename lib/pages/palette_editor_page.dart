@@ -162,7 +162,7 @@ class _PaletteEditorPageState extends State<PaletteEditorPage> {
             ),
         ]),
         const SizedBox(height: 8),
-        Text('小提醒：文字和背景的對比要夠，長時間閱讀才不累。', style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant)),
+        Text('文字和背景對比要夠，看久才不累。', style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant)),
       ])),
     );
   }

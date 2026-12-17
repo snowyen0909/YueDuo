@@ -306,7 +306,7 @@ class _FormLoginPageState extends State<FormLoginPage> {
             ),
           ],
           const SizedBox(height: 20),
-          Text('帳號資料只存在這台裝置上，按下按鈕時交給書源的腳本使用。',
+          Text('帳號只存在這台裝置。',
               textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: cs.outline)),
         ]),
       ),

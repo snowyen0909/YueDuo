@@ -56,7 +56,7 @@ Future<bool> _run(String url, String ua, {required bool interactive, required bo
         title: '真人驗證',
         userAgent: ua,
         closeWhenPassed: true,
-        hint: '網站要確認你不是機器人。請完成頁面上的驗證（例如勾選方塊），通過後會自動回到 App 繼續。',
+        hint: '完成頁面上的真人驗證，通過後會自動回到 App。',
       ),
     ),
   );
