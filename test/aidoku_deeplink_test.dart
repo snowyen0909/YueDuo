@@ -44,7 +44,7 @@ void main() {
     await t.tap(find.text('加入'));
     await t.pump();
     expect(AidokuManager.instance.repos, contains(repoUrl));
-    expect(AidokuManager.instance.repos, contains(defaultAidokuRepo));
+    expect(AidokuManager.instance.repos, [repoUrl], reason: '預設沒有社群清單');
     await done;
     // 會打開 Aidoku 書源列表；收掉畫面讓測試乾淨結束
     for (var i = 0; i < 10; i++) {

@@ -2,8 +2,10 @@
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:archive/archive.dart';
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
@@ -11,6 +13,7 @@ import 'package:path_provider/path_provider.dart';
 import '../engine/analyze_url.dart';
 import '../engine/cookie_store.dart';
 import '../engine/js_engine.dart';
+import '../services/debug_log.dart';
 import '../engine/kv_store.dart';
 import '../models/book.dart';
 import 'home.dart';
@@ -19,7 +22,6 @@ import 'models.dart';
 import 'runtime.dart';
 import 'wasm.dart';
 
-const defaultAidokuRepo = 'https://aidoku-community.github.io/sources/index.min.json';
 const aidokuOriginPrefix = 'aidoku:';
 
 /// 讀到的是文字章節（小說書源）。[text] 是已轉好的正文。
@@ -201,11 +203,12 @@ class AidokuManager extends ChangeNotifier {
 
   List<String> get repos {
     final raw = KvStore.instance.get('aidoku.repos');
-    if (raw == null) return [defaultAidokuRepo];
+    // 預設沒有清單：由使用者自己加入（網址、或在書源網站按「Add Repository」）
+    if (raw == null) return [];
     try {
       return (jsonDecode(raw) as List).map((e) => '$e').toList();
     } catch (_) {
-      return [defaultAidokuRepo];
+      return [];
     }
   }
 
@@ -271,6 +274,81 @@ class AidokuManager extends ChangeNotifier {
       return AidokuRepo(u, '舊版書源清單', data.whereType<Map>().map((e) => AidokuRepoSource.fromJson(e, u)).toList());
     }
     throw Exception('看不懂這個書源清單');
+  }
+
+  // ───────────────────────── 備份 ─────────────────────────
+
+  /// 不放進備份的設定（密碼、登入暫存）
+  static bool _secret(String k) => k.endsWith('.password') || k.endsWith('.codeVerifier');
+
+  String? _blobKey;
+  Map<String, String>? _blobs;
+
+  /// 備份：清單網址、已安裝的書源（連同書源檔，換手機也能直接用）和書源設定
+  Future<Map<String, dynamic>> backupData() async {
+    load();
+    await _root();
+    final key = installed.map((e) => '${e.id}@${e.version}').join(',');
+    if (_blobKey != key || _blobs == null) {
+      final blobs = <String, String>{};
+      for (final s in installed) {
+        final arc = Archive();
+        for (final name in ['main.wasm', 'source.json', 'filters.json', 'settings.json', 'icon.png']) {
+          final f = File('${s.dir}/$name');
+          if (await f.exists()) {
+            final b = await f.readAsBytes();
+            arc.addFile(ArchiveFile('Payload/$name', b.length, b));
+          }
+        }
+        final zip = ZipEncoder().encode(arc);
+        blobs[s.id] = base64Encode(zip);
+      }
+      _blobs = blobs;
+      _blobKey = key;
+    }
+    final settings = KvStore.instance.withPrefix('aidoku.')
+      ..remove('aidoku.installed')
+      ..remove('aidoku.repos')
+      ..removeWhere((k, _) => _secret(k));
+    return {
+      'repos': repos,
+      'installed': [for (final s in installed) s.toJson()],
+      'files': _blobs,
+      'settings': settings,
+    };
+  }
+
+  /// 還原：補上沒有的清單網址和書源（版本較新的才覆蓋），設定只補本機沒有的
+  Future<int> restoreBackup(Map j) async {
+    load();
+    final have = repos;
+    final more = ((j['repos'] as List?) ?? const []).map((e) => '$e').where((e) => !have.contains(e)).toList();
+    if (more.isNotEmpty) setRepos([...have, ...more]);
+    var n = 0;
+    final meta = {for (final m in ((j['installed'] as List?) ?? const []).whereType<Map>()) '${m['id']}': m};
+    for (final e in ((j['files'] as Map?) ?? const {}).entries) {
+      final id = '${e.key}';
+      final cur = byId(id);
+      final ver = (meta[id]?['version'] as num?)?.toInt() ?? 0;
+      if (cur != null && cur.version >= ver) continue;
+      try {
+        final s = await installBytes(base64Decode('${e.value}'));
+        final m = meta[id];
+        if (m != null) {
+          s.enabled = m['enabled'] != false;
+          if (m['novel'] is bool) s.novel = m['novel'] as bool;
+        }
+        n++;
+      } catch (_) {}
+    }
+    _save();
+    for (final e in ((j['settings'] as Map?) ?? const {}).entries) {
+      final k = '${e.key}';
+      if (!k.startsWith('aidoku.') || _secret(k) || KvStore.instance.get(k) != null) continue;
+      KvStore.instance.put(k, '${e.value}');
+    }
+    notifyListeners();
+    return n;
   }
 
   // ───────────────────────── 安裝 ─────────────────────────
@@ -385,7 +463,10 @@ class AidokuManager extends ChangeNotifier {
         settings.registerDefaults(jsonDecode(await settingsFile.readAsString()) as List);
       } catch (_) {}
     }
-    final rt = AidokuRuntime(id, wasm, settings, log: (m) => JsEngine.instance.log(m));
+    final rt = AidokuRuntime(id, wasm, settings, log: (m) {
+      JsEngine.instance.log(m);
+      DebugLog.add('Aidoku', m);
+    });
     await rt.init();
     return rt;
   }
@@ -418,6 +499,7 @@ class AidokuManager extends ChangeNotifier {
             if (it['type'] == 'group' || it['type'] == 'page') {
               if ((it['title'] ?? '').toString().isNotEmpty) out.add({'type': 'header', 'title': it['title']});
               flatten((it['items'] as List?) ?? const []);
+              if ((it['footer'] ?? '').toString().isNotEmpty) out.add({'type': 'footer', 'title': it['footer']});
             } else {
               out.add(it);
             }
@@ -520,6 +602,11 @@ class AidokuManager extends ChangeNotifier {
     final lines = <String>[];
     final process = rt.has('process_page_image');
     for (final p in pages) {
+      if (p.kind == 2 || p.kind == 3) {
+        final f = await _pageFile(s, p);
+        if (f != null) lines.add(f);
+        continue;
+      }
       if (p.kind != 0 || p.url == null) continue;
       final (url, headers) = await rt.imageRequest(p.url!, p.context);
       if (process) {
@@ -529,7 +616,7 @@ class AidokuManager extends ChangeNotifier {
         lines.add(headers.isEmpty ? url : '$url\t${jsonEncode(headers)}');
       }
     }
-    if (lines.isEmpty && pages.isNotEmpty) throw Exception('這個書源的圖片需要特殊處理（重組打亂的圖片），目前還不支援');
+    if (lines.isEmpty && pages.isNotEmpty) throw Exception('這一話沒有可顯示的圖片');
     return lines.join('\n');
   }
 
@@ -552,10 +639,44 @@ class AidokuManager extends ChangeNotifier {
         final (url, headers) = await rt.imageRequest(p.url!, p.context);
         if (headers.isNotEmpty) imageHeaders[url] = headers;
         out.add('<img src="$url">');
+      } else if (p.kind == 2 || p.kind == 3) {
+        final f = await _pageFile(s, p);
+        if (f != null) out.add('<img src="$f">');
       }
     }
-    if (out.isEmpty && pages.isNotEmpty) throw Exception('這個書源的內容格式目前還不支援');
+    if (out.isEmpty && pages.isNotEmpty) throw Exception('這一章沒有可顯示的內容');
     return out.join('\n');
+  }
+
+  /// 書源直接給的圖片（kind 2）或壓縮檔裡的圖片（kind 3）：存成檔案，回傳 file:// 網址
+  final _zipCache = <String, Archive>{};
+
+  Future<String?> _pageFile(InstalledAidoku s, APage p) async {
+    Uint8List? bytes = p.bytes;
+    var key = '';
+    if (p.kind == 3 && p.url != null && p.zipPath != null) {
+      key = '${p.url}#${p.zipPath}';
+      var zip = _zipCache[p.url!];
+      if (zip == null) {
+        final resp = await fetch(p.url!, const {});
+        if (resp.statusCode >= 400) throw Exception('壓縮檔下載失敗（HTTP ${resp.statusCode}）');
+        zip = ZipDecoder().decodeBytes(resp.bodyBytes);
+        _zipCache
+          ..clear()
+          ..[p.url!] = zip;
+      }
+      final entry = zip.findFile(p.zipPath!);
+      bytes = entry == null ? null : Uint8List.fromList(entry.content as List<int>);
+    } else if (bytes != null) {
+      key = '${s.id}:${bytes.length}:${bytes.take(64).join(',')}:${bytes.skip(bytes.length ~/ 2).take(64).join(',')}';
+    }
+    if (bytes == null) return null;
+    final dir = Directory('${await _root()}/page_cache/${s.id}');
+    await dir.create(recursive: true);
+    final ext = p.zipPath?.split('.').last.toLowerCase() ?? 'jpg';
+    final f = File('${dir.path}/${key.hashCode.toUnsigned(32).toRadixString(16)}.$ext');
+    if (!await f.exists()) await f.writeAsBytes(bytes);
+    return Uri.file(f.path).toString();
   }
 
   /// 把書源和書標成小說（之後從這個書源打開的書都用小說閱讀器）
@@ -656,6 +777,55 @@ class AidokuManager extends ChangeNotifier {
     return ok;
   }
 
+  /// OAuth 登入（同原版 Aidoku）：開登入網頁，等網頁導回 callbackScheme；
+  /// 有 PKCE 和 tokenUrl 時用授權碼換 token，存的是 token 回應，否則存導回的網址。
+  Future<bool> oauthLogin(InstalledAidoku s, Map item, Future<String?> Function(String url, String scheme) open) async {
+    final rt = await runtime(s.id);
+    final key = '${item['key'] ?? ''}';
+    var url = item['url'] is String ? item['url'] as String : '';
+    if (url.isEmpty && item['urlKey'] is String) url = '${rt.settings.get(item['urlKey'] as String) ?? ''}';
+    if (url.isEmpty) throw Exception('書源沒有提供登入網址');
+    var uri = Uri.parse(url);
+    final pkce = item['pkce'] == true;
+    String? verifier;
+    final clientId = uri.queryParameters['client_id'], redirect = uri.queryParameters['redirect_uri'];
+    if (pkce) {
+      final rnd = Random.secure();
+      verifier = base64Url.encode([for (var i = 0; i < 32; i++) rnd.nextInt(256)]).replaceAll('=', '');
+      rt.settings.set('$key.codeVerifier', verifier);
+      final challenge = base64Url.encode(sha256.convert(ascii.encode(verifier)).bytes).replaceAll('=', '');
+      uri = uri.replace(queryParameters: {
+        ...uri.queryParameters,
+        'code_challenge': challenge,
+        'code_challenge_method': 'S256',
+        'response_type': 'code',
+      });
+    }
+    final callback = await open(uri.toString(), '${item['callbackScheme'] ?? 'aidoku'}');
+    if (callback == null || callback.isEmpty) return false;
+    final tokenUrl = item['tokenUrl'];
+    if (pkce && tokenUrl is String && tokenUrl.isNotEmpty) {
+      final code = Uri.tryParse(callback)?.queryParameters['code'];
+      if (code == null) throw Exception('登入網頁沒有回傳授權碼');
+      final resp = await AidokuRuntime.client.post(Uri.parse(tokenUrl), headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+      }, body: {
+        'grant_type': 'authorization_code',
+        'code': code,
+        'code_verifier': verifier!,
+        if (redirect != null) 'redirect_uri': redirect,
+        if (clientId != null) 'client_id': clientId,
+      });
+      if (resp.statusCode >= 400) throw Exception('取得登入憑證失敗（HTTP ${resp.statusCode}）');
+      rt.settings.set(key, utf8.decode(resp.bodyBytes, allowMalformed: true));
+    } else {
+      rt.settings.set(key, callback);
+    }
+    final n = '${item['notification'] ?? ''}';
+    if (n.isNotEmpty) await rt.notify(n);
+    return true;
+  }
+
   /// 目前登入的名稱（帳號登入）／「已登入」（網頁登入）；沒登入回傳 null
   Future<String?> loginState(InstalledAidoku s, Map item) async {
     final rt = await runtime(s.id);
@@ -666,7 +836,8 @@ class AidokuManager extends ChangeNotifier {
     }
     final keys = rt.settings.get('$key.keys');
     if (keys is List && keys.isNotEmpty) return '已登入';
-    if (rt.settings.get(key) == true) return '已登入';
+    final v = rt.settings.get(key);
+    if (v == true || (v is String && v.isNotEmpty)) return '已登入';
     for (final k in (item['localStorageKeys'] as List? ?? const [])) {
       if (rt.settings.get('$key.ls.$k') != null) return '已登入';
     }
@@ -676,7 +847,7 @@ class AidokuManager extends ChangeNotifier {
   Future<void> logout(InstalledAidoku s, Map item) async {
     final rt = await runtime(s.id);
     final key = '${item['key'] ?? ''}';
-    for (final k in ['$key.username', '$key.password', '$key.keys', '$key.values', key]) {
+    for (final k in ['$key.username', '$key.password', '$key.keys', '$key.values', '$key.codeVerifier', key]) {
       rt.settings.set(k, null);
     }
     for (final k in (item['localStorageKeys'] as List? ?? const [])) {

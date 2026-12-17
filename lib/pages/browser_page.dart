@@ -97,6 +97,9 @@ class BrowserPage extends StatefulWidget {
   /// 頂端的說明文字
   final String? hint;
 
+  /// OAuth 登入：網頁導向這個 scheme（例如 aidoku://）時關閉，回傳完整網址
+  final String? callbackScheme;
+
   const BrowserPage({
     super.key,
     required this.url,
@@ -108,6 +111,7 @@ class BrowserPage extends StatefulWidget {
     this.closeWhenPassed = false,
     this.localStorageKeys = const [],
     this.hint,
+    this.callbackScheme,
   });
 
   /// 最近一次讀到的 localStorage（[localStorageKeys]）
@@ -246,6 +250,11 @@ class _BrowserPageState extends State<BrowserPage> {
                 shouldOverrideUrlLoading: (_, action) async {
                   // 書源頁面裡的 legado:// / yuedu:// / aidoku:// 匯入連結交給 App 處理
                   final u = action.request.url?.toString() ?? '';
+                  final cb = widget.callbackScheme;
+                  if (cb != null && cb.isNotEmpty && u.toLowerCase().startsWith('${cb.toLowerCase()}:')) {
+                    if (context.mounted) Navigator.pop(context, u);
+                    return NavigationActionPolicy.CANCEL;
+                  }
                   if (u.startsWith('legado://') || u.startsWith('yuedu://') || u.startsWith('aidoku://')) {
                     if (context.mounted) Navigator.pop(context, null);
                     DeepLinks.handleFromWeb(u);

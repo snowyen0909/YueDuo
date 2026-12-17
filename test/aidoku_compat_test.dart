@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:legado_flutter/aidoku/aidoku_manager.dart';
+import 'package:legado_flutter/aidoku/canvas_draw.dart';
 import 'package:archive/archive.dart';
 import 'package:image/image.dart' as img;
 import 'package:legado_flutter/aidoku/home.dart';
@@ -56,6 +57,53 @@ void main() {
       '下一行',
       '<完>',
     ]);
+  });
+
+  test('canvas：變形、填色、描邊、文字', () {
+    final w = PostcardWriter();
+    // 矩形 (10,10)-(30,20)，用 moveTo／lineTo／close
+    w.varint(5);
+    void pt(int op, double x, double y) {
+      w.varint(op);
+      w.f32(x);
+      w.f32(y);
+    }
+    pt(0, 10, 10);
+    pt(1, 30, 10);
+    pt(1, 30, 20);
+    pt(1, 10, 20);
+    w.varint(5);
+    final path = w.toBytes();
+    final im = img.Image(width: 40, height: 40, numChannels: 4);
+    fillPolygons(im, [for (final p in parsePath(path, Affine.identity)) p.points], rgba(1, 0, 0, 1));
+    expect(im.getPixel(20, 15).r, 255);
+    expect(im.getPixel(5, 5).a, 0);
+    // 平移 5 後再填藍色
+    final moved = parsePath(path, Affine.fromCanvas(5, 5, 1, 1, 0));
+    expect(moved.first.points.first, (15.0, 15.0));
+    // 描邊：2px 綠線
+    final sw = PostcardWriter()
+      ..f32(0)
+      ..f32(1)
+      ..f32(0)
+      ..f32(1)
+      ..f32(2)
+      ..u8(2)
+      ..u8(2)
+      ..f32(10);
+    sw.list<double>([], sw.f32);
+    sw.f32(0);
+    strokePaths(im, parsePath(path, Affine.identity), sw.toBytes(), 1);
+    expect(im.getPixel(20, 10).g, 255);
+    // 旋轉 180 度複製一塊
+    final src = img.Image(width: 2, height: 1, numChannels: 4)
+      ..setPixelRgba(0, 0, 255, 0, 0, 255)
+      ..setPixelRgba(1, 0, 0, 0, 255, 255);
+    final dst = img.Image(width: 4, height: 2, numChannels: 4);
+    drawTransformed(dst, src, 0, 0, 2, 1, 0, 0, 2, 1, Affine.fromCanvas(2, 1, 1, 1, 3.141592653589793));
+    expect(dst.getPixel(1, 0).r, 255, reason: '旋轉後紅色在右邊');
+    expect(dst.getPixel(0, 0).b, 255);
+    drawText(dst, 'A', 14, 0, 0, rgba(1, 1, 1, 1), Affine.identity);
   });
 
   test('首頁版面：完整版面與部分結果合併', () {
@@ -194,6 +242,28 @@ void main() {
     await expectLater(mgr.pages(b, toc.first), throwsA(isA<AidokuTextChapter>()));
     expect(b.type, 0);
     expect(s.novel, isTrue);
+  });
+
+  test('備份：Aidoku 書源檔、清單、設定一起備份與還原（密碼不備份）', () async {
+    final mgr = AidokuManager.instance;
+    final s = await mgr.installBytes(File('test/fixtures/aidoku/zh.suduguu-v1.aix').readAsBytesSync());
+    final rt = await mgr.runtime(s.id);
+    rt.settings.set('someOption', true);
+    rt.settings.set('login.password', 'secret');
+    mgr.setRepos(['https://example.com/index.min.json']);
+    final data = jsonDecode(jsonEncode(await mgr.backupData())) as Map;
+    expect((data['files'] as Map).keys, contains(s.id));
+    expect((data['settings'] as Map).keys.any((k) => '$k'.endsWith('.password')), isFalse);
+    await mgr.uninstall(s);
+    rt.settings.set('someOption', null);
+    mgr.setRepos([]);
+    expect(mgr.byId(s.id), isNull);
+    final n = await mgr.restoreBackup(data);
+    expect(n, 1);
+    expect(mgr.byId(s.id), isNotNull);
+    expect(mgr.repos, ['https://example.com/index.min.json']);
+    expect((await mgr.runtime(s.id)).settings.get('someOption'), true);
+    rt.settings.set('login.password', null);
   });
 
   test('真人驗證：被擋時丟出 AidokuChallenge；通過後沿用驗證時的 UA', () async {

@@ -444,6 +444,12 @@ class _SettingsPageState extends State<SettingsPage> {
               title: const Text('版本'),
               trailing: Text('$appVersion（$appBuild）', style: TextStyle(color: cs.onSurfaceVariant)),
             ),
+            ListTile(
+              leading: const Icon(Icons.gavel_outlined),
+              title: const Text('免責聲明'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => showDisclaimer(context),
+            ),
           ]),
     ];
   }
@@ -581,3 +587,21 @@ class _PaletteSwatch extends StatelessWidget {
     );
   }
 }
+
+/// 免責聲明
+const disclaimerText = '''本 App 是開源的閱讀工具，本身不提供、不儲存、也不散布任何書籍、漫畫、音訊或影片內容。
+
+・所有內容都來自使用者自行加入的書源、訂閱源或網站，內容的版權歸原作者與網站所有；書源由第三方提供，與本 App 無關。
+・請遵守所在地的法律，只閱讀你有權存取的內容，並支持正版。
+・成人或其他受限制的內容，請自行確認符合當地法規與年齡規定。
+・使用本 App 或任何書源造成的問題、損失或法律責任，由使用者自行承擔；開發者不負任何責任。
+・本 App 依 GPL-3.0 授權，按「現狀」提供，不附任何保證。''';
+
+Future<void> showDisclaimer(BuildContext context) => showDialog<void>(
+      context: context,
+      builder: (d) => AlertDialog(
+        title: const Text('免責聲明'),
+        content: const SingleChildScrollView(child: Text(disclaimerText, style: TextStyle(height: 1.55))),
+        actions: [FilledButton(onPressed: () => Navigator.pop(d), child: const Text('知道了'))],
+      ),
+    );

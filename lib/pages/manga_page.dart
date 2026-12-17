@@ -203,7 +203,7 @@ class _MangaPageState extends State<MangaPage> {
     final out = <String>[];
     for (final line in raw.split('\n')) {
       final parts = line.trim().split('\t');
-      if (!parts.first.startsWith('http') && !parts.first.startsWith('localfile:')) continue;
+      if (!parts.first.startsWith('http') && !parts.first.startsWith('localfile:') && !parts.first.startsWith('file://')) continue;
       out.add(parts.first);
       if (book.origin.startsWith(aidokuOriginPrefix)) _imgHeaders.putIfAbsent(parts.first, () => {});
       if (parts.length > 1) {
@@ -528,6 +528,7 @@ class _MangaPageState extends State<MangaPage> {
 
   ImageProvider _provider(String url, Map<String, String> headers) {
     if (url.startsWith('localfile:')) return FileImage(File(BookCache.localFile(book, url.substring(10)) ?? ''));
+    if (url.startsWith('file://')) return FileImage(File(Uri.parse(url).toFilePath()));
     if (_process.containsKey(url) && book.origin.startsWith(aidokuOriginPrefix)) {
       return AidokuProcessedImage(book.origin.substring(aidokuOriginPrefix.length), url, headers, _process[url]);
     }

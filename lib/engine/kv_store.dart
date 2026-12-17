@@ -40,6 +40,9 @@ class KvStore {
     return _data[key];
   }
 
+  /// 某個前綴開頭的所有鍵（備份用）
+  Map<String, String> withPrefix(String prefix) => {for (final e in _data.entries) if (e.key.startsWith(prefix)) e.key: e.value};
+
   /// [seconds] 為 0 表示永久保存。
   void put(String key, String? value, {int seconds = 0}) {
     if (value == null) {

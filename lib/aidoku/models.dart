@@ -1,5 +1,6 @@
 // Aidoku 書源的資料結構（欄位順序必須與 aidoku-rs 的 Rust struct 相同，postcard 才對得上）。
 
+import 'dart:typed_data';
 import 'postcard.dart';
 
 class AManga {
@@ -209,6 +210,9 @@ class APage {
   final String? thumbnail;
   final bool hasDescription;
   final String? description;
+
+  /// 書源直接給的圖片（kind 2）：取回時就轉成圖檔位元組
+  Uint8List? bytes;
 
   APage({
     required this.kind,

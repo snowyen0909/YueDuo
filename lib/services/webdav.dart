@@ -80,7 +80,7 @@ class WebDav {
 
   Future<void> backup() async {
     await _mkdirs();
-    await _put('${dir}backup.json', Backup.encode());
+    await _put('${dir}backup.json', await Backup.encode());
   }
 
   /// 回傳 (書源數, 書架數)

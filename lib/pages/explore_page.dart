@@ -700,26 +700,12 @@ class _SourcePicker extends StatelessWidget {
             final s = await showModalBottomSheet<Object>(
               context: context,
               isScrollControlled: true,
-              builder: (c) => SizedBox(
-                height: MediaQuery.of(context).size.height * 0.6,
-                child: ListView(children: [
-
-                  for (final s in sources)
-                    ListTile(
-                      leading: Icon(s.url == current?.url ? Icons.radio_button_checked : Icons.radio_button_off, color: cs.primary),
-                      title: Text(s.name),
-                      subtitle: s.group.isEmpty ? null : Text(s.group, maxLines: 1, overflow: TextOverflow.ellipsis),
-                      onTap: () => Navigator.pop(c, s),
-                    ),
-
-                  for (final a in aidoku)
-                    ListTile(
-                      leading: Icon(a.id == currentAidoku?.id ? Icons.radio_button_checked : Icons.radio_button_off, color: cs.primary),
-                      title: Text(a.name),
-                      subtitle: Text([a.novel ? '小說' : '漫畫', ...a.languages].join(' · ')),
-                      onTap: () => Navigator.pop(c, a),
-                    ),
-                ]),
+              showDragHandle: true,
+              builder: (c) => _SourcePickerSheet(
+                sources: sources,
+                current: current,
+                aidoku: aidoku,
+                currentAidoku: currentAidoku,
               ),
             );
             if (s is BookSource) onPick(s);
@@ -748,6 +734,78 @@ class _SourcePicker extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// 挑書源：上方可以打字篩選（名稱、分組、網址）
+class _SourcePickerSheet extends StatefulWidget {
+  final List<BookSource> sources;
+  final BookSource? current;
+  final List<InstalledAidoku> aidoku;
+  final InstalledAidoku? currentAidoku;
+  const _SourcePickerSheet({required this.sources, this.current, this.aidoku = const [], this.currentAidoku});
+
+  @override
+  State<_SourcePickerSheet> createState() => _SourcePickerSheetState();
+}
+
+class _SourcePickerSheetState extends State<_SourcePickerSheet> {
+  String _q = '';
+
+  bool _hit(List<String> fields) {
+    final q = _q.trim().toLowerCase();
+    if (q.isEmpty) return true;
+    return fields.any((f) => f.toLowerCase().contains(q));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final sources = [for (final s in widget.sources) if (_hit([s.name, s.group, s.url])) s];
+    final aidoku = [for (final a in widget.aidoku) if (_hit([a.name, a.id, a.novel ? '小說' : '漫畫'])) a];
+    final total = widget.sources.length + widget.aidoku.length;
+    return SizedBox(
+      height: MediaQuery.of(context).size.height * 0.75,
+      child: Column(children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+          child: TextField(
+            autofocus: total > 12,
+            textInputAction: TextInputAction.search,
+            decoration: InputDecoration(
+              prefixIcon: const Icon(Icons.search),
+              hintText: '搜尋 $total 個書源',
+              isDense: true,
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
+              filled: true,
+              fillColor: cs.surfaceContainerHigh,
+            ),
+            onChanged: (v) => setState(() => _q = v),
+          ),
+        ),
+        Expanded(
+          child: sources.isEmpty && aidoku.isEmpty
+              ? Center(child: Text('沒有符合的書源', style: TextStyle(color: cs.onSurfaceVariant)))
+              : ListView(children: [
+                  for (final s in sources)
+                    ListTile(
+                      leading: Icon(s.url == widget.current?.url ? Icons.radio_button_checked : Icons.radio_button_off, color: cs.primary),
+                      title: Text(s.name),
+                      subtitle: s.group.isEmpty ? null : Text(s.group, maxLines: 1, overflow: TextOverflow.ellipsis),
+                      onTap: () => Navigator.pop(context, s),
+                    ),
+                  if (sources.isNotEmpty && aidoku.isNotEmpty) const Divider(height: 1),
+                  for (final a in aidoku)
+                    ListTile(
+                      leading: Icon(a.id == widget.currentAidoku?.id ? Icons.radio_button_checked : Icons.radio_button_off, color: cs.primary),
+                      title: Text(a.name),
+                      subtitle: Text([a.novel ? '小說' : '漫畫', ...a.languages].join(' · ')),
+                      onTap: () => Navigator.pop(context, a),
+                    ),
+                ]),
+        ),
+      ]),
     );
   }
 }

@@ -55,7 +55,7 @@ void main() {
   test('備份檔：匯出再還原，書源與書架會合併回來', () async {
     final store = AppStore.instance;
     store.sources.add(BookSource({'bookSourceUrl': 'https://a.com', 'bookSourceName': 'A'}));
-    final text = Backup.encode();
+    final text = await Backup.encode();
     store.sources.clear();
     final (n, _) = await Backup.restore(text);
     expect(n, 1);

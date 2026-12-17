@@ -79,10 +79,16 @@ class _AidokuSourcesPageState extends State<AidokuSourcesPage> {
       builder: (d) => AlertDialog(
         title: const Text('書源清單網址'),
         content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const Text('一行一個，和 Aidoku App 的「Source Lists」相同。', style: TextStyle(fontSize: 13)),
+          const Text('一行一個書源清單網址。', style: TextStyle(fontSize: 13)),
           const SizedBox(height: 10),
-          TextField(controller: c, maxLines: 5, minLines: 3, style: const TextStyle(fontSize: 13)),
-          TextButton(onPressed: () => c.text = defaultAidokuRepo, child: const Text('還原成社群書源')),
+          TextField(
+            controller: c,
+            maxLines: 5,
+            minLines: 3,
+            keyboardType: TextInputType.url,
+            style: const TextStyle(fontSize: 13),
+            decoration: const InputDecoration(hintText: 'https://…/index.min.json'),
+          ),
         ]),
         actions: [
           TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('取消')),
@@ -162,6 +168,14 @@ class _AidokuSourcesPageState extends State<AidokuSourcesPage> {
       builder: (context, snap) {
         if (!snap.hasData) return const Center(child: CircularProgressIndicator());
         final repos = snap.data!;
+        if (repos.isEmpty) {
+          return EmptyHint(
+            icon: Icons.playlist_add,
+            title: '還沒有書源清單',
+            message: '加入清單網址後，這裡會列出可安裝的書源。',
+            action: FilledButton.icon(icon: const Icon(Icons.add), label: const Text('加入清單'), onPressed: _editRepos),
+          );
+        }
         final all = [for (final r in repos) ...r.sources];
         const preferred = ['zh', 'zh-Hant', 'zh-Hans', 'en', 'ja', 'ko'];
         final langs = <String>{for (final s in all) ...s.languages}.toList()
@@ -342,9 +356,17 @@ class _AidokuSettingsPageState extends State<AidokuSettingsPage> {
 
   Future<Object?> _get(String key) async => (await AidokuManager.instance.runtime(widget.source.id)).settings.get(key);
 
-  Future<void> _set(String key, Object? v) async {
-    (await AidokuManager.instance.runtime(widget.source.id)).settings.set(key, v);
+  Future<void> _set(String key, Object? v, [Map? it]) async {
+    final rt = await AidokuManager.instance.runtime(widget.source.id);
+    rt.settings.set(key, v);
     if (mounted) setState(() {});
+    // 設定改了要通知書源（同原版 Aidoku）
+    final n = '${it?['notification'] ?? ''}';
+    if (n.isNotEmpty) {
+      try {
+        await rt.notify(n);
+      } catch (_) {}
+    }
   }
 
   @override
@@ -372,6 +394,12 @@ class _AidokuSettingsPageState extends State<AidokuSettingsPage> {
     final key = '${it['key'] ?? ''}';
     final title = '${it['title'] ?? key}';
     if (type == 'header') return SectionTitle(title);
+    if (type == 'footer') {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(20, 2, 20, 10),
+        child: Text(title, style: TextStyle(fontSize: 12.5, color: Theme.of(context).colorScheme.onSurfaceVariant, height: 1.45)),
+      );
+    }
     if (type == 'login') return _login(it, key, title);
     final req = it['requires'];
     if (req is String && req.isNotEmpty) {
@@ -405,8 +433,8 @@ class _AidokuSettingsPageState extends State<AidokuSettingsPage> {
         final v = snap.data;
         List<String> list(String k) => ((it[k] as List?) ?? const []).map((e) => '$e').toList();
         switch (type) {
-          case 'switch':
-            return SwitchListTile(title: Text(title), subtitle: _sub(it), value: v == true, onChanged: (x) => _set(key, x));
+          case 'switch' || 'toggle':
+            return SwitchListTile(title: Text(title), subtitle: _sub(it), value: v == true, onChanged: (x) => _set(key, x, it));
           case 'select' || 'picker':
             final values = list('values');
             final titles = list('titles');
@@ -420,7 +448,7 @@ class _AidokuSettingsPageState extends State<AidokuSettingsPage> {
                   for (var i = 0; i < values.length; i++)
                     DropdownMenuItem(value: values[i], child: Text(i < titles.length ? titles[i] : values[i], overflow: TextOverflow.ellipsis)),
                 ],
-                onChanged: (x) => _set(key, x),
+                onChanged: (x) => _set(key, x, it),
               ),
             );
           case 'segment':
@@ -435,7 +463,7 @@ class _AidokuSettingsPageState extends State<AidokuSettingsPage> {
                   showSelectedIcon: false,
                   segments: [for (var i = 0; i < options.length; i++) ButtonSegment(value: i, label: Text(options[i]))],
                   selected: {cur.clamp(0, options.isEmpty ? 0 : options.length - 1)},
-                  onSelectionChanged: (x) => _set(key, x.first),
+                  onSelectionChanged: (x) => _set(key, x.first, it),
                 ),
               ]),
             );
@@ -453,7 +481,7 @@ class _AidokuSettingsPageState extends State<AidokuSettingsPage> {
                     FilterChip(
                       label: Text(i < titles.length ? titles[i] : _langName(values[i])),
                       selected: sel.contains(values[i]),
-                      onSelected: (on) => _set(key, on ? [...sel, values[i]] : sel.where((e) => e != values[i]).toList()),
+                      onSelected: (on) => _set(key, on ? [...sel, values[i]] : sel.where((e) => e != values[i]).toList(), it),
                     ),
                 ]),
               ]),
@@ -476,7 +504,7 @@ class _AidokuSettingsPageState extends State<AidokuSettingsPage> {
                     ],
                   ),
                 );
-                if (r != null) _set(key, r);
+                if (r != null) _set(key, r, it);
               },
             );
           case 'stepper':
@@ -485,15 +513,102 @@ class _AidokuSettingsPageState extends State<AidokuSettingsPage> {
             return ListTile(
               title: Text(title),
               trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-                IconButton(icon: const Icon(Icons.remove), onPressed: () => _set(key, cur - step)),
+                IconButton(icon: const Icon(Icons.remove), onPressed: () => _set(key, cur - step, it)),
                 Text(cur == cur.roundToDouble() ? '${cur.toInt()}' : '$cur'),
-                IconButton(icon: const Icon(Icons.add), onPressed: () => _set(key, cur + step)),
+                IconButton(icon: const Icon(Icons.add), onPressed: () => _set(key, cur + step, it)),
               ]),
             );
+          case 'editable-list':
+            return _editableList(it, key, title, v);
+          case 'button':
+            return ListTile(
+              title: Text(title, style: TextStyle(color: it['destructive'] == true ? Theme.of(context).colorScheme.error : null)),
+              subtitle: _sub(it),
+              onTap: () async {
+                if (it['confirmTitle'] != null || it['confirmText'] != null) {
+                  final ok = await showDialog<bool>(
+                    context: context,
+                    builder: (d) => AlertDialog(
+                      title: it['confirmTitle'] == null ? null : Text('${it['confirmTitle']}'),
+                      content: it['confirmText'] == null ? null : Text('${it['confirmText']}'),
+                      actions: [
+                        TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('取消')),
+                        FilledButton(onPressed: () => Navigator.pop(d, true), child: const Text('確定')),
+                      ],
+                    ),
+                  );
+                  if (ok != true) return;
+                }
+                final rt = await AidokuManager.instance.runtime(widget.source.id);
+                try {
+                  await rt.notify('${it['notification'] ?? key}');
+                  if (mounted) toast(this.context, '已執行：$title');
+                } catch (e) {
+                  if (mounted) toast(this.context, '執行失敗：$e');
+                }
+              },
+            );
+          case 'link':
+            final url = '${it['url'] ?? ''}';
+            return ListTile(
+              title: Text(title),
+              subtitle: _sub(it),
+              trailing: const Icon(Icons.open_in_new, size: 18),
+              enabled: url.startsWith('http'),
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => BrowserPage(url: url, title: title))),
+            );
           default:
-            return ListTile(title: Text(title), subtitle: Text('（這種設定「$type」目前還不支援）'), enabled: false);
+            return ListTile(title: Text(title), subtitle: _sub(it), enabled: false);
         }
       },
+    );
+  }
+
+  /// 可編輯清單（例如封鎖關鍵字）：一行一個，可新增、刪除
+  Widget _editableList(Map it, String key, String title, Object? v) {
+    final items = v is List ? v.map((e) => '$e').toList() : <String>[];
+    final cs = Theme.of(context).colorScheme;
+    Future<void> add() async {
+      final c = TextEditingController();
+      final r = await showDialog<String>(
+        context: context,
+        builder: (d) => AlertDialog(
+          title: Text(title),
+          content: TextField(
+            controller: c,
+            autofocus: true,
+            decoration: InputDecoration(hintText: '${it['placeholder'] ?? ''}'),
+            onSubmitted: (x) => Navigator.pop(d, x),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(d), child: const Text('取消')),
+            FilledButton(onPressed: () => Navigator.pop(d, c.text), child: const Text('新增')),
+          ],
+        ),
+      );
+      final t = r?.trim() ?? '';
+      if (t.isEmpty || items.contains(t)) return;
+      await _set(key, [...items, t], it);
+    }
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 6, 8, 6),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Expanded(child: Text(title, style: const TextStyle(fontWeight: FontWeight.w600))),
+          TextButton.icon(onPressed: add, icon: const Icon(Icons.add, size: 18), label: const Text('新增')),
+        ]),
+        if (items.isEmpty)
+          Text('（空的）', style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant))
+        else
+          Wrap(spacing: 6, runSpacing: 6, children: [
+            for (final e in items)
+              InputChip(
+                label: Text(e, maxLines: 1, overflow: TextOverflow.ellipsis),
+                onDeleted: () => _set(key, items.where((x) => x != e).toList(), it),
+              ),
+          ]),
+      ]),
     );
   }
 
@@ -507,14 +622,6 @@ class _AidokuSettingsPageState extends State<AidokuSettingsPage> {
       builder: (context, snap) {
         final state = snap.data;
         final logged = state != null;
-        if (method == 'oauth') {
-          return ListTile(
-            leading: const Icon(Icons.key_outlined),
-            title: Text(title),
-            subtitle: const Text('OAuth 登入還不支援'),
-            enabled: false,
-          );
-        }
         final verify = RegExp(r'verif|cloudflare|captcha|human', caseSensitive: false).hasMatch('$key $title');
         return ListTile(
           leading: Icon(verify ? Icons.verified_user_outlined : (logged ? Icons.account_circle : Icons.login)),
@@ -545,6 +652,8 @@ class _AidokuSettingsPageState extends State<AidokuSettingsPage> {
             }
             if (method == 'basic') {
               await _basicLogin(it, key, title);
+            } else if (method == 'oauth') {
+              await _oauthLogin(it, title);
             } else {
               await _webLogin(it, key, title, verify);
             }
@@ -553,6 +662,20 @@ class _AidokuSettingsPageState extends State<AidokuSettingsPage> {
         );
       },
     );
+  }
+
+  Future<void> _oauthLogin(Map it, String title) async {
+    try {
+      final ok = await AidokuManager.instance.oauthLogin(
+        widget.source,
+        it,
+        (url, scheme) => Navigator.push<String>(
+            context, MaterialPageRoute(builder: (_) => BrowserPage(url: url, title: title, callbackScheme: scheme))),
+      );
+      if (mounted && ok) toast(context, '已登入');
+    } catch (e) {
+      if (mounted) toast(context, '登入失敗：$e');
+    }
   }
 
   Future<void> _basicLogin(Map it, String key, String title) async {

@@ -74,6 +74,34 @@ class ReadingStats extends ChangeNotifier {
     } catch (_) {}
   }
 
+  /// 備份用
+  Map<String, dynamic> toJson() => {
+        'days': {for (final e in days.entries) e.key: e.value.toJson()},
+        'names': {for (final e in names.entries) e.key: [e.value.$1, e.value.$2, e.value.$3, e.value.$4]},
+        'last': lastRead,
+      };
+
+  /// 還原備份：每天取較多的那份，書名與最後閱讀時間補上沒有的
+  Future<void> merge(Map j) async {
+    await load();
+    for (final e in ((j['days'] as Map?) ?? {}).entries) {
+      final d = DayStat.fromJson(e.value as Map);
+      final cur = days['${e.key}'];
+      if (cur == null || d.seconds > cur.seconds) days['${e.key}'] = d;
+    }
+    for (final e in ((j['names'] as Map?) ?? {}).entries) {
+      final v = e.value as List;
+      String at(int i) => v.length > i ? '${v[i]}' : '';
+      names.putIfAbsent('${e.key}', () => (at(0), at(1), at(2), at(3)));
+    }
+    for (final e in ((j['last'] as Map?) ?? {}).entries) {
+      final t = (e.value as num).toInt();
+      if ((lastRead['${e.key}'] ?? 0) < t) lastRead['${e.key}'] = t;
+    }
+    await _save();
+    notifyListeners();
+  }
+
   Future<void> _save() async {
     try {
       final p = await SharedPreferences.getInstance();

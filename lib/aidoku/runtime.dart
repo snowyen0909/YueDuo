@@ -4,6 +4,7 @@
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter_js/flutter_js.dart';
@@ -16,6 +17,7 @@ import 'package:intl/intl.dart';
 import '../engine/analyze_url.dart';
 import '../engine/cookie_store.dart';
 import '../engine/kv_store.dart';
+import 'canvas_draw.dart';
 import 'home.dart';
 import 'models.dart';
 import 'postcard.dart';
@@ -98,6 +100,7 @@ class _NetReq {
 /// canvas 的畫布
 class _Canvas {
   final img.Image image;
+  Affine transform = Affine.identity;
   _Canvas(this.image);
 }
 
@@ -244,7 +247,17 @@ class AidokuRuntime {
   }
 
   Future<Uint8List> _callResult(String name, List<int> args) async {
-    final r = (await _inst.call(name, args)).single.toSigned(32);
+    // 診斷紀錄：App 被系統關掉時，最後一行就是當時在跑的呼叫
+    log?.call('[$sourceId] → $name');
+    final sw = Stopwatch()..start();
+    final int r;
+    try {
+      r = (await _inst.call(name, args)).single.toSigned(32);
+    } catch (e) {
+      log?.call('[$sourceId] ✕ $name（${sw.elapsedMilliseconds} ms）：$e');
+      rethrow;
+    }
+    log?.call('[$sourceId] ← $name（${sw.elapsedMilliseconds} ms${r < 0 ? '，錯誤 $r' : ''}）');
     if (r < 0) {
       throw AidokuError(switch (r) {
         -1 => '書源讀取參數失敗',
@@ -316,7 +329,17 @@ class AidokuRuntime {
         try {
           final data = await _callResult('get_page_list', [m, c]);
           final r = PostcardReader(data);
-          return r.list(() => APage.read(r));
+          final pages = r.list(() => APage.read(r));
+          // 書源直接給圖片（kind 2）：趁還在記憶體裡轉成圖檔
+          for (final p in pages) {
+            final ref = p.imageRef;
+            if (p.kind != 2 || ref == null) continue;
+            final o = _store[ref];
+            final im = o is _Canvas ? o.image : (o is img.Image ? o : null);
+            p.bytes = o is Uint8List ? o : (im == null ? null : Uint8List.fromList(img.encodeJpg(im, quality: 92)));
+            _remove(ref);
+          }
+          return pages;
         } finally {
           _remove(m);
           _remove(c);
@@ -564,6 +587,13 @@ class AidokuRuntime {
     return null;
   }
 
+  /// 書源放在記憶體裡的 postcard 資料：前 4 位元組是總長度（含 8 位元組標頭）
+  Uint8List _encodedAt(WasmInstance i, int ptr) {
+    final len = i.readU32(ptr);
+    if (len < 8) throw const FormatException('資料長度錯誤');
+    return i.readBytes(ptr + 8, len - 8);
+  }
+
   Map<String, HostFunction> _canvasImports(String Function(WasmInstance, int, int) str) {
     double f(int v) => WasmInstance.bitsF32(v);
     int r(double v) => v.round();
@@ -574,7 +604,12 @@ class AidokuRuntime {
         if (w <= 0 || h <= 0 || w > 20000 || h > 60000) return -6;
         return _put(_Canvas(img.Image(width: w, height: h, numChannels: 4)));
       },
-      'set_transform': (i, a) => 0, // 只有極少數書源用到，先不處理
+      'set_transform': (i, a) {
+        final c = ctx(a[0]);
+        if (c == null) return -1;
+        c.transform = Affine.fromCanvas(f(a[1]), f(a[2]), f(a[3]), f(a[4]), f(a[5]));
+        return 0;
+      },
       'copy_image': (i, a) {
         final c = ctx(a[0]);
         if (c == null) return -1;
@@ -583,6 +618,10 @@ class AidokuRuntime {
         final sw = r(f(a[4])), sh = r(f(a[5])), dw = r(f(a[8])), dh = r(f(a[9]));
         if (sw <= 0 || sh <= 0) return -4;
         if (dw <= 0 || dh <= 0) return 0;
+        if (!c.transform.isIdentity) {
+          drawTransformed(c.image, src, r(f(a[2])), r(f(a[3])), sw, sh, f(a[6]), f(a[7]), f(a[8]), f(a[9]), c.transform);
+          return 0;
+        }
         img.compositeImage(c.image, src,
             srcX: r(f(a[2])), srcY: r(f(a[3])), srcW: sw, srcH: sh,
             dstX: r(f(a[6])), dstY: r(f(a[7])), dstW: dw, dstH: dh,
@@ -596,12 +635,48 @@ class AidokuRuntime {
         if (src == null) return -2;
         final dw = r(f(a[4])), dh = r(f(a[5]));
         if (dw <= 0 || dh <= 0) return 0;
+        if (!c.transform.isIdentity) {
+          drawTransformed(c.image, src, 0, 0, src.width, src.height, f(a[2]), f(a[3]), f(a[4]), f(a[5]), c.transform, blend: true);
+          return 0;
+        }
         img.compositeImage(c.image, src, dstX: r(f(a[2])), dstY: r(f(a[3])), dstW: dw, dstH: dh, blend: img.BlendMode.alpha);
         return 0;
       },
-      'fill': (i, a) => 0,
-      'stroke': (i, a) => 0,
-      'draw_text': (i, a) => 0,
+      'fill': (i, a) {
+        final c = ctx(a[0]);
+        if (c == null) return -1;
+        try {
+          final paths = parsePath(_encodedAt(i, a[1]), c.transform);
+          fillPolygons(c.image, [for (final p in paths) p.points], rgba(f(a[2]), f(a[3]), f(a[4]), f(a[5])));
+        } catch (_) {
+          return -7;
+        }
+        return 0;
+      },
+      'stroke': (i, a) {
+        final c = ctx(a[0]);
+        if (c == null) return -1;
+        final List<SubPath> paths;
+        try {
+          paths = parsePath(_encodedAt(i, a[1]), c.transform);
+        } catch (_) {
+          return -7;
+        }
+        try {
+          final t = c.transform;
+          strokePaths(c.image, paths, _encodedAt(i, a[2]), math.sqrt((t.a * t.d - t.b * t.c).abs()));
+        } catch (_) {
+          return -8;
+        }
+        return 0;
+      },
+      'draw_text': (i, a) {
+        final c = ctx(a[0]);
+        if (c == null) return -1;
+        if (a[1] < 0 || a[2] < 0) return -9;
+        drawText(c.image, str(i, a[1], a[2]), f(a[3]), f(a[4]), f(a[5]), rgba(f(a[7]), f(a[8]), f(a[9]), f(a[10])), c.transform);
+        return 0;
+      },
       'get_image': (i, a) {
         final c = ctx(a[0]);
         return c == null ? -1 : _put(c.image);
@@ -841,6 +916,8 @@ class AidokuRuntime {
       r.respHeaders = {for (final e in resp.headers.entries) e.key.toLowerCase(): e.value};
       r.finalUrl = resp is http.BaseResponseWithUrl ? (resp as http.BaseResponseWithUrl).url.toString() : url;
       r.data = body;
+      final u = Uri.tryParse(url);
+      log?.call('[$sourceId] ${r.method} ${u?.host}${u?.path} → ${resp.statusCode}（${body.length} B）');
       CookieStore.instance.saveResponse(url, resp.headers['set-cookie']);
       if (isChallengeResponse(resp.statusCode, r.respHeaders, body)) {
         final ua0 = rq.headers.entries.firstWhere((e) => e.key.toLowerCase() == 'user-agent', orElse: () => const MapEntry('', '')).value;

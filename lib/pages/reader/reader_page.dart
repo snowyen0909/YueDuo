@@ -425,6 +425,7 @@ class _ReaderPageState extends State<ReaderPage> {
       final path = BookCache.localFile(_book, src.substring(10));
       return path == null ? null : FileImage(File(path));
     }
+    if (src.startsWith('file://')) return FileImage(File(Uri.parse(src).toFilePath()));
     if (!src.startsWith('http')) return null;
     return _book.origin.startsWith(aidokuOriginPrefix)
         ? AidokuNetImage(_book.origin.substring(aidokuOriginPrefix.length), src, headers: AidokuManager.instance.headersFor(_book, src))

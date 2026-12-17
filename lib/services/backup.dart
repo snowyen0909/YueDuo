@@ -13,14 +13,22 @@ import '../store.dart';
 import 'replace_rules.dart';
 import 'web_reader.dart';
 import 'bookmarks.dart';
+import 'reading_stats.dart';
+import '../aidoku/aidoku_manager.dart';
+import '../models/rss_source.dart';
 
-/// 備份檔（書源、書架、設定）。WebDAV、iCloud 雲碟／檔案 App 共用同一種格式。
+/// 備份檔（書源、書架、設定、書籤、淨化規則、瀏覽器、訂閱源、閱讀統計、Aidoku 書源與設定）。WebDAV、iCloud 雲碟／檔案 App 共用同一種格式。
 class Backup {
-  static Map<String, dynamic> data() {
+  static Future<Map<String, dynamic>> data() async {
     final s = AppStore.instance;
+    await ReadingStats.instance.load();
+    Map<String, dynamic>? aidoku;
+    try {
+      aidoku = await AidokuManager.instance.backupData();
+    } catch (_) {}
     return {
       'app': 'legado_flutter',
-      'version': 1,
+      'version': 2,
       'time': DateTime.now().millisecondsSinceEpoch,
       'sources': s.sources.map((e) => e.toJson()).toList(),
       'shelf': s.shelf.map((e) => e.toJson()).toList(),
@@ -28,10 +36,13 @@ class Backup {
       'replaceRules': ReplaceRules.instance.rules.map((e) => e.toJson()).toList(),
       'webData': WebBlocks.instance.toJson(),
       'bookmarks': Bookmarks.instance.all.map((e) => e.toJson()).toList(),
+      'rssSources': s.rssSources.map((e) => e.toJson()).toList(),
+      'readingStats': ReadingStats.instance.toJson(),
+      if (aidoku != null) 'aidoku': aidoku,
     };
   }
 
-  static String encode() => jsonEncode(data());
+  static Future<String> encode() async => jsonEncode(await data());
 
   /// 合併還原；回傳 (書源數, 書架數)
   static Future<(int, int)> restore(String text) async {
@@ -66,6 +77,11 @@ class Backup {
       Bookmarks.instance.all.addAll((data['bookmarks'] as List).whereType<Map>().map(Bookmark.fromJson).where((b) => !have.contains(b.id)));
       await Bookmarks.instance.save();
     }
+    if (data['rssSources'] is List) {
+      await s.importRssSources((data['rssSources'] as List).whereType<Map>().map((m) => RssSource(Map<String, dynamic>.from(m))).toList());
+    }
+    if (data['readingStats'] is Map) await ReadingStats.instance.merge(data['readingStats'] as Map);
+    if (data['aidoku'] is Map) await AidokuManager.instance.restoreBackup(data['aidoku'] as Map);
     await s.saveSources();
     await s.saveShelf();
     return (sources.length, books.length);
@@ -78,7 +94,7 @@ class Backup {
   }
 
   /// 存到使用者選的位置（iPhone 會跳出「儲存到檔案」，可以選 iCloud 雲碟）。回傳 false 代表取消。
-  static Future<bool> saveToFiles() => saveText(fileName(), encode(), title: '儲存備份');
+  static Future<bool> saveToFiles() async => saveText(fileName(), await encode(), title: '儲存備份');
 
   /// 把一段文字存成檔案（書源、淨化規則匯出共用）。回傳 false 代表取消。
   static Future<bool> saveText(String name, String text, {String title = '儲存檔案'}) async {
@@ -122,7 +138,7 @@ class Backup {
 
   static Future<void> writeAuto() async {
     try {
-      await (await autoFile()).writeAsString(encode());
+      await (await autoFile()).writeAsString(await encode());
       AppStore.instance.settings['autoBackupTime'] = DateTime.now().millisecondsSinceEpoch;
     } catch (_) {}
   }

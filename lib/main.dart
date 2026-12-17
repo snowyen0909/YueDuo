@@ -1,3 +1,4 @@
+import 'dart:ui' show PlatformDispatcher;
 import 'package:audio_session/audio_session.dart';
 import 'package:flutter/material.dart';
 
@@ -32,6 +33,16 @@ import 'ui/theme.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // 沒接住的錯誤寫進日誌（畫面變灰、功能失效時可以從「我的 → 日誌」查）
+  final presentError = FlutterError.onError;
+  FlutterError.onError = (d) {
+    DebugLog.add('錯誤', '${d.exceptionAsString()}\n${d.stack.toString().split('\n').take(6).join('\n')}');
+    presentError?.call(d);
+  };
+  PlatformDispatcher.instance.onError = (e, st) {
+    DebugLog.add('錯誤', '$e\n${st.toString().split('\n').take(6).join('\n')}');
+    return false;
+  };
   await AppStore.instance.load();
   await CustomFonts.instance.loadAll();
   await WebBlocks.instance.load();
