@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../services/backup.dart';
+import '../services/cover_cache.dart';
 import '../tts/offline_voices.dart';
 import 'downloads_page.dart';
 import 'stats_page.dart';
@@ -421,6 +423,7 @@ class _SettingsPageState extends State<SettingsPage> {
               trailing: Text(_cacheBytes == null ? '' : _size(_cacheBytes!), style: TextStyle(color: cs.onSurfaceVariant)),
               onTap: () async {
                 await BookCache.clearAll();
+                await CoverCache.instance.clear();
                 setState(() => _cacheBytes = 0);
                 if (context.mounted) toast(context, '已清除');
               },
@@ -438,12 +441,26 @@ class _SettingsPageState extends State<SettingsPage> {
             ListTile(
               leading: Icon(Icons.auto_stories, color: cs.primary),
               title: const Text('閱讀 · Flutter 版'),
-              subtitle: const Text('相容 Legado（開源閱讀）書源 · GPL-3.0'),
+              subtitle: const Text('相容 Legado 與 Aidoku 書源 · GPL-3.0'),
             ),
             ListTile(
               leading: const Icon(Icons.new_releases_outlined),
               title: const Text('版本'),
               trailing: Text('$appVersion（$appBuild）', style: TextStyle(color: cs.onSurfaceVariant)),
+            ),
+            ListTile(
+              leading: const Icon(Icons.code_outlined),
+              title: const Text('開源專案與參考致謝'),
+              subtitle: const Text('Legado、legado-ios、Aidoku 等'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => showCredits(context),
+            ),
+            ListTile(
+              leading: const Icon(Icons.balance_outlined),
+              title: const Text('開源協議'),
+              subtitle: const Text('GNU GPL-3.0 與第三方套件授權'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => showLicenseInfo(context),
             ),
             ListTile(
               leading: const Icon(Icons.gavel_outlined),
@@ -604,5 +621,72 @@ Future<void> showDisclaimer(BuildContext context) => showDialog<void>(
         title: const Text('免責聲明'),
         content: const SingleChildScrollView(child: Text(disclaimerText, style: TextStyle(height: 1.55))),
         actions: [FilledButton(onPressed: () => Navigator.pop(d), child: const Text('知道了'))],
+      ),
+    );
+
+const _repoUrl = 'https://github.com/snowyen0909/rD';
+
+Future<void> showCredits(BuildContext context) => showDialog<void>(
+      context: context,
+      builder: (d) => AlertDialog(
+        title: const Text('開源專案與參考致謝'),
+        content: const SingleChildScrollView(
+          child: SelectableText(
+            '專案位址：\n$_repoUrl\n\n'
+            '參考項目：\n'
+            '・gedoor/legado（GPL-3.0）\n  https://github.com/gedoor/legado\n'
+            '・Aminark/legado-ios\n  https://github.com/Aminark/legado-ios\n'
+            '・Aidoku/Aidoku（MIT）\n  https://github.com/Aidoku/Aidoku\n\n'
+            '第三方開源元件：\n'
+            '・OpenCC（Apache-2.0）\n'
+            '・Sherpa-ONNX（Apache-2.0）\n'
+            '・flutter_page_curl（MIT）\n'
+            '・Flutter 及相關社群套件',
+            style: TextStyle(fontSize: 13, height: 1.55),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              Clipboard.setData(const ClipboardData(text: _repoUrl));
+              Navigator.pop(d);
+              toast(context, '已複製專案網址');
+            },
+            child: const Text('複製網址'),
+          ),
+          FilledButton(onPressed: () => Navigator.pop(d), child: const Text('關閉')),
+        ],
+      ),
+    );
+
+Future<void> showLicenseInfo(BuildContext context) => showDialog<void>(
+      context: context,
+      builder: (d) => AlertDialog(
+        title: const Text('開源協議（GPL-3.0）'),
+        content: const SingleChildScrollView(
+          child: Text(
+            '本專案依 GNU General Public License v3.0（GPL-3.0）授權開源。\n\n'
+            '・可自由使用、研究、修改與散布原始碼。\n'
+            '・公開散布修改後的衍生版本時，須維持 GPL-3.0 授權並保留原始版權聲明。\n'
+            '・本軟體按「現狀」提供，不附帶任何擔保。\n\n'
+            '完整授權全文請見專案根目錄 LICENSE 檔案。',
+            style: TextStyle(height: 1.55),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              Navigator.pop(d);
+              showLicensePage(
+                context: context,
+                applicationName: '閱讀（legado_flutter）',
+                applicationVersion: '$appVersion（$appBuild）',
+                applicationLegalese: 'GPL-3.0 · $_repoUrl',
+              );
+            },
+            child: const Text('第三方授權'),
+          ),
+          FilledButton(onPressed: () => Navigator.pop(d), child: const Text('關閉')),
+        ],
       ),
     );
