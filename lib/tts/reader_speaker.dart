@@ -297,24 +297,24 @@ class JustAudioClipPlayer implements ClipPlayer {
     Duration? duration;
     var usePreloaded = false;
 
+    // 同步認領已預載的備用播放器並立刻切換 _active：
+    // 這樣緊接著呼叫 preload(下一句) 時，會載入另一台剛退下的播放器，不會互踩覆蓋。
     if (_preloadedPath == path && _preloadFuture != null) {
-      duration = await _preloadFuture;
+      final claimedFuture = _preloadFuture!;
+      final prev = _players[_active];
+      _active = 1 - _active;
+      p = _players[_active];
+      _preloadedPath = null;
+      _preloadFuture = null;
+      // 讓前一個播放器在背景停下，不阻塞新句子立刻開播
+      if (prev.playing) unawaited(prev.pause().catchError((_) {}));
+      duration = await claimedFuture;
       if (c.isCompleted) return c.future;
-      if (_preloadedPath == path) {
+      if (duration != null) {
         usePreloaded = true;
-        final prev = _players[_active];
-        _active = 1 - _active;
-        p = _players[_active];
-        _preloadedPath = null;
-        _preloadFuture = null;
-        // 讓前一個播放器在背景停下，不阻塞新句子立刻開播
-        if (prev.playing) unawaited(prev.pause().catchError((_) {}));
       }
     }
     if (!usePreloaded) {
-      _preloadGen++;
-      _preloadedPath = null;
-      _preloadFuture = null;
       p = _players[_active];
       if (p.playing) await p.pause();
       await p.setLoopMode(LoopMode.off);
@@ -404,6 +404,8 @@ abstract class ClipSpeaker extends ReaderSpeaker {
   String _key(String text) => '$_speed|$_pitch|$text';
 
   String? _nextPreparedPart;
+  String? _pendingPreloadPath;
+  bool _playStarted = false;
 
   Future<File> _synth(String text) {
     final key = _key(text);
@@ -435,7 +437,12 @@ abstract class ClipSpeaker extends ReaderSpeaker {
       if (i == 0 && shouldPreloadFirst) {
         fut.then((f) {
           if (token == _token && _nextPreparedPart == parts.first) {
-            _player.preload(f.path);
+            // 等目前這句進入播放器並切換完 active 後再預載，避免蓋掉正在起播的句子
+            if (_playStarted) {
+              _player.preload(f.path);
+            } else {
+              _pendingPreloadPath = f.path;
+            }
           }
         }, onError: (_) {});
       } else {
@@ -454,19 +461,30 @@ abstract class ClipSpeaker extends ReaderSpeaker {
   Future<void> speak(String text) async {
     final token = ++_token;
     _nextPreparedPart = null;
+    _pendingPreloadPath = null;
+    _playStarted = false;
     final parts = splitSentences(text, max: maxPartLen);
     unawaited(() async {
       try {
         for (var i = 0; i < parts.length; i++) {
           final pending = _synth(parts[i]);
-          if (i + 1 < parts.length) {
+          final isLast = i == parts.length - 1;
+          final f = await pending;
+          if (token != _token) return;
+          final playFut = _playFile(f, token);
+          if (!isLast) {
             _synth(parts[i + 1]).then((nf) {
               if (token == _token) _player.preload(nf.path);
             }, onError: (_) {});
+          } else {
+            _playStarted = true;
+            final nextPath = _pendingPreloadPath;
+            if (nextPath != null) {
+              _pendingPreloadPath = null;
+              _player.preload(nextPath);
+            }
           }
-          final f = await pending;
-          if (token != _token) return;
-          if (!await _playFile(f, token)) return;
+          if (!await playFut) return;
           _cache.remove(_key(parts[i]));
           f.delete().ignore();
         }
@@ -482,6 +500,8 @@ abstract class ClipSpeaker extends ReaderSpeaker {
   Future<void> stop() async {
     _token++;
     _nextPreparedPart = null;
+    _pendingPreloadPath = null;
+    _playStarted = false;
     await _player.stop();
   }
 

@@ -42,6 +42,7 @@ class ReadAloud extends ChangeNotifier {
   StreamSubscription<AudioInterruptionEvent>? _interruptSub;
   bool _interrupted = false;
   int _sinceSave = 0;
+  int? _prefetchedChapter;
 
   /// 定時關閉
   DateTime? sleepAt;
@@ -88,6 +89,7 @@ class ReadAloud extends ChangeNotifier {
     paused = false;
     error = null;
     _interrupted = false;
+    _prefetchedChapter = null;
     await _ensureEngine();
     await _activate();
     _listenInterruptions();
@@ -125,6 +127,7 @@ class ReadAloud extends ChangeNotifier {
     active = false;
     paused = false;
     _interrupted = false;
+    _prefetchedChapter = null;
     loading = false;
     cancelSleep(notify: false);
     await _tts?.stop();
@@ -343,9 +346,20 @@ class ReadAloud extends ChangeNotifier {
     for (var k = 1; k <= 3 && index + k < paras.length; k++) {
       _tts?.prepare(paras[index + k].$2);
     }
-    // 快唸完這章時先把下一章抓下來，換章時才不會停太久
-    if (index + 5 >= paras.length && ci + 1 < chapters.length) {
-      ChapterLoader.load(book!, chapters, ci + 1).then((_) {}, onError: (_) {});
+    // 快唸完這章時先把下一章抓下來，並預先合成下一章前兩句，換章時也幾乎無停頓
+    final nextCi = ci + 1;
+    if (index + 4 >= paras.length && nextCi < chapters.length && _prefetchedChapter != nextCi) {
+      _prefetchedChapter = nextCi;
+      final b = book!;
+      ChapterLoader.load(b, chapters, nextCi).then((nextText) {
+        if (!active || paused || book?.bookUrl != b.bookUrl || ci != nextCi - 1) return;
+        final nextParas = split(nextText);
+        for (var k = 0; k < 2 && k < nextParas.length; k++) {
+          _tts?.prepare(nextParas[k].$2);
+        }
+      }, onError: (_) {
+        if (_prefetchedChapter == nextCi) _prefetchedChapter = null;
+      });
     }
   }
 

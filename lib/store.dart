@@ -294,19 +294,28 @@ class AppStore extends ChangeNotifier {
   /// 記錄閱讀進度（存在本機，並在停止翻頁 5 秒後同步到 WebDAV）。
   void saveProgress(Book b) {
     b.lastReadTime = DateTime.now().millisecondsSinceEpoch;
-    if (!inShelf(b)) return;
-    // 把書移到最前面
     final i = shelf.indexWhere((e) => e.bookUrl == b.bookUrl);
+    if (i < 0) return;
+    final target = shelf[i];
+    if (!identical(target, b)) {
+      target
+        ..durChapterIndex = b.durChapterIndex
+        ..durChapterTitle = b.durChapterTitle
+        ..durChapterPos = b.durChapterPos
+        ..totalChapters = b.totalChapters
+        ..lastReadTime = b.lastReadTime;
+    }
+    // 把書移到最前面
     if (i > 0) {
       shelf.removeAt(i);
-      shelf.insert(0, b);
+      shelf.insert(0, target);
     }
     saveShelf();
     final dav = getB('syncProgress') ? WebDav.fromSettings() : null;
     if (dav != null) {
       _syncTimer?.cancel();
       _syncTimer = Timer(const Duration(seconds: 5), () {
-        dav.uploadProgress(b).catchError((_) {});
+        dav.uploadProgress(target).catchError((_) {});
       });
     }
   }

@@ -36,7 +36,7 @@ class _Segment {
   _Segment(this.chapter, this.images);
 }
 
-class _MangaPageState extends State<MangaPage> {
+class _MangaPageState extends State<MangaPage> with WidgetsBindingObserver {
   final _segments = <_Segment>[];
   final _scroll = ScrollController();
   PageController? _pc;
@@ -46,6 +46,8 @@ class _MangaPageState extends State<MangaPage> {
   String? _error;
   Object? _errorObj;
   late int _current = widget.index;
+  int _currentPage = 0;
+  int? _restorePage;
   double _pageMark = 0;
 
   /// 仿真翻頁
@@ -97,6 +99,7 @@ class _MangaPageState extends State<MangaPage> {
   GlobalKey _itemKey(int ch, int i) => _itemKeys.putIfAbsent((ch, i), GlobalKey.new);
 
   void _trackScroll() {
+    if (_restorePage != null) return;
     final mid = MediaQuery.of(context).size.height * 0.5;
     (int, int)? best;
     for (final e in _itemKeys.entries) {
@@ -108,7 +111,10 @@ class _MangaPageState extends State<MangaPage> {
         break;
       }
     }
-    if (best != null && best != _scrollAt) setState(() => _scrollAt = best);
+    if (best != null && best != _scrollAt) {
+      setState(() => _scrollAt = best);
+      _setCurrent(best.$1, page: best.$2);
+    }
   }
 
   Widget _counter(String chapter, int n, int total) => Positioned(
@@ -138,10 +144,31 @@ class _MangaPageState extends State<MangaPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     ReadingStats.instance.start(book);
     _volKeys.start();
+    if (widget.index == book.durChapterIndex && book.durChapterPos > 0) {
+      _restorePage = book.durChapterPos;
+      _currentPage = book.durChapterPos;
+    }
     _append(widget.index);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.inactive || state == AppLifecycleState.paused) {
+      _saveProgressNow();
+    }
+  }
+
+  void _saveProgressNow() {
+    if (_segments.isEmpty) return;
+    book.durChapterIndex = _current;
+    book.durChapterTitle = widget.chapters[_current].title;
+    book.durChapterPos = _currentPage;
+    book.totalChapters = widget.chapters.length;
+    AppStore.instance.saveProgress(book);
   }
 
   void _toggleAutoScroll() {
@@ -174,6 +201,8 @@ class _MangaPageState extends State<MangaPage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _saveProgressNow();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     ReadingStats.instance.stop();
     _volKeys.stop();
@@ -282,8 +311,41 @@ class _MangaPageState extends State<MangaPage> {
     try {
       final imgs = await _images(i);
       if (!mounted) return;
-      setState(() => _segments.add(_Segment(i, imgs)));
-      _setCurrent(i);
+      int? restored;
+      if (_segments.isEmpty && _restorePage != null && imgs.isNotEmpty) {
+        restored = _restorePage!.clamp(0, imgs.length - 1);
+        _restorePage = null;
+      }
+      setState(() {
+        _segments.add(_Segment(i, imgs));
+        if (restored != null) {
+          _flatIndex = restored;
+          _currentPage = restored;
+          if (_mode == 'scroll') {
+            _scrollAt = (i, restored);
+          } else {
+            _pc?.dispose();
+            _pc = null;
+            _curlGen++;
+          }
+        }
+      });
+      if (restored != null && _mode == 'scroll' && restored > 0) {
+        final target = restored;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || !_scroll.hasClients) return;
+          final est = 44.0 + target * MediaQuery.of(context).size.width * 1.42;
+          _scroll.jumpTo(est.clamp(0.0, _scroll.position.maxScrollExtent));
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted) return;
+            final ctx = _itemKeys[(i, target)]?.currentContext;
+            if (ctx != null) {
+              Scrollable.ensureVisible(ctx, alignment: 0.0, duration: Duration.zero);
+            }
+          });
+        });
+      }
+      _setCurrent(i, page: restored ?? (_segments.length == 1 ? 0 : null));
     } on AidokuTextChapter catch (e) {
       // 小說書源：存好這章的正文，換成小說閱讀器
       await BookCache.putContent(book, widget.chapters[i], e.text);
@@ -299,6 +361,9 @@ class _MangaPageState extends State<MangaPage> {
   }
 
   void _jump(int i) {
+    _restorePage = null;
+    _currentPage = 0;
+    book.durChapterPos = 0;
     _segments.clear();
     _itemKeys.clear();
     _scrollAt = null;
@@ -326,12 +391,16 @@ class _MangaPageState extends State<MangaPage> {
     ]);
   }
 
-  void _setCurrent(int i) {
-    if (i == _current && book.durChapterTitle.isNotEmpty) return;
+  void _setCurrent(int i, {int? page}) {
+    if (_restorePage != null) return;
+    final nextPage = page ?? (i != _current ? 0 : _currentPage);
+    if (i == _current && nextPage == _currentPage && book.durChapterTitle.isNotEmpty) return;
     if (i == _current + 1) ReadingStats.instance.chapter();
     _current = i;
+    _currentPage = nextPage;
     book.durChapterIndex = i;
     book.durChapterTitle = widget.chapters[i].title;
+    book.durChapterPos = nextPage;
     book.totalChapters = widget.chapters.length;
     AppStore.instance.saveProgress(book);
   }
@@ -656,7 +725,7 @@ class _MangaPageState extends State<MangaPage> {
   void _onPaged(int i, List<(int, int, String)> flat, Map<String, String> headers) {
     if (i != _flatIndex) ReadingStats.instance.page();
     _flatIndex = i;
-    if (i < flat.length) _setCurrent(flat[i].$1);
+    if (i < flat.length) _setCurrent(flat[i].$1, page: flat[i].$2);
     if (_autoNext && i >= flat.length - 3 && flat.isNotEmpty) _append(flat.last.$1 + 1);
     // 預先載入後面兩張
     for (final k in [i + 1, i + 2]) {

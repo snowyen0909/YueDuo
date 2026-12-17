@@ -91,21 +91,37 @@ class AudioPage extends StatefulWidget {
   State<AudioPage> createState() => _AudioPageState();
 }
 
-class _AudioPageState extends State<AudioPage> {
+class _AudioPageState extends State<AudioPage> with WidgetsBindingObserver {
   final _player = AudioPlayer();
   late int _ci = widget.index;
   String? _error;
   bool _loading = false;
   double _speed = 1.0;
+  bool _readyForSave = false;
+  int _lastSavedSec = -1;
   final _subs = <StreamSubscription>[];
 
   Book get book => widget.book;
 
+  void _saveProgress({int? posMs}) {
+    if (!_readyForSave || _ci < 0 || _ci >= widget.chapters.length) return;
+    final ms = posMs ?? _player.position.inMilliseconds;
+    book.durChapterIndex = _ci;
+    book.durChapterTitle = widget.chapters[_ci].title;
+    book.durChapterPos = ms;
+    book.totalChapters = widget.chapters.length;
+    AppStore.instance.saveProgress(book);
+  }
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     ReadingStats.instance.start(book, media: true);
-    _subs.add(_player.playingStream.listen(ReadingStats.instance.setPlaying));
+    _subs.add(_player.playingStream.listen((playing) {
+      ReadingStats.instance.setPlaying(playing);
+      if (!playing) _saveProgress();
+    }));
     _subs.add(_player.playerStateStream.listen((s) {
       if (s.processingState == ProcessingState.completed && _ci + 1 < widget.chapters.length) {
         ReadingStats.instance.chapter();
@@ -114,9 +130,11 @@ class _AudioPageState extends State<AudioPage> {
       if (mounted) setState(() {});
     }));
     _subs.add(_player.positionStream.listen((p) {
-      if (p.inSeconds % 10 == 0) {
-        book.durChapterPos = p.inMilliseconds;
-        AppStore.instance.saveProgress(book);
+      if (!_readyForSave) return;
+      final sec = p.inSeconds;
+      if (sec != _lastSavedSec && sec % 3 == 0) {
+        _lastSavedSec = sec;
+        _saveProgress(posMs: p.inMilliseconds);
       }
     }));
     _subs.add(_player.playbackEventStream.listen((_) {}, onError: (Object e) {
@@ -128,13 +146,20 @@ class _AudioPageState extends State<AudioPage> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.inactive || state == AppLifecycleState.paused) {
+      _saveProgress();
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     ReadingStats.instance.stop();
     for (final s in _subs) {
       s.cancel();
     }
-    book.durChapterPos = _player.position.inMilliseconds;
-    AppStore.instance.saveProgress(book);
+    _saveProgress();
     _player.dispose();
     super.dispose();
   }
@@ -190,6 +215,11 @@ class _AudioPageState extends State<AudioPage> {
   }
 
   Future<void> _play(int i, {bool resume = false}) async {
+    if (!resume) _saveProgress();
+    final resumeMs = resume ? book.durChapterPos : 0;
+    _readyForSave = false;
+    _lastSavedSec = -1;
+    if (!resume) book.durChapterPos = 0;
     setState(() {
       _ci = i;
       _loading = true;
@@ -255,11 +285,18 @@ class _AudioPageState extends State<AudioPage> {
         }
       }
       if (!ok) throw last ?? Exception('無法播放');
-      if (resume && book.durChapterPos > 0) await _player.seek(Duration(milliseconds: book.durChapterPos));
-      book.durChapterIndex = i;
-      book.durChapterTitle = ch.title;
-      book.totalChapters = widget.chapters.length;
-      AppStore.instance.saveProgress(book);
+      var targetMs = resumeMs;
+      if (targetMs > 0) {
+        final durMs = _player.duration?.inMilliseconds ?? 0;
+        if (durMs > 3000 && targetMs >= durMs - 2000) {
+          targetMs = durMs - 2000;
+        }
+        await _player.seek(Duration(milliseconds: targetMs));
+      }
+      await _player.setSpeed(_speed);
+      _readyForSave = true;
+      _lastSavedSec = targetMs ~/ 1000;
+      _saveProgress(posMs: targetMs);
       _player.play();
     } catch (e) {
       _log('錯誤：$e');
@@ -347,6 +384,7 @@ class _AudioPageState extends State<AudioPage> {
                     value: pos.inMilliseconds.clamp(0, dur.inMilliseconds).toDouble(),
                     max: dur.inMilliseconds.toDouble().clamp(1, double.infinity),
                     onChanged: (v) => _player.seek(Duration(milliseconds: v.round())),
+                    onChangeEnd: (v) => _saveProgress(posMs: v.round()),
                   ),
                   Row(children: [Text(_fmt(pos)), const Spacer(), Text(_fmt(_player.duration))]),
                 ]),
@@ -355,7 +393,16 @@ class _AudioPageState extends State<AudioPage> {
           ),
           Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
             IconButton(iconSize: 32, icon: const Icon(Icons.skip_previous_rounded), onPressed: _ci > 0 ? () => _play(_ci - 1) : null),
-            IconButton(iconSize: 32, icon: const Icon(Icons.replay_10), onPressed: () => _player.seek(_player.position - const Duration(seconds: 10))),
+            IconButton(
+              iconSize: 32,
+              icon: const Icon(Icons.replay_10),
+              onPressed: () {
+                final to = _player.position - const Duration(seconds: 10);
+                final clamped = to.isNegative ? Duration.zero : to;
+                _player.seek(clamped);
+                _saveProgress(posMs: clamped.inMilliseconds);
+              },
+            ),
             _loading
                 ? const SizedBox(width: 72, height: 72, child: Padding(padding: EdgeInsets.all(18), child: CircularProgressIndicator()))
                 : IconButton.filled(
@@ -365,7 +412,17 @@ class _AudioPageState extends State<AudioPage> {
                         ? _play(_ci, resume: true)
                         : (_player.playing ? _player.pause() : _player.play()),
                   ),
-            IconButton(iconSize: 32, icon: const Icon(Icons.forward_30), onPressed: () => _player.seek(_player.position + const Duration(seconds: 30))),
+            IconButton(
+              iconSize: 32,
+              icon: const Icon(Icons.forward_30),
+              onPressed: () {
+                final to = _player.position + const Duration(seconds: 30);
+                final dur = _player.duration;
+                final clamped = dur != null && to > dur ? dur : to;
+                _player.seek(clamped);
+                _saveProgress(posMs: clamped.inMilliseconds);
+              },
+            ),
             IconButton(
               iconSize: 32,
               icon: const Icon(Icons.skip_next_rounded),

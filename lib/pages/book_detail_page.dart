@@ -31,7 +31,25 @@ class _BookDetailPageState extends State<BookDetailPage> {
   @override
   void initState() {
     super.initState();
+    final saved = AppStore.instance.shelf.where((e) => e.bookUrl == book.bookUrl).firstOrNull;
+    if (saved != null) book = saved;
     _load();
+  }
+
+  String _progressSubtitle() {
+    final title = book.durChapterTitle;
+    if (title.isEmpty) return '';
+    if (book.type == 2 && book.durChapterPos > 0) {
+      return '$title · 第 ${book.durChapterPos + 1} 頁';
+    }
+    if ((book.type == 1 || book.type == 4) && book.durChapterPos > 0) {
+      final d = Duration(milliseconds: book.durChapterPos);
+      final m = d.inMinutes.remainder(60).toString().padLeft(2, '0');
+      final s = d.inSeconds.remainder(60).toString().padLeft(2, '0');
+      final t = d.inHours > 0 ? '${d.inHours}:$m:$s' : '$m:$s';
+      return '$title · $t';
+    }
+    return title;
   }
 
   Future<void> _load() async {
@@ -201,9 +219,11 @@ class _BookDetailPageState extends State<BookDetailPage> {
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16))),
                 onPressed: chapters == null || chapters.isEmpty ? null : () => _read(book.durChapterIndex),
                 child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-                  Text(book.durChapterTitle.isNotEmpty ? (book.type == 1 ? '繼續收聽' : '繼續閱讀') : (book.type == 1 ? '開始收聽' : '開始閱讀')),
+                  Text(book.durChapterTitle.isNotEmpty
+                      ? (book.type == 1 ? '繼續收聽' : (book.type == 4 ? '繼續觀看' : '繼續閱讀'))
+                      : (book.type == 1 ? '開始收聽' : (book.type == 4 ? '開始觀看' : '開始閱讀'))),
                   if (book.durChapterTitle.isNotEmpty)
-                    Text(book.durChapterTitle,
+                    Text(_progressSubtitle(),
                         maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w400)),
                 ]),
               ),

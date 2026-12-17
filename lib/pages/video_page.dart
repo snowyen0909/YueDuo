@@ -24,7 +24,7 @@ class VideoPage extends StatefulWidget {
   State<VideoPage> createState() => _VideoPageState();
 }
 
-class _VideoPageState extends State<VideoPage> {
+class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
   VideoPlayerController? _ctl;
   late int _ci = widget.index;
   bool _loading = false;
@@ -35,6 +35,9 @@ class _VideoPageState extends State<VideoPage> {
   double _speed = 1.0;
   final _detail = StringBuffer();
   bool _ended = false;
+  bool _readyForSave = false;
+  int _resumeGuardMs = 0;
+  DateTime _resumeGuardUntil = DateTime.fromMillisecondsSinceEpoch(0);
 
   /// 全螢幕頁面不在這個頁面的 build 裡，狀態改變時用它通知
   final _ui = ValueNotifier(0);
@@ -50,13 +53,22 @@ class _VideoPageState extends State<VideoPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     ReadingStats.instance.start(book, media: true);
     _play(_ci, resume: _ci == book.durChapterIndex);
-    _save = Timer.periodic(const Duration(seconds: 5), (_) => _saveProgress());
+    _save = Timer.periodic(const Duration(seconds: 3), (_) => _saveProgress());
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.inactive || state == AppLifecycleState.paused) {
+      _saveProgress();
+    }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     ReadingStats.instance.stop();
     _saveProgress();
     _hide?.cancel();
@@ -74,12 +86,19 @@ class _VideoPageState extends State<VideoPage> {
     DebugLog.add('影片', m);
   }
 
-  void _saveProgress() {
+  void _saveProgress({int? posMs}) {
     final c = _ctl;
-    if (c == null || !c.value.isInitialized) return;
+    if (!_readyForSave || c == null || !c.value.isInitialized) return;
+    var ms = posMs ?? c.value.position.inMilliseconds;
+    // iOS AVPlayer 在 seekTo 完成瞬間 position 可能仍為 0，避免把恢復進度洗掉
+    if (ms == 0 && _resumeGuardMs > 0 && DateTime.now().isBefore(_resumeGuardUntil)) {
+      ms = _resumeGuardMs;
+    } else if (ms > 0) {
+      _resumeGuardMs = 0;
+    }
     book.durChapterIndex = _ci;
     book.durChapterTitle = widget.chapters[_ci].title;
-    book.durChapterPos = c.value.position.inMilliseconds;
+    book.durChapterPos = ms;
     book.totalChapters = widget.chapters.length;
     AppStore.instance.saveProgress(book);
   }
@@ -107,7 +126,11 @@ class _VideoPageState extends State<VideoPage> {
   }
 
   Future<void> _play(int i, {bool resume = false}) async {
-    _saveProgress();
+    if (!resume) _saveProgress();
+    final resumeMs = resume ? book.durChapterPos : 0;
+    _readyForSave = false;
+    _resumeGuardMs = 0;
+    if (!resume) book.durChapterPos = 0;
     final old = _ctl;
     setState(() {
       _ci = i;
@@ -148,13 +171,21 @@ class _VideoPageState extends State<VideoPage> {
         return;
       }
       _log('影片長度 ${c.value.duration}，尺寸 ${c.value.size}');
-      if (resume && book.durChapterPos > 0 && book.durChapterPos < c.value.duration.inMilliseconds - 5000) {
-        await c.seekTo(Duration(milliseconds: book.durChapterPos));
+      var targetMs = resumeMs;
+      if (targetMs > 0) {
+        final durMs = c.value.duration.inMilliseconds;
+        if (durMs > 5000 && targetMs >= durMs - 3000) {
+          targetMs = durMs - 3000;
+        }
+        await c.seekTo(Duration(milliseconds: targetMs));
+        _resumeGuardMs = targetMs;
+        _resumeGuardUntil = DateTime.now().add(const Duration(seconds: 4));
       }
       await c.setPlaybackSpeed(_speed);
       c.addListener(_onTick);
       _ctl = c;
-      _saveProgress();
+      _readyForSave = true;
+      _saveProgress(posMs: targetMs);
       await c.play();
       _autoHide();
     } catch (e) {
@@ -245,7 +276,12 @@ class _VideoPageState extends State<VideoPage> {
                   color: Colors.white,
                   icon: Icon(v!.isPlaying ? Icons.pause_circle_filled : Icons.play_circle_fill),
                   onPressed: () {
-                    v.isPlaying ? c.pause() : c.play();
+                    if (v.isPlaying) {
+                      c.pause();
+                      _saveProgress();
+                    } else {
+                      c.play();
+                    }
                     _autoHide();
                   },
                 ),
@@ -271,6 +307,7 @@ class _VideoPageState extends State<VideoPage> {
                             c.seekTo(Duration(milliseconds: x.round()));
                             _autoHide();
                           },
+                          onChangeEnd: (x) => _saveProgress(posMs: x.round()),
                         ),
                       ),
                     ),
