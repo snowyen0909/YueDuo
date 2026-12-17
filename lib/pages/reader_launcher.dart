@@ -102,9 +102,13 @@ Future<void> openReader(
   });
 }
 
+/// 在閱讀頁上方按鈕自己移出書架的書：退出時就不再問要不要加入
+final removedInReader = <String>{};
+
 /// 讀完一本不在書架上的書（從搜尋、發現、瀏覽器打開的）時，問要不要加入書架
 Future<void> askAddToShelf(BuildContext context, Book book) async {
   final store = AppStore.instance;
+  if (removedInReader.remove(book.bookUrl)) return;
   if (store.inShelf(book) || book.origin == 'local' || !store.getB('askAddToShelf')) return;
   var never = false;
   final r = await showDialog<String>(

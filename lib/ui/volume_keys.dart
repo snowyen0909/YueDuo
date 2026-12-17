@@ -41,7 +41,9 @@ class VolumeKeyPager {
           _original = v;
           // 音量在最大或最小時按了不會變，先往中間挪一點
           final base = v.clamp(0.1, 0.9);
-          if (base != v) await vc.setVolume(base);
+          // 一定設一次：這樣才會在畫面上放好隱藏的音量元件，
+          // 之後按音量鍵不會跳出系統音量框，調回音量也才調得動
+          await vc.setVolume(base);
           _base = base;
           _sub = vc.addListener(_onVolume, fetchInitialVolume: false);
         } catch (e) {

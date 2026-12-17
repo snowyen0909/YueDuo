@@ -13,6 +13,7 @@ import 'reader/curl_pager.dart';
 import '../services/book_cache.dart';
 import '../services/reading_stats.dart';
 import '../ui/volume_keys.dart';
+import 'reader/tap_zone_page.dart';
 import '../store.dart';
 import '../ui/theme.dart';
 import 'aidoku_verify.dart';
@@ -48,7 +49,8 @@ class _MangaPageState extends State<MangaPage> {
   double _pageMark = 0;
 
   /// 仿真翻頁
-  final _curlKey = GlobalKey<CurlPagerState>();
+  GlobalKey<CurlPagerState> _curlKey = GlobalKey();
+  int _curlKeyGen = -1;
   final _curlReady = <String>{};
   int _curlGen = 0;
 
@@ -151,6 +153,34 @@ class _MangaPageState extends State<MangaPage> {
     }
     if (pc == null || !pc.hasClients) return;
     pc.animateToPage((pc.page ?? 0).round() + dir, duration: const Duration(milliseconds: 220), curve: Curves.easeOut);
+  }
+
+  /// 點擊翻閱區（漫畫自己一組設定）；右→左時左右兩側的上一頁、下一頁對調
+  void _onTap(TapUpDetails d, bool rtl) {
+    if (_menu) {
+      setState(() => _menu = false);
+      return;
+    }
+    final size = MediaQuery.of(context).size;
+    var a = TapZones.load(mangaTapZonesKey).actionAt(d.globalPosition.dx, d.globalPosition.dy, size);
+    if (rtl && (a == 'prev' || a == 'next')) a = a == 'prev' ? 'next' : 'prev';
+    switch (a) {
+      case 'prev':
+        _turn(-1);
+      case 'next':
+        _turn(1);
+      case 'menu':
+        setState(() => _menu = true);
+    }
+  }
+
+  void _openTapZones() {
+    setState(() => _menu = false);
+    Navigator.push(
+        context,
+        MaterialPageRoute(
+            fullscreenDialog: true,
+            builder: (_) => const TapZonePage(bg: Colors.black, fg: Colors.white, storeKey: mangaTapZonesKey)));
   }
 
   /// 個別圖片的請求標頭（Aidoku 書源會指定）
@@ -256,12 +286,12 @@ class _MangaPageState extends State<MangaPage> {
       backgroundColor: Colors.black,
       body: Stack(children: [
         if (_mode != 'scroll') _pagedView(headers) else GestureDetector(
-          onTap: () {
+          onTapUp: (d) {
             if (_autoScroll) {
               _toggleAutoScroll();
               return;
             }
-            setState(() => _menu = !_menu);
+            _onTap(d, false);
           },
           child: NotificationListener<ScrollNotification>(
             onNotification: (n) {
@@ -389,38 +419,42 @@ class _MangaPageState extends State<MangaPage> {
                       ),
                     ]),
                   ),
-                if (_mode != 'scroll')
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(4, 4, 4, 0),
-                    child: Row(children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(4, 4, 4, 0),
+                  child: Row(children: [
+                    Expanded(
+                      child: SwitchListTile(
+                        dense: true,
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+                        title: const Text('音量鍵翻頁'),
+                        value: AppStore.instance.getB('volumeKeyTurn'),
+                        onChanged: (v) async {
+                          await AppStore.instance.set('volumeKeyTurn', v);
+                          v ? await _volKeys.start() : await _volKeys.stop();
+                          if (mounted) setState(() {});
+                        },
+                      ),
+                    ),
+                    if (_wide && _mode != 'scroll')
                       Expanded(
                         child: SwitchListTile(
                           dense: true,
                           contentPadding: const EdgeInsets.symmetric(horizontal: 8),
-                          title: const Text('音量鍵翻頁'),
-                          value: AppStore.instance.getB('volumeKeyTurn'),
-                          onChanged: (v) async {
-                            await AppStore.instance.set('volumeKeyTurn', v);
-                            v ? await _volKeys.start() : await _volKeys.stop();
-                            if (mounted) setState(() {});
+                          title: const Text('橫放雙頁'),
+                          value: _spreadOn,
+                          onChanged: (v) {
+                            AppStore.instance.set('mangaSpread', v);
+                            setState(() {});
                           },
                         ),
                       ),
-                      if (_wide)
-                        Expanded(
-                          child: SwitchListTile(
-                            dense: true,
-                            contentPadding: const EdgeInsets.symmetric(horizontal: 8),
-                            title: const Text('橫放雙頁'),
-                            value: _spreadOn,
-                            onChanged: (v) {
-                              AppStore.instance.set('mangaSpread', v);
-                              setState(() {});
-                            },
-                          ),
-                        ),
-                    ]),
-                  ),
+                    TextButton.icon(
+                      onPressed: _openTapZones,
+                      icon: const Icon(Icons.touch_app_outlined, size: 18),
+                      label: const Text('點擊翻閱區'),
+                    ),
+                  ]),
+                ),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
                   child: Row(children: [
@@ -510,7 +544,7 @@ class _MangaPageState extends State<MangaPage> {
       frameBuilder: (_, child, frame, __) {
         // 仿真翻頁要等圖片出來再截圖
         if (frame != null && _isCurl && _curlReady.add(url)) {
-          WidgetsBinding.instance.addPostFrameCallback((_) => _curlKey.currentState?.invalidate(index));
+          WidgetsBinding.instance.addPostFrameCallback((_) => _curlKey.currentState?.invalidate(index ~/ _sp));
         }
         return child;
       },
@@ -604,19 +638,14 @@ class _MangaPageState extends State<MangaPage> {
     }
     final count = (flat.length / sp).ceil() + 1;
     void paged(int k) => _onPaged((k * sp).clamp(0, flat.length), flat, headers);
-    void onTap(TapUpDetails d) {
-      final w = MediaQuery.of(context).size.width;
-      final x = d.globalPosition.dx;
-      if (x > w * 0.3 && x < w * 0.7) {
-        setState(() => _menu = !_menu);
-      } else {
-        // 點右側：左→右模式往後翻；右→左模式往前翻
-        final right = x >= w * 0.7;
-        _turn(right == !rtl ? 1 : -1);
-      }
-    }
+    void onTap(TapUpDetails d) => _onTap(d, rtl);
 
     if (_isCurl) {
+      // 換模式、換話、轉橫直時換一個新的翻頁器（音量鍵、點擊翻頁靠這個 key 找到它）
+      if (_curlKeyGen != _curlGen) {
+        _curlKeyGen = _curlGen;
+        _curlKey = GlobalKey();
+      }
       // 右→左：把整個翻頁器左右鏡像，頁面內容再鏡像回來；
       // 這樣捲頁效果、拖曳方向都反過來，圖片仍是正的
       Widget mirror(Widget w) => rtl ? Transform.flip(flipX: true, child: w) : w;
@@ -627,7 +656,7 @@ class _MangaPageState extends State<MangaPage> {
             _endPage()
           else
             mirror(CurlPager(
-              key: ValueKey('curl$_curlGen'),
+              key: _curlKey,
               book: sp == 2,
               initialPage: (_flatIndex ~/ sp).clamp(0, count - 1),
               itemCount: count,

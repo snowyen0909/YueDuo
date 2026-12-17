@@ -977,68 +977,151 @@ class _ReaderPageState extends State<ReaderPage> {
                           overflow: TextOverflow.ellipsis),
                     ]),
               ),
-              // 加入書架（已在書架上就打勾）
-              ListenableBuilder(
-                listenable: store,
-                builder: (_, __) {
-                  final inShelf = store.inShelf(_book);
-                  return IconButton(
-                    visualDensity: VisualDensity.compact,
-                    tooltip: inShelf ? '已在書架上' : '加入書架',
-                    icon: Icon(inShelf ? Icons.library_add_check : Icons.library_add_outlined, color: inShelf ? cs.primary : null),
-                    onPressed: () {
-                      if (inShelf) {
-                        toast(context, '已在書架上');
-                        return;
-                      }
-                      store.addToShelf(_book);
-                      toast(context, '已加入書架');
-                    },
-                  );
-                },
-              ),
-              ListenableBuilder(
-                listenable: Bookmarks.instance,
-                builder: (_, __) {
-                  final on = _pageBookmark() != null;
-                  return IconButton(
-                      visualDensity: VisualDensity.compact,
-                  tooltip: on ? '移除這頁的書籤' : '加書籤',
-                      icon: Icon(on ? Icons.bookmark : Icons.bookmark_add_outlined, color: on ? cs.primary : null),
-                      onPressed: _toggleBookmark);
-                },
-              ),
-              ValueListenableBuilder(
-                valueListenable: CacheDownloader.instance.progress,
-                builder: (_, p, __) {
-                  final v = p[_book.bookUrl];
-                  return IconButton(
-                    visualDensity: VisualDensity.compact,
-                    tooltip: v == null ? '下載章節' : '下載中 ${v.$1}/${v.$2}',
-                    icon: v == null
-                        ? const Icon(Icons.download_outlined)
-                        : SizedBox(
-                            width: 20,
-                            height: 20,
-                            child: CircularProgressIndicator(strokeWidth: 2.5, value: v.$2 == 0 ? null : v.$1 / v.$2)),
-                    onPressed: () => showDownloadSheet(context, _book, _chapters, from: _ci),
-                  );
-                },
-              ),
-              IconButton(
-                  visualDensity: VisualDensity.compact,
-                  tooltip: '換源',
-                  icon: const Icon(Icons.swap_horiz),
-                  onPressed: _changeSource),
-              IconButton(
-                  visualDensity: VisualDensity.compact,
-                  tooltip: '重新載入本章',
-                  icon: const Icon(Icons.refresh),
-                  onPressed: () => _open(_ci, pos: _pos, refresh: true)),
+              // 上方按鈕：可在「更多設定 → 上方按鈕」選要放哪幾個
+              for (final k in _topButtons.keys)
+                if (_topOn.contains(k)) _topButton(k, cs),
             ]),
           ),
         ),
       ),
+    );
+  }
+
+  // ───────────────────────── 上方按鈕 ─────────────────────────
+
+  static const _topButtons = {
+    'shelf': ('加入書架', Icons.library_add_outlined),
+    'bookmark': ('書籤', Icons.bookmark_add_outlined),
+    'download': ('下載', Icons.download_outlined),
+    'source': ('換源', Icons.swap_horiz),
+    'refresh': ('重新載入', Icons.refresh),
+  };
+
+  /// 打開的上方按鈕（沒設定過就全開）
+  Set<String> get _topOn {
+    final l = store.get<List?>('readerTopButtons');
+    return l == null ? _topButtons.keys.toSet() : l.whereType<String>().toSet();
+  }
+
+  Widget _topButton(String k, ColorScheme cs) {
+    switch (k) {
+      case 'shelf':
+        // 加入書架；已在書架上就打勾，再點一下移出書架
+        return ListenableBuilder(
+          listenable: store,
+          builder: (_, __) {
+            final inShelf = store.inShelf(_book);
+            return IconButton(
+              visualDensity: VisualDensity.compact,
+              tooltip: inShelf ? '移出書架' : '加入書架',
+              icon: Icon(inShelf ? Icons.library_add_check : Icons.library_add_outlined, color: inShelf ? cs.primary : null),
+              onPressed: () => _toggleShelf(inShelf),
+            );
+          },
+        );
+      case 'bookmark':
+        return ListenableBuilder(
+          listenable: Bookmarks.instance,
+          builder: (_, __) {
+            final on = _pageBookmark() != null;
+            return IconButton(
+                visualDensity: VisualDensity.compact,
+                tooltip: on ? '移除這頁的書籤' : '加書籤',
+                icon: Icon(on ? Icons.bookmark : Icons.bookmark_add_outlined, color: on ? cs.primary : null),
+                onPressed: _toggleBookmark);
+          },
+        );
+      case 'download':
+        return ValueListenableBuilder(
+          valueListenable: CacheDownloader.instance.progress,
+          builder: (_, p, __) {
+            final v = p[_book.bookUrl];
+            return IconButton(
+              visualDensity: VisualDensity.compact,
+              tooltip: v == null ? '下載章節' : '下載中 ${v.$1}/${v.$2}',
+              icon: v == null
+                  ? const Icon(Icons.download_outlined)
+                  : SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2.5, value: v.$2 == 0 ? null : v.$1 / v.$2)),
+              onPressed: () => showDownloadSheet(context, _book, _chapters, from: _ci),
+            );
+          },
+        );
+      case 'source':
+        return IconButton(
+            visualDensity: VisualDensity.compact, tooltip: '換源', icon: const Icon(Icons.swap_horiz), onPressed: _changeSource);
+      default:
+        return IconButton(
+            visualDensity: VisualDensity.compact,
+            tooltip: '重新載入本章',
+            icon: const Icon(Icons.refresh),
+            onPressed: () => _open(_ci, pos: _pos, refresh: true));
+    }
+  }
+
+  Future<void> _toggleShelf(bool inShelf) async {
+    if (!inShelf) {
+      removedInReader.remove(_book.bookUrl);
+      _book.lastReadTime = DateTime.now().millisecondsSinceEpoch;
+      await store.addToShelf(_book);
+      if (mounted) toast(context, '已加入書架');
+      return;
+    }
+    if (_book.origin == 'local') {
+      // 本機書移出書架會連匯入的檔案一起刪掉，先問一下
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (d) => AlertDialog(
+          title: const Text('移出書架？'),
+          content: const Text('這是匯入的本機書，移出書架會一併刪除匯入的檔案，之後要重新匯入才能讀。'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('取消')),
+            FilledButton(onPressed: () => Navigator.pop(d, true), child: const Text('移出')),
+          ],
+        ),
+      );
+      if (ok != true) return;
+    }
+    removedInReader.add(_book.bookUrl);
+    await store.removeFromShelf(_book);
+    if (mounted) toast(context, '已移出書架');
+  }
+
+  /// 「更多設定」裡選上方要放哪些按鈕
+  Widget _topButtonsRow(ColorScheme cs) {
+    final on = _topOn;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          const Icon(Icons.view_week_outlined),
+          const SizedBox(width: 16),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text('上方按鈕'),
+              Text('選要放在閱讀頁上方的按鈕', style: TextStyle(fontSize: 12.5, color: cs.onSurfaceVariant)),
+            ]),
+          ),
+        ]),
+        const SizedBox(height: 8),
+        Wrap(spacing: 8, runSpacing: 8, children: [
+          for (final e in _topButtons.entries)
+            FilterChip(
+              avatar: Icon(e.value.$2, size: 18),
+              label: Text(e.value.$1),
+              showCheckmark: false,
+              selected: on.contains(e.key),
+              onSelected: (v) {
+                final next = {...on};
+                v ? next.add(e.key) : next.remove(e.key);
+                store.set('readerTopButtons', [for (final k in _topButtons.keys) if (next.contains(k)) k]);
+                setState(() {});
+              },
+            ),
+        ]),
+      ]),
     );
   }
 
@@ -1453,6 +1536,7 @@ class _ReaderPageState extends State<ReaderPage> {
       ]);
 
   void _showMoreSettings() => _sheet('更多設定', (cs) => [
+        _topButtonsRow(cs),
         _preloadRow(cs),
         SwitchListTile(
           contentPadding: EdgeInsets.zero,

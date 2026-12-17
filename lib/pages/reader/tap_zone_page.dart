@@ -2,6 +2,9 @@ import 'package:flutter/material.dart';
 
 import '../../store.dart';
 
+/// 漫畫閱讀頁自己一組點擊區設定
+const mangaTapZonesKey = 'mangaTapZones';
+
 /// 閱讀頁的點擊區：上方分左、中、右三欄，下方一整條；每區可設上一頁、下一頁、選單或不動作
 class TapZones {
   final double left, right, bottom;
@@ -10,8 +13,9 @@ class TapZones {
 
   static const defaults = TapZones();
 
-  factory TapZones.load() {
-    final m = AppStore.instance.get<Map?>('tapZones');
+  /// key：小說用 tapZones，漫畫用 mangaTapZones
+  factory TapZones.load([String key = 'tapZones']) {
+    final m = AppStore.instance.get<Map?>(key);
     if (m == null) return defaults;
     double d(String k, double def) => (m[k] as num?)?.toDouble() ?? def;
     String s(String k, String def) => m[k] is String ? m[k] as String : def;
@@ -52,14 +56,15 @@ class TapZones {
 class TapZonePage extends StatefulWidget {
   final Color bg;
   final Color fg;
-  const TapZonePage({super.key, required this.bg, required this.fg});
+  final String storeKey;
+  const TapZonePage({super.key, required this.bg, required this.fg, this.storeKey = 'tapZones'});
 
   @override
   State<TapZonePage> createState() => _TapZonePageState();
 }
 
 class _TapZonePageState extends State<TapZonePage> {
-  late TapZones z = TapZones.load();
+  late TapZones z = TapZones.load(widget.storeKey);
 
   Future<void> _pick(String zone) async {
     final cur = switch (zone) { 'l' => z.l, 'c' => z.c, 'r' => z.r, _ => z.b };
@@ -181,7 +186,7 @@ class _TapZonePageState extends State<TapZonePage> {
               ),
               TextButton(
                 onPressed: () {
-                  AppStore.instance.set('tapZones', z.toJson());
+                  AppStore.instance.set(widget.storeKey, z.toJson());
                   Navigator.pop(context);
                 },
                 child: Text('完成', style: TextStyle(color: fg, fontWeight: FontWeight.w700)),
