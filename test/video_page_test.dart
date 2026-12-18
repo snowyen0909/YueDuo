@@ -97,10 +97,11 @@ void main() {
       await t.pump(const Duration(milliseconds: 50));
     }
 
-    // 進入全螢幕（PageRouteBuilder 轉場需先啟動 ticker 再推進 400ms 讓底下頁面進 offstage）
+    // 進入全螢幕（等兩個 SystemChrome await 完 + 推進 PageRouteBuilder 300ms 轉場讓底層進 offstage）
     await t.tap(find.byIcon(Icons.fullscreen));
     await t.pump();
-    await t.pump();
+    await t.pump(const Duration(milliseconds: 50));
+    await t.pump(const Duration(milliseconds: 400));
     await t.pump(const Duration(milliseconds: 400));
     await t.pump();
 
@@ -138,7 +139,8 @@ void main() {
     // 退出全螢幕，讓全螢幕的 ValueListenableBuilder 先解除監聽再釋放 VideoPage
     await t.tap(find.byIcon(Icons.fullscreen_exit));
     await t.pump();
-    await t.pump();
+    await t.pump(const Duration(milliseconds: 50));
+    await t.pump(const Duration(milliseconds: 400));
     await t.pump(const Duration(milliseconds: 400));
     await t.pump();
 
