@@ -129,6 +129,13 @@ void main() {
     await g.up();
     await t.pump();
 
+    // 退出全螢幕，讓全螢幕的 ValueListenableBuilder 先解除監聽再釋放 VideoPage
+    await t.tap(find.byIcon(Icons.fullscreen_exit));
+    await t.pump();
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 400));
+    await t.pump();
+
     await t.pumpWidget(const SizedBox());
     await t.pump(const Duration(seconds: 5));
   });

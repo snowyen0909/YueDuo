@@ -468,6 +468,7 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
         ),
       ),
     );
+    if (!mounted) return;
     _locked = false;
     _epDrawer = false;
     await SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
