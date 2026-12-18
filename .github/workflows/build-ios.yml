@@ -67,7 +67,7 @@ jobs:
       - run: flutter pub get
 
       - name: 單元測試（規則引擎、介面）
-        run: flutter test test/analyze_rule_test.dart test/widget_test.dart test/features_test.dart test/reader_test.dart test/wasm_test.dart test/aidoku_test.dart test/local_book_test.dart test/offline_tts_test.dart test/speaker_test.dart test/edge_tts_test.dart test/login_captcha_test.dart test/video_source_test.dart test/video_page_test.dart test/js_replay_test.dart test/stats_test.dart test/rss_test.dart test/replace_rules_test.dart test/web_reader_test.dart test/ebook_formats_test.dart test/nav_tabs_test.dart test/aidoku_compat_test.dart test/aidoku_deeplink_test.dart test/txt_toc_rules_test.dart test/audio_proxy_test.dart
+        run: flutter test --reporter=github test/analyze_rule_test.dart test/widget_test.dart test/features_test.dart test/reader_test.dart test/wasm_test.dart test/aidoku_test.dart test/local_book_test.dart test/offline_tts_test.dart test/speaker_test.dart test/edge_tts_test.dart test/login_captcha_test.dart test/video_source_test.dart test/video_page_test.dart test/js_replay_test.dart test/stats_test.dart test/rss_test.dart test/replace_rules_test.dart test/web_reader_test.dart test/ebook_formats_test.dart test/nav_tabs_test.dart test/aidoku_compat_test.dart test/aidoku_deeplink_test.dart test/txt_toc_rules_test.dart test/audio_proxy_test.dart
 
       # macOS 上 flutter_js 會用 JavaScriptCore（與 iPhone 相同的引擎），順便驗證 JS 相容性。
       # 失敗不會擋住打包，但請到這一步的紀錄看哪裡不相容。
