@@ -53,7 +53,7 @@ void main() {
     await tester.tap(find.text('本週閱讀'));
     await tester.pumpAndSettle();
     expect(find.text('閱讀統計'), findsOneWidget);
-    await tester.pageBack();
+    await tester.tap(find.byType(BackButton));
     await tester.pumpAndSettle();
     expect(find.text('外觀與配色'), findsOneWidget);
     expect(find.text('字體設定'), findsOneWidget);
@@ -90,7 +90,7 @@ void main() {
     expect(find.text('字級'), findsOneWidget);
     expect(find.text('行距'), findsOneWidget);
 
-    await tester.pageBack();
+    await tester.tap(find.byType(BackButton));
     await tester.pumpAndSettle();
 
     // 切換 App 語言為簡體中文，畫面文字立即轉為簡體與簡體用語
