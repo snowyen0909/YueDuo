@@ -486,7 +486,7 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
       2 => BoxFit.fill,
       _ => BoxFit.contain,
     };
-    return Positioned.fill(
+    return SizedBox.expand(
       child: ClipRect(
         child: FittedBox(
           fit: fit,
@@ -518,52 +518,58 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
           (_sliderDraggingMs != null ? Duration(milliseconds: _sliderDraggingMs!.round()) : (v?.position ?? Duration.zero));
       final curMs = curPos.inMilliseconds.toDouble().clamp(0.0, durMs);
 
-      return GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: _tap,
-        onDoubleTap: _locked || !ready
-            ? null
-            : () {
-                if (v!.isPlaying) {
-                  c.pause();
-                  _saveProgress();
-                } else {
-                  c.play();
-                }
-                _autoHide();
-              },
-        onLongPressStart: _onLongPressStart,
-        onLongPressMoveUpdate: (d) => _onLongPressMove(d, w),
-        onLongPressEnd: (_) => _onLongPressEnd(),
-        onLongPressCancel: _onLongPressEnd,
-        onHorizontalDragStart: _onHorizontalDragStart,
-        onHorizontalDragUpdate: (d) => _onHorizontalDragUpdate(d, w),
-        onHorizontalDragEnd: (_) => _onHorizontalDragEnd(),
-        onHorizontalDragCancel: () => setState(() => _dragSeekTarget = null),
-        child: Container(
-          width: double.infinity,
-          height: double.infinity,
-          color: Colors.black,
-          child: Stack(alignment: Alignment.center, children: [
-            if (ready) _videoLayer(c, v!),
-            if (_loading || (ready && v!.isBuffering)) const CircularProgressIndicator(color: Colors.white),
-            if (_error != null && !ready)
-              Padding(
-                padding: const EdgeInsets.all(20),
-                child: Column(mainAxisSize: MainAxisSize.min, children: [
-                  Text(_error!, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white70, fontSize: 13, height: 1.5)),
-                  const SizedBox(height: 10),
-                  Row(mainAxisSize: MainAxisSize.min, children: [
-                    TextButton(onPressed: () => _play(_ci, resume: true), child: const Text('重試')),
-                    TextButton(onPressed: _showDetail, child: const Text('詳細資訊')),
-                  ]),
+      return Container(
+        width: double.infinity,
+        height: double.infinity,
+        color: Colors.black,
+        child: Stack(alignment: Alignment.center, children: [
+          // 影片與手勢層放在控制列下方：避免點擊控制列按鈕（快進／暫停／全螢幕）被外層 onDoubleTap 延遲 300ms 或連點誤觸暫停
+          Positioned.fill(
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: _tap,
+              onDoubleTap: _locked || !ready
+                  ? null
+                  : () {
+                      if (v!.isPlaying) {
+                        c.pause();
+                        _saveProgress();
+                      } else {
+                        c.play();
+                      }
+                      _autoHide();
+                    },
+              onLongPressStart: _onLongPressStart,
+              onLongPressMoveUpdate: (d) => _onLongPressMove(d, w),
+              onLongPressEnd: (_) => _onLongPressEnd(),
+              onLongPressCancel: _onLongPressEnd,
+              onHorizontalDragStart: _onHorizontalDragStart,
+              onHorizontalDragUpdate: (d) => _onHorizontalDragUpdate(d, w),
+              onHorizontalDragEnd: (_) => _onHorizontalDragEnd(),
+              onHorizontalDragCancel: () => setState(() => _dragSeekTarget = null),
+              child: ready ? _videoLayer(c, v!) : const SizedBox.expand(),
+            ),
+          ),
+          if (_loading || (ready && v!.isBuffering))
+            const IgnorePointer(child: CircularProgressIndicator(color: Colors.white)),
+          if (_error != null && !ready)
+            Padding(
+              padding: const EdgeInsets.all(20),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                Text(_error!, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white70, fontSize: 13, height: 1.5)),
+                const SizedBox(height: 10),
+                Row(mainAxisSize: MainAxisSize.min, children: [
+                  TextButton(onPressed: () => _play(_ci, resume: true), child: const Text('重試')),
+                  TextButton(onPressed: _showDetail, child: const Text('詳細資訊')),
                 ]),
-              ),
+              ]),
+            ),
 
-            // 長按 2 倍速膠囊提示
-            if (_longPress2x)
-              Positioned(
-                top: fullscreen ? 24 : 12,
+          // 長按 2 倍速膠囊提示
+          if (_longPress2x)
+            Positioned(
+              top: fullscreen ? 24 : 12,
+              child: IgnorePointer(
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
                   decoration: BoxDecoration(color: Colors.black87, borderRadius: BorderRadius.circular(20)),
@@ -574,10 +580,12 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
                   ]),
                 ),
               ),
+            ),
 
-            // 左右拖曳調整進度膠囊提示
-            if (_dragSeekTarget != null && ready)
-              Container(
+          // 左右拖曳調整進度膠囊提示
+          if (_dragSeekTarget != null && ready)
+            IgnorePointer(
+              child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
                 decoration: BoxDecoration(color: Colors.black87, borderRadius: BorderRadius.circular(14)),
                 child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -596,14 +604,17 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
                   }),
                 ]),
               ),
+            ),
 
-            // 短暫功能提示（倍速、畫面比例、快進／快退）
-            if (_hintText != null && _dragSeekTarget == null && !_longPress2x)
-              Container(
+          // 短暫功能提示（倍速、畫面比例、快進／快退）
+          if (_hintText != null && _dragSeekTarget == null && !_longPress2x)
+            IgnorePointer(
+              child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
                 decoration: BoxDecoration(color: Colors.black87, borderRadius: BorderRadius.circular(18)),
                 child: Text(_hintText!, style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600)),
               ),
+            ),
 
             // 鎖定狀態：只顯示左側解鎖按鈕
             if (_controls && ready && _locked)
@@ -871,9 +882,8 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
                 ),
               ),
           ]),
-        ),
-      );
-    });
+        );
+      });
   }
 
   void _showDetail() {
