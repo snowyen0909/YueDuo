@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -65,6 +66,11 @@ void main() {
     t.view.physicalSize = const Size(2556, 1179); // 852 x 393 橫向全螢幕
     t.view.devicePixelRatio = 3;
     addTearDown(t.view.reset);
+    // 攔截 SystemChrome 平台呼叫，讓 _fullscreen() 內的 await 立即完成並執行 Navigator.push
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(SystemChannels.platform, (_) async => null);
+    addTearDown(() => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(SystemChannels.platform, null));
     SharedPreferences.setMockInitialValues({});
     await AppStore.instance.load();
     await KvStore.instance.load();
