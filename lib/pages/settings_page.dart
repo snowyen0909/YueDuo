@@ -624,7 +624,7 @@ Future<void> showDisclaimer(BuildContext context) => showDialog<void>(
       ),
     );
 
-const _repoUrl = 'https://github.com/snowyen0909/rD';
+const _repoUrl = 'https://github.com/snowyen0909/YueDuo';
 
 Future<void> showCredits(BuildContext context) => showDialog<void>(
       context: context,
