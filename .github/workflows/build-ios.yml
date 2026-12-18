@@ -72,7 +72,7 @@ jobs:
           flutter test --reporter=expanded test/analyze_rule_test.dart test/widget_test.dart test/features_test.dart test/reader_test.dart test/wasm_test.dart test/aidoku_test.dart test/local_book_test.dart test/offline_tts_test.dart test/speaker_test.dart test/edge_tts_test.dart test/login_captcha_test.dart test/video_source_test.dart test/video_page_test.dart test/js_replay_test.dart test/stats_test.dart test/rss_test.dart test/replace_rules_test.dart test/web_reader_test.dart test/ebook_formats_test.dart test/nav_tabs_test.dart test/aidoku_compat_test.dart test/aidoku_deeplink_test.dart test/txt_toc_rules_test.dart test/audio_proxy_test.dart | tee /tmp/flutter_test.log
           rc=${PIPESTATUS[0]}
           if [ "$rc" -ne 0 ]; then
-            MSG=$(grep -A 25 '\[E\]' /tmp/flutter_test.log | head -n 30 | python3 -c 'import sys; print(sys.stdin.read().replace("%","%25").replace("\r","%0D").replace("\n","%0A"), end="")')
+            MSG=$(grep -B 28 -A 2 '\[E\]' /tmp/flutter_test.log | head -n 32 | python3 -c 'import sys; print(sys.stdin.read().replace("%","%25").replace("\r","%0D").replace("\n","%0A"), end="")')
             echo "::error::${MSG}"
           fi
           exit $rc
