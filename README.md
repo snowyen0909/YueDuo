@@ -1,9 +1,9 @@
-# 閱讀（legado_flutter）
+# 閱多（YueDuo）
 
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
-以 **Flutter** 重寫、面向 **iOS**（亦支援 Windows／Android 本地測試）的跨平台開源閱讀器。  
-相容 **Legado（開源閱讀）** 的書源、訂閱源、淨化規則與 TXT 目錄規則 JSON 格式，同時內建自研 WASM 直譯器，相容 **Aidoku** 新版 `.aix` 漫畫／小說書源。支援小說、漫畫、有聲書、影視、RSS 訂閱與網頁閱讀模式。
+**閱多（YueDuo）** 是一款以 **Flutter** 打造、面向 **iOS**（亦支援 Windows／Android 本地測試）的跨平台開源多媒體閱讀器。  
+相容 **Legado（開源閱讀）** 的書源、訂閱源、淨化規則與 TXT 目錄規則 JSON 格式，同時內建自研 WASM 直譯器，相容 **Aidoku** 新版 `.aix` 漫畫／小說書源。一站整合小說、漫畫、有聲書、影視、RSS 訂閱與網頁閱讀模式。
 
 ---
 
@@ -19,7 +19,7 @@
 
 每次推送到 `main`，GitHub Actions 會自動於 macOS 環境編譯並打包未簽章的 IPA：
 1. 前往本專案的 **Actions → Build iOS IPA**。
-2. 點開最新一次成功的執行紀錄，於下方 **Artifacts** 下載 `legado_flutter-ipa`。
+2. 點開最新一次成功的執行紀錄，於下方 **Artifacts** 下載 `yueduo-ipa`（內含 `yueduo.ipa`）。
 
 ### 二、安裝到 iPhone／iPad
 
@@ -75,7 +75,7 @@
 - **影視**：選集、倍速、橫向全螢幕、自動記住第幾集第幾分鐘並續播、播完自動下一集、上方支援加入書架／下載／換源。
 
 ### 書源、訂閱與閱讀瀏覽器
-- **書源管理**：支援檔案、網址、剪貼簿與 `yuedu://`／`legado://`／`aidoku://` 一鍵導入（導入前皆會跳出預覽確認），支援分組、隱藏、批次管理、書源編輯與內建規則除錯。
+- **書源管理**：支援檔案、網址、剪貼簿與 `yueduo://`／`yuedu://`／`legado://`／`aidoku://` 一鍵導入（導入前皆會跳出預覽確認），支援分組、隱藏、批次管理、書源編輯與內建規則除錯。
 - **規則引擎**：支援預設語法、CSS、JSONPath、XPath、正則、`{{}}`、`@js:`／`<js>`／`jsLib`、`java.*` 與 Rhino 相容層、背景 WebView 與 Cookie 管理。
 - **訂閱與閱讀瀏覽器**：支援 Legado 訂閱源與標準 RSS／Atom；內建閱讀瀏覽器提供網頁閱讀模式、一鍵加入書架／下載整本、點選遮蔽廣告與無痕模式。
 - **資料與統計**：離線下載管理、閱讀紀錄與熱力圖統計、WebDAV 與 iCloud 雲碟備份還原。
@@ -126,6 +126,12 @@
 ---
 
 ## 更新紀錄
+
+### v0.25.0　正式定名：閱多（YueDuo）
+
+- 專案正式定名為 **閱多（YueDuo）**：更新 iOS 桌面顯示名稱、檔案 App 資料夾名稱、App 內標題／關於頁／授權頁、README 與 GitHub Actions 產出物（`yueduo-ipa`／`yueduo.ipa`）
+- 新增支援 `yueduo://` 一鍵導入連結（同時保留 `yuedu://`、`legado://`、`aidoku://`）
+- 保留原 iOS Bundle ID 與 WebDAV／備份相容格式，舊版覆蓋安裝可無痛升級並保留全部書架、書源與閱讀進度
 
 ### v0.24.15　修正全螢幕影片縮到左上角、拖曳進度與控制列延遲問題
 

@@ -24,7 +24,7 @@ import 'debug_log.dart';
 /// 從連結判斷要導入的類型與內容網址；不是導入連結回傳 null
 (String, String)? parseImportLink(Uri uri) {
   final scheme = uri.scheme.toLowerCase();
-  if (scheme != 'yuedu' && scheme != 'legado') return null;
+  if (scheme != 'yuedu' && scheme != 'legado' && scheme != 'yueduo') return null;
   final src = uri.queryParameters['src'];
   if (src == null || src.isEmpty) return null;
   final where = '${uri.host}${uri.path}'.toLowerCase();

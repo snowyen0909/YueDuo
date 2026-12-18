@@ -81,6 +81,7 @@ void main() {
     expect(parseImportLink(Uri.parse('yuedu://rsssource/importonline?src=https%3A%2F%2Fa.com%2Fr.json')), ('rss', 'https://a.com/r.json'));
     expect(parseImportLink(Uri.parse('legado://import/bookSource?src=https://a.com/b.json')), ('book', 'https://a.com/b.json'));
     expect(parseImportLink(Uri.parse('legado://import/auto?src=https://a.com/x.json'))!.$1, 'auto');
+    expect(parseImportLink(Uri.parse('yueduo://booksource/importonline?src=https://a.com/b.json')), ('book', 'https://a.com/b.json'));
     expect(parseImportLink(Uri.parse('https://a.com/?src=1')), isNull);
   });
 

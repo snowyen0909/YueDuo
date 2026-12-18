@@ -48,7 +48,7 @@ class Backup {
   static Future<(int, int)> restore(String text) async {
     final data = jsonDecode(text);
     if (data is! Map || (data['sources'] == null && data['shelf'] == null)) {
-      throw Exception('這不是「閱讀」的備份檔');
+      throw Exception('這不是「閱多」的備份檔');
     }
     final s = AppStore.instance;
     final sources = (data['sources'] as List? ?? []).whereType<Map>().map((m) => BookSource(Map<String, dynamic>.from(m))).toList();
@@ -122,7 +122,7 @@ class Backup {
     return restore(utf8.decode(bytes, allowMalformed: true));
   }
 
-  // ───────── 自動備份：寫到 App 的「文件」資料夾（檔案 App →「我的 iPhone」→「閱讀」） ─────────
+  // ───────── 自動備份：寫到 App 的「文件」資料夾（檔案 App →「我的 iPhone」→「閱多」） ─────────
 
   static const autoName = '閱讀自動備份.json';
   static Timer? _timer;

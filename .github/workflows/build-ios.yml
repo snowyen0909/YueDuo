@@ -35,15 +35,15 @@ jobs:
           rm -rf ios/Runner/Assets.xcassets/AppIcon.appiconset
           cp -R ios_assets/AppIcon.appiconset ios/Runner/Assets.xcassets/AppIcon.appiconset
 
-      # 很多書源網站是 http，需要允許明文連線；順便把桌面名稱改成「閱讀」
+      # 很多書源網站是 http，需要允許明文連線；順便把桌面名稱設為「閱多」
       - name: Patch Info.plist
         run: |
           PLIST=ios/Runner/Info.plist
           /usr/libexec/PlistBuddy -c "Delete :NSAppTransportSecurity" $PLIST || true
           /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity dict" $PLIST
           /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity:NSAllowsArbitraryLoads bool true" $PLIST
-          /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName 閱讀" $PLIST
-          # 一鍵導入：書源網站的 yuedu:// 與 legado:// 連結會打開這個 App
+          /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName 閱多" $PLIST
+          # 一鍵導入：書源網站的 yuedu://、legado://、yueduo:// 連結會打開這個 App
           /usr/libexec/PlistBuddy -c "Delete :CFBundleURLTypes" $PLIST || true
           /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes array" $PLIST
           /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:0 dict" $PLIST
@@ -53,6 +53,7 @@ jobs:
           /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:0:CFBundleURLSchemes:1 string legado" $PLIST
           # Aidoku 書源網站的「Add Repository」（aidoku://addSourceList?url=…）
           /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:0:CFBundleURLSchemes:2 string aidoku" $PLIST
+          /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:0:CFBundleURLSchemes:3 string yueduo" $PLIST
           # 連結交給 app_links 處理，不要讓 Flutter 當成頁面路由
           /usr/libexec/PlistBuddy -c "Delete :FlutterDeepLinkingEnabled" $PLIST || true
           /usr/libexec/PlistBuddy -c "Add :FlutterDeepLinkingEnabled bool false" $PLIST
@@ -90,10 +91,10 @@ jobs:
         run: |
           mkdir -p Payload
           cp -R build/ios/iphoneos/Runner.app Payload/
-          zip -qr legado_flutter.ipa Payload
+          zip -qr yueduo.ipa Payload
 
       - uses: actions/upload-artifact@v4
         with:
-          name: legado_flutter-ipa
-          path: legado_flutter.ipa
+          name: yueduo-ipa
+          path: yueduo.ipa
           retention-days: 14

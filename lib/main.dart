@@ -31,6 +31,7 @@ import 'services/reading_stats.dart';
 import 'store.dart';
 import 'ui/app_host.dart';
 import 'ui/theme.dart';
+import 'version.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -104,7 +105,7 @@ class MyApp extends StatelessWidget {
             store.get<Map?>('customPalette') != null;
         AppTheme.custom = paletteFromMap(store.get<Map?>('customPalette'));
         return MaterialApp(
-          title: '閱讀',
+          title: appName,
           navigatorKey: navigatorKey,
           scaffoldMessengerKey: messengerKey,
           debugShowCheckedModeBanner: false,

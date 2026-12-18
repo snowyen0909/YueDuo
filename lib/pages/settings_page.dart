@@ -357,7 +357,7 @@ class _SettingsPageState extends State<SettingsPage> {
             SwitchListTile(
               secondary: const Icon(Icons.save_outlined),
               title: const Text('自動備份'),
-              subtitle: const Text('存到 檔案 App →「我的 iPhone」→「閱讀」'),
+              subtitle: const Text('存到 檔案 App →「我的 iPhone」→「$appName」'),
               value: store.getB('autoBackup'),
               onChanged: (v) async {
                 await store.set('autoBackup', v);
@@ -440,7 +440,7 @@ class _SettingsPageState extends State<SettingsPage> {
           GroupCard(children: [
             ListTile(
               leading: Icon(Icons.auto_stories, color: cs.primary),
-              title: const Text('閱讀 · Flutter 版'),
+              title: const Text('$appName（$appEnglishName）'),
               subtitle: const Text('相容 Legado 與 Aidoku 書源 · GPL-3.0'),
             ),
             ListTile(
@@ -679,7 +679,7 @@ Future<void> showLicenseInfo(BuildContext context) => showDialog<void>(
               Navigator.pop(d);
               showLicensePage(
                 context: context,
-                applicationName: '閱讀（legado_flutter）',
+                applicationName: '$appName（$appEnglishName）',
                 applicationVersion: '$appVersion（$appBuild）',
                 applicationLegalese: 'GPL-3.0 · $_repoUrl',
               );
