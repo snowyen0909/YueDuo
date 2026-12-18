@@ -489,6 +489,19 @@ class _AudioPageState extends State<AudioPage> with WidgetsBindingObserver {
         activeHeaders = const <String, String>{};
         probe = await _sniff(uri, activeHeaders, client: activeClient);
       }
+      // 有些聽書（例如番茄的 AI 朗讀）網址剛拿到時音檔還在產生，伺服器先回 404；
+      // 閱讀（安卓）的播放器會自動重試，這裡也等一下再試（最多約 30 秒）
+      if (probe.status != null && (probe.status == 404 || probe.status! >= 500)) {
+        for (var k = 1; k <= 10 && mounted && _ci == i; k++) {
+          final wait = k < 4 ? 2 : 3;
+          _log('音訊還沒準備好（HTTP ${probe.status}），$wait 秒後重試（$k/10）');
+          if (mounted) setState(() => _error = null);
+          await Future<void>.delayed(Duration(seconds: wait));
+          if (!mounted || _ci != i) return;
+          probe = await _sniff(uri, activeHeaders, client: activeClient);
+          if (probe.status != null && probe.status! < 400) break;
+        }
+      }
       if (probe.status == null || probe.status! >= 400) {
         final v4Probe = await _sniff(uri, activeHeaders, client: _v4Client);
         if (v4Probe.status != null && v4Probe.status! < 400) {
