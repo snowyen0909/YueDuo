@@ -1,32 +1,30 @@
 import 'dart:async';
 import 'dart:convert';
-
-import 'package:flutter/material.dart';
 import 'dart:io';
 
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
-import 'package:http/io_client.dart';
-import 'package:path_provider/path_provider.dart';
+import 'package:just_audio/just_audio.dart';
 
 import '../aidoku/runtime.dart' show AidokuRuntime;
 import '../engine/analyze_url.dart';
 import '../engine/cookie_store.dart';
 import '../engine/js_engine.dart';
-import '../services/debug_log.dart';
-import '../services/reading_stats.dart';
-
-import 'package:just_audio/just_audio.dart';
-
 import '../engine/web_book.dart';
 import '../models/book.dart';
+import '../services/audio_proxy.dart';
 import '../services/book_cache.dart';
+import '../services/debug_log.dart';
+import '../services/reading_stats.dart';
 import '../store.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'change_source_sheet.dart';
 import 'download_sheet.dart';
 import 'reader_launcher.dart';
+
+export '../services/audio_proxy.dart' show sniffAudioFormat;
 
 /// 從書源正文規則的結果找出音訊網址（支援閱讀的「網址,{選項}」寫法、相對網址、夾在文字或 HTML 裡的網址）
 (Uri, Map<String, String>) resolveAudioUrl(String raw, String base) {
@@ -87,120 +85,6 @@ String friendlyAudioError(Object e) {
   return s.replaceFirst('Exception: ', '').replaceFirst('FormatException: ', '');
 }
 
-/// 依音檔開頭位元組（magic bytes）判斷真實格式，避免某些 CDN（如番茄聽書）
-/// 回傳錯誤的 Content-Type（例如 video/mp4 但內容實際是 MP3）導致 iOS AVPlayer 拒絕播放。
-(String mime, String ext) sniffAudioFormat(List<int> head, String? serverMime, String path) {
-  if (head.length >= 3 && head[0] == 0x49 && head[1] == 0x44 && head[2] == 0x33) {
-    return ('audio/mpeg', 'mp3'); // ID3
-  }
-  if (head.length >= 2 && head[0] == 0xFF && (head[1] & 0xE0) == 0xE0) {
-    // 區分 MPEG Audio (MP3: layer != 0) 與 ADTS AAC (layer == 0)
-    final layer = (head[1] >> 1) & 0x03;
-    return layer == 0 ? ('audio/aac', 'aac') : ('audio/mpeg', 'mp3');
-  }
-  if (head.length >= 8 && head[4] == 0x66 && head[5] == 0x74 && head[6] == 0x79 && head[7] == 0x70) {
-    return ('audio/mp4', 'm4a'); // ISO BMFF ftyp (m4a / mp4 / m4s)
-  }
-  if (head.length >= 4 && head[0] == 0x4F && head[1] == 0x67 && head[2] == 0x67 && head[3] == 0x53) {
-    return ('audio/ogg', 'ogg'); // OggS
-  }
-  if (head.length >= 4 && head[0] == 0x66 && head[1] == 0x4C && head[2] == 0x61 && head[3] == 0x43) {
-    return ('audio/flac', 'flac'); // fLaC
-  }
-  if (head.length >= 12 &&
-      head[0] == 0x52 && head[1] == 0x49 && head[2] == 0x46 && head[3] == 0x46 &&
-      head[8] == 0x57 && head[9] == 0x41 && head[10] == 0x56 && head[11] == 0x45) {
-    return ('audio/wav', 'wav'); // RIFF WAVE
-  }
-  final extMatch = RegExp(r'\.(mp3|m4a|m4s|aac|mp4|ogg|opus|flac|wav)$', caseSensitive: false).firstMatch(path);
-  final pathExt = extMatch?.group(1)?.toLowerCase();
-  if (pathExt != null) {
-    return switch (pathExt) {
-      'm4a' || 'm4s' || 'mp4' => ('audio/mp4', 'm4a'),
-      'aac' => ('audio/aac', 'aac'),
-      'ogg' || 'opus' => ('audio/ogg', 'ogg'),
-      'flac' => ('audio/flac', 'flac'),
-      'wav' => ('audio/wav', 'wav'),
-      _ => ('audio/mpeg', 'mp3'),
-    };
-  }
-  final ct = (serverMime ?? '').split(';').first.trim().toLowerCase();
-  if (ct.startsWith('audio/')) {
-    if (ct.contains('mp4') || ct.contains('m4a')) return ('audio/mp4', 'm4a');
-    if (ct.contains('aac')) return ('audio/aac', 'aac');
-    if (ct.contains('ogg')) return ('audio/ogg', 'ogg');
-    if (ct.contains('flac')) return ('audio/flac', 'flac');
-    if (ct.contains('wav')) return ('audio/wav', 'wav');
-    return (ct, 'mp3');
-  }
-  if (ct == 'video/mp4') return ('audio/mp4', 'm4a');
-  return ('audio/mpeg', 'mp3');
-}
-
-/// 強制使用 IPv4 連線的 HTTP Client（雙棧 4G 網路下某些 CDN 的 IPv6 節點可能異常回傳 404）
-http.Client _createIpv4Client() {
-  final hc = HttpClient()..connectionTimeout = const Duration(seconds: 15);
-  hc.connectionFactory = (uri, proxyHost, proxyPort) async {
-    final addrs = await InternetAddress.lookup(uri.host, type: InternetAddressType.IPv4);
-    final target = addrs.isNotEmpty ? addrs.first : uri.host;
-    return Socket.startConnect(target, uri.port);
-  };
-  return IOClient(hc);
-}
-
-/// 修正 MIME 的串流音訊源：即時將伺服器回報錯誤的 Content-Type（如 video/mp4 實為 MP3）
-/// 轉成正確 MIME 交給 iOS AVPlayer，無需等整檔下載完即可秒開並支援拖曳進度條。
-// ignore: experimental_member_use
-class _FixedMimeAudioSource extends StreamAudioSource {
-  final Uri uri;
-  final Map<String, String> headers;
-  final String contentType;
-  final int? totalLength;
-  final http.Client client;
-
-  _FixedMimeAudioSource({
-    required this.uri,
-    required this.headers,
-    required this.contentType,
-    required this.totalLength,
-    required this.client,
-  });
-
-  @override
-  // ignore: experimental_member_use
-  Future<StreamAudioResponse> request([int? start, int? end]) async {
-    final req = http.Request('GET', uri)..headers.addAll(headers);
-    if (start != null || end != null) {
-      final s = start ?? 0;
-      req.headers['Range'] = end != null ? 'bytes=$s-${end - 1}' : 'bytes=$s-';
-    }
-    final resp = await client.send(req).timeout(const Duration(seconds: 25));
-    if (resp.statusCode >= 400) {
-      resp.stream.listen(null).cancel().ignore();
-      throw HttpException('HTTP ${resp.statusCode}', uri: uri);
-    }
-    int? srcLen = totalLength;
-    final cr = resp.headers['content-range'];
-    if (cr != null) {
-      final m = RegExp(r'/(\d+)$').firstMatch(cr);
-      if (m != null) srcLen = int.tryParse(m.group(1)!);
-    } else if (resp.statusCode == 200 && resp.contentLength != null) {
-      srcLen = resp.contentLength;
-    }
-    final offset = resp.statusCode == 206 ? (start ?? 0) : 0;
-    final len = resp.contentLength ?? (srcLen != null ? srcLen - offset : null);
-    // ignore: experimental_member_use
-    return StreamAudioResponse(
-      sourceLength: srcLen,
-      contentLength: len,
-      offset: offset,
-      stream: resp.stream,
-      contentType: contentType,
-      rangeRequestsSupported: resp.statusCode == 206 || (resp.headers['accept-ranges']?.contains('bytes') ?? false),
-    );
-  }
-}
-
 /// 有聲書播放器（書源類型 1：正文規則回傳音訊網址）
 class AudioPage extends StatefulWidget {
   final Book book;
@@ -222,6 +106,7 @@ class _AudioPageState extends State<AudioPage> with WidgetsBindingObserver {
   int _lastSavedSec = -1;
   double? _draggingMs;
   http.Client? _ipv4Client;
+  AudioProxySession? _proxy;
   final _subs = <StreamSubscription>[];
 
   late Book _book = widget.book;
@@ -321,6 +206,8 @@ class _AudioPageState extends State<AudioPage> with WidgetsBindingObserver {
       s.cancel();
     }
     _saveProgress();
+    _proxy?.close().ignore();
+    _proxy = null;
     _ipv4Client?.close();
     _player.dispose();
     super.dispose();
@@ -335,101 +222,7 @@ class _AudioPageState extends State<AudioPage> with WidgetsBindingObserver {
   }
 
   http.Client get _netClient => AidokuRuntime.nativeClient ?? AnalyzeUrl.client;
-  http.Client get _v4Client => _ipv4Client ??= _createIpv4Client();
-
-  /// 抓前 32 bytes 檢查 HTTP 狀態、總長度、伺服器 Content-Type 與檔案真實魔術數（magic bytes）
-  Future<({int? status, String? serverMime, int? totalLen, List<int> head})> _sniff(
-    Uri uri,
-    Map<String, String> h, {
-    http.Client? client,
-  }) async {
-    final c = client ?? _netClient;
-    try {
-      final req = http.Request('GET', uri)..headers.addAll({...h, 'Range': 'bytes=0-31'});
-      final resp = await c.send(req).timeout(const Duration(seconds: 12));
-      final head = <int>[];
-      if (resp.statusCode < 400) {
-        final sub = Completer<void>();
-        late StreamSubscription<List<int>> s;
-        s = resp.stream.listen(
-          (chunk) {
-            final need = 32 - head.length;
-            if (need > 0) head.addAll(chunk.take(need));
-            if (head.length >= 32) {
-              s.cancel().ignore();
-              if (!sub.isCompleted) sub.complete();
-            }
-          },
-          onDone: () {
-            if (!sub.isCompleted) sub.complete();
-          },
-          onError: (_) {
-            if (!sub.isCompleted) sub.complete();
-          },
-        );
-        await sub.future.timeout(const Duration(seconds: 5), onTimeout: () => s.cancel().ignore());
-      } else {
-        resp.stream.listen(null).cancel().ignore();
-      }
-      int? total;
-      final cr = resp.headers['content-range'];
-      if (cr != null) {
-        final m = RegExp(r'/(\d+)$').firstMatch(cr);
-        if (m != null) total = int.tryParse(m.group(1)!);
-      } else if (resp.statusCode == 200) {
-        total = resp.contentLength;
-      }
-      final ct = resp.headers['content-type'];
-      final hex = head.take(8).map((b) => b.toRadixString(16).padLeft(2, '0')).join(' ');
-      _log('探測：HTTP ${resp.statusCode}，CT=${ct ?? '?'}，總長=${total ?? '?'}，檔頭=[$hex]');
-      return (status: resp.statusCode, serverMime: ct, totalLen: total, head: head);
-    } catch (e) {
-      _log('探測失敗：$e');
-      return (status: null, serverMime: null, totalLen: null, head: const <int>[]);
-    }
-  }
-
-  /// 直接串流不行時：下載整個檔案再播（依真實檔頭決定副檔名，避免 iOS AVPlayer 讀錯格式）
-  Future<String> _downloadTo(
-    Uri uri,
-    Map<String, String> h,
-    int ci, {
-    bool showProgress = true,
-    http.Client? client,
-    String? forceExt,
-  }) async {
-    final dir = await getTemporaryDirectory();
-    final c = client ?? _netClient;
-    var resp = await c.send(http.Request('GET', uri)..headers.addAll(h)).timeout(const Duration(seconds: 30));
-    if (resp.statusCode >= 400 && h.isNotEmpty) {
-      resp.stream.listen(null).cancel().ignore();
-      resp = await c.send(http.Request('GET', uri)).timeout(const Duration(seconds: 30));
-    }
-    if (resp.statusCode >= 400) throw Exception('下載失敗：HTTP ${resp.statusCode}');
-    final total = resp.contentLength ?? 0;
-    final tmpPath = '${dir.path}/audiobook_${book.bookUrl.hashCode}_$ci.part';
-    final tmp = File(tmpPath);
-    final sink = tmp.openWrite();
-    final head = <int>[];
-    var got = 0;
-    await for (final chunk in resp.stream) {
-      if (head.length < 32) head.addAll(chunk.take(32 - head.length));
-      sink.add(chunk);
-      got += chunk.length;
-      if (showProgress && mounted && total > 0) setState(() => _download = got / total);
-      if (!mounted || _ci != ci) {
-        await sink.close();
-        throw Exception('已切換章節');
-      }
-    }
-    await sink.close();
-    final (_, ext) = forceExt != null ? ('', forceExt) : sniffAudioFormat(head, resp.headers['content-type'], uri.path);
-    final f = File('${dir.path}/audiobook_${book.bookUrl.hashCode}_$ci.$ext');
-    if (await f.exists()) await f.delete();
-    await tmp.rename(f.path);
-    _log('下載完成：${(got / 1024 / 1024).toStringAsFixed(1)} MB（.$ext）');
-    return f.path;
-  }
+  http.Client get _v4Client => _ipv4Client ??= createIpv4Client();
 
   Future<void> _play(int i, {bool resume = false}) async {
     if (!resume) _saveProgress();
@@ -444,6 +237,12 @@ class _AudioPageState extends State<AudioPage> with WidgetsBindingObserver {
       _download = null;
     });
     _detail.clear();
+    try {
+      await _player.stop();
+    } catch (_) {}
+    final oldProxy = _proxy;
+    _proxy = null;
+    if (oldProxy != null) oldProxy.close().ignore();
     final ch = _chapters[i];
     try {
       final source = AppStore.instance.sourceOf(book.origin);
@@ -478,106 +277,115 @@ class _AudioPageState extends State<AudioPage> with WidgetsBindingObserver {
       if (cookie.isNotEmpty) extra['Cookie'] = cookie;
       final full = {'User-Agent': AnalyzeUrl.defaultUA, ...extra};
 
-      // 先輕量探測前 32 bytes：
-      // 1. 若伺服器標錯 Content-Type（例如番茄聽書回 video/mp4 但實際是 FF FB MP3），
-      //    用 _FixedMimeAudioSource 即時修正 MIME，讓 iOS AVPlayer 直接秒開串流並支援拖曳！
-      // 2. 若預設連線（如 4G 雙棧優先 IPv6）回 404/403，改試無多餘標頭與 IPv4 連線。
-      var activeClient = _netClient;
-      var activeHeaders = extra.isEmpty ? const <String, String>{} : full;
-      var probe = await _sniff(uri, activeHeaders, client: activeClient);
-      if (probe.status != null && probe.status! >= 400 && activeHeaders.isNotEmpty) {
-        activeHeaders = const <String, String>{};
-        probe = await _sniff(uri, activeHeaders, client: activeClient);
-      }
-      // 有些聽書（例如番茄的 AI 朗讀）網址剛拿到時音檔還在產生，伺服器先回 404；
-      // 閱讀（安卓）的播放器會自動重試，這裡也等一下再試（最多約 30 秒）
-      if (probe.status != null && (probe.status == 404 || probe.status! >= 500)) {
-        for (var k = 1; k <= 10 && mounted && _ci == i; k++) {
-          final wait = k < 4 ? 2 : 3;
-          _log('音訊還沒準備好（HTTP ${probe.status}），$wait 秒後重試（$k/10）');
-          if (mounted) setState(() => _error = null);
+      // 優先走 App 內建本機代理（127.0.0.1）：
+      // 上游僅送出一條乾淨的普通 GET，修正錯誤 Content-Type 並補上真實副檔名（如 .mp3 / .m4a），
+      // 讓 iOS AVPlayer 秒開串流與拖曳，也能在無總長度串流載完後無縫切換本機檔而免重下。
+      // 有些聽書（例如番茄的 AI 朗讀）網址剛拿到時音檔還在產生，伺服器會先回 404／5xx；
+      // 遇到時每 2～3 秒自動重試（最多約 30 秒）。
+      AudioProxySession? session;
+      Object? proxyErr;
+      for (var retry = 0; retry <= 10; retry++) {
+        if (!mounted || _ci != i) return;
+        if (retry > 0) {
+          final wait = retry < 4 ? 2 : 3;
+          _log('音訊還沒準備好（$proxyErr），$wait 秒後重試（$retry/10）');
           await Future<void>.delayed(Duration(seconds: wait));
           if (!mounted || _ci != i) return;
-          probe = await _sniff(uri, activeHeaders, client: activeClient);
-          if (probe.status != null && probe.status! < 400) break;
+        }
+        try {
+          session = await AudioProxySession.open(
+            uri,
+            headers: extra.isEmpty ? const {} : full,
+            primaryClient: _netClient,
+            ipv4Client: _v4Client,
+            log: _log,
+          );
+          proxyErr = null;
+          break;
+        } catch (e) {
+          proxyErr = e;
+          _log('本機代理開啟失敗：$e');
+          final isGenerating = e is HttpException &&
+              (e.message.contains('HTTP 404') || RegExp(r'HTTP 5\d\d').hasMatch(e.message));
+          if (!isGenerating) break;
         }
       }
-      if (probe.status == null || probe.status! >= 400) {
-        final v4Probe = await _sniff(uri, activeHeaders, client: _v4Client);
-        if (v4Probe.status != null && v4Probe.status! < 400) {
-          activeClient = _v4Client;
-          probe = v4Probe;
-          _log('IPv4 連線可用，切換以 IPv4 串流');
-        }
+      if (!mounted || _ci != i) {
+        session?.close().ignore();
+        return;
       }
 
-      final (realMime, realExt) = sniffAudioFormat(probe.head, probe.serverMime, uri.path);
-      final serverCt = (probe.serverMime ?? '').split(';').first.trim().toLowerCase();
-      final mimeMismatch = probe.head.isNotEmpty && serverCt.isNotEmpty && serverCt != realMime;
-      final useProxyFirst = mimeMismatch || identical(activeClient, _v4Client);
-      if (mimeMismatch) {
-        _log('格式修正：伺服器回報 $serverCt，實際為 $realMime（.$realExt），改走修正串流');
-      }
-
-      final attempts = <(String, Future<void> Function())>[
-        if (useProxyFirst && probe.head.isNotEmpty)
-          (
-            '修正格式串流',
-            () => _player.setAudioSource(_FixedMimeAudioSource(
-                  uri: uri,
-                  headers: activeHeaders,
-                  contentType: realMime,
-                  totalLength: probe.totalLen,
-                  client: activeClient,
-                )),
-          ),
-        if (extra.isEmpty) ('直接串流', () => _player.setAudioSource(AudioSource.uri(uri))),
-        ('帶標頭串流', () => _player.setAudioSource(AudioSource.uri(uri, headers: full))),
-        if (extra.isNotEmpty) ('直接串流', () => _player.setAudioSource(AudioSource.uri(uri))),
-        if (!useProxyFirst && probe.head.isNotEmpty)
-          (
-            '修正格式串流',
-            () => _player.setAudioSource(_FixedMimeAudioSource(
-                  uri: uri,
-                  headers: activeHeaders,
-                  contentType: realMime,
-                  totalLength: probe.totalLen,
-                  client: activeClient,
-                )),
-          ),
-        (
-          '下載後播放',
-          () async => _player.setFilePath(await _downloadTo(
-                uri,
-                activeHeaders,
-                i,
-                client: activeClient,
-                forceExt: probe.head.isNotEmpty ? realExt : null,
-              )),
-        ),
-      ];
       Object? last;
       var ok = false;
       var usedFile = false;
-      for (final (name, run) in attempts) {
+
+      if (session != null) {
+        final activeSession = session;
+        _proxy = activeSession;
         try {
-          await run().timeout(name == '下載後播放' ? const Duration(minutes: 5) : const Duration(seconds: 25));
-          _log('$name：成功');
+          await _player.setAudioSource(AudioSource.uri(activeSession.localUri)).timeout(const Duration(seconds: 25));
+          _log('本機代理串流：成功（${activeSession.localUri.path}）');
           ok = true;
-          usedFile = name == '下載後播放';
-          break;
         } catch (e) {
           last = e;
-          _log('$name：失敗 $e');
+          _log('本機代理串流：失敗 $e，等待背景快取完成改播本機檔');
           if (!mounted || _ci != i) return;
+          Timer? progTimer;
+          try {
+            progTimer = Timer.periodic(const Duration(milliseconds: 250), (_) {
+              final total = activeSession.totalLength;
+              if (mounted && _ci == i && total != null && total > 0) {
+                setState(() => _download = (activeSession.writtenBytes / total).clamp(0.0, 1.0));
+              }
+            });
+            final doneOk = await activeSession.completed.timeout(const Duration(minutes: 5), onTimeout: () => false);
+            if (!mounted || _ci != i) return;
+            if (doneOk) {
+              await _player.setFilePath(activeSession.cacheFile.path).timeout(const Duration(seconds: 25));
+              _log('本機快取播放：成功（${(activeSession.writtenBytes / 1024 / 1024).toStringAsFixed(1)} MB）');
+              ok = true;
+              usedFile = true;
+            } else {
+              last = activeSession.error ?? last;
+              _log('本機快取未完成：${activeSession.error ?? '逾時'}');
+            }
+          } catch (e2) {
+            last = e2;
+            _log('本機快取播放失敗：$e2');
+          } finally {
+            progTimer?.cancel();
+          }
         }
       }
+
       if (!ok) {
-        if (probe.status == 404 || probe.status == 403) {
-          throw Exception('音訊伺服器拒絕了這支手機的連線（HTTP ${probe.status}）。'
+        final fallbacks = <(String, Future<void> Function())>[
+          if (extra.isEmpty) ('直接串流', () => _player.setAudioSource(AudioSource.uri(uri))),
+          ('帶標頭串流', () => _player.setAudioSource(AudioSource.uri(uri, headers: full))),
+          if (extra.isNotEmpty) ('直接串流', () => _player.setAudioSource(AudioSource.uri(uri))),
+        ];
+        for (final (name, run) in fallbacks) {
+          try {
+            await run().timeout(const Duration(seconds: 25));
+            _log('$name：成功');
+            ok = true;
+            break;
+          } catch (e) {
+            last = e;
+            _log('$name：失敗 $e');
+            if (!mounted || _ci != i) return;
+          }
+        }
+      }
+
+      if (!ok) {
+        final pe = '${proxyErr ?? ''}';
+        if (proxyErr is HttpException && (pe.contains('HTTP 404') || pe.contains('HTTP 403'))) {
+          final code = pe.contains('HTTP 403') ? '403' : '404';
+          throw Exception('音訊伺服器拒絕了這支手機的連線（HTTP $code）。'
               '網址本身是有效的，多半是伺服器依所在地區或網路擋下。可以試試切換 Wi-Fi／行動網路。');
         }
-        throw last ?? Exception('無法播放');
+        throw last ?? proxyErr ?? Exception('無法播放');
       }
       var targetMs = resumeMs;
       if (targetMs > 0) {
@@ -592,10 +400,10 @@ class _AudioPageState extends State<AudioPage> with WidgetsBindingObserver {
       _lastSavedSec = targetMs ~/ 1000;
       _saveProgress(posMs: targetMs);
       _player.play();
-      // iOS AVPlayer 對部分沒有 Content-Length 的串流回報總長 00:00 且無法拖動進度條：
-      // 播起來後若仍沒有總長，背景下載為本機暫存檔並無縫切換，就能顯示真實總長度與拖曳進度
-      if (!usedFile) {
-        _upgradeStreamDuration(uri, full, i);
+      // iOS AVPlayer 對沒有 Content-Length 的串流會回報總長 00:00 且無法拖曳進度條：
+      // 代理本身已持續寫入快取，等下載完無縫切換本機檔即可顯示真實時長（不重複下載）
+      if (!usedFile && session != null) {
+        _upgradeStreamDuration(session, i);
       }
     } catch (e) {
       _log('錯誤：$e');
@@ -609,31 +417,32 @@ class _AudioPageState extends State<AudioPage> with WidgetsBindingObserver {
     }
   }
 
-  /// 串流成功但 iOS 未取得總時長（進度條卡 00:00）時，背景下載完無縫切成本機播放以取得總長度
-  Future<void> _upgradeStreamDuration(Uri uri, Map<String, String> headers, int ci) async {
+  /// 串流成功但 iOS 未取得總時長（進度條卡 00:00）時，待本機代理寫完檔案後無縫切成本機播放以取得總長度
+  Future<void> _upgradeStreamDuration(AudioProxySession session, int ci) async {
     final startedAt = DateTime.now();
     await Future<void>.delayed(const Duration(seconds: 2));
-    if (!mounted || _ci != ci) return;
+    if (!mounted || _ci != ci || !identical(_proxy, session)) return;
     final curDur = _player.duration;
     if (curDur != null && curDur.inSeconds > 0) return;
-    _log('串流未提供總時長，背景快取以啟用進度條');
+    _log('串流未提供總時長，等待本機代理快取完成以啟用進度條');
     try {
-      final path = await _downloadTo(uri, headers, ci, showProgress: false);
-      if (!mounted || _ci != ci) return;
+      final doneOk = await session.completed.timeout(const Duration(minutes: 5), onTimeout: () => false);
+      if (!doneOk || !mounted || _ci != ci || !identical(_proxy, session)) return;
       final nowDur = _player.duration;
       if (nowDur != null && nowDur.inSeconds > 0) return;
       final wasPlaying = _player.playing;
       final curPos = _player.position > Duration.zero
           ? _player.position
           : DateTime.now().difference(startedAt);
-      final newDur = await _player.setFilePath(path);
-      if (!mounted || _ci != ci) return;
+      final newDur = await _player.setFilePath(session.cacheFile.path);
+      if (!mounted || _ci != ci || !identical(_proxy, session)) return;
       final seekTo = (newDur != null && curPos > newDur - const Duration(seconds: 1))
           ? Duration.zero
           : curPos;
       if (seekTo > Duration.zero) await _player.seek(seekTo);
       await _player.setSpeed(_speed);
       if (wasPlaying) _player.play();
+      _log('已無縫切換本機快取，總時長：${_fmt(newDur)}');
       if (mounted) setState(() => _download = null);
     } catch (e) {
       _log('背景快取略過：$e');
