@@ -1,8 +1,10 @@
 import 'dart:ui' show PlatformDispatcher;
 import 'package:audio_session/audio_session.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'pages/bookshelf_page.dart';
+import 'services/app_locale.dart';
 import 'services/bookmarks.dart';
 import 'services/txt_toc_rules.dart';
 import 'services/chinese_convert.dart';
@@ -51,6 +53,7 @@ void main() async {
   await Bookmarks.instance.load();
   TxtTocRules.instance.load();
   ChineseConvert.instance.ensure();
+  await AppLocale.instance.ensure();
   try {
     await BookCache.localRoot();
     await AidokuManager.instance.init();
@@ -104,8 +107,18 @@ class MyApp extends StatelessWidget {
         AppTheme.useCustom = store.getB('useCustomPalette') &&
             store.get<Map?>('customPalette') != null;
         AppTheme.custom = paletteFromMap(store.get<Map?>('customPalette'));
+        final af = store.getS('appFont');
+        AppTheme.userFontFamily =
+            (af.isNotEmpty && CustomFonts.instance.isLoaded(af)) ? af : null;
         return MaterialApp(
-          title: appName,
+          title: tr(appName),
+          locale: AppLocale.locale,
+          supportedLocales: AppLocale.supportedLocales,
+          localizationsDelegates: const [
+            GlobalMaterialLocalizations.delegate,
+            GlobalWidgetsLocalizations.delegate,
+            GlobalCupertinoLocalizations.delegate,
+          ],
           navigatorKey: navigatorKey,
           scaffoldMessengerKey: messengerKey,
           debugShowCheckedModeBanner: false,
@@ -253,7 +266,7 @@ class _FloatingNav extends StatelessWidget {
                               color: i == index ? selFg : idle),
                           if (i == index && labels == 'selected') ...[
                             const SizedBox(width: 6),
-                            Text(items[i].$3,
+                            Text(tr(items[i].$3),
                                 style: TextStyle(
                                     color: selFg,
                                     fontWeight: FontWeight.w700,
@@ -318,7 +331,7 @@ class _FloatingNav extends StatelessWidget {
                                       ? on
                                       : on.withValues(alpha: 0.6)),
                               const SizedBox(height: 2),
-                              Text(items[i].$3,
+                              Text(tr(items[i].$3),
                                   style: TextStyle(
                                       fontSize: 11,
                                       fontWeight: i == index

@@ -83,6 +83,24 @@ class ChineseConvert {
     await ensure();
     return convert(text);
   }
+
+  List<_Dict>? _t2sDicts;
+
+  /// 載入繁→簡字典（供介面語言切換獨立使用，不影響閱讀器的簡繁轉換設定）
+  Future<void> ensureT2S() async {
+    _t2sDicts ??= await _chain('t2s');
+  }
+
+  /// 同步執行繁→簡（需先呼叫 ensureT2S）
+  String convertT2S(String text) {
+    final ds = _t2sDicts;
+    if (text.isEmpty || ds == null) return text;
+    var out = text;
+    for (final d in ds) {
+      out = d.apply(out);
+    }
+    return out;
+  }
 }
 
 class _Dict {

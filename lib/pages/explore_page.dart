@@ -8,6 +8,7 @@ import '../engine/kv_store.dart';
 import '../engine/web_book.dart';
 import '../models/book.dart';
 import '../models/book_source.dart';
+import '../services/app_locale.dart';
 import '../store.dart';
 import '../ui/app_host.dart';
 import '../ui/theme.dart';
@@ -317,7 +318,7 @@ class _ExplorePageState extends State<ExplorePage> {
           return Scaffold(
             appBar: AppBar(
               toolbarHeight: 64,
-              title: Text('發現', style: serifStyle(size: 30, letterSpacing: 1, color: Theme.of(context).colorScheme.onSurface)),
+              title: Text(tr('發現'), style: serifStyle(size: 30, letterSpacing: 1, color: Theme.of(context).colorScheme.onSurface)),
               actions: modeAction,
               bottom: PreferredSize(preferredSize: const Size.fromHeight(barHeight), child: picker),
             ),
@@ -344,7 +345,7 @@ class _ExplorePageState extends State<ExplorePage> {
                       SliverAppBar(
                         floating: true,
                         toolbarHeight: 64,
-                        title: Text('發現', style: serifStyle(size: 30, letterSpacing: 1, color: Theme.of(context).colorScheme.onSurface)),
+                        title: Text(tr('發現'), style: serifStyle(size: 30, letterSpacing: 1, color: Theme.of(context).colorScheme.onSurface)),
                         actions: modeAction,
                         bottom: PreferredSize(
                           preferredSize: const Size.fromHeight(barHeight),
@@ -383,10 +384,10 @@ class _ExplorePageState extends State<ExplorePage> {
                     Icon(Icons.category_outlined, size: 18, color: cs.onSurfaceVariant),
                     const SizedBox(width: 10),
                     Expanded(
-                      child: Text(_kind?.title ?? '選擇分類',
+                      child: Text(_kind?.title ?? tr('選擇分類'),
                           maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700)),
                     ),
-                    Text('全部分類', style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant)),
+                    Text(tr('全部分類'), style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant)),
                     Icon(Icons.expand_more, color: cs.onSurfaceVariant),
                   ]),
                 ),

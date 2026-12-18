@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
+import '../services/app_locale.dart';
 import '../services/deep_link.dart';
 import '../models/book.dart';
 import '../services/book_cache.dart';
@@ -508,7 +509,7 @@ class _ReadButton extends StatelessWidget {
           child: Row(mainAxisSize: MainAxisSize.min, children: [
             Icon(Icons.chrome_reader_mode_outlined, size: 18, color: enabled ? cs.onPrimary : cs.outline),
             const SizedBox(width: 6),
-            Text('閱讀模式', style: TextStyle(color: enabled ? cs.onPrimary : cs.outline, fontWeight: FontWeight.w600)),
+            Text(tr('閱讀模式'), style: TextStyle(color: enabled ? cs.onPrimary : cs.outline, fontWeight: FontWeight.w600)),
           ]),
         ),
       ),
@@ -689,14 +690,14 @@ class _BrowserHomeState extends State<BrowserHome> {
             Padding(
               padding: EdgeInsets.fromLTRB(22, widget.showSearch ? 16 : 12, 16, 14),
               child: Row(children: [
-                if (widget.showSearch) Text('瀏覽', style: t.headlineSmall),
+                if (widget.showSearch) Text(tr('瀏覽'), style: t.headlineSmall),
                 const Spacer(),
-                _squareButton(incognito ? Icons.visibility_off : Icons.visibility_off_outlined, incognito ? '關閉無痕模式' : '無痕模式', () {
+                _squareButton(incognito ? Icons.visibility_off : Icons.visibility_off_outlined, tr(incognito ? '關閉無痕模式' : '無痕模式'), () {
                   AppStore.instance.set('browserIncognito', !incognito);
                   toast(context, incognito ? '已關閉無痕模式' : '無痕模式：不留紀錄');
                 }, on: incognito),
-                _squareButton(Icons.history, '歷史紀錄', () => _openList(1)),
-                _squareButton(Icons.bookmark_border, '收藏', () => _openList(0)),
+                _squareButton(Icons.history, tr('歷史紀錄'), () => _openList(1)),
+                _squareButton(Icons.bookmark_border, tr('收藏'), () => _openList(0)),
               ]),
             ),
             // 搜尋框＋搜尋引擎
@@ -719,7 +720,7 @@ class _BrowserHomeState extends State<BrowserHome> {
                         decoration: InputDecoration(
                           border: InputBorder.none,
                           filled: false,
-                          hintText: incognito ? '無痕搜尋或輸入網址' : '搜尋或輸入網址',
+                          hintText: tr(incognito ? '無痕搜尋或輸入網址' : '搜尋或輸入網址'),
                           hintStyle: TextStyle(color: cs.onSurfaceVariant),
                         ),
                         onSubmitted: (v) {

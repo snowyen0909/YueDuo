@@ -52,12 +52,12 @@ const amber = Color(0xFFF2C46D);
 
 /// 標題、書名用的明體（iOS 內建的宋體－繁；其他平台找不到時用一般字型）
 const serifFamily = 'Songti TC';
-List<String> get serifFallback => ['STSongti-TC-Bold', 'Noto Serif TC', 'serif', if (AppTheme.fontFamily != null) AppTheme.fontFamily!];
+List<String> get serifFallback => ['STSongti-TC-Bold', 'Noto Serif TC', 'serif', if (AppTheme.effectiveFontFamily != null) AppTheme.effectiveFontFamily!];
 
-/// 標題字樣（明體）
+/// 標題字樣（明體；若使用者指定介面字體則優先套用）
 TextStyle serifStyle({double size = 18, FontWeight weight = FontWeight.w700, Color? color, double? height, double? letterSpacing}) =>
     TextStyle(
-        fontFamily: AppTheme.serifOverride ?? serifFamily,
+        fontFamily: AppTheme.userFontFamily ?? AppTheme.serifOverride ?? serifFamily,
         fontFamilyFallback: serifFallback,
         fontSize: size,
         fontWeight: weight,
@@ -103,12 +103,17 @@ Palette paletteFromMap(Map? m) {
 }
 
 /// 等寬字（規則、色碼、日誌）。iOS 用 Menlo，找不到時退回一般字型。
-List<String> get monoFallback => [if (AppTheme.fontFamily != null) AppTheme.fontFamily!, 'Courier'];
+List<String> get monoFallback => [if (AppTheme.effectiveFontFamily != null) AppTheme.effectiveFontFamily!, 'Courier'];
 const monoFamily = 'Menlo';
 
 class AppTheme {
   /// 只有截圖測試會設定（載入思源黑體）；正式 App 用系統字型
   static String? fontFamily;
+
+  /// 使用者在「字體設定」裡選用的介面自訂字體（null = 系統預設）
+  static String? userFontFamily;
+
+  static String? get effectiveFontFamily => userFontFamily ?? fontFamily;
 
   /// 只有截圖測試會設定（載入思源宋體）；正式 App 用 iOS 內建宋體
   static String? serifOverride;
@@ -165,8 +170,9 @@ class AppTheme {
       heroBg: heroBg,
       heroFg: (d ? p.nHero : p.hero) == null ? bg : AppSurfaces.onColor(heroBg),
     );
+    final ff = effectiveFontFamily;
     final base = ThemeData(
-        colorScheme: scheme, useMaterial3: true, brightness: b, fontFamily: fontFamily, extensions: [surfaces]);
+        colorScheme: scheme, useMaterial3: true, brightness: b, fontFamily: ff, extensions: [surfaces]);
     final t = base.textTheme.apply(bodyColor: fg, displayColor: fg);
     return base.copyWith(
       scaffoldBackgroundColor: bg,
@@ -207,7 +213,7 @@ class AppTheme {
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-          textStyle: TextStyle(fontWeight: FontWeight.w700, fontSize: 15, fontFamily: fontFamily),
+          textStyle: TextStyle(fontWeight: FontWeight.w700, fontSize: 15, fontFamily: ff),
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
@@ -255,7 +261,7 @@ class AppTheme {
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
         backgroundColor: fg,
-        contentTextStyle: TextStyle(color: bg, fontSize: 14, fontFamily: fontFamily),
+        contentTextStyle: TextStyle(color: bg, fontSize: 14, fontFamily: ff),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       ),
       segmentedButtonTheme: SegmentedButtonThemeData(

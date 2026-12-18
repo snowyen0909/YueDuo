@@ -8,6 +8,7 @@ import 'source_editor_page.dart';
 import 'package:flutter/services.dart';
 
 import '../models/book_source.dart';
+import '../services/app_locale.dart';
 import '../services/backup.dart';
 import '../services/deep_link.dart' show showImportPreview;
 import '../store.dart';
@@ -370,43 +371,43 @@ class _SourcesPageState extends State<SourcesPage> {
               ? AppBar(
                   toolbarHeight: 64,
                   leading: IconButton(icon: const Icon(Icons.close), onPressed: () => setState(() => _sel = null)),
-                  title: Text('已選 ${_sel!.length}'),
+                  title: Text(tr('已選 ${_sel!.length}')),
                   actions: [
                     IconButton(
-                      tooltip: '全選／取消全選',
+                      tooltip: tr('全選／取消全選'),
                       icon: const Icon(Icons.select_all),
                       onPressed: () => setState(() {
                         final urls = list.map((e) => e.url).toSet();
                         _sel!.containsAll(urls) ? _sel!.removeAll(urls) : _sel!.addAll(urls);
                       }),
                     ),
-                    IconButton(tooltip: '刪除', icon: Icon(Icons.delete_outline, color: cs.error), onPressed: () => _bulk('delete')),
+                    IconButton(tooltip: tr('刪除'), icon: Icon(Icons.delete_outline, color: cs.error), onPressed: () => _bulk('delete')),
                     PopupMenuButton<String>(
                       icon: const Icon(Icons.more_vert),
                       onSelected: _bulk,
-                      itemBuilder: (_) => const [
-                        PopupMenuItem(value: 'on', child: ListTile(leading: Icon(Icons.toggle_on_outlined), title: Text('啟用'))),
-                        PopupMenuItem(value: 'off', child: ListTile(leading: Icon(Icons.toggle_off_outlined), title: Text('停用'))),
-                        PopupMenuItem(value: 'group', child: ListTile(leading: Icon(Icons.label_outline), title: Text('設定分組'))),
-                        PopupMenuItem(value: 'hide', child: ListTile(leading: Icon(Icons.visibility_off_outlined), title: Text('隱藏'))),
-                        PopupMenuItem(value: 'unhide', child: ListTile(leading: Icon(Icons.visibility_outlined), title: Text('取消隱藏'))),
-                        PopupMenuItem(value: 'save', child: ListTile(leading: Icon(Icons.file_download_outlined), title: Text('匯出成檔案'))),
-                        PopupMenuItem(value: 'export', child: ListTile(leading: Icon(Icons.copy), title: Text('複製 JSON'))),
+                      itemBuilder: (_) => [
+                        PopupMenuItem(value: 'on', child: ListTile(leading: const Icon(Icons.toggle_on_outlined), title: Text(tr('啟用')))),
+                        PopupMenuItem(value: 'off', child: ListTile(leading: const Icon(Icons.toggle_off_outlined), title: Text(tr('停用')))),
+                        PopupMenuItem(value: 'group', child: ListTile(leading: const Icon(Icons.label_outline), title: Text(tr('設定分組')))),
+                        PopupMenuItem(value: 'hide', child: ListTile(leading: const Icon(Icons.visibility_off_outlined), title: Text(tr('隱藏')))),
+                        PopupMenuItem(value: 'unhide', child: ListTile(leading: const Icon(Icons.visibility_outlined), title: Text(tr('取消隱藏')))),
+                        PopupMenuItem(value: 'save', child: ListTile(leading: const Icon(Icons.file_download_outlined), title: Text(tr('匯出成檔案')))),
+                        PopupMenuItem(value: 'export', child: ListTile(leading: const Icon(Icons.copy), title: Text(tr('複製 JSON')))),
                       ],
                     ),
                   ],
                 )
               : AppBar(
                   toolbarHeight: 64,
-                  title: Text('書源', style: Theme.of(context).textTheme.headlineSmall),
+                  title: Text(tr('書源'), style: Theme.of(context).textTheme.headlineSmall),
                   actions: [
                     IconButton(
-                      tooltip: 'Aidoku 漫畫源',
+                      tooltip: tr('Aidoku 漫畫源'),
                       icon: const Icon(Icons.extension_outlined),
                       onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AidokuSourcesPage())),
                     ),
                     IconButton(
-                      tooltip: '多選整理',
+                      tooltip: tr('多選整理'),
                       icon: const Icon(Icons.checklist),
                       onPressed: store.sources.isEmpty ? null : () => setState(() => _sel = {}),
                     ),

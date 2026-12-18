@@ -2,6 +2,7 @@
 
 import 'package:flutter/material.dart';
 
+import '../services/app_locale.dart';
 import '../store.dart';
 
 /// 編號 → (圖示, 選中圖示, 名稱)
@@ -67,7 +68,7 @@ class NavTabsPage extends StatelessWidget {
         final hidden = hiddenTabs();
         return Scaffold(
           appBar: AppBar(
-            title: const Text('調整導覽列'),
+            title: Text(tr('調整導覽列')),
             actions: [
               TextButton(
                 onPressed: () {
@@ -75,27 +76,27 @@ class NavTabsPage extends StatelessWidget {
                   store.settings.remove('navLabels');
                   store.set('hiddenTabs', List<int>.from(defaultHiddenTabs));
                 },
-                child: const Text('恢復預設'),
+                child: Text(tr('恢復預設')),
               ),
             ],
           ),
           body: Column(children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
-              child: Text('拖曳把手排序；關掉的分頁可從「我的」進入。',
+              child: Text(tr('拖曳把手排序；關掉的分頁可從「我的」進入。'),
                   style: TextStyle(color: cs.onSurfaceVariant, fontSize: 13, height: 1.5)),
             ),
             ListTile(
               leading: const Icon(Icons.space_bar),
-              title: const Text('導覽列文字'),
+              title: Text(tr('導覽列文字')),
               subtitle: Padding(
                 padding: const EdgeInsets.only(top: 8),
                 child: SegmentedButton<String>(
                   showSelectedIcon: false,
-                  segments: const [
-                    ButtonSegment(value: 'selected', label: Text('選中時')),
-                    ButtonSegment(value: 'all', label: Text('全部')),
-                    ButtonSegment(value: 'none', label: Text('不顯示')),
+                  segments: [
+                    ButtonSegment(value: 'selected', label: Text(tr('選中時'))),
+                    ButtonSegment(value: 'all', label: Text(tr('全部'))),
+                    ButtonSegment(value: 'none', label: Text(tr('不顯示'))),
                   ],
                   selected: {store.getS('navLabels').isEmpty ? 'all' : store.getS('navLabels')},
                   onSelectionChanged: (v) => store.set('navLabels', v.first),
@@ -120,8 +121,8 @@ class NavTabsPage extends StatelessWidget {
                   return ListTile(
                     key: ValueKey('tab$i'),
                     leading: Icon(icon, color: on ? null : cs.outline),
-                    title: Text(name, style: TextStyle(color: on ? null : cs.outline)),
-                    subtitle: tabRequired(i) ? const Text('一定會顯示') : null,
+                    title: Text(tr(name), style: TextStyle(color: on ? null : cs.outline)),
+                    subtitle: tabRequired(i) ? Text(tr('一定會顯示')) : null,
                     trailing: Row(mainAxisSize: MainAxisSize.min, children: [
                       Switch(
                         value: on,

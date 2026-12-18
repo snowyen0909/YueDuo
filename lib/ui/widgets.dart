@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../aidoku/aidoku_manager.dart';
 import '../aidoku/image_provider.dart' show AidokuNetImage;
+import '../services/app_locale.dart';
 import '../services/book_cache.dart';
 import '../services/cover_cache.dart';
 
@@ -227,10 +228,10 @@ class EmptyHint extends StatelessWidget {
             Icon(icon,
                 size: 44, color: cs.onSurfaceVariant.withValues(alpha: 0.6)),
             const SizedBox(height: 16),
-            Text(title, style: Theme.of(context).textTheme.titleMedium),
+            Text(tr(title), style: Theme.of(context).textTheme.titleMedium),
             if (message != null) ...[
               const SizedBox(height: 8),
-              Text(message!,
+              Text(tr(message!),
                   textAlign: TextAlign.center,
                   style: TextStyle(color: cs.onSurfaceVariant, height: 1.5)),
             ],
@@ -261,7 +262,7 @@ class SectionTitle extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(22, 24, 12, 8),
       child: Row(
         children: [
-          Text(text, style: sectionLabelOf(context)),
+          Text(tr(text), style: sectionLabelOf(context)),
           const Spacer(),
           if (trailing != null) trailing!,
         ],
@@ -345,7 +346,7 @@ class ThinProgress extends StatelessWidget {
 void toast(BuildContext context, String msg) {
   ScaffoldMessenger.of(context)
     ..hideCurrentSnackBar()
-    ..showSnackBar(SnackBar(content: Text(msg)));
+    ..showSnackBar(SnackBar(content: Text(tr(msg))));
 }
 
 /// 寬螢幕（iPad）上限制內容寬度並置中，避免一行拉得太長

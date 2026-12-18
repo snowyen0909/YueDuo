@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 
 import '../engine/web_book.dart';
 import '../models/book.dart';
+import '../services/app_locale.dart';
 import '../services/book_cache.dart';
 import '../store.dart';
 import '../ui/theme.dart';
@@ -111,7 +112,7 @@ class _BookshelfPageState extends State<BookshelfPage> {
                             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                               Text(_date(), style: sectionLabelOf(context)),
                               const SizedBox(height: 6),
-                              Text(_greeting(), style: Theme.of(context).textTheme.headlineSmall),
+                              Text(tr(_greeting()), style: Theme.of(context).textTheme.headlineSmall),
                             ]),
                           ),
                           _RoundButton(icon: Icons.note_add_outlined, onTap: () => importLocalBooks(context)),
@@ -134,12 +135,12 @@ class _BookshelfPageState extends State<BookshelfPage> {
                       action: Wrap(spacing: 10, runSpacing: 10, alignment: WrapAlignment.center, children: [
                         FilledButton.icon(
                           icon: const Icon(Icons.search),
-                          label: const Text('搜尋書籍'),
+                          label: Text(tr('搜尋書籍')),
                           onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SearchPage())),
                         ),
                         OutlinedButton.icon(
                           icon: const Icon(Icons.note_add_outlined),
-                          label: const Text('匯入本機書籍'),
+                          label: Text(tr('匯入本機書籍')),
                           onPressed: () => importLocalBooks(context),
                         ),
                       ]),
@@ -185,7 +186,7 @@ class _BookshelfPageState extends State<BookshelfPage> {
               height: 36,
               padding: const EdgeInsets.symmetric(horizontal: 16),
               alignment: Alignment.center,
-              child: Text(label, style: TextStyle(fontSize: 13, color: on ? cs.surface : cs.onSurface, fontWeight: on ? FontWeight.w700 : FontWeight.w500)),
+              child: Text(tr(label), style: TextStyle(fontSize: 13, color: on ? cs.surface : cs.onSurface, fontWeight: on ? FontWeight.w700 : FontWeight.w500)),
             ),
           ),
         ),
@@ -206,12 +207,12 @@ class _BookshelfPageState extends State<BookshelfPage> {
           ),
         ),
         IconButton(
-          tooltip: grid ? '改成清單' : '改成書封',
+          tooltip: tr(grid ? '改成清單' : '改成書封'),
           icon: Icon(grid ? Icons.view_agenda_outlined : Icons.grid_view_outlined, size: 20, color: cs.onSurfaceVariant),
           onPressed: () => store.set('shelfLayout', grid ? 'list' : 'grid'),
         ),
         IconButton(
-          tooltip: '檢查更新',
+          tooltip: tr('檢查更新'),
           icon: _checking
               ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
               : Icon(Icons.sync, size: 20, color: cs.onSurfaceVariant),
@@ -718,7 +719,7 @@ class _ContinueCard extends StatelessWidget {
               const SizedBox(width: 18),
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text('繼續閱讀', style: TextStyle(fontSize: 12, letterSpacing: 2.4, fontWeight: FontWeight.w700, color: _legible(cs.primary, bg))),
+                  Text(tr('繼續閱讀'), style: TextStyle(fontSize: 12, letterSpacing: 2.4, fontWeight: FontWeight.w700, color: _legible(cs.primary, bg))),
                   const SizedBox(height: 8),
                   Text(book.name,
                       maxLines: 2,
@@ -726,7 +727,7 @@ class _ContinueCard extends StatelessWidget {
                       style: TextStyle(fontSize: 21, height: 1.25, fontWeight: FontWeight.w800, color: fg)),
                   const SizedBox(height: 4),
                   Text(
-                    book.durChapterTitle.isEmpty ? (book.author.isEmpty ? '尚未開始' : book.author) : book.durChapterTitle,
+                    book.durChapterTitle.isEmpty ? (book.author.isEmpty ? tr('尚未開始') : book.author) : book.durChapterTitle,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(fontSize: 13, color: fg.withValues(alpha: 0.65)),
@@ -811,7 +812,7 @@ class _GridItem extends StatelessWidget {
         Text(book.name,
             maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5, height: 1.3)),
         const SizedBox(height: 3),
-        Text(_shelfStatus(book, newCount, pct),
+        Text(tr(_shelfStatus(book, newCount, pct)),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(fontSize: 11, color: newCount > 0 ? updateColor : cs.onSurfaceVariant, fontWeight: newCount > 0 ? FontWeight.w700 : FontWeight.w400)),
@@ -847,7 +848,7 @@ class _ListItem extends StatelessWidget {
                 const SizedBox(height: 3),
                 Text(book.author, style: TextStyle(color: cs.onSurfaceVariant, fontSize: 12.5)),
                 const SizedBox(height: 10),
-                Text(book.durChapterTitle.isEmpty ? '尚未開始' : book.durChapterTitle,
+                Text(book.durChapterTitle.isEmpty ? tr('尚未開始') : book.durChapterTitle,
                     maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5)),
                 const SizedBox(height: 6),
                 ThinProgress(_pct(book)),

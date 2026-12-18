@@ -83,6 +83,7 @@ class CustomFonts {
     } catch (_) {}
     final store = AppStore.instance;
     if (store.getS('readerFont') == f.family) await store.set('readerFont', '');
+    if (store.getS('appFont') == f.family) await store.set('appFont', '');
     await store.set('customFonts', fonts.where((e) => e.family != f.family).map((e) => e.toJson()).toList());
   }
 }

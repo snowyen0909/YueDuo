@@ -48,6 +48,9 @@ class AppStore extends ChangeNotifier {
     'ttsVolume': 1.0,
     'ttsMixWithOthers': false,
     'themeMode': 'system', // system / light / dark
+    'appLanguage': 'zh_Hant', // zh_Hant / zh_Hans
+    'appFont': '',
+    'readerFont': '',
     'shelfLayout': 'grid', // grid / list
     'webdavUrl': '',
     'webdavUser': '',
