@@ -91,26 +91,32 @@ void main() {
       await t.pump(const Duration(milliseconds: 50));
     }
 
-    // 進入全螢幕
+    // 進入全螢幕（PageRouteBuilder 轉場需先啟動 ticker 再推進 400ms 讓底下頁面進 offstage）
     await t.tap(find.byIcon(Icons.fullscreen));
     await t.pump();
+    await t.pump();
     await t.pump(const Duration(milliseconds: 400));
+    await t.pump();
 
-    expect(t.getSize(find.byType(FittedBox).last), const Size(852, 393));
+    expect(find.byIcon(Icons.fullscreen_exit), findsOneWidget);
+    expect(find.byType(FittedBox), findsOneWidget);
+    expect(t.getSize(find.byType(FittedBox)), const Size(852, 393));
 
     // 1. 觸發緩衝轉圈（非 Positioned 子元件），全螢幕尺寸必須維持 852x393
     fake.emitEvent(VideoEvent(eventType: VideoEventType.bufferingStart));
     await t.pump();
+    await t.pump();
     expect(find.byType(CircularProgressIndicator), findsOneWidget);
-    expect(t.getSize(find.byType(FittedBox).last), const Size(852, 393));
+    expect(t.getSize(find.byType(FittedBox)), const Size(852, 393));
     fake.emitEvent(VideoEvent(eventType: VideoEventType.bufferingEnd));
+    await t.pump();
     await t.pump();
 
     // 2. 點擊快進 10 秒（出現提示膠囊），全螢幕尺寸必須維持 852x393
     await t.tap(find.byIcon(Icons.forward_10));
     await t.pump();
     expect(find.text('快進 10 秒'), findsOneWidget);
-    expect(t.getSize(find.byType(FittedBox).last), const Size(852, 393));
+    expect(t.getSize(find.byType(FittedBox)), const Size(852, 393));
 
     // 3. 水平拖曳調整進度（不可被 onLongPressCancel 取消），且全螢幕尺寸維持 852x393
     final g = await t.startGesture(const Offset(300, 180));
@@ -119,7 +125,7 @@ void main() {
     await g.moveBy(const Offset(130, 0));
     await t.pump();
     expect(find.textContaining(' / 24:00'), findsOneWidget);
-    expect(t.getSize(find.byType(FittedBox).last), const Size(852, 393));
+    expect(t.getSize(find.byType(FittedBox)), const Size(852, 393));
     await g.up();
     await t.pump();
 
