@@ -116,6 +116,15 @@ void main() {
     expect(() => resolveAudioUrl('本章內容是文字', ''), throwsFormatException);
   });
 
+  test('有聲書：依檔頭魔術數修正錯誤的 Content-Type（如番茄聽書 video/mp4 實為 MP3）', () {
+    // 實際番茄聽書前 8 bytes：FF FB D4 64 00 00 00 00，但伺服器標成 video/mp4
+    expect(sniffAudioFormat([0xFF, 0xFB, 0xD4, 0x64, 0x00, 0x00], 'video/mp4', '/oo5QbkUw/'), ('audio/mpeg', 'mp3'));
+    // ID3 標頭 MP3
+    expect(sniffAudioFormat([0x49, 0x44, 0x33, 0x03, 0x00], 'application/octet-stream', '/play/1'), ('audio/mpeg', 'mp3'));
+    // ISO BMFF (M4A/MP4)
+    expect(sniffAudioFormat([0x00, 0x00, 0x00, 0x20, 0x66, 0x74, 0x79, 0x70], 'application/octet-stream', '/play/1'), ('audio/mp4', 'm4a'));
+  });
+
   test('系統語音：先把下一兩句排進佇列，唸完依序回報', () async {
     final calls = <String>[];
     TestWidgetsFlutterBinding.ensureInitialized();
