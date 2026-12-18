@@ -2,10 +2,7 @@
 
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
-**閱多（YueDuo）** 是一款以 **Flutter** 打造、面向 **iOS**（亦支援 Windows／Android 本地測試）的跨平台開源多媒體閱讀器。  
-相容 **Legado（開源閱讀）** 的書源、訂閱源、淨化規則與 TXT 目錄規則 JSON 格式，同時內建自研 WASM 直譯器，相容 **Aidoku** 新版 `.aix` 漫畫／小說書源。一站整合小說、漫畫、有聲書、影視、RSS 訂閱與網頁閱讀模式。
 
----
 
 ## 關於（About）
 
