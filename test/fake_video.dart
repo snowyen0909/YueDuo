@@ -32,6 +32,12 @@ class FakeVideoPlatform extends VideoPlayerPlatform with MockPlatformInterfaceMi
 
   @override
   Stream<VideoEvent> videoEventsFor(int playerId) => _streams[playerId]!.stream;
+
+  void emitEvent(VideoEvent event) {
+    for (final c in _streams.values) {
+      if (!c.isClosed) c.add(event);
+    }
+  }
   @override
   Future<void> dispose(int playerId) async => _streams.remove(playerId)?.close();
   @override

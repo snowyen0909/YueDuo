@@ -60,4 +60,70 @@ void main() {
     await t.pumpWidget(const SizedBox());
     await t.pump(const Duration(seconds: 4));
   });
+
+  testWidgets('全螢幕影片：緩衝、快進提示與水平拖曳進度時畫面維持滿版不縮到左上角', (t) async {
+    t.view.physicalSize = const Size(2556, 1179); // 852 x 393 橫向全螢幕
+    t.view.devicePixelRatio = 3;
+    addTearDown(t.view.reset);
+    SharedPreferences.setMockInitialValues({});
+    await AppStore.instance.load();
+    await KvStore.instance.load();
+    final fake = FakeVideoPlatform();
+    VideoPlayerPlatform.instance = fake;
+    AnalyzeUrl.client = MockClient((_) async => http.Response('{"url":"https://cdn.v.com/ep1.m3u8"}', 200));
+    AppStore.instance.sources
+      ..clear()
+      ..add(BookSource({
+        'bookSourceUrl': 'https://m.v.com',
+        'bookSourceName': '測試影院',
+        'bookSourceType': 4,
+        'ruleContent': {'content': r'$.url'},
+      }));
+    final book = Book(name: '全螢幕測試', author: '', bookUrl: 'https://m.v.com/detail/2', origin: 'https://m.v.com', originName: '測試影院', type: 4);
+    final chapters = [BookChapter('第1集', 'https://m.v.com/ep/1', 0)];
+
+    await t.pumpWidget(MaterialApp(
+      home: Builder(builder: (c) => TextButton(onPressed: () => openReader(c, book, chapters, 0), child: const Text('go'))),
+    ));
+    await t.tap(find.text('go'));
+    for (var i = 0; i < 10; i++) {
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await t.pump(const Duration(milliseconds: 50));
+    }
+
+    // 進入全螢幕
+    await t.tap(find.byIcon(Icons.fullscreen));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 400));
+
+    expect(t.getSize(find.byType(FittedBox).last), const Size(852, 393));
+
+    // 1. 觸發緩衝轉圈（非 Positioned 子元件），全螢幕尺寸必須維持 852x393
+    fake.emitEvent(VideoEvent(eventType: VideoEventType.bufferingStart));
+    await t.pump();
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(t.getSize(find.byType(FittedBox).last), const Size(852, 393));
+    fake.emitEvent(VideoEvent(eventType: VideoEventType.bufferingEnd));
+    await t.pump();
+
+    // 2. 點擊快進 10 秒（出現提示膠囊），全螢幕尺寸必須維持 852x393
+    await t.tap(find.byIcon(Icons.forward_10));
+    await t.pump();
+    expect(find.text('快進 10 秒'), findsOneWidget);
+    expect(t.getSize(find.byType(FittedBox).last), const Size(852, 393));
+
+    // 3. 水平拖曳調整進度（不可被 onLongPressCancel 取消），且全螢幕尺寸維持 852x393
+    final g = await t.startGesture(const Offset(300, 180));
+    await g.moveBy(const Offset(30, 0));
+    await t.pump();
+    await g.moveBy(const Offset(130, 0));
+    await t.pump();
+    expect(find.textContaining(' / 24:00'), findsOneWidget);
+    expect(t.getSize(find.byType(FittedBox).last), const Size(852, 393));
+    await g.up();
+    await t.pump();
+
+    await t.pumpWidget(const SizedBox());
+    await t.pump(const Duration(seconds: 5));
+  });
 }

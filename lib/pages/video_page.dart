@@ -54,6 +54,7 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
   DateTime _resumeGuardUntil = DateTime.fromMillisecondsSinceEpoch(0);
 
   // 手勢狀態：長按 2x 倍速／左右拖曳調進度
+  bool _inLongPress = false;
   bool _longPress2x = false;
   double _gestureStartX = 0;
   Duration _gestureStartPos = Duration.zero;
@@ -365,6 +366,7 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
   void _onLongPressStart(LongPressStartDetails d) {
     final c = _ctl;
     if (_locked || c == null || !c.value.isInitialized) return;
+    _inLongPress = true;
     _gestureStartX = d.globalPosition.dx;
     _gestureStartPos = c.value.position;
     _dragSeekTarget = null;
@@ -375,7 +377,7 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
 
   void _onLongPressMove(LongPressMoveUpdateDetails d, double width) {
     final c = _ctl;
-    if (_locked || c == null || !c.value.isInitialized) return;
+    if (!_inLongPress || _locked || c == null || !c.value.isInitialized) return;
     final dx = d.globalPosition.dx - _gestureStartX;
     if (_dragSeekTarget == null && dx.abs() < 14) return;
     if (_longPress2x) {
@@ -386,6 +388,8 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
   }
 
   void _onLongPressEnd() {
+    if (!_inLongPress) return;
+    _inLongPress = false;
     final c = _ctl;
     if (c != null && c.value.isInitialized) {
       if (_dragSeekTarget != null) {
@@ -458,7 +462,9 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
         opaque: true,
         pageBuilder: (_, __, ___) => Scaffold(
           backgroundColor: Colors.black,
-          body: Builder(builder: (c) => _player(fullscreen: true, onExit: () => Navigator.pop(c))),
+          body: SizedBox.expand(
+            child: Builder(builder: (c) => _player(fullscreen: true, onExit: () => Navigator.pop(c))),
+          ),
         ),
       ),
     );
@@ -534,6 +540,8 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
         onHorizontalDragEnd: (_) => _onHorizontalDragEnd(),
         onHorizontalDragCancel: () => setState(() => _dragSeekTarget = null),
         child: Container(
+          width: double.infinity,
+          height: double.infinity,
           color: Colors.black,
           child: Stack(alignment: Alignment.center, children: [
             if (ready) _videoLayer(c, v!),
