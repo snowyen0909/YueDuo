@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'pages/bookshelf_page.dart';
+import 'pages/disclaimer_page.dart';
 import 'services/app_locale.dart';
 import 'services/bookmarks.dart';
 import 'services/txt_toc_rules.dart';
@@ -129,7 +130,9 @@ class MyApp extends StatelessWidget {
             'dark' => ThemeMode.dark,
             _ => ThemeMode.system,
           },
-          home: const HomePage(),
+          home: isDisclaimerAccepted
+              ? const HomePage()
+              : const DisclaimerPage(blocking: true),
         );
       },
     );

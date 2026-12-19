@@ -35,6 +35,7 @@ import 'package:legado_flutter/engine/analyze_url.dart';
 import 'package:legado_flutter/engine/kv_store.dart';
 import 'package:legado_flutter/pages/explore_page.dart';
 import 'package:legado_flutter/main.dart';
+import 'package:legado_flutter/pages/disclaimer_page.dart' show disclaimerSettingsKey, disclaimerVersion;
 import 'package:legado_flutter/models/book.dart';
 import 'package:legado_flutter/models/book_source.dart';
 import 'package:legado_flutter/pages/book_detail_page.dart';
@@ -176,7 +177,9 @@ void main() {
     t.view.physicalSize = const Size(1179, 2556); // iPhone 15
     t.view.devicePixelRatio = 3;
     t.platformDispatcher.platformBrightnessTestValue = dark ? Brightness.dark : Brightness.light;
-    SharedPreferences.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({
+      'settings': '{"$disclaimerSettingsKey":"$disclaimerVersion"}',
+    });
     final store = AppStore.instance;
     await store.load();
     await KvStore.instance.load();

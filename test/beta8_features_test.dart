@@ -1,0 +1,275 @@
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:legado_flutter/engine/analyze_rule.dart';
+import 'package:legado_flutter/engine/cookie_store.dart';
+import 'package:legado_flutter/engine/kv_store.dart';
+import 'package:legado_flutter/main.dart';
+import 'package:legado_flutter/models/book.dart';
+import 'package:legado_flutter/models/book_source.dart';
+import 'package:legado_flutter/pages/disclaimer_page.dart';
+import 'package:legado_flutter/pages/reader/paginator.dart';
+import 'package:legado_flutter/services/backup.dart';
+import 'package:legado_flutter/services/para_comments.dart';
+import 'package:legado_flutter/services/txt_toc_rules.dart';
+import 'package:legado_flutter/store.dart';
+import 'package:legado_flutter/tts/read_aloud.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+void main() {
+  group('段評／神評論／本章說解析與渲染', () {
+    test('光遇源 iOS paraForiOS 格式：段評氣泡、神評論、本章說完整保留', () {
+      final reviewSvg = base64Encode(utf8.encode(
+        '<svg xmlns="http://www.w3.org/2000/svg"><text>本章說 128 條評論</text></svg>',
+      ));
+      final html = '''
+<div rs-native>第一段正文內容。<comment count="42" onPress="java.showReadingBrowser('https://qingtian618.com/cmt?book_id=1&amp;source=书旗&amp;idx=0','番茄段评')"></div>
+<div rs-native><div rs-native><img onPress="java.showReadingBrowser('https://qingtian618.com/god?id=99','段评')" src="https://qingtian618.com/god.png"></div></div>
+<div rs-native>第二段沒有段評。</div>
+<div rs-native><img onPress="java.showReadingBrowser('https://qingtian618.com/get_review?book_id=1&amp;source=书旗','番茄本章说')" src="data:image/svg+xml;base64,$reviewSvg"></div>
+''';
+
+      final formatted = HtmlFormatter.format(html);
+      final lines = formatted.split('\n');
+      expect(lines.length, 4);
+
+      // 第 1 行：段落＋行內段評
+      final (clean1, cmt1) = ParaComments.extractInline(lines[0]);
+      expect(clean1, '　　第一段正文內容。');
+      expect(cmt1, isNotNull);
+      expect(cmt1!.count, '42');
+      expect(cmt1.url, 'https://qingtian618.com/cmt?book_id=1&source=书旗&idx=0');
+      expect(cmt1.title, '番茄段评');
+
+      // 第 2 行：神評論卡片
+      final godCard = ParaComments.parseCardLine(lines[1]);
+      expect(godCard, isNotNull);
+      expect(godCard!.url, 'https://qingtian618.com/god?id=99');
+      expect(godCard.title, '段评');
+      expect(godCard.imageUrl, 'https://qingtian618.com/god.png');
+
+      // 第 3 行：普通段落
+      final (clean3, cmt3) = ParaComments.extractInline(lines[2]);
+      expect(clean3, '　　第二段沒有段評。');
+      expect(cmt3, isNull);
+
+      // 第 4 行：本章說卡片（含從 SVG 解出的副標文字）
+      final reviewCard = ParaComments.parseCardLine(lines[3]);
+      expect(reviewCard, isNotNull);
+      expect(reviewCard!.url, 'https://qingtian618.com/get_review?book_id=1&source=书旗');
+      expect(reviewCard.title, '番茄本章说');
+      expect(reviewCard.subtitle, '本章說 128 條評論');
+
+      // 書籤摘要會乾淨移除標記
+      expect(ParaComments.strip(lines[0]), '　　第一段正文內容。');
+      expect(ParaComments.strip(lines[3]), isEmpty);
+
+      // 朗讀斷句：不會唸出標記與評論卡片，且字元偏移與正文完全對齊
+      final sentences = ReadAloud.split(formatted);
+      expect(sentences.any((s) => s.$2.contains('CMT') || s.$2.contains('http')), isFalse);
+      final firstSent = sentences.first;
+      expect(formatted.substring(firstSent.$1, firstSent.$1 + firstSent.$2.length), firstSent.$2);
+      expect(firstSent.$2, contains('第一段正文內容'));
+    });
+
+    test('安卓／改版閱讀 showCmt 與原始 comment ident 格式也能解析', () {
+      final html = '''
+<p>這是一段測試文字。<comment ident="https://example.com/c/1" count="1050" /></p>
+<p><img src="data:image/svg+xml;base64,PHN2Zz48dGV4dD4xMjwvdGV4dD48L3N2Zz4=,{'type':'qtbzs',"js":"showCmt('https://example.com/review/2','番茄','本章说')",'style':'FULL'}"></p>
+''';
+      final formatted = HtmlFormatter.format(html);
+      final lines = formatted.split('\n');
+      final (clean, cmt) = ParaComments.extractInline(lines[0]);
+      expect(clean, '　　這是一段測試文字。');
+      expect(cmt, isNotNull);
+      expect(cmt!.displayCount, '999+');
+      expect(cmt.url, 'https://example.com/c/1');
+
+      final card = ParaComments.parseCardLine(lines[1]);
+      expect(card, isNotNull);
+      expect(card!.url, 'https://example.com/review/2');
+      expect(card.title, '番茄本章说');
+    });
+
+    testWidgets('分頁與 PageView2：氣泡與評論卡片可點擊並觸發回呼', (tester) async {
+      final html = '''
+<div rs-native>正文內容測試。<comment count="18" onPress="java.showReadingBrowser('https://example.com/para/1','番茄段評')"></div>
+<div rs-native><img onPress="java.showReadingBrowser('https://example.com/review/1','番茄本章說')" src="data:image/svg+xml;base64,"></div>
+''';
+      final content = HtmlFormatter.format(html);
+      const style = ReaderStyle(fontSize: 18, lineHeight: 1.8, paraSpacing: 0.6, color: Colors.black87);
+      final pages = paginate('第一章', content, const Size(320, 520), style);
+      expect(pages, isNotEmpty);
+
+      final tapped = <(String, String)>[];
+      var pointerDownCount = 0;
+
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 320,
+            height: 520,
+            child: PageView2(
+              page: pages.first,
+              style: style,
+              onCommentPointerDown: () => pointerDownCount++,
+              onCommentTap: (u, t) => tapped.add((u, t)),
+            ),
+          ),
+        ),
+      ));
+
+      expect(find.text('18'), findsOneWidget);
+      expect(find.text('番茄本章說'), findsOneWidget);
+
+      await tester.tap(find.text('18'));
+      await tester.pump();
+      expect(tapped.last, ('https://example.com/para/1', '番茄段評'));
+      expect(pointerDownCount, 1);
+
+      await tester.tap(find.text('番茄本章說'));
+      await tester.pump();
+      expect(tapped.last, ('https://example.com/review/1', '番茄本章說'));
+      expect(pointerDownCount, 2);
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('完整備份與還原（含登入資訊、Cookie、書源變數與憑證）', () {
+    test('完整備份往返保留 Cookie、KvStore 登入與變數、WebDAV 密碼與 AI 金鑰', () async {
+      SharedPreferences.setMockInitialValues({});
+      final store = AppStore.instance;
+      await store.load();
+      await CookieStore.instance.load();
+      await KvStore.instance.load();
+      await TxtTocRules.instance.load();
+
+      // 準備測試資料
+      store.sources
+        ..clear()
+        ..add(BookSource({'bookSourceUrl': 'https://qingtian618.com', 'bookSourceName': '光遇聚合'}));
+      store.shelf
+        ..clear()
+        ..add(Book(
+          name: '測試小說',
+          author: '作者',
+          bookUrl: 'https://qingtian618.com/b/1',
+          origin: 'https://qingtian618.com',
+          lastReadTime: 1000,
+        ));
+      await store.set('webdavUrl', 'https://dav.example.com/dav/');
+      await store.set('webdavUser', 'alice');
+      await store.set('webdavPass', 'super-secret-pass');
+      await store.set('mangaLlmApiKey', 'sk-test-12345');
+      await store.set(disclaimerSettingsKey, disclaimerVersion);
+
+      CookieStore.instance.clear();
+      CookieStore.instance.setCookie('https://qingtian618.com', 'qttoken=tok_abc; uid=42');
+      CookieStore.instance.setCookie('https://fanqienovel.com', 'sessionid=fq_xyz');
+
+      KvStore.instance.put('loginInfo_https://qingtian618.com', '{"user":"alice","pass":"pw"}');
+      KvStore.instance.put('srcVar_https://qingtian618.com', '{"段评设置":{"段评开关":"true"}}');
+      KvStore.instance.put('book:https://qingtian618.com/b/1', '{"custom":"4"}');
+      KvStore.instance.put('aidoku.zh.demo.password', 'aidoku-secret');
+
+      // 匯出完整備份
+      final encoded = await Backup.encode();
+      final decoded = jsonDecode(encoded) as Map<String, dynamic>;
+      expect(decoded['version'], 3);
+      expect((decoded['settings'] as Map)['webdavPass'], 'super-secret-pass');
+      expect((decoded['settings'] as Map)['mangaLlmApiKey'], 'sk-test-12345');
+      expect((decoded['cookies'] as Map)['qingtian618.com'], {'qttoken': 'tok_abc', 'uid': '42'});
+      expect(((decoded['kv'] as Map)['data'] as Map)['loginInfo_https://qingtian618.com'], '{"user":"alice","pass":"pw"}');
+      expect(((decoded['kv'] as Map)['data'] as Map)['aidoku.zh.demo.password'], 'aidoku-secret');
+
+      // 清空所有本機狀態
+      store.sources.clear();
+      store.shelf.clear();
+      store.settings.clear();
+      CookieStore.instance.clear();
+      KvStore.instance.put('loginInfo_https://qingtian618.com', null);
+      KvStore.instance.put('srcVar_https://qingtian618.com', null);
+      KvStore.instance.put('book:https://qingtian618.com/b/1', null);
+      KvStore.instance.put('aidoku.zh.demo.password', null);
+
+      // 還原備份
+      final (srcCount, bookCount) = await Backup.restore(encoded);
+      expect((srcCount, bookCount), (1, 1));
+      expect(store.getS('webdavUrl'), 'https://dav.example.com/dav/');
+      expect(store.getS('webdavUser'), 'alice');
+      expect(store.getS('webdavPass'), 'super-secret-pass');
+      expect(store.getS('mangaLlmApiKey'), 'sk-test-12345');
+      expect(CookieStore.instance.getKey('https://qingtian618.com', 'qttoken'), 'tok_abc');
+      expect(CookieStore.instance.getKey('https://fanqienovel.com', 'sessionid'), 'fq_xyz');
+      expect(KvStore.instance.get('loginInfo_https://qingtian618.com'), '{"user":"alice","pass":"pw"}');
+      expect(KvStore.instance.get('srcVar_https://qingtian618.com'), '{"段评设置":{"段评开关":"true"}}');
+      expect(KvStore.instance.get('book:https://qingtian618.com/b/1'), '{"custom":"4"}');
+      expect(KvStore.instance.get('aidoku.zh.demo.password'), 'aidoku-secret');
+
+      // 相容舊版 v2 備份（不含 webdavPass）不會清空既有 WebDAV 密碼
+      final legacyV2 = jsonEncode({
+        'app': 'legado_flutter',
+        'version': 2,
+        'sources': [],
+        'shelf': [],
+        'settings': {'fontSize': 21.0},
+      });
+      await Backup.restore(legacyV2);
+      expect(store.getS('webdavPass'), 'super-secret-pass');
+      expect(store.getD('fontSize'), 21.0);
+    });
+  });
+
+  group('首次啟動強制 30 秒免責協議', () {
+    testWidgets('未同意時鎖定於免責協議 30 秒，倒數結束同意後進入主畫面', (tester) async {
+      tester.view.physicalSize = const Size(1170, 2532);
+      tester.view.devicePixelRatio = 3;
+      addTearDown(tester.view.reset);
+
+      SharedPreferences.setMockInitialValues({});
+      await AppStore.instance.load();
+      AppStore.instance.settings.remove(disclaimerSettingsKey);
+
+      await tester.pumpWidget(const MyApp());
+      await tester.pump();
+
+      // 顯示免責協議頁，尚未進入主畫面
+      expect(find.byType(DisclaimerPage), findsOneWidget);
+      expect(find.byType(HomePage), findsNothing);
+      expect(find.text('協議版本：v1.0 · 更新日期：2026-12-19'), findsOneWidget);
+      expect(find.text('閱讀前的重要說明'), findsOneWidget);
+      expect(find.text('一、軟體性質與專案定位'), findsOneWidget);
+      expect(find.text('八、傳播偏好與說明變更'), findsOneWidget);
+
+      // 確認沒有漏掉的原始 markdown 星號
+      expect(find.textContaining('***'), findsNothing);
+      expect(find.textContaining('**'), findsNothing);
+
+      // 初始按鈕停用（30 秒）
+      expect(find.text('請閱讀協議（30 秒）'), findsOneWidget);
+      final btn0 = tester.widget<FilledButton>(find.byType(FilledButton));
+      expect(btn0.onPressed, isNull);
+
+      // 過了 29 秒仍停用（剩 1 秒）
+      await tester.pump(const Duration(seconds: 29));
+      expect(find.text('請閱讀協議（1 秒）'), findsOneWidget);
+      final btn29 = tester.widget<FilledButton>(find.byType(FilledButton));
+      expect(btn29.onPressed, isNull);
+
+      // 滿 30 秒後啟用「我已閱讀並同意」
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('我已閱讀並同意'), findsOneWidget);
+      final btn30 = tester.widget<FilledButton>(find.byType(FilledButton));
+      expect(btn30.onPressed, isNotNull);
+
+      // 點擊同意後寫入設定並切換到 HomePage
+      await tester.tap(find.text('我已閱讀並同意'));
+      await tester.pumpAndSettle();
+      expect(AppStore.instance.getS(disclaimerSettingsKey), disclaimerVersion);
+      expect(find.byType(HomePage), findsOneWidget);
+      expect(find.byType(DisclaimerPage), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  });
+}

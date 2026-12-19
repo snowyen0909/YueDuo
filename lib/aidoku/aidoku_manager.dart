@@ -305,8 +305,9 @@ class AidokuManager extends ChangeNotifier {
   String? _blobKey;
   Map<String, String>? _blobs;
 
-  /// 備份：清單網址、已安裝的書源（連同書源檔，換手機也能直接用）和書源設定
-  Future<Map<String, dynamic>> backupData() async {
+  /// 備份：清單網址、已安裝的書源（連同書源檔，換手機也能直接用）和書源設定。
+  /// [includeSecrets] 為 true 時一併包含帳號密碼與登入憑證（供完整備份用）。
+  Future<Map<String, dynamic>> backupData({bool includeSecrets = false}) async {
     load();
     await _root();
     final key = installed.map((e) => '${e.id}@${e.version}').join(',');
@@ -329,8 +330,10 @@ class AidokuManager extends ChangeNotifier {
     }
     final settings = KvStore.instance.withPrefix('aidoku.')
       ..remove('aidoku.installed')
-      ..remove('aidoku.repos')
-      ..removeWhere((k, _) => _secret(k));
+      ..remove('aidoku.repos');
+    if (!includeSecrets) {
+      settings.removeWhere((k, _) => _secret(k));
+    }
     return {
       'repos': repos,
       'installed': [for (final s in installed) s.toJson()],
@@ -339,8 +342,8 @@ class AidokuManager extends ChangeNotifier {
     };
   }
 
-  /// 還原：補上沒有的清單網址和書源（版本較新的才覆蓋），設定只補本機沒有的
-  Future<int> restoreBackup(Map j) async {
+  /// 還原：補上沒有的清單網址和書源（版本較新的才覆蓋），設定只補本機沒有的（[includeSecrets] 為 true 時一併還原登入憑證）
+  Future<int> restoreBackup(Map j, {bool includeSecrets = false}) async {
     load();
     final have = repos;
     final more = ((j['repos'] as List?) ?? const []).map((e) => '$e').where((e) => !have.contains(e)).toList();
@@ -365,7 +368,7 @@ class AidokuManager extends ChangeNotifier {
     _save();
     for (final e in ((j['settings'] as Map?) ?? const {}).entries) {
       final k = '${e.key}';
-      if (!k.startsWith('aidoku.') || _secret(k) || KvStore.instance.get(k) != null) continue;
+      if (!k.startsWith('aidoku.') || (!includeSecrets && _secret(k)) || KvStore.instance.get(k) != null) continue;
       KvStore.instance.put(k, '${e.value}');
     }
     notifyListeners();

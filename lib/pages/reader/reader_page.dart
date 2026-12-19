@@ -20,8 +20,10 @@ import '../../services/bookmarks.dart';
 import '../../services/chinese_convert.dart';
 import '../../services/custom_fonts.dart';
 import '../../services/debug_log.dart';
+import '../../services/para_comments.dart';
 import '../../services/reading_stats.dart';
 import '../../services/replace_rules.dart';
+import '../browser_page.dart' show showCommentSheet;
 import '../replace_rules_page.dart';
 import '../../ui/volume_keys.dart';
 import '../../store.dart';
@@ -93,6 +95,9 @@ class _ReaderPageState extends State<ReaderPage> {
   double? _pull;
   static const _pullTrigger = 90.0;
   DateTime? _downTime;
+
+  /// 手指按在段評氣泡／評論卡片上時，外層 Listener 不觸發翻頁與選單
+  bool _touchingComment = false;
 
   // 朗讀（由全 App 共用的 ReadAloud 負責唸，這裡只顯示高亮、跟著翻頁）
   ReadAloud get _aloud => ReadAloud.instance;
@@ -554,11 +559,17 @@ class _ReaderPageState extends State<ReaderPage> {
         if (v != _pull) setState(() => _pull = v);
       },
       onPointerCancel: (_) {
+        _touchingComment = false;
         if (_pull != null) setState(() => _pull = null);
       },
       onPointerUp: (e) {
         final at = _downAt, time = _downTime;
         _downAt = null;
+        if (_touchingComment) {
+          _touchingComment = false;
+          if (_pull != null) setState(() => _pull = null);
+          return;
+        }
         final pulled = _pull;
         if (pulled != null) {
           setState(() => _pull = null);
@@ -696,8 +707,9 @@ class _ReaderPageState extends State<ReaderPage> {
   /// 每一頁各自可以長按選字（放在 PageView 外面選不到）
   Widget _selectable(Widget child) => SelectionArea(
         onSelectionChanged: (c) {
-          _hasSel = c != null && c.plainText.isNotEmpty;
-          if (_hasSel) _selText = c!.plainText;
+          final plain = (c?.plainText ?? '').replaceAll('\uFFFC', '');
+          _hasSel = plain.isNotEmpty;
+          if (_hasSel) _selText = plain;
         },
         contextMenuBuilder: (ctx, st) {
           _selRegion = st;
@@ -824,6 +836,17 @@ class _ReaderPageState extends State<ReaderPage> {
     );
   }
 
+  void _openComment(String url, String title) {
+    if (url.isEmpty || !mounted) return;
+    if (_menu) {
+      setState(() {
+        _menu = false;
+        _panel = false;
+      });
+    }
+    showCommentSheet(context, url: url, title: title);
+  }
+
   /// 一個畫面：頁首章名、一頁（或並排兩頁）、頁尾時間與頁碼
   Widget _pageFrame(int index, Color bg, Color fg, double pad, double top, double bottom, ReaderStyle style, double gutter) {
     final dim = TextStyle(fontSize: 11.5, color: fg.withValues(alpha: 0.45));
@@ -832,7 +855,13 @@ class _ReaderPageState extends State<ReaderPage> {
     Widget page(int i) => i < _pages.length
         ? ClipRect(
             child: PageView2(
-                page: _pages[i], style: style, highlight: _speaking ? _hl : null, highlightColor: _hlColor, image: _imageOf))
+                page: _pages[i],
+                style: style,
+                highlight: _speaking ? _hl : null,
+                highlightColor: _hlColor,
+                image: _imageOf,
+                onCommentPointerDown: () => _touchingComment = true,
+                onCommentTap: _openComment))
         : const SizedBox();
     final pageNo = _spread == 1 || lastShown == index ? '${index + 1}' : '${index + 1}-${lastShown + 1}';
     return Container(
@@ -920,9 +949,15 @@ class _ReaderPageState extends State<ReaderPage> {
                 _imageOf(src) == null
                     ? const SizedBox()
                     : Image(image: _imageOf(src)!, fit: BoxFit.fitWidth, errorBuilder: (_, __, ___) => const SizedBox())
+              else if (ParaComments.parseCardLine(p) case final card?)
+                CommentCardTile(
+                  card: card,
+                  color: style.color,
+                  onPointerDown: () => _touchingComment = true,
+                  onTap: _openComment,
+                )
               else
-                Text.rich(highlightSpan(p, o, _speaking ? _hl : null, _hlColor),
-                    key: _paraKeys.putIfAbsent(o, GlobalKey.new), style: style.body, strutStyle: style.bodyStrut),
+                _scrollParagraph(o, p, style),
               SizedBox(height: style.gap),
             ],
           ])),
@@ -938,6 +973,32 @@ class _ReaderPageState extends State<ReaderPage> {
           ]),
         ],
       ),
+    );
+  }
+
+  Widget _scrollParagraph(int offset, String raw, ReaderStyle style) {
+    final (clean, cmt) = ParaComments.extractInline(raw);
+    final base = highlightSpan(clean, offset, _speaking ? _hl : null, _hlColor);
+    final span = cmt == null
+        ? base
+        : TextSpan(children: [
+            if (clean.isNotEmpty) base,
+            WidgetSpan(
+              alignment: PlaceholderAlignment.middle,
+              child: CommentBadge(
+                comment: cmt,
+                fontSize: style.fontSize,
+                color: style.color,
+                onPointerDown: () => _touchingComment = true,
+                onTap: _openComment,
+              ),
+            ),
+          ]);
+    return Text.rich(
+      span,
+      key: _paraKeys.putIfAbsent(offset, GlobalKey.new),
+      style: style.body,
+      strutStyle: style.bodyStrut,
     );
   }
 
@@ -1719,7 +1780,8 @@ class _ReaderPageState extends State<ReaderPage> {
     final text = _content ?? '';
     if (text.isEmpty) return;
     final (a, b) = _pageRange();
-    await Bookmarks.instance.add(_book.bookUrl, _book.name, _ci, _title(_ci), a, text.substring(a, b.clamp(a, text.length)));
+    final snippet = ParaComments.strip(text.substring(a, b.clamp(a, text.length))).trim();
+    await Bookmarks.instance.add(_book.bookUrl, _book.name, _ci, _title(_ci), a, snippet);
     if (mounted) toast(context, '已加書籤');
   }
 

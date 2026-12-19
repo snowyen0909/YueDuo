@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:legado_flutter/main.dart';
 import 'package:legado_flutter/models/book_source.dart';
+import 'package:legado_flutter/pages/disclaimer_page.dart' show disclaimerSettingsKey, disclaimerVersion;
 import 'package:legado_flutter/services/app_locale.dart';
 import 'package:legado_flutter/services/chinese_convert.dart';
 import 'package:legado_flutter/store.dart';
@@ -23,6 +24,7 @@ void main() {
     SharedPreferences.setMockInitialValues({
       'sources': '[{"bookSourceUrl":"https://a.com","bookSourceName":"測試源","loginUrl":"/login","bookSourceGroup":"小說"}]',
       'shelf': '[{"name":"範例書","author":"作者","bookUrl":"https://a.com/b","origin":"https://a.com","durChapterTitle":"第一章"}]',
+      'settings': '{"$disclaimerSettingsKey":"$disclaimerVersion"}',
     });
     await AppStore.instance.load();
     await tester.pumpWidget(const MyApp());
@@ -71,7 +73,9 @@ void main() {
     tester.view.physicalSize = const Size(1170, 2532);
     tester.view.devicePixelRatio = 3;
     addTearDown(tester.view.reset);
-    SharedPreferences.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({
+      'settings': '{"$disclaimerSettingsKey":"$disclaimerVersion"}',
+    });
     await AppStore.instance.load();
     await tester.runAsync(() => ChineseConvert.instance.ensureT2S());
     await AppLocale.instance.setLanguage(AppLocale.zhHant);

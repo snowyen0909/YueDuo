@@ -25,6 +25,7 @@ import '../store.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'cookie_page.dart';
+import 'disclaimer_page.dart';
 import 'explore_page.dart';
 import 'history_page.dart';
 import '../ui/nav_tabs.dart';
@@ -523,8 +524,8 @@ class _SettingsPageState extends State<SettingsPage> {
           GroupCard(children: [
             ListTile(
               leading: const Icon(Icons.cloud_upload_outlined),
-              title: Text(tr('備份到 iCloud 雲碟')),
-              subtitle: Text(tr('跳出「儲存到檔案」後選 iCloud 雲碟')),
+              title: Text(tr('完整備份到 iCloud 雲碟')),
+              subtitle: Text(tr('含書源、書架、登入資訊、Cookie 與設定，請勿公開分享')),
               onTap: _busy ? null : () => _fileJob(() async => await Backup.saveToFiles() ? '已儲存備份' : null),
             ),
             ListTile(
@@ -541,7 +542,7 @@ class _SettingsPageState extends State<SettingsPage> {
             SwitchListTile(
               secondary: const Icon(Icons.save_outlined),
               title: Text(tr('自動備份')),
-              subtitle: Text(tr('存到 檔案 App →「我的 iPhone」→「$appName」')),
+              subtitle: Text(tr('完整備份至 檔案 App →「我的 iPhone」→「$appName」')),
               value: store.getB('autoBackup'),
               onChanged: (v) async {
                 await store.set('autoBackup', v);
@@ -561,8 +562,8 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
             ListTile(
               leading: const Icon(Icons.backup_outlined),
-              title: Text(tr('備份到雲端')),
-              subtitle: Text(tr('書源、書架與設定')),
+              title: Text(tr('完整備份到雲端')),
+              subtitle: Text(tr('含書源、書架、登入資訊、Cookie 與設定')),
               onTap: _busy
                   ? null
                   : () => _davJob((d) async {
@@ -649,7 +650,8 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
             ListTile(
               leading: const Icon(Icons.gavel_outlined),
-              title: Text(tr('免責聲明')),
+              title: Text(tr('免責協議')),
+              subtitle: Text(tr('協議版本：$disclaimerVersion · 更新日期：$disclaimerUpdatedAt')),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => showDisclaimer(context),
             ),
@@ -791,22 +793,9 @@ class _PaletteSwatch extends StatelessWidget {
   }
 }
 
-/// 免責聲明
-const disclaimerText = '''本 App 是開源的閱讀工具，本身不提供、不儲存、也不散布任何書籍、漫畫、音訊或影片內容。
-
-・所有內容都來自使用者自行加入的書源、訂閱源或網站，內容的版權歸原作者與網站所有；書源由第三方提供，與本 App 無關。
-・請遵守所在地的法律，只閱讀你有權存取的內容，並支持正版。
-・成人或其他受限制的內容，請自行確認符合當地法規與年齡規定。
-・使用本 App 或任何書源造成的問題、損失或法律責任，由使用者自行承擔；開發者不負任何責任。
-・本 App 依 GPL-3.0 授權，按「現狀」提供，不附任何保證。''';
-
-Future<void> showDisclaimer(BuildContext context) => showDialog<void>(
-      context: context,
-      builder: (d) => AlertDialog(
-        title: Text(tr('免責聲明')),
-        content: SingleChildScrollView(child: Text(tr(disclaimerText), style: const TextStyle(height: 1.55))),
-        actions: [FilledButton(onPressed: () => Navigator.pop(d), child: Text(tr('知道了')))],
-      ),
+Future<void> showDisclaimer(BuildContext context) => Navigator.push<void>(
+      context,
+      MaterialPageRoute(builder: (_) => const DisclaimerPage(blocking: false)),
     );
 
 const _repoUrl = 'https://github.com/snowyen0909/YueDuo';

@@ -9,6 +9,7 @@ import 'package:xpath_selector_html_parser/xpath_selector_html_parser.dart';
 import '../aidoku/selector.dart';
 import '../models/book.dart';
 import '../models/book_source.dart';
+import '../services/para_comments.dart';
 import 'js_engine.dart';
 
 /// Legado 書源規則解析器（對應 Android 版 io.legado.app.model.analyzeRule.AnalyzeRule）。
@@ -726,7 +727,7 @@ class _RegexPart {
 /// 把章節 HTML 轉成段落文字。
 class HtmlFormatter {
   static String format(String html) {
-    var s = html
+    var s = ParaComments.preprocessHtml(html)
         .replaceAll(RegExp(r'<(script|style)[\s\S]*?</\1>', caseSensitive: false), '')
         .replaceAll(RegExp(r'<br\s*/?>', caseSensitive: false), '\n')
         .replaceAll(RegExp(r'</?(p|div|h\d)(\s[^>]*)?>', caseSensitive: false), '\n');
@@ -735,7 +736,7 @@ class HtmlFormatter {
         .split('\n')
         .map((l) => l.replaceAll(RegExp(r'^[\s　 ]+|[\s　 ]+$'), ''))
         .where((l) => l.isNotEmpty)
-        .map((l) => '　　$l')
+        .map((l) => ParaComments.parseCardLine(l) != null ? l : '　　$l')
         .join('\n');
   }
 }

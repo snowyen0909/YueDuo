@@ -90,6 +90,36 @@ class CookieStore {
     _save();
   }
 
+  /// 匯出所有已保存的 Cookie（供完整備份用）。
+  Map<String, Map<String, String>> exportAll() => {
+        for (final e in _jar.entries)
+          if (e.value.isNotEmpty) e.key: Map<String, String>.from(e.value),
+      };
+
+  /// 還原備份中的 Cookie；[merge] 為 true 時與既有的 Cookie 合併（備份優先）。
+  Future<void> importAll(Map raw, {bool merge = true}) async {
+    await load();
+    if (!merge) _jar.clear();
+    for (final entry in raw.entries) {
+      final domain = '${entry.key}'.trim();
+      if (domain.isEmpty) continue;
+      final v = entry.value;
+      Map<String, String> parsed = {};
+      if (v is Map) {
+        v.forEach((k, val) {
+          final ks = '$k'.trim();
+          if (ks.isNotEmpty) parsed[ks] = '$val';
+        });
+      } else if (v is String && v.isNotEmpty) {
+        parsed = parseCookieString(v);
+      }
+      if (parsed.isEmpty) continue;
+      final target = _jar.putIfAbsent(domain, () => {});
+      target.addAll(parsed);
+    }
+    await _save();
+  }
+
   /// 把伺服器回傳的 Set-Cookie 存起來。
   /// package:http 會把多個 Set-Cookie 用逗號合併成一個字串，這裡負責拆開。
   void saveResponse(String url, String? setCookieHeader) {

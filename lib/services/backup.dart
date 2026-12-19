@@ -7,33 +7,44 @@ import 'package:file_picker/file_picker.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../aidoku/aidoku_manager.dart';
+import '../engine/cookie_store.dart';
+import '../engine/kv_store.dart';
 import '../models/book.dart';
 import '../models/book_source.dart';
+import '../models/rss_source.dart';
 import '../store.dart';
-import 'replace_rules.dart';
-import 'web_reader.dart';
 import 'bookmarks.dart';
 import 'reading_stats.dart';
-import '../aidoku/aidoku_manager.dart';
-import '../models/rss_source.dart';
+import 'replace_rules.dart';
+import 'txt_toc_rules.dart';
+import 'web_reader.dart';
 
-/// 備份檔（書源、書架、設定、書籤、淨化規則、瀏覽器、訂閱源、閱讀統計、Aidoku 書源與設定）。WebDAV、iCloud 雲碟／檔案 App 共用同一種格式。
+/// 完整備份檔（書源、書架、登入資訊與書源變數、Cookie、完整設定含 WebDAV 與翻譯金鑰、
+/// 書籤、淨化規則、TXT 目錄規則、瀏覽器、訂閱源、閱讀統計、Aidoku 書源與登入設定）。
+/// WebDAV、iCloud 雲碟／檔案 App 共用同一種格式。
 class Backup {
   static Future<Map<String, dynamic>> data() async {
     final s = AppStore.instance;
+    await CookieStore.instance.load();
+    await KvStore.instance.load();
     await ReadingStats.instance.load();
+    await TxtTocRules.instance.load();
     Map<String, dynamic>? aidoku;
     try {
-      aidoku = await AidokuManager.instance.backupData();
+      aidoku = await AidokuManager.instance.backupData(includeSecrets: true);
     } catch (_) {}
     return {
       'app': 'legado_flutter',
-      'version': 2,
+      'version': 3,
       'time': DateTime.now().millisecondsSinceEpoch,
       'sources': s.sources.map((e) => e.toJson()).toList(),
       'shelf': s.shelf.map((e) => e.toJson()).toList(),
-      'settings': s.exportSettings(),
+      'settings': s.exportSettings(includeSecrets: true),
+      'cookies': CookieStore.instance.exportAll(),
+      'kv': KvStore.instance.exportAll(),
       'replaceRules': ReplaceRules.instance.rules.map((e) => e.toJson()).toList(),
+      'txtTocRules': TxtTocRules.instance.rules.map((e) => e.toJson()).toList(),
       'webData': WebBlocks.instance.toJson(),
       'bookmarks': Bookmarks.instance.all.map((e) => e.toJson()).toList(),
       'rssSources': s.rssSources.map((e) => e.toJson()).toList(),
@@ -65,8 +76,24 @@ class Backup {
         s.shelf[i] = b;
       }
     }
-    if (data['settings'] is Map) s.importSettings(Map<String, dynamic>.from(data['settings']));
+    if (data['settings'] is Map) {
+      await s.importSettings(Map<String, dynamic>.from(data['settings']), includeSecrets: true);
+    }
+    if (data['cookies'] is Map) {
+      await CookieStore.instance.importAll(data['cookies'] as Map, merge: true);
+    }
+    if (data['kv'] is Map) {
+      await KvStore.instance.importAll(
+        data['kv'] as Map,
+        merge: true,
+        skipKeys: const {'aidoku.installed', 'aidoku.repos'},
+      );
+    }
     if (data['replaceRules'] is List) await ReplaceRules.instance.import(jsonEncode(data['replaceRules']));
+    if (data['txtTocRules'] is List) {
+      await TxtTocRules.instance.load();
+      await TxtTocRules.instance.import(jsonEncode(data['txtTocRules']));
+    }
     if (data['webData'] is Map) {
       final p = await SharedPreferences.getInstance();
       await p.setString('webData', jsonEncode(data['webData']));
@@ -81,7 +108,9 @@ class Backup {
       await s.importRssSources((data['rssSources'] as List).whereType<Map>().map((m) => RssSource(Map<String, dynamic>.from(m))).toList());
     }
     if (data['readingStats'] is Map) await ReadingStats.instance.merge(data['readingStats'] as Map);
-    if (data['aidoku'] is Map) await AidokuManager.instance.restoreBackup(data['aidoku'] as Map);
+    if (data['aidoku'] is Map) {
+      await AidokuManager.instance.restoreBackup(data['aidoku'] as Map, includeSecrets: true);
+    }
     await s.saveSources();
     await s.saveShelf();
     return (sources.length, books.length);

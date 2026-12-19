@@ -5,10 +5,41 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
+import '../services/app_locale.dart';
 import '../services/deep_link.dart';
 import '../engine/analyze_url.dart';
 import '../engine/cookie_store.dart';
 import '../store.dart';
+
+/// 把 [CookieStore] 裡對應網域的 Cookie 同步到內建瀏覽器，讓段評／登入網頁直接帶入既有憑證。
+Future<void> syncCookiesToWebView(String url) async {
+  if (!BrowserPage.supported || !url.startsWith('http')) return;
+  try {
+    final uri = Uri.tryParse(url);
+    if (uri == null || uri.host.isEmpty) return;
+    final raw = CookieStore.instance.getCookie(url);
+    if (raw.isEmpty) return;
+    final cm = CookieManager.instance();
+    final webUri = WebUri(url);
+    final entries = CookieStore.parseCookieString(raw);
+    for (final e in entries.entries) {
+      await cm.setCookie(url: webUri, name: e.key, value: e.value, path: '/');
+    }
+  } catch (_) {}
+}
+
+/// 閱讀器內的段評／神評論／本章說底部彈窗瀏覽器（下滑可關閉，不中斷閱讀）。
+Future<void> showCommentSheet(BuildContext context, {required String url, String title = ''}) async {
+  await syncCookiesToWebView(url);
+  if (!context.mounted) return;
+  await showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    backgroundColor: Colors.transparent,
+    builder: (c) => _CommentBrowserSheet(url: url, title: title),
+  );
+}
 
 /// 檢查頁面是不是真人驗證頁：回傳「載入完成(1/0)」＋「還在驗證(1/0)」，例如 '10' 代表已通過
 const challengeCheckJs = '''(function(){
@@ -168,6 +199,9 @@ class _BrowserPageState extends State<BrowserPage> {
     _current = widget.url;
     BrowserPage.lastCookies = {};
     BrowserPage.lastLocalStorage = {};
+    if (widget.html == null && widget.url.startsWith('http')) {
+      syncCookiesToWebView(widget.url);
+    }
     if (widget.closeWhenPassed) _poll();
   }
 
@@ -266,6 +300,128 @@ class _BrowserPageState extends State<BrowserPage> {
           ),
         ]),
       ),
+    );
+  }
+}
+
+class _CommentBrowserSheet extends StatefulWidget {
+  final String url;
+  final String title;
+  const _CommentBrowserSheet({required this.url, required this.title});
+
+  @override
+  State<_CommentBrowserSheet> createState() => _CommentBrowserSheetState();
+}
+
+class _CommentBrowserSheetState extends State<_CommentBrowserSheet> {
+  InAppWebViewController? _web;
+  double _progress = 0;
+  String _current = '';
+  String _pageTitle = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _current = widget.url;
+  }
+
+  Future<void> _saveCookies() async {
+    if (!_current.startsWith('http')) return;
+    try {
+      final list = await CookieManager.instance().getCookies(url: WebUri(_current));
+      if (list.isNotEmpty) {
+        CookieStore.instance.setCookie(_current, list.map((c) => '${c.name}=${c.value}').join('; '));
+      }
+    } catch (_) {}
+  }
+
+  @override
+  void dispose() {
+    _saveCookies();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final h = MediaQuery.of(context).size.height * 0.82;
+    final displayTitle = widget.title.isNotEmpty
+        ? tr(widget.title)
+        : (_pageTitle.isNotEmpty ? _pageTitle : tr('段評'));
+    return Container(
+      height: h,
+      decoration: BoxDecoration(
+        color: cs.surface,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(children: [
+        const SizedBox(height: 8),
+        Container(
+          width: 36,
+          height: 4,
+          decoration: BoxDecoration(
+            color: cs.onSurfaceVariant.withValues(alpha: 0.35),
+            borderRadius: BorderRadius.circular(2),
+          ),
+        ),
+        SizedBox(
+          height: 48,
+          child: Row(children: [
+            const SizedBox(width: 16),
+            Expanded(
+              child: Text(
+                displayTitle,
+                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            IconButton(
+              tooltip: tr('重新整理'),
+              icon: const Icon(Icons.refresh, size: 20),
+              onPressed: () => _web?.reload(),
+            ),
+            IconButton(
+              tooltip: tr('全螢幕開啟'),
+              icon: const Icon(Icons.open_in_full, size: 19),
+              onPressed: () {
+                final u = _current.startsWith('http') ? _current : widget.url;
+                Navigator.pop(context);
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => BrowserPage(url: u, title: displayTitle)),
+                );
+              },
+            ),
+            IconButton(
+              tooltip: tr('關閉'),
+              icon: const Icon(Icons.close, size: 20),
+              onPressed: () => Navigator.pop(context),
+            ),
+            const SizedBox(width: 4),
+          ]),
+        ),
+        if (_progress < 1)
+          LinearProgressIndicator(value: _progress, minHeight: 2)
+        else
+          Divider(height: 1, color: cs.outlineVariant.withValues(alpha: 0.45)),
+        Expanded(
+          child: !BrowserPage.supported
+              ? Center(child: Text(tr('此平台不支援內嵌網頁')))
+              : InAppWebView(
+                  initialUrlRequest: URLRequest(url: WebUri(widget.url)),
+                  initialSettings: browserSettings(),
+                  onWebViewCreated: (c) => _web = c,
+                  onProgressChanged: (_, p) => setState(() => _progress = p / 100),
+                  onTitleChanged: (_, t) => setState(() => _pageTitle = t ?? ''),
+                  onLoadStop: (_, u) {
+                    if (u != null) _current = u.toString();
+                    _saveCookies();
+                  },
+                ),
+        ),
+      ]),
     );
   }
 }

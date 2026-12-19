@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../services/local_book.dart' show imageOfLine;
+import '../../services/para_comments.dart';
 
 /// 一頁裡的一段文字（可能是完整段落，也可能是跨頁段落的一部分）。
 class PageItem {
@@ -13,7 +14,22 @@ class PageItem {
 
   /// 插圖（整頁顯示）
   final String? image;
-  PageItem(this.text, {this.isTitle = false, this.gapAfter = 0, this.offset = -1, this.image});
+
+  /// 段落末尾的段評氣泡
+  final ParaComment? comment;
+
+  /// 獨立成行的評論卡片（神評論／本章說）
+  final ParaCommentCard? commentCard;
+
+  PageItem(
+    this.text, {
+    this.isTitle = false,
+    this.gapAfter = 0,
+    this.offset = -1,
+    this.image,
+    this.comment,
+    this.commentCard,
+  });
 }
 
 class TextPage {
@@ -81,15 +97,40 @@ List<TextPage> paginate(String title, String content, Size size, ReaderStyle sty
     pageStart = lastEnd;
   }
 
-  void addBlock(String text, TextStyle ts, StrutStyle strut, bool isTitle, double gapAfter, int offset) {
+  void addBlock(String text, TextStyle ts, StrutStyle strut, bool isTitle, double gapAfter, int offset,
+      {ParaComment? comment}) {
+    final badgeW = comment == null ? 0.0 : commentBadgeWidth(comment, style.fontSize);
+    final badgeH = comment == null ? 0.0 : commentBadgeHeight(style.fontSize);
+    final badgeSpanSize = Size(badgeW + 6, badgeH);
+
+    InlineSpan buildSpan(String s, {required bool withBadge}) {
+      if (!withBadge || comment == null) return TextSpan(text: s, style: ts);
+      return TextSpan(style: ts, children: [
+        if (s.isNotEmpty) TextSpan(text: s),
+        WidgetSpan(
+          alignment: PlaceholderAlignment.middle,
+          child: SizedBox(width: badgeSpanSize.width, height: badgeSpanSize.height),
+        ),
+      ]);
+    }
+
     final tp = TextPainter(
-      text: TextSpan(text: text, style: ts),
+      text: buildSpan(text, withBadge: comment != null),
       textDirection: TextDirection.ltr,
       strutStyle: strut,
       textScaler: TextScaler.noScaling,
-    )..layout(maxWidth: size.width);
+    );
+    if (comment != null) {
+      tp.setPlaceholderDimensions([
+        PlaceholderDimensions(size: badgeSpanSize, alignment: PlaceholderAlignment.middle),
+      ]);
+    }
+    tp.layout(maxWidth: size.width);
     final lines = tp.computeLineMetrics();
-    if (lines.isEmpty) return;
+    if (lines.isEmpty) {
+      tp.dispose();
+      return;
+    }
     // 每一行的起始字元位置
     final starts = <int>[];
     var top = 0.0;
@@ -98,13 +139,19 @@ List<TextPage> paginate(String title, String content, Size size, ReaderStyle sty
       starts.add(tp.getLineBoundary(TextPosition(offset: pos)).start);
       top += l.height;
     }
-    double measure(String frag) {
+    double measure(String frag, {required bool withBadge}) {
       final p = TextPainter(
-        text: TextSpan(text: frag, style: ts),
+        text: buildSpan(frag, withBadge: withBadge),
         textDirection: TextDirection.ltr,
         strutStyle: strut,
         textScaler: TextScaler.noScaling,
-      )..layout(maxWidth: size.width);
+      );
+      if (withBadge && comment != null) {
+        p.setPlaceholderDimensions([
+          PlaceholderDimensions(size: badgeSpanSize, alignment: PlaceholderAlignment.middle),
+        ]);
+      }
+      p.layout(maxWidth: size.width);
       final h = p.height;
       p.dispose();
       return h;
@@ -126,14 +173,16 @@ List<TextPage> paginate(String title, String content, Size size, ReaderStyle sty
       if (take == 0) take = 1; // 單行就比整頁高（極端字級），硬塞
       // 逐行加總的高度會比實際排版略小（行距的上下留白），用實際排版高度再確認一次
       late String frag;
+      late int lineStart;
       late int to;
       late bool complete;
       while (true) {
         final endLine = i + take - 1;
         complete = endLine == lines.length - 1;
-        to = complete ? text.length : starts[endLine + 1];
-        frag = text.substring(starts[i], to).trimRight();
-        h = measure(frag);
+        lineStart = starts[i].clamp(0, text.length);
+        to = complete ? text.length : starts[endLine + 1].clamp(0, text.length);
+        frag = lineStart <= to ? text.substring(lineStart, to).trimRight() : '';
+        h = measure(frag, withBadge: complete);
         if (used + h <= size.height + 0.5 || take == 1) break;
         take--;
       }
@@ -141,7 +190,13 @@ List<TextPage> paginate(String title, String content, Size size, ReaderStyle sty
         flush();
         continue;
       }
-      items.add(PageItem(frag, isTitle: isTitle, gapAfter: complete ? gapAfter : 0, offset: isTitle ? -1 : offset + starts[i]));
+      items.add(PageItem(
+        frag,
+        isTitle: isTitle,
+        gapAfter: complete ? gapAfter : 0,
+        offset: isTitle ? -1 : offset + lineStart,
+        comment: complete ? comment : null,
+      ));
       if (!isTitle) lastEnd = offset + to;
       used += h + (complete ? gapAfter : 0);
       i += take;
@@ -163,14 +218,185 @@ List<TextPage> paginate(String title, String content, Size size, ReaderStyle sty
       items.add(PageItem('', image: img, offset: offset));
       lastEnd = offset + para.length;
       flush();
+    } else if (ParaComments.parseCardLine(para) case final card?) {
+      final cardH = commentCardHeight(card);
+      if (used + cardH > size.height + 0.5 && items.isNotEmpty) {
+        flush();
+      }
+      items.add(PageItem('', commentCard: card, gapAfter: style.gap, offset: offset));
+      lastEnd = offset + para.length;
+      used += cardH + style.gap;
     } else if (para.trim().isNotEmpty) {
-      addBlock(para, style.body, style.bodyStrut, false, style.gap, offset);
+      final (clean, cmt) = ParaComments.extractInline(para);
+      if (clean.trim().isNotEmpty || cmt != null) {
+        addBlock(clean, style.body, style.bodyStrut, false, style.gap, offset, comment: cmt);
+      }
     }
     offset += para.length + 1;
   }
   flush();
   if (pages.isEmpty) pages.add(TextPage([PageItem('（本章沒有內容）')], 0, 0));
   return pages;
+}
+
+/// 段評氣泡寬度（分頁計算與實際繪製共用）
+double commentBadgeWidth(ParaComment c, double fontSize) {
+  final chars = c.displayCount.length;
+  return (fontSize * 0.9 + chars * fontSize * 0.44 + 14.0).clamp(36.0, 80.0);
+}
+
+/// 段評氣泡高度（分頁計算與實際繪製共用）
+double commentBadgeHeight(double fontSize) => (fontSize * 1.05).clamp(20.0, 32.0);
+
+/// 神評論／本章說卡片高度
+double commentCardHeight(ParaCommentCard card) => card.subtitle.isNotEmpty ? 64.0 : 48.0;
+
+/// 段落末尾的段評氣泡按鈕
+class CommentBadge extends StatelessWidget {
+  final ParaComment comment;
+  final double fontSize;
+  final Color color;
+  final VoidCallback? onPointerDown;
+  final void Function(String url, String title)? onTap;
+  const CommentBadge({
+    super.key,
+    required this.comment,
+    required this.fontSize,
+    required this.color,
+    this.onPointerDown,
+    this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final w = commentBadgeWidth(comment, fontSize);
+    final h = commentBadgeHeight(fontSize);
+    final fs = (fontSize * 0.58).clamp(10.0, 15.0);
+    return SelectionContainer.disabled(
+      child: Listener(
+        behavior: HitTestBehavior.opaque,
+        onPointerDown: (_) => onPointerDown?.call(),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => onTap?.call(comment.url, comment.title),
+          child: Padding(
+            padding: const EdgeInsets.only(left: 6),
+            child: Container(
+              width: w,
+              height: h,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: color.withValues(alpha: 0.08),
+                borderRadius: BorderRadius.circular(h / 2),
+                border: Border.all(color: color.withValues(alpha: 0.28), width: 0.9),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.chat_bubble_outline_rounded, size: fs, color: color.withValues(alpha: 0.72)),
+                  const SizedBox(width: 3),
+                  Text(
+                    comment.displayCount,
+                    maxLines: 1,
+                    style: TextStyle(
+                      inherit: false,
+                      fontSize: fs,
+                      fontWeight: FontWeight.w600,
+                      color: color.withValues(alpha: 0.8),
+                      height: 1,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 獨立成行的評論卡片（神評論／本章說）
+class CommentCardTile extends StatelessWidget {
+  final ParaCommentCard card;
+  final Color color;
+  final VoidCallback? onPointerDown;
+  final void Function(String url, String title)? onTap;
+  const CommentCardTile({
+    super.key,
+    required this.card,
+    required this.color,
+    this.onPointerDown,
+    this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isReview = card.title.contains('本章') || card.url.contains('get_review');
+    final label = card.title == '段评' || card.title == '段評' ? '查看神評論' : card.title;
+    final h = commentCardHeight(card);
+    return SelectionContainer.disabled(
+      child: Listener(
+        behavior: HitTestBehavior.opaque,
+        onPointerDown: (_) => onPointerDown?.call(),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => onTap?.call(card.url, card.title),
+          child: Container(
+            height: h,
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            decoration: BoxDecoration(
+              color: color.withValues(alpha: 0.07),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: color.withValues(alpha: 0.2)),
+            ),
+            child: Row(children: [
+              Icon(
+                isReview ? Icons.forum_outlined : Icons.auto_awesome_outlined,
+                size: 19,
+                color: color.withValues(alpha: 0.78),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        inherit: false,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        color: color.withValues(alpha: 0.88),
+                      ),
+                    ),
+                    if (card.subtitle.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 2),
+                        child: Text(
+                          card.subtitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            inherit: false,
+                            fontSize: 12,
+                            color: color.withValues(alpha: 0.62),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              Icon(Icons.chevron_right, size: 18, color: color.withValues(alpha: 0.55)),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 /// 畫出一頁
@@ -184,7 +410,21 @@ class PageView2 extends StatelessWidget {
 
   /// 插圖位址 → 圖片
   final ImageProvider? Function(String src)? image;
-  const PageView2({super.key, required this.page, required this.style, this.highlight, this.highlightColor, this.image});
+
+  /// 點擊段評／神評論／本章說時的回呼
+  final void Function(String url, String title)? onCommentTap;
+  final VoidCallback? onCommentPointerDown;
+
+  const PageView2({
+    super.key,
+    required this.page,
+    required this.style,
+    this.highlight,
+    this.highlightColor,
+    this.image,
+    this.onCommentTap,
+    this.onCommentPointerDown,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -207,17 +447,44 @@ class PageView2 extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         for (var i = 0; i < page.items.length; i++) ...[
-          Text.rich(
-            highlightSpan(page.items[i].text, page.items[i].offset, highlight, highlightColor),
-            style: page.items[i].isTitle ? style.title : style.body,
-            strutStyle: page.items[i].isTitle ? style.titleStrut : style.bodyStrut,
-            textScaler: TextScaler.noScaling,
-          ),
+          if (page.items[i].commentCard case final card?)
+            CommentCardTile(
+              card: card,
+              color: style.color,
+              onPointerDown: onCommentPointerDown,
+              onTap: onCommentTap,
+            )
+          else
+            Text.rich(
+              _itemSpan(page.items[i]),
+              style: page.items[i].isTitle ? style.title : style.body,
+              strutStyle: page.items[i].isTitle ? style.titleStrut : style.bodyStrut,
+              textScaler: TextScaler.noScaling,
+            ),
           // 頁尾最後一段後面的段距不用畫（分頁時允許它超出頁面）
           if (page.items[i].gapAfter > 0 && i < page.items.length - 1) SizedBox(height: page.items[i].gapAfter),
         ],
       ],
     );
+  }
+
+  InlineSpan _itemSpan(PageItem item) {
+    final base = highlightSpan(item.text, item.offset, highlight, highlightColor);
+    final cmt = item.comment;
+    if (cmt == null) return base;
+    return TextSpan(children: [
+      if (item.text.isNotEmpty) base,
+      WidgetSpan(
+        alignment: PlaceholderAlignment.middle,
+        child: CommentBadge(
+          comment: cmt,
+          fontSize: style.fontSize,
+          color: style.color,
+          onPointerDown: onCommentPointerDown,
+          onTap: onCommentTap,
+        ),
+      ),
+    ]);
   }
 }
 

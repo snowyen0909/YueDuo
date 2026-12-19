@@ -9,6 +9,7 @@ import 'package:flutter/foundation.dart';
 import '../models/book.dart';
 import '../services/chapter_loader.dart';
 import '../services/debug_log.dart';
+import '../services/para_comments.dart';
 import '../services/reading_stats.dart';
 import '../store.dart';
 import 'reader_speaker.dart';
@@ -71,7 +72,9 @@ class ReadAloud extends ChangeNotifier {
 
   /// 線上神經語音（Edge／Azure）按整句切，離線與系統語音到逗號就切
   static List<(int, String)> split(String text) =>
-      sentenceRanges(text, minLen: _online ? 12 : 4, splitComma: !_online).where((r) => !r.$2.trimLeft().startsWith('<img')).toList();
+      sentenceRanges(ParaComments.maskForTts(text), minLen: _online ? 12 : 4, splitComma: !_online)
+          .where((r) => !r.$2.trimLeft().startsWith('<img'))
+          .toList();
 
   // ───────────────────────── 控制 ─────────────────────────
 

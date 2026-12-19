@@ -85,15 +85,30 @@ class AppStore extends ChangeNotifier {
 
   Future<void> setFontSize(double v) => set('fontSize', v);
 
-  Map<String, dynamic> exportSettings() =>
-      Map.of(settings)..remove('webdavPass');
+  Map<String, dynamic> exportSettings({bool includeSecrets = false}) {
+    final m = Map<String, dynamic>.from(settings)..remove('_');
+    if (!includeSecrets) m.remove('webdavPass');
+    return m;
+  }
 
-  void importSettings(Map<String, dynamic> m) {
-    m.remove('webdavPass');
-    m.remove('webdavUrl');
-    m.remove('webdavUser');
-    settings.addAll(m);
-    set('_', null);
+  Future<void> importSettings(Map<String, dynamic> m, {bool includeSecrets = false}) async {
+    final copy = Map<String, dynamic>.from(m)..remove('_');
+    if (!includeSecrets) {
+      copy.remove('webdavPass');
+      copy.remove('webdavUrl');
+      copy.remove('webdavUser');
+    } else {
+      // 舊版備份若不含 WebDAV 憑證（或為空），不要把本機已設好的 WebDAV 蓋掉
+      for (final k in const ['webdavUrl', 'webdavUser', 'webdavPass']) {
+        if ('${copy[k] ?? ''}'.isEmpty && getS(k).isNotEmpty) {
+          copy.remove(k);
+        }
+      }
+    }
+    settings.addAll(copy);
+    notifyListeners();
+    final p = await SharedPreferences.getInstance();
+    await p.setString('settings', jsonEncode(settings));
   }
 
   Future<void> load() async {
