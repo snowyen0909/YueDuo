@@ -345,6 +345,7 @@ class _MangaPageState extends State<MangaPage> with WidgetsBindingObserver {
   @override
   void dispose() {
     MangaTranslationService.instance.cancelChapter();
+    LocalMangaModels.instance.unloadOcr();
     LocalMangaModels.instance.unloadLlm();
     WidgetsBinding.instance.removeObserver(this);
     _saveProgressNow();

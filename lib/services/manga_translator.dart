@@ -302,10 +302,10 @@ class MangaTranslateConfig {
     return 'free';
   }
 
-  /// 來源語言：'auto' | 'ja' | 'zh' | 'en' | 'ko' | 'latin' | 'cyrillic' | 'th'
+  /// 來源語言：'auto' | 'ja' | 'ko' | 'en'
   static String get sourceLang {
     final v = _s.getS('mangaTransSrc');
-    return const {'auto', 'ja', 'zh', 'en', 'ko', 'latin', 'cyrillic', 'th'}.contains(v) ? v : 'auto';
+    return const {'auto', 'ja', 'ko', 'en'}.contains(v) ? v : 'auto';
   }
 
   /// 目標語言：'auto'（跟隨 App 語言）| 'zh_Hant' | 'zh_Hans'
@@ -368,45 +368,21 @@ class MangaTranslateConfig {
   /// 自動將 AI 回傳的新專有名詞（names）寫入本書名詞表
   static bool get autoGlossary => _s.get<bool?>('mangaAutoGlossary') ?? true;
 
-  /// 文字消除模式：'stroke'（智慧消除）| 'bubble'（氣泡覆蓋）| 'none'（不消除）
-  static String get inpaintMode {
-    final v = _s.getS('mangaInpaintMode');
-    return (v == 'bubble' || v == 'none') ? v : 'stroke';
-  }
-
-  /// 僅翻譯對白氣泡（搭配 RT-DETR INT8 增強模型過濾背景字與擬聲詞）
-  static bool get dialogueOnly => _s.get<bool?>('mangaDialogueOnly') ?? false;
-
-  /// 預翻譯每次請求合併頁數（1..4）
-  static int get mergePages => (_s.get<int?>('mangaMergePages') ?? 1).clamp(1, 4);
-
-  /// OCR 並行數（0 = 自動，1..4）
-  static int get ocrConcurrency => (_s.get<int?>('mangaOcrThreads') ?? 0).clamp(0, 4);
-
-  /// 圖片下載並發數（1..6，預設 3）
-  static int get imgConcurrency => (_s.get<int?>('mangaImgConcurrency') ?? 3).clamp(1, 6);
-
-  /// 翻譯請求並發數（1..4，預設 2）
-  static int get transConcurrency => (_s.get<int?>('mangaTransConcurrency') ?? 2).clamp(1, 4);
-
   static bool get autoPreload => _s.get<bool?>('mangaTransPreload') ?? true;
 
   static String get engineTag {
     if (ocrEngine == 'vlm') return 'vlm:$llmModel';
-    final oTag = ocrEngine == 'manga_ocr'
-        ? 'onnx:${LocalMangaModels.selectedDetectorId}:${dialogueOnly ? 'dlg' : 'all'}'
-        : 'vision';
     final tTag = switch (translatorEngine) {
       'llm' => 'llm:${TranslationProviderStore.activeId}:$llmModel',
       'local_llm' => 'local:${LocalMangaModels.selectedLlmId}',
       _ => 'free',
     };
-    return '$oTag+$tTag';
+    return '$ocrEngine+$tTag';
   }
 
   static String summaryLabel() {
     if (ocrEngine == 'vlm') return 'VLM 看圖';
-    final o = ocrEngine == 'manga_ocr' ? '離線 ONNX OCR' : 'iOS Vision OCR';
+    final o = ocrEngine == 'manga_ocr' ? '日漫離線 OCR' : 'iOS Vision OCR';
     final t = switch (translatorEngine) {
       'local_llm' => '本機模型',
       'llm' => TranslationProviderStore.active.kind == 'openai' ? TranslationProviderStore.active.name : '自訂 AI',
@@ -1246,13 +1222,7 @@ class MangaTranslationService extends ChangeNotifier {
         final srcLang = MangaTranslateConfig.sourceLang;
         final List<({String text, double x, double y, double w, double h, bool vertical})> merged;
         if (MangaTranslateConfig.ocrEngine == 'manga_ocr') {
-          merged = await LocalMangaModels.instance.runOfflineMangaOcr(
-            rgba,
-            imgW,
-            imgH,
-            sourceLang: srcLang,
-            dialogueOnly: MangaTranslateConfig.dialogueOnly,
-          );
+          merged = await LocalMangaModels.instance.runOfflineMangaOcr(rgba, imgW, imgH);
         } else {
           final png = await _encodeScaledPng(image, maxSide: 1600);
           final rawBoxes = await _runVisionOcr(png, srcLang);
@@ -1337,7 +1307,7 @@ class MangaTranslationService extends ChangeNotifier {
     }
   }
 
-  /// 整話背景預翻譯（依「圖片下載並發數」與「翻譯請求並發數」並行預載與翻譯）
+  /// 整話背景預翻譯（逐頁依序執行，避免記憶體與 API 突刺）
   Future<void> translateChapter({
     required String bookUrl,
     required List<(String url, ImageProvider provider)> pages,
@@ -1346,33 +1316,14 @@ class MangaTranslationService extends ChangeNotifier {
     final id = ++_chapterJobId;
     chapterProgress.value = (0, pages.length);
     var done = 0;
-    var nextIdx = 0;
-
-    // 本機 GGUF 單執行緒序列跑，雲端／Google 翻譯依設定並發
-    final workers = MangaTranslateConfig.translatorEngine == 'local_llm'
-        ? 1
-        : MangaTranslateConfig.transConcurrency.clamp(1, pages.length);
-    final prefetchAhead = MangaTranslateConfig.imgConcurrency;
-
-    Future<void> worker() async {
-      while (_chapterJobId == id) {
-        final idx = nextIdx++;
-        if (idx >= pages.length) break;
-        // 提前非同步預抓後面的圖片進入 ImageCache
-        final preIdx = idx + prefetchAhead;
-        if (preIdx < pages.length) {
-          resolveUiImage(pages[preIdx].$2).then((img) => img.dispose()).catchError((_) {});
-        }
-        final (url, provider) = pages[idx];
-        try {
-          await translatePage(bookUrl: bookUrl, pageUrl: url, provider: provider);
-        } catch (_) {}
-        done++;
-        if (_chapterJobId == id) chapterProgress.value = (done, pages.length);
-      }
+    for (final (url, provider) in pages) {
+      if (_chapterJobId != id) break;
+      try {
+        await translatePage(bookUrl: bookUrl, pageUrl: url, provider: provider);
+      } catch (_) {}
+      done++;
+      if (_chapterJobId == id) chapterProgress.value = (done, pages.length);
     }
-
-    await Future.wait([for (var w = 0; w < workers; w++) worker()]);
     if (_chapterJobId == id) chapterProgress.value = null;
   }
 
