@@ -214,11 +214,11 @@ class MangaTranslateConfig {
 
   static String summaryLabel() {
     if (ocrEngine == 'vlm') return 'VLM 看圖';
-    final o = ocrEngine == 'manga_ocr' ? '離線日漫 OCR' : '系統 OCR';
+    final o = ocrEngine == 'manga_ocr' ? '日漫離線 OCR' : '系統 OCR';
     final t = switch (translatorEngine) {
-      'local_llm' => '本機離線 AI',
+      'local_llm' => '本機模型',
       'llm' => '自訂 AI',
-      _ => '免費翻譯',
+      _ => 'Google 翻譯',
     };
     return '$o + $t';
   }
@@ -397,7 +397,8 @@ List<({String text, double x, double y, double w, double h, bool vertical})> mer
 class MangaTextTranslator {
   static http.Client client = http.Client();
 
-  /// 免費 Google 翻譯（免 API Key）：先用編號標記合併成單一請求，失敗再逐句退回
+  /// Google 翻譯（免 Key，使用 dict-chrome-ex /translate_a/t POST 批次端點）：
+  /// 單次請求以多個 `q=` 欄位送出整頁氣泡，回傳嚴格 1:1 對應陣列，不靠分隔符、不錯位。
   static Future<List<String>> translateFree(
     List<String> texts, {
     required String sourceLang,
@@ -407,40 +408,97 @@ class MangaTextTranslator {
     final sl = sourceLang == 'auto' ? 'auto' : sourceLang;
     final tl = targetLang == 'zh_Hans' ? 'zh-CN' : 'zh-TW';
 
-    Future<String> callOne(String q) async {
-      final uri = Uri.https('translate.googleapis.com', '/translate_a/single', {
-        'client': 'gtx',
-        'sl': sl,
-        'tl': tl,
-        'dt': 't',
-        'q': q,
-      });
-      final resp = await client.get(uri, headers: {'User-Agent': 'Mozilla/5.0'}).timeout(const Duration(seconds: 20));
-      if (resp.statusCode != 200) throw HttpException('免費翻譯失敗：HTTP ${resp.statusCode}');
-      final data = jsonDecode(utf8.decode(resp.bodyBytes));
-      if (data is! List || data.isEmpty || data[0] is! List) return q;
-      final sb = StringBuffer();
-      for (final seg in data[0] as List) {
-        if (seg is List && seg.isNotEmpty && seg[0] is String) sb.write(seg[0]);
-      }
-      return sb.toString().trim();
-    }
-
-    if (texts.length == 1) {
-      return [await callOne(texts.first)];
-    }
-    // 批次合併（以罕見編號分隔，節省請求數避免 429）
-    final packed = [for (var i = 0; i < texts.length; i++) '[[${i + 1}]] ${texts[i]}'].join('\n');
-    try {
-      final res = await callOne(packed);
-      final parsed = _parseNumberedBatch(res, texts.length);
-      if (parsed != null) return parsed;
-    } catch (_) {}
-
-    // 退回逐句翻譯
-    final out = <String>[];
+    // 分塊上限（避免單次請求過大失敗整頁）
+    final chunks = <List<String>>[];
+    var cur = <String>[];
+    var chars = 0;
     for (final t in texts) {
-      out.add(await callOne(t));
+      if (cur.isNotEmpty && (cur.length >= 64 || chars + t.length > 6000)) {
+        chunks.add(cur);
+        cur = <String>[];
+        chars = 0;
+      }
+      cur.add(t);
+      chars += t.length;
+    }
+    if (cur.isNotEmpty) chunks.add(cur);
+
+    final out = <String>[];
+    for (final chunk in chunks) {
+      out.addAll(await _googleBatchChunk(chunk, sl: sl, tl: tl));
+    }
+    if (out.length != texts.length) {
+      throw Exception('Google 翻譯回傳筆數不符（${out.length}/${texts.length}）');
+    }
+    return out;
+  }
+
+  static Future<List<String>> _googleBatchChunk(
+    List<String> chunk, {
+    required String sl,
+    required String tl,
+  }) async {
+    final uri = Uri.https('translate.googleapis.com', '/translate_a/t', {
+      'client': 'dict-chrome-ex',
+      'sl': sl,
+      'tl': tl,
+    });
+    final formBody = [for (final t in chunk) 'q=${Uri.encodeQueryComponent(t)}'].join('&');
+    Object? lastErr;
+    for (var attempt = 0; attempt < 3; attempt++) {
+      try {
+        final resp = await client
+            .post(
+              uri,
+              headers: const {
+                'Content-Type': 'application/x-www-form-urlencoded; charset=utf-8',
+                'User-Agent': 'Mozilla/5.0',
+              },
+              body: formBody,
+            )
+            .timeout(const Duration(seconds: 25));
+        if (resp.statusCode == 200) {
+          final parsed = parseGoogleBatchResponse(utf8.decode(resp.bodyBytes), chunk.length);
+          if (parsed != null) return parsed;
+          throw const FormatException('Google 翻譯回傳格式不符');
+        }
+        lastErr = HttpException('Google 翻譯失敗：HTTP ${resp.statusCode}');
+        if (resp.statusCode != 429 && resp.statusCode < 500) break;
+      } catch (e) {
+        lastErr = e;
+      }
+      if (attempt < 2) {
+        await Future.delayed(Duration(milliseconds: 500 * (attempt + 1)));
+      }
+    }
+    throw lastErr ?? Exception('Google 翻譯失敗');
+  }
+
+  /// 解析 Google `/translate_a/t` 回傳：支援 `["譯文1", ...]` 與 `[["譯文1","ja"], ...]` 兩種格式
+  static List<String>? parseGoogleBatchResponse(String raw, int expected) {
+    final decoded = jsonDecode(raw);
+    if (decoded is! List) return null;
+    // 單筆請求且 sl=auto 時可能回傳 [["譯文", "ja"]] 或 ["譯文", "ja"]
+    if (expected == 1) {
+      if (decoded.length == 1 && decoded[0] is String) return [(decoded[0] as String).trim()];
+      if (decoded.length == 1 && decoded[0] is List && (decoded[0] as List).isNotEmpty && (decoded[0] as List)[0] is String) {
+        return [((decoded[0] as List)[0] as String).trim()];
+      }
+      if (decoded.length == 2 && decoded[0] is String && decoded[1] is String) {
+        return [(decoded[0] as String).trim()];
+      }
+      return null;
+    }
+    if (decoded.length != expected) return null;
+    final out = <String>[];
+    for (final item in decoded) {
+      if (item is String) {
+        out.add(item.trim());
+      } else if (item is List && item.isNotEmpty && item[0] is String) {
+        out.add((item[0] as String).trim());
+      } else {
+        return null;
+      }
     }
     return out;
   }
@@ -572,20 +630,6 @@ class MangaTextTranslator {
     if (b.isEmpty) return '';
     if (b.endsWith('/chat/completions')) return b;
     return '$b/chat/completions';
-  }
-
-  static List<String>? _parseNumberedBatch(String text, int expected) {
-    final matches = RegExp(r'\[\[\s*(\d+)\s*\]\]').allMatches(text).toList();
-    if (matches.length != expected) return null;
-    final out = List<String>.filled(expected, '');
-    for (var i = 0; i < matches.length; i++) {
-      final idx = (int.tryParse(matches[i].group(1)!) ?? 0) - 1;
-      if (idx < 0 || idx >= expected) return null;
-      final start = matches[i].end;
-      final end = i + 1 < matches.length ? matches[i + 1].start : text.length;
-      out[idx] = text.substring(start, end).trim();
-    }
-    return out;
   }
 
   static List<String>? _parseJsonStringList(String raw, int expected) {

@@ -128,18 +128,21 @@ void main() {
     expect(PdfModeStore.isMangaMode('local://pdf/1'), isFalse);
   });
 
-  test('MangaTextTranslator.translateFree：單次請求批次翻譯並還原編號', () async {
+  test('MangaTextTranslator.translateFree：使用 Google /translate_a/t POST 批次 1:1 對應翻譯', () async {
     final prev = MangaTextTranslator.client;
     var calls = 0;
     MangaTextTranslator.client = MockClient((req) async {
       calls++;
+      expect(req.method, 'POST');
       expect(req.url.host, 'translate.googleapis.com');
+      expect(req.url.path, '/translate_a/t');
+      expect(req.url.queryParameters['client'], 'dict-chrome-ex');
       expect(req.url.queryParameters['tl'], 'zh-TW');
+      expect(req.body, contains('q=${Uri.encodeQueryComponent('こんにちは')}'));
+      expect(req.body, contains('q=${Uri.encodeQueryComponent('さようなら')}'));
       final body = jsonEncode([
-        [
-          ['[[1]] 你好\n', '[[1]] こんにちは\n'],
-          ['[[2]] 再見', '[[2]] さようなら'],
-        ],
+        ['你好', 'ja'],
+        ['再見', 'ja'],
       ]);
       return http.Response.bytes(utf8.encode(body), 200);
     });
@@ -152,6 +155,8 @@ void main() {
     );
     expect(calls, 1);
     expect(out, ['你好', '再見']);
+    expect(MangaTextTranslator.parseGoogleBatchResponse('["你好","ja"]', 1), ['你好']);
+    expect(MangaTextTranslator.parseGoogleBatchResponse('["譯文1","譯文2"]', 2), ['譯文1', '譯文2']);
   });
 
   test('MangaTextTranslator.translateLlm：帶入名詞表並解析 Markdown JSON 陣列', () async {
@@ -197,8 +202,8 @@ void main() {
     expect(res[0].vertical, isTrue);
   });
 
-  testWidgets('MangaTranslateSettingsPage：三層引擎、離線模型清單與名詞表', (tester) async {
-    tester.view.physicalSize = const Size(1200, 6000);
+  testWidgets('MangaTranslateSettingsPage：分層主頁、翻譯服務子頁、離線模型子頁與名詞表', (tester) async {
+    tester.view.physicalSize = const Size(1170, 2532);
     tester.view.devicePixelRatio = 3;
     addTearDown(tester.view.reset);
     SharedPreferences.setMockInitialValues({});
@@ -212,41 +217,48 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('日漫離線'), findsOneWidget);
-    expect(find.text('系統 OCR'), findsOneWidget);
-    expect(find.text('VLM 看圖'), findsOneWidget);
-    expect(find.text('本機模型'), findsOneWidget);
-    expect(find.text('免費翻譯'), findsOneWidget);
-    expect(find.text('自訂 AI'), findsOneWidget);
-    expect(find.text('日漫離線 OCR 模型包'), findsOneWidget);
-    expect(find.text('Qwen3 0.6B（輕量多語）'), findsOneWidget);
-    expect(find.text('Sakura 1.5B（日漫專精）'), findsOneWidget);
-    expect(find.text('測試連線'), findsNothing);
+    // 主頁保持乾淨分組列
+    expect(find.text('辨識方式'), findsOneWidget);
+    expect(find.text('翻譯服務'), findsOneWidget);
+    expect(find.text('Google 翻譯'), findsOneWidget);
+    expect(find.text('離線模型管理'), findsOneWidget);
+    expect(find.text('來源語言'), findsOneWidget);
+    expect(find.text('目標語言'), findsOneWidget);
+    expect(find.text('本書名詞表'), findsOneWidget);
 
-    // 切到本機模型
-    await tester.tap(find.text('本機模型'));
+    // 進入「翻譯服務」子頁：切換本機離線模型與自訂 AI
+    await tester.tap(find.text('翻譯服務'));
+    await tester.pumpAndSettle();
+    expect(find.text('Google 翻譯'), findsOneWidget);
+    expect(find.text('本機離線模型'), findsOneWidget);
+    expect(find.text('自訂 AI'), findsOneWidget);
+
+    await tester.tap(find.text('本機離線模型'));
     await tester.pumpAndSettle();
     expect(MangaTranslateConfig.translatorEngine, 'local_llm');
-    expect(find.text('測試連線'), findsNothing);
 
-    // 切到自訂 AI，顯示 API 設定與測試連線按鈕
     await tester.tap(find.text('自訂 AI'));
     await tester.pumpAndSettle();
     expect(MangaTranslateConfig.translatorEngine, 'llm');
     expect(find.text('DeepSeek'), findsOneWidget);
-    expect(find.text('測試連線'), findsOneWidget);
 
-    // 切到 VLM 看圖，隱藏第二層翻譯引擎切換但保留 AI 模型設定
-    await tester.tap(find.text('VLM 看圖'));
+    await tester.tap(find.byType(BackButton));
     await tester.pumpAndSettle();
-    expect(MangaTranslateConfig.ocrEngine, 'vlm');
-    expect(find.text('免費翻譯'), findsNothing);
-    expect(find.text('測試連線'), findsOneWidget);
 
-    // 儲存並讀取名詞表
+    // 進入「離線模型管理」子頁：檢查 OCR 與 GGUF 模型清單
+    await tester.tap(find.text('離線模型管理'));
+    await tester.pumpAndSettle();
+    expect(find.text('日漫離線 OCR 模型包'), findsOneWidget);
+    expect(find.text('Qwen3 0.6B（輕量多語）'), findsOneWidget);
+    expect(find.text('Sakura 1.5B（日漫專精）'), findsOneWidget);
+
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+
+    // 儲存並驗證名詞表
     await MangaTranslationService.instance.saveGlossary('https://manga.test/1', {'フリーレン': '芙莉蓮'});
     await tester.pumpAndSettle();
-    expect(MangaTranslationService.instance.glossaryOf('https://manga.test/1')['フリーレン'], '芙莉蓮');
+    expect(find.text('1 條'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }
