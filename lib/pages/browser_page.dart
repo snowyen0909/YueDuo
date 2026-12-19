@@ -459,75 +459,84 @@ class _CommentBrowserSheetState extends State<_CommentBrowserSheet> {
         Expanded(
           child: !BrowserPage.supported
               ? Center(child: Text(tr('此平台不支援內嵌網頁')))
-              : Stack(children: [
-                  InAppWebView(
-                    initialUrlRequest: _initialRequest(),
-                    initialSettings: browserSettings(),
-                    onWebViewCreated: (c) => _web = c,
-                    onLoadStart: (_, u) {
-                      if (u != null) _current = u.toString();
-                      if (mounted) {
-                        setState(() {
-                          _loading = true;
-                          _error = null;
-                        });
-                      }
-                    },
-                    onProgressChanged: (_, p) {
-                      if (mounted) {
-                        setState(() {
-                          _progress = p / 100;
-                          if (p >= 100) _loading = false;
-                        });
-                      }
-                    },
-                    onTitleChanged: (_, t) {
-                      if (mounted) setState(() => _pageTitle = t ?? '');
-                    },
-                    onLoadStop: (_, u) {
-                      if (u != null) _current = u.toString();
-                      if (mounted) setState(() => _loading = false);
-                      _saveCookies();
-                    },
-                    onReceivedError: (_, req, err) {
-                      if (req.isForMainFrame == true && mounted) {
-                        DebugLog.add('段評', '載入失敗：${err.description}');
-                        setState(() {
-                          _loading = false;
-                          _error = err.description.isNotEmpty ? err.description : '無法載入評論頁面';
-                        });
-                      }
-                    },
-                    onReceivedHttpError: (_, req, resp) {
-                      if (req.isForMainFrame == true && (resp.statusCode ?? 0) >= 400 && mounted) {
-                        DebugLog.add('段評', 'HTTP ${resp.statusCode}：${req.url}');
-                        setState(() {
-                          _loading = false;
-                          _error = '伺服器回應 HTTP ${resp.statusCode}';
-                        });
-                      }
-                    },
-                  ),
-                  if (_error != null)
-                    Container(
-                      color: cs.surface,
-                      alignment: Alignment.center,
-                      padding: const EdgeInsets.all(24),
-                      child: Column(mainAxisSize: MainAxisSize.min, children: [
-                        Icon(Icons.cloud_off_outlined, size: 40, color: cs.onSurfaceVariant),
-                        const SizedBox(height: 10),
-                        Text(tr('評論載入失敗'), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
-                        const SizedBox(height: 6),
-                        Text(_error!, textAlign: TextAlign.center, style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant)),
-                        const SizedBox(height: 16),
-                        FilledButton.icon(
-                          onPressed: _reload,
-                          icon: const Icon(Icons.refresh, size: 18),
-                          label: Text(tr('重試')),
+              : LayoutBuilder(
+                  builder: (_, constraints) => SizedBox(
+                    width: constraints.maxWidth,
+                    height: constraints.maxHeight,
+                    child: Stack(children: [
+                      InAppWebView(
+                        initialUrlRequest: _initialRequest(),
+                        initialSettings: browserSettings(userAgent: AnalyzeUrl.defaultUA)
+                          ..useShouldOverrideUrlLoading = false
+                          ..transparentBackground = true,
+                        shouldOverrideUrlLoading: (_, __) async => NavigationActionPolicy.ALLOW,
+                        onWebViewCreated: (c) => _web = c,
+                        onLoadStart: (_, u) {
+                          if (u != null) _current = u.toString();
+                          if (mounted) {
+                            setState(() {
+                              _loading = true;
+                              _error = null;
+                            });
+                          }
+                        },
+                        onProgressChanged: (_, p) {
+                          if (mounted) {
+                            setState(() {
+                              _progress = p / 100;
+                              if (p >= 100) _loading = false;
+                            });
+                          }
+                        },
+                        onTitleChanged: (_, t) {
+                          if (mounted) setState(() => _pageTitle = t ?? '');
+                        },
+                        onLoadStop: (_, u) {
+                          if (u != null) _current = u.toString();
+                          if (mounted) setState(() => _loading = false);
+                          _saveCookies();
+                        },
+                        onReceivedError: (_, req, err) {
+                          if (req.isForMainFrame == true && mounted) {
+                            DebugLog.add('段評', '載入失敗：${err.description}');
+                            setState(() {
+                              _loading = false;
+                              _error = err.description.isNotEmpty ? err.description : '無法載入評論頁面';
+                            });
+                          }
+                        },
+                        onReceivedHttpError: (_, req, resp) {
+                          if (req.isForMainFrame == true && (resp.statusCode ?? 0) >= 400 && mounted) {
+                            DebugLog.add('段評', 'HTTP ${resp.statusCode}：${req.url}');
+                            setState(() {
+                              _loading = false;
+                              _error = '伺服器回應 HTTP ${resp.statusCode}';
+                            });
+                          }
+                        },
+                      ),
+                      if (_error != null)
+                        Container(
+                          color: cs.surface,
+                          alignment: Alignment.center,
+                          padding: const EdgeInsets.all(24),
+                          child: Column(mainAxisSize: MainAxisSize.min, children: [
+                            Icon(Icons.cloud_off_outlined, size: 40, color: cs.onSurfaceVariant),
+                            const SizedBox(height: 10),
+                            Text(tr('評論載入失敗'), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+                            const SizedBox(height: 6),
+                            Text(_error!, textAlign: TextAlign.center, style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant)),
+                            const SizedBox(height: 16),
+                            FilledButton.icon(
+                              onPressed: _reload,
+                              icon: const Icon(Icons.refresh, size: 18),
+                              label: Text(tr('重試')),
+                            ),
+                          ]),
                         ),
-                      ]),
-                    ),
-                ]),
+                    ]),
+                  ),
+                ),
         ),
       ]),
     );

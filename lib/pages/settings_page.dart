@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../services/app_locale.dart';
 import '../services/backup.dart';
@@ -630,12 +631,7 @@ class _SettingsPageState extends State<SettingsPage> {
               title: Text(tr('$appName（$appEnglishName）')),
               subtitle: Text(tr('相容 Legado 與 Aidoku 書源 · GPL-3.0')),
               trailing: const Icon(Icons.open_in_new, size: 18),
-              onTap: () => Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (_) => BrowserPage(url: _repoUrl, title: tr('$appName（$appEnglishName）')),
-                ),
-              ),
+              onTap: () => _openExternalRepo(context),
             ),
             ListTile(
               leading: const Icon(Icons.new_releases_outlined),
@@ -807,6 +803,19 @@ Future<void> showDisclaimer(BuildContext context) => Navigator.push<void>(
     );
 
 const _repoUrl = 'https://github.com/snowyen0909/YueDuo';
+
+Future<void> _openExternalRepo(BuildContext context) async {
+  try {
+    final ok = await launchUrl(Uri.parse(_repoUrl), mode: LaunchMode.externalApplication);
+    if (ok) return;
+  } catch (_) {}
+  if (context.mounted) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => BrowserPage(url: _repoUrl, title: tr('$appName（$appEnglishName）'))),
+    );
+  }
+}
 
 Future<void> showCredits(BuildContext context) => showDialog<void>(
       context: context,
