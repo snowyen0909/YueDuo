@@ -5,6 +5,8 @@ import '../services/app_locale.dart';
 import '../services/backup.dart';
 import '../services/cover_cache.dart';
 import '../services/custom_fonts.dart';
+import '../services/manga_translator.dart';
+import 'manga_translate_settings_page.dart';
 import '../tts/offline_voices.dart';
 import 'downloads_page.dart';
 import 'stats_page.dart';
@@ -127,8 +129,10 @@ class _SettingsPageState extends State<SettingsPage> {
                 () => _sub('外觀與配色', _appearance)),
             _row(Icons.font_download_outlined, '字體設定', _fontSummary(),
                 () => _sub('字體設定', _fontSettings)),
-            _row(Icons.translate_outlined, '介面語言', AppLocale.isSimplified ? '簡體中文' : '繁體中文',
+            _row(Icons.translate_outlined, '介面語言', AppLocale.displayLabel,
                 _pickLanguage),
+            _row(Icons.auto_fix_high_outlined, '漫畫翻譯', MangaTranslateConfig.summaryLabel(),
+                () => Navigator.push(context, MaterialPageRoute(builder: (_) => const MangaTranslateSettingsPage()))),
             _row(Icons.headphones_outlined, '朗讀聲音', _voiceName(),
                 () => Navigator.push(context, MaterialPageRoute(builder: (_) => const TtsVoicesPage()))),
             _row(Icons.notes, '淨化規則', '${ReplaceRules.instance.rules.where((r) => r.isEnabled).length} 條',
@@ -231,29 +235,25 @@ class _SettingsPageState extends State<SettingsPage> {
     await showModalBottomSheet<void>(
       context: context,
       builder: (c) {
-        final isHans = AppLocale.isSimplified;
+        final cur = AppLocale.code;
+        final primary = Theme.of(c).colorScheme.primary;
+        Widget item(String value, String label) {
+          final sel = cur == value;
+          return ListTile(
+            leading: Icon(sel ? Icons.radio_button_checked : Icons.radio_button_unchecked, color: sel ? primary : null),
+            title: Text(label),
+            onTap: () async {
+              Navigator.pop(c);
+              await AppLocale.instance.setLanguage(value);
+            },
+          );
+        }
+
         return SafeArea(
           child: Column(mainAxisSize: MainAxisSize.min, children: [
-            ListTile(
-              leading: Icon(isHans ? Icons.radio_button_unchecked : Icons.radio_button_checked,
-                  color: !isHans ? Theme.of(c).colorScheme.primary : null),
-              title: const Text('繁體中文'),
-              subtitle: const Text('台灣用字'),
-              onTap: () async {
-                Navigator.pop(c);
-                await AppLocale.instance.setLanguage(AppLocale.zhHant);
-              },
-            ),
-            ListTile(
-              leading: Icon(isHans ? Icons.radio_button_checked : Icons.radio_button_unchecked,
-                  color: isHans ? Theme.of(c).colorScheme.primary : null),
-              title: const Text('简体中文'),
-              subtitle: const Text('中国大陆常用界面用语'),
-              onTap: () async {
-                Navigator.pop(c);
-                await AppLocale.instance.setLanguage(AppLocale.zhHans);
-              },
-            ),
+            item(AppLocale.system, tr('跟隨系統')),
+            item(AppLocale.zhHant, '繁體中文'),
+            item(AppLocale.zhHans, '简体中文'),
             const SizedBox(height: 8),
           ]),
         );
@@ -608,6 +608,7 @@ class _SettingsPageState extends State<SettingsPage> {
               onTap: () async {
                 await BookCache.clearAll();
                 await CoverCache.instance.clear();
+                await MangaTranslationService.instance.clearCache();
                 setState(() => _cacheBytes = 0);
                 if (context.mounted) toast(context, '已清除');
               },

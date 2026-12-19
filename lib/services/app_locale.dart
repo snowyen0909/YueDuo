@@ -1,6 +1,8 @@
 // App 介面語言管理：支援繁體中文（預設）與簡體中文，
 // 介面轉簡體時先套用常用術語對照，再透過 OpenCC 繁→簡字典轉換並快取。
 
+import 'dart:ui' show PlatformDispatcher;
+
 import 'package:flutter/material.dart';
 
 import '../store.dart';
@@ -10,15 +12,37 @@ class AppLocale {
   AppLocale._();
   static final instance = AppLocale._();
 
+  static const system = 'system';
   static const zhHant = 'zh_Hant';
   static const zhHans = 'zh_Hans';
 
   static String get code {
     final v = AppStore.instance.getS('appLanguage');
-    return v == zhHans ? zhHans : zhHant;
+    if (v == zhHans || v == zhHant) return v;
+    return system;
   }
 
-  static bool get isSimplified => code == zhHans;
+  static bool _systemIsSimplified() {
+    final sys = PlatformDispatcher.instance.locale;
+    if (sys.languageCode.toLowerCase() != 'zh') return false;
+    final sc = sys.scriptCode?.toLowerCase();
+    if (sc == 'hans') return true;
+    if (sc == 'hant') return false;
+    final cc = sys.countryCode?.toUpperCase();
+    return cc == 'CN' || cc == 'SG' || cc == 'MY';
+  }
+
+  static bool get isSimplified => switch (code) {
+        zhHans => true,
+        zhHant => false,
+        _ => _systemIsSimplified(),
+      };
+
+  static String get displayLabel => switch (code) {
+        zhHans => '簡體中文',
+        zhHant => '繁體中文',
+        _ => '跟隨系統',
+      };
 
   static Locale get locale => isSimplified
       ? const Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hans', countryCode: 'CN')
@@ -82,8 +106,8 @@ class AppLocale {
   }
 
   Future<void> setLanguage(String lang) async {
-    final target = lang == zhHans ? zhHans : zhHant;
-    if (target == zhHans) {
+    final target = (lang == zhHans || lang == zhHant) ? lang : system;
+    if (target == zhHans || (target == system && _systemIsSimplified())) {
       try {
         await ChineseConvert.instance.ensureT2S();
       } catch (_) {}

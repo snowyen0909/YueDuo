@@ -40,9 +40,27 @@ jobs:
           cp -R ios_assets/AppIcon.appiconset ios/Runner/Assets.xcassets/AppIcon.appiconset
 
       # 很多書源網站是 http，需要允許明文連線；順便把桌面名稱設為「閱多」
-      - name: Patch Info.plist
+      - name: Patch Info.plist & Native OCR Bridge
         run: |
           PLIST=ios/Runner/Info.plist
+          python3 - <<'EOF'
+          import re
+          path = 'ios/Runner/AppDelegate.swift'
+          src = open(path, encoding='utf-8').read()
+          if 'import Vision' not in src:
+              src = 'import Vision\n' + src
+          if 'MangaOcrBridge.register' not in src:
+              src, n = re.subn(
+                  r'(GeneratedPluginRegistrant\.register\(with:\s*([^)]+)\))',
+                  r'\1\n    MangaOcrBridge.register(with: \2)',
+                  src,
+                  count=1,
+              )
+              assert n == 1, 'Could not find GeneratedPluginRegistrant.register in AppDelegate.swift'
+              bridge = open('ios_assets/MangaOcrBridge.swift', encoding='utf-8').read()
+              src = src.rstrip() + '\n\n' + bridge + '\n'
+          open(path, 'w', encoding='utf-8').write(src)
+          EOF
           /usr/libexec/PlistBuddy -c "Delete :NSAppTransportSecurity" $PLIST || true
           /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity dict" $PLIST
           /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity:NSAllowsArbitraryLoads bool true" $PLIST
@@ -74,7 +92,7 @@ jobs:
       - name: 單元測試（規則引擎、介面）
         run: |
           set +e
-          flutter test --reporter=expanded test/analyze_rule_test.dart test/widget_test.dart test/features_test.dart test/reader_test.dart test/wasm_test.dart test/aidoku_test.dart test/local_book_test.dart test/offline_tts_test.dart test/speaker_test.dart test/edge_tts_test.dart test/login_captcha_test.dart test/video_source_test.dart test/video_page_test.dart test/js_replay_test.dart test/stats_test.dart test/rss_test.dart test/replace_rules_test.dart test/web_reader_test.dart test/ebook_formats_test.dart test/nav_tabs_test.dart test/aidoku_compat_test.dart test/aidoku_deeplink_test.dart test/txt_toc_rules_test.dart test/audio_proxy_test.dart | tee /tmp/flutter_test.log
+          flutter test --reporter=expanded test/analyze_rule_test.dart test/widget_test.dart test/features_test.dart test/reader_test.dart test/wasm_test.dart test/aidoku_test.dart test/local_book_test.dart test/offline_tts_test.dart test/speaker_test.dart test/edge_tts_test.dart test/login_captcha_test.dart test/video_source_test.dart test/video_page_test.dart test/js_replay_test.dart test/stats_test.dart test/rss_test.dart test/replace_rules_test.dart test/web_reader_test.dart test/ebook_formats_test.dart test/nav_tabs_test.dart test/aidoku_compat_test.dart test/aidoku_deeplink_test.dart test/txt_toc_rules_test.dart test/audio_proxy_test.dart test/manga_translator_test.dart | tee /tmp/flutter_test.log
           rc=${PIPESTATUS[0]}
           if [ "$rc" -ne 0 ]; then
             MSG=$(grep -B 28 -A 2 '\[E\]' /tmp/flutter_test.log | head -n 32 | python3 -c 'import sys; print(sys.stdin.read().replace("%","%25").replace("\r","%0D").replace("\n","%0A"), end="")')

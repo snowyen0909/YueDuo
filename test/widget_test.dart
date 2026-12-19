@@ -59,7 +59,7 @@ void main() {
     expect(find.text('字體設定'), findsOneWidget);
     expect(find.text('介面語言'), findsOneWidget);
     // 捲動一下避開底部浮動導覽列再點「備份與 iCloud 同步」
-    await tester.drag(find.byType(ListView).first, const Offset(0, -240));
+    await tester.drag(find.byType(ListView).first, const Offset(0, -320));
     await tester.pumpAndSettle();
     await tester.tap(find.text('備份與 iCloud 同步'));
     await tester.pumpAndSettle();
@@ -93,18 +93,21 @@ void main() {
     await tester.tap(find.byType(BackButton));
     await tester.pumpAndSettle();
 
-    // 切換 App 語言為簡體中文，畫面文字立即轉為簡體與簡體用語
+    // 切換 App 語言為簡體中文（選單含「跟隨系統」且無多餘副標說明）
     await tester.tap(find.text('介面語言'));
     await tester.pumpAndSettle();
+    expect(find.text('跟隨系統'), findsWidgets);
+    expect(find.text('台灣用字'), findsNothing);
     await tester.tap(find.text('简体中文'));
     await tester.pumpAndSettle();
     expect(AppLocale.isSimplified, isTrue);
     expect(find.text('字体设置'), findsOneWidget);
     expect(find.text('界面语言'), findsOneWidget);
+    expect(find.text('漫画翻译'), findsOneWidget);
     expect(find.text('外观与配色'), findsOneWidget);
     expect(find.text('阅读记录'), findsOneWidget);
 
-    // 切回繁體中文
+    // 切回跟隨系統與繁體中文
     await tester.tap(find.text('界面语言'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('繁體中文'));

@@ -10,8 +10,11 @@ import '../aidoku/aidoku_manager.dart';
 import '../aidoku/image_provider.dart';
 import '../models/book.dart';
 import 'reader/curl_pager.dart';
+import '../services/app_locale.dart';
 import '../services/book_cache.dart';
+import '../services/manga_translator.dart';
 import '../services/reading_stats.dart';
+import '../ui/translated_manga_overlay.dart';
 import '../ui/volume_keys.dart';
 import 'reader/tap_zone_page.dart';
 import '../store.dart';
@@ -20,6 +23,7 @@ import '../ui/widgets.dart';
 import 'aidoku_verify.dart';
 import 'change_source_sheet.dart';
 import 'download_sheet.dart';
+import 'manga_translate_settings_page.dart';
 import 'reader/reader_page.dart';
 import 'reader_launcher.dart';
 
@@ -67,6 +71,10 @@ class _MangaPageState extends State<MangaPage> with WidgetsBindingObserver {
   Ticker? _ticker;
   bool _autoScroll = false;
   Duration _lastTick = Duration.zero;
+
+  /// 漫畫即時翻譯
+  bool _translateOn = false;
+  bool _showTranslated = true;
 
   bool get _isCurl => _mode == 'curl' || _mode == 'curl_rtl';
   bool get _isRtl => _mode == 'rtl' || _mode == 'curl_rtl';
@@ -331,6 +339,7 @@ class _MangaPageState extends State<MangaPage> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    MangaTranslationService.instance.cancelChapter();
     WidgetsBinding.instance.removeObserver(this);
     _saveProgressNow();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
@@ -509,6 +518,60 @@ class _MangaPageState extends State<MangaPage> with WidgetsBindingObserver {
     ]);
   }
 
+  void _toggleTranslate() {
+    setState(() {
+      _translateOn = !_translateOn;
+      if (_translateOn) _showTranslated = true;
+    });
+    _curlGen++;
+    if (_translateOn) {
+      toast(context, '已開啟即時翻譯（${MangaTranslateConfig.summaryLabel()}）');
+      _preloadTranslations(_current, _currentPage, {...?AppStore.instance.sourceOf(book.origin)?.headers});
+    } else {
+      MangaTranslationService.instance.cancelChapter();
+    }
+  }
+
+  void _toggleShowTranslated() {
+    setState(() => _showTranslated = !_showTranslated);
+    _curlGen++;
+  }
+
+  void _preloadTranslations(int ch, int page, Map<String, String> headers) {
+    if (!_translateOn || !MangaTranslateConfig.autoPreload) return;
+    final seg = _segments.where((s) => s.chapter == ch).firstOrNull;
+    if (seg == null) return;
+    final svc = MangaTranslationService.instance;
+    for (final p in [page + 1, page + 2]) {
+      if (p >= 0 && p < seg.images.length) {
+        final url = seg.images[p];
+        if (svc.peek(book.bookUrl, url) == null && !svc.isTranslating(book.bookUrl, url)) {
+          final prov = _provider(url, _imgHeaders[url] ?? {...headers, 'Referer': _chapters[ch].url});
+          svc.translatePage(bookUrl: book.bookUrl, pageUrl: url, provider: prov).catchError(
+              (_) => const MangaPageTranslation(regions: [], targetLang: '', engine: '', timestamp: 0));
+        }
+      }
+    }
+  }
+
+  void _translateCurrentChapter(Map<String, String> headers) {
+    final svc = MangaTranslationService.instance;
+    if (svc.chapterProgress.value != null) {
+      svc.cancelChapter();
+      toast(context, '已停止整話翻譯');
+      return;
+    }
+    final seg = _segments.where((s) => s.chapter == _current).firstOrNull;
+    if (seg == null || seg.images.isEmpty) return;
+    if (!_translateOn) setState(() => _translateOn = true);
+    setState(() => _showTranslated = true);
+    final pages = [
+      for (final url in seg.images)
+        (url, _provider(url, _imgHeaders[url] ?? {...headers, 'Referer': _chapters[_current].url})),
+    ];
+    svc.translateChapter(bookUrl: book.bookUrl, pages: pages);
+  }
+
   void _setCurrent(int i, {int? page}) {
     if (_restorePage != null || _scrollRestoring || i < 0 || i >= _chapters.length) return;
     final nextPage = page ?? (i != _current ? 0 : _currentPage);
@@ -521,6 +584,9 @@ class _MangaPageState extends State<MangaPage> with WidgetsBindingObserver {
     book.durChapterPos = nextPage;
     book.totalChapters = _chapters.length;
     AppStore.instance.saveProgress(book);
+    if (_translateOn) {
+      _preloadTranslations(i, nextPage, {...?AppStore.instance.sourceOf(book.origin)?.headers});
+    }
   }
 
   @override
@@ -565,17 +631,27 @@ class _MangaPageState extends State<MangaPage> with WidgetsBindingObserver {
                   itemBuilder: (_, i) {
                     if (i == 0) WidgetsBinding.instance.addPostFrameCallback((_) => _setCurrent(seg.chapter));
                     final h = MediaQuery.of(context).size.width * 1.42;
+                    final url = seg.images[i];
+                    final prov = _provider(url, _imgHeaders[url] ?? {...headers, 'Referer': _chapters[seg.chapter].url});
                     return KeyedSubtree(
                       key: _itemKey(seg.chapter, i),
-                      child: Image(
-                        image: _provider(seg.images[i], _imgHeaders[seg.images[i]] ?? {...headers, 'Referer': _chapters[seg.chapter].url}),
+                      child: TranslatedMangaOverlay(
+                        bookUrl: book.bookUrl,
+                        pageUrl: url,
+                        provider: prov,
+                        enabled: _translateOn,
+                        showTranslated: _showTranslated,
                         fit: BoxFit.fitWidth,
-                        width: double.infinity,
-                        frameBuilder: (_, child, frame, sync) => frame == null && !sync ? _placeholder(null, h) : child,
-                        loadingBuilder: (_, child, p) => p == null ? child : _placeholder(p, h),
-                        errorBuilder: (_, __, ___) => SizedBox(
-                          height: 200,
-                          child: Center(child: Text('圖片載入失敗 ${i + 1}', style: TextStyle(color: _dim))),
+                        child: Image(
+                          image: prov,
+                          fit: BoxFit.fitWidth,
+                          width: double.infinity,
+                          frameBuilder: (_, child, frame, sync) => frame == null && !sync ? _placeholder(null, h) : child,
+                          loadingBuilder: (_, child, p) => p == null ? child : _placeholder(p, h),
+                          errorBuilder: (_, __, ___) => SizedBox(
+                            height: 200,
+                            child: Center(child: Text(tr('圖片載入失敗 ${i + 1}'), style: TextStyle(color: _dim))),
+                          ),
                         ),
                       ),
                     );
@@ -606,6 +682,26 @@ class _MangaPageState extends State<MangaPage> with WidgetsBindingObserver {
           ),
         ),
         if (_mode == 'scroll') _scrollCounter(),
+        // 開啟即時翻譯時，右下角提供極簡「譯／原」秒切膠囊（不擋畫面、點一下看原文）
+        if (_translateOn && !_menu)
+          Positioned(
+            right: 14,
+            bottom: MediaQuery.of(context).padding.bottom + 8,
+            child: GestureDetector(
+              onTap: _toggleShowTranslated,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: (_showTranslated ? cs.primary : Colors.black).withValues(alpha: 0.72),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Text(
+                  tr(_showTranslated ? '譯文' : '原文'),
+                  style: const TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w600),
+                ),
+              ),
+            ),
+          ),
         if (_menu)
           Positioned(
             top: 0,
@@ -649,7 +745,13 @@ class _MangaPageState extends State<MangaPage> with WidgetsBindingObserver {
                   ),
                   IconButton(
                     visualDensity: VisualDensity.compact,
-                    tooltip: '換源',
+                    tooltip: tr(_translateOn ? '關閉即時翻譯' : '即時翻譯'),
+                    icon: Icon(Icons.translate, color: _translateOn ? cs.primary : null),
+                    onPressed: _toggleTranslate,
+                  ),
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    tooltip: tr('換源'),
                     icon: const Icon(Icons.swap_horiz),
                     onPressed: _changeSource,
                   ),
@@ -668,9 +770,55 @@ class _MangaPageState extends State<MangaPage> with WidgetsBindingObserver {
                 top: false,
                 child: Column(mainAxisSize: MainAxisSize.min, children: [
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
+                  padding: const EdgeInsets.fromLTRB(12, 8, 8, 0),
                   child: Row(children: [
-                    const Text('翻頁'),
+                    Text(tr('翻譯')),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(children: [
+                          FilterChip(
+                            label: Text(tr(_translateOn ? '已開啟' : '即時翻譯')),
+                            selected: _translateOn,
+                            onSelected: (_) => _toggleTranslate(),
+                          ),
+                          if (_translateOn) ...[
+                            const SizedBox(width: 8),
+                            ActionChip(
+                              label: Text(tr(_showTranslated ? '看原文' : '看譯文')),
+                              onPressed: _toggleShowTranslated,
+                            ),
+                            const SizedBox(width: 8),
+                            ValueListenableBuilder<(int, int)?>(
+                              valueListenable: MangaTranslationService.instance.chapterProgress,
+                              builder: (_, prog, __) => ActionChip(
+                                label: Text(prog == null ? tr('翻譯本話') : '${prog.$1}/${prog.$2}'),
+                                onPressed: () => _translateCurrentChapter(headers),
+                              ),
+                            ),
+                          ],
+                        ]),
+                      ),
+                    ),
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      tooltip: tr('漫畫翻譯設定'),
+                      icon: const Icon(Icons.tune, size: 20),
+                      onPressed: () async {
+                        await Navigator.push(
+                          context,
+                          MaterialPageRoute(builder: (_) => MangaTranslateSettingsPage(bookUrl: book.bookUrl, bookName: book.name)),
+                        );
+                        if (mounted) setState(() => _curlGen++);
+                      },
+                    ),
+                  ]),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                  child: Row(children: [
+                    Text(tr('翻頁')),
                     const SizedBox(width: 12),
                     Expanded(
                       child: SegmentedButton<String>(
@@ -826,18 +974,28 @@ class _MangaPageState extends State<MangaPage> with WidgetsBindingObserver {
   }
 
   Widget _pageImage(int ch, int index, String url, Map<String, String> headers, {bool zoom = true, Alignment align = Alignment.center}) {
-    final img = Image(
-      image: _provider(url, _imgHeaders[url] ?? {...headers, 'Referer': _chapters[ch].url}),
+    final prov = _provider(url, _imgHeaders[url] ?? {...headers, 'Referer': _chapters[ch].url});
+    final img = TranslatedMangaOverlay(
+      bookUrl: book.bookUrl,
+      pageUrl: url,
+      provider: prov,
+      enabled: _translateOn,
+      showTranslated: _showTranslated,
       fit: BoxFit.contain,
-      frameBuilder: (_, child, frame, sync) {
-        // 仿真翻頁要等圖片出來再截圖
-        if (frame != null && _isCurl && _curlReady.add(url)) {
-          WidgetsBinding.instance.addPostFrameCallback((_) => _curlKey.currentState?.invalidate(index ~/ _sp));
-        }
-        return frame == null && !sync ? _placeholder(null, null) : child;
-      },
-      loadingBuilder: (_, child, p) => p == null ? child : _placeholder(p, null),
-      errorBuilder: (_, __, ___) => Center(child: Text('圖片載入失敗', style: TextStyle(color: _dim))),
+      onReady: _isCurl ? () => _curlKey.currentState?.invalidate(index ~/ _sp) : null,
+      child: Image(
+        image: prov,
+        fit: BoxFit.contain,
+        frameBuilder: (_, child, frame, sync) {
+          // 仿真翻頁要等圖片出來再截圖
+          if (frame != null && _isCurl && _curlReady.add(url)) {
+            WidgetsBinding.instance.addPostFrameCallback((_) => _curlKey.currentState?.invalidate(index ~/ _sp));
+          }
+          return frame == null && !sync ? _placeholder(null, null) : child;
+        },
+        loadingBuilder: (_, child, p) => p == null ? child : _placeholder(p, null),
+        errorBuilder: (_, __, ___) => Center(child: Text(tr('圖片載入失敗'), style: TextStyle(color: _dim))),
+      ),
     );
     final page = ColoredBox(color: _bg, child: Align(alignment: align, child: img));
     return zoom ? InteractiveViewer(maxScale: 3, child: page) : page;
