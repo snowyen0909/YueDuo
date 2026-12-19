@@ -195,7 +195,7 @@ void main() {
       apiKey: 'sk-test',
       model: 'deepseek-chat',
     );
-    expect(sentSystem, contains('二次元漫画本地化译者'));
+    expect(sentSystem, contains('你是專業的漫畫在地化譯者'));
     expect(sentUser!['glossary'], {'フリーレン': '芙莉蓮'});
     expect(sentUser!['context'], ['準備好了嗎？']);
     expect(res.texts, ['芙莉蓮，出發吧！', '小琴沒事吧？']);
