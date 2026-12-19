@@ -142,18 +142,159 @@ const llmPresets = <LlmPreset>[
   LlmPreset('custom', '自訂', '', '', ''),
 ];
 
+/// VeneraX 風格二次元漫畫本地化預設系統提示詞（含專有名詞自動回傳 names）
+String defaultMangaTranslatePrompt(String target) =>
+    '你是资深的二次元漫画本地化译者，热爱 ACGN 文化。将用户提供的 JSON 对象中 lines 数组里每个元素的 text 字段翻译成$target。'
+    '要求：像真人说话一样自然口语化，贴合二次元漫画的语气和氛围，避免生硬的机翻腔；在符合角色人设和场景的前提下，可以适度使用当下流行的二次元/网络用语，但不要硬凑或滥用，宁可平实也不要出戏；语气词、拟声词按含义和情绪意译；OCR 造成的少量错字请按上下文推断原意。\n'
+    '同一部漫画跨页阅读，人名、地名、招式名等专有名词的译法必须前后一致：glossary 字段给出的是已确定的译法（键为原文，值为译文），出现时必须沿用。\n'
+    '同时，请把本次新出现（glossary 中没有）的人名、地名、招式/组织名等专有名词，连同你采用的译法，收集到 names 字段返回，供后续页面保持一致。names 只收录简短的专有名词（通常不超过 8 个字），不要收录整句对白、拟声词、普通词组、数字或网址。\n'
+    '只输出一个 JSON 对象，格式为 {"lines":[{"id":0,"text":"译文"}],"names":{"原文":"译文"}}，lines 中每个 id 恰好出现一次，不要输出任何其他内容。';
+
+/// 已儲存的翻譯服務項目（支援多組 AI 服務一鍵切換，不必反覆重填 Key）
+class TranslationProvider {
+  final String id;
+  final String name;
+  final String kind; // 'google' | 'local_llm' | 'openai'
+  final String baseUrl;
+  final String apiKey;
+  final String model;
+
+  const TranslationProvider({
+    required this.id,
+    required this.name,
+    required this.kind,
+    this.baseUrl = '',
+    this.apiKey = '',
+    this.model = '',
+  });
+
+  bool get isBuiltIn => id == TranslationProviderStore.googleId || id == TranslationProviderStore.localId;
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'kind': kind,
+        'baseUrl': baseUrl,
+        'apiKey': apiKey,
+        'model': model,
+      };
+
+  factory TranslationProvider.fromJson(Map<String, dynamic> m) => TranslationProvider(
+        id: '${m['id'] ?? ''}',
+        name: '${m['name'] ?? ''}'.trim(),
+        kind: '${m['kind'] ?? 'openai'}',
+        baseUrl: '${m['baseUrl'] ?? ''}'.trim(),
+        apiKey: '${m['apiKey'] ?? ''}'.trim(),
+        model: '${m['model'] ?? ''}'.trim(),
+      );
+}
+
+/// 多組翻譯服務管理（內建 Google 翻譯與本機離線模型，並可自由新增多組 OpenAI 相容服務）
+abstract final class TranslationProviderStore {
+  static const googleId = 'builtin_google';
+  static const localId = 'builtin_local';
+  static const _listKey = 'mangaProviders';
+  static const _activeKey = 'mangaActiveProvider';
+
+  static const googleProvider = TranslationProvider(id: googleId, name: 'Google 翻譯', kind: 'google');
+  static const localProvider = TranslationProvider(id: localId, name: '本機離線模型', kind: 'local_llm');
+
+  static AppStore get _s => AppStore.instance;
+
+  /// 使用者已儲存的所有自訂 OpenAI 相容服務（含從舊版單一設定自動承接）
+  static List<TranslationProvider> get customProviders {
+    final raw = _s.get<List?>(_listKey);
+    final out = <TranslationProvider>[];
+    if (raw != null) {
+      for (final item in raw.whereType<Map>()) {
+        final p = TranslationProvider.fromJson(Map<String, dynamic>.from(item));
+        if (p.id.isNotEmpty && p.kind == 'openai') out.add(p);
+      }
+    }
+    if (out.isEmpty) {
+      final legacyUrl = _s.getS('mangaLlmBaseUrl').trim();
+      final legacyKey = _s.getS('mangaLlmApiKey').trim();
+      final legacyModel = _s.getS('mangaLlmModel').trim();
+      if (legacyUrl.isNotEmpty && (legacyKey.isNotEmpty || legacyModel.isNotEmpty)) {
+        final preset = llmPresets.firstWhere((e) => e.id == MangaTranslateConfig.llmPreset, orElse: () => llmPresets.first);
+        out.add(TranslationProvider(
+          id: 'legacy_openai',
+          name: preset.id == 'custom' ? (legacyModel.isEmpty ? '自訂 AI' : legacyModel) : preset.label,
+          kind: 'openai',
+          baseUrl: legacyUrl,
+          apiKey: legacyKey,
+          model: legacyModel.isEmpty ? preset.defaultModel : legacyModel,
+        ));
+      }
+    }
+    return out;
+  }
+
+  /// 全部可選服務（Google 翻譯 + 本機離線模型 + 使用者自訂 AI 清單）
+  static List<TranslationProvider> get all => [googleProvider, localProvider, ...customProviders];
+
+  static String get activeId {
+    final saved = _s.getS(_activeKey).trim();
+    if (saved.isNotEmpty && all.any((p) => p.id == saved)) return saved;
+    return switch (MangaTranslateConfig.translatorEngine) {
+      'local_llm' => localId,
+      'llm' => customProviders.isNotEmpty ? customProviders.first.id : googleId,
+      _ => googleId,
+    };
+  }
+
+  static TranslationProvider get active => all.firstWhere((p) => p.id == activeId, orElse: () => googleProvider);
+
+  static Future<void> setActive(String id) async {
+    final picked = all.firstWhere((p) => p.id == id, orElse: () => googleProvider);
+    await _s.set(_activeKey, picked.id);
+    if (picked.kind == 'google') {
+      await _s.set('mangaTransEngine', 'free');
+    } else if (picked.kind == 'local_llm') {
+      await _s.set('mangaTransEngine', 'local_llm');
+    } else {
+      await _s.set('mangaTransEngine', 'llm');
+      await _s.set('mangaLlmBaseUrl', picked.baseUrl);
+      await _s.set('mangaLlmApiKey', picked.apiKey);
+      await _s.set('mangaLlmModel', picked.model);
+    }
+  }
+
+  static Future<void> upsert(TranslationProvider provider, {bool activate = false}) async {
+    final list = customProviders;
+    final idx = list.indexWhere((p) => p.id == provider.id);
+    if (idx >= 0) {
+      list[idx] = provider;
+    } else {
+      list.add(provider);
+    }
+    await _s.set(_listKey, [for (final p in list) p.toJson()]);
+    if (activate || activeId == provider.id) {
+      await setActive(provider.id);
+    }
+  }
+
+  static Future<void> remove(String id) async {
+    final list = customProviders..removeWhere((p) => p.id == id);
+    await _s.set(_listKey, [for (final p in list) p.toJson()]);
+    if (activeId == id) {
+      await setActive(googleId);
+    }
+  }
+}
+
 /// 漫畫翻譯設定（存在 AppStore.settings，隨備份一起同步）
 class MangaTranslateConfig {
   static AppStore get _s => AppStore.instance;
 
-  /// 辨識模式：'manga_ocr'（可選下載日漫離線 ONNX）、'vision'（iOS 系統離線 OCR）、'vlm'（視覺模型看圖直譯）
+  /// 辨識模式：'vision'（iOS 系統 Vision 離線 OCR，免下載）、'manga_ocr'（日漫離線 ONNX 模型包）、'vlm'（視覺模型看圖直譯）
   static String get ocrEngine {
     final v = _s.getS('mangaOcrEngine');
     if (v == 'vlm' || v == 'manga_ocr') return v;
     return 'vision';
   }
 
-  /// 翻譯引擎（OCR 模式用）：'local_llm'（本機離線 GGUF）、'free'（免 Key 免費翻譯）、'llm'（自訂 OpenAI 相容 API）
+  /// 翻譯引擎（OCR 模式用）：'local_llm'（本機離線 GGUF）、'free'（Google 翻譯）、'llm'（OpenAI 相容 AI）
   static String get translatorEngine {
     final v = _s.getS('mangaTransEngine');
     if (v == 'llm' || v == 'local_llm') return v;
@@ -184,28 +325,57 @@ class MangaTranslateConfig {
   }
 
   static String get llmBaseUrl {
+    final active = TranslationProviderStore.active;
+    if (active.kind == 'openai' && active.baseUrl.isNotEmpty) return active.baseUrl;
     final v = _s.getS('mangaLlmBaseUrl').trim();
     if (v.isNotEmpty) return v;
     return llmPresets.firstWhere((e) => e.id == llmPreset, orElse: () => llmPresets.first).baseUrl;
   }
 
-  static String get llmApiKey => _s.getS('mangaLlmApiKey').trim();
+  static String get llmApiKey {
+    final active = TranslationProviderStore.active;
+    if (active.kind == 'openai' && active.apiKey.isNotEmpty) return active.apiKey;
+    return _s.getS('mangaLlmApiKey').trim();
+  }
 
   static String get llmModel {
+    final active = TranslationProviderStore.active;
+    if (active.kind == 'openai' && active.model.isNotEmpty) return active.model;
     final v = _s.getS('mangaLlmModel').trim();
     if (v.isNotEmpty) return v;
     final p = llmPresets.firstWhere((e) => e.id == llmPreset, orElse: () => llmPresets.first);
     return ocrEngine == 'vlm' ? p.vlmModel : p.defaultModel;
   }
 
+  /// 自訂系統提示詞（留空則使用 VeneraX 二次元漫畫本地化預設提示詞）
+  static String get customSystemPrompt => _s.getS('mangaSystemPrompt').trim();
+
+  /// 舊版補充提示詞相容
   static String get llmPrompt => _s.getS('mangaLlmPrompt').trim();
+
+  /// 取得實際套用的系統提示詞（支援 $target 佔位符）
+  static String resolvedSystemPrompt(String targetLang) {
+    final targetName = targetLang == 'zh_Hans' ? '简体中文' : '繁體中文（台灣常用口語）';
+    final custom = customSystemPrompt;
+    var base = custom.isNotEmpty ? custom.replaceAll(r'$target', targetName) : defaultMangaTranslatePrompt(targetName);
+    if (llmPrompt.isNotEmpty && custom.isEmpty) {
+      base = '$base\n補充要求：$llmPrompt';
+    }
+    return base;
+  }
+
+  /// 自動將 AI 回傳的新專有名詞（names）寫入本書名詞表
+  static bool get autoGlossary => _s.get<bool?>('mangaAutoGlossary') ?? true;
+
+  /// 消字模式：'stroke'（無模型筆畫重建消字，保留網點漸層）或 'bubble'（氣泡底色羽化覆蓋）
+  static String get inpaintMode => _s.getS('mangaInpaintMode') == 'bubble' ? 'bubble' : 'stroke';
 
   static bool get autoPreload => _s.get<bool?>('mangaTransPreload') ?? true;
 
   static String get engineTag {
     if (ocrEngine == 'vlm') return 'vlm:$llmModel';
     final tTag = switch (translatorEngine) {
-      'llm' => 'llm:$llmModel',
+      'llm' => 'llm:${TranslationProviderStore.activeId}:$llmModel',
       'local_llm' => 'local:${LocalMangaModels.selectedLlmId}',
       _ => 'free',
     };
@@ -214,14 +384,21 @@ class MangaTranslateConfig {
 
   static String summaryLabel() {
     if (ocrEngine == 'vlm') return 'VLM 看圖';
-    final o = ocrEngine == 'manga_ocr' ? '日漫離線 OCR' : '系統 OCR';
+    final o = ocrEngine == 'manga_ocr' ? '日漫離線 OCR' : 'iOS Vision OCR';
     final t = switch (translatorEngine) {
       'local_llm' => '本機模型',
-      'llm' => '自訂 AI',
+      'llm' => TranslationProviderStore.active.kind == 'openai' ? TranslationProviderStore.active.name : '自訂 AI',
       _ => 'Google 翻譯',
     };
     return '$o + $t';
   }
+}
+
+/// LLM 單頁翻譯結果：譯文清單（1:1 對齊原氣泡）＋ AI 自動識別的新專有名詞對照
+class LlmTranslationResult {
+  final List<String> texts;
+  final Map<String, String> names;
+  const LlmTranslationResult(this.texts, this.names);
 }
 
 final _cjkRe = RegExp(r'[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]');
@@ -503,33 +680,36 @@ class MangaTextTranslator {
     return out;
   }
 
-  /// OpenAI 相容 LLM 批次翻譯（DeepSeek / Gemini / OpenAI / 本機 Ollama & SakuraLLM）
-  static Future<List<String>> translateLlm(
+  /// OpenAI 相容 LLM 批次翻譯（融合 VeneraX 二次元漫畫提示詞、跨頁上下文、自動名詞提取 `names`）
+  static Future<LlmTranslationResult> translateLlmWithGlossary(
     List<String> texts, {
     required String targetLang,
     String sourceLang = 'auto',
     Map<String, String> glossary = const {},
+    List<String> contextLines = const [],
     String? baseUrl,
     String? apiKey,
     String? model,
-    String? customPrompt,
+    String? systemPrompt,
   }) async {
-    if (texts.isEmpty) return const [];
+    if (texts.isEmpty) return const LlmTranslationResult([], {});
     final url = _chatEndpoint(baseUrl ?? MangaTranslateConfig.llmBaseUrl);
     final key = apiKey ?? MangaTranslateConfig.llmApiKey;
     final mdl = model ?? MangaTranslateConfig.llmModel;
     if (url.isEmpty || mdl.isEmpty) {
-      throw Exception('請先到「漫畫翻譯設定」填寫 API 網址與模型名稱');
+      throw Exception('請先到「漫畫翻譯 → 翻譯服務」填寫 API 網址與模型名稱');
     }
-    final langName = targetLang == 'zh_Hans' ? '简体中文' : '繁體中文（台灣常用口語）';
-    final glossaryHint = glossary.isEmpty
-        ? ''
-        : '\n專有名詞對照（請嚴格遵守）：\n${glossary.entries.map((e) => '- ${e.key} => ${e.value}').join('\n')}';
-    final extra = (customPrompt ?? MangaTranslateConfig.llmPrompt).trim();
-    final sysPrompt = '你是專業漫畫翻譯。將輸入的 JSON 字串陣列逐項翻譯成自然流暢的$langName對白。'
-        '僅回傳相同長度的 JSON 字串陣列（例如 ["譯文1","譯文2"]），不要解釋、不要加多餘說明。'
-        '保留語氣與擬聲詞，若某項已是目標語言或僅為符號則原樣保留。$glossaryHint'
-        '${extra.isNotEmpty ? '\n補充要求：$extra' : ''}';
+    final sysPrompt = (systemPrompt != null && systemPrompt.trim().isNotEmpty)
+        ? systemPrompt.trim()
+        : MangaTranslateConfig.resolvedSystemPrompt(targetLang);
+
+    final userPayload = <String, dynamic>{
+      'lines': [
+        for (var i = 0; i < texts.length; i++) {'id': i, 'text': texts[i]},
+      ],
+      if (glossary.isNotEmpty) 'glossary': glossary,
+      if (contextLines.isNotEmpty) 'context': contextLines,
+    };
 
     final headers = <String, String>{
       'Content-Type': 'application/json',
@@ -540,19 +720,141 @@ class MangaTextTranslator {
       'temperature': 0.2,
       'messages': [
         {'role': 'system', 'content': sysPrompt},
-        {'role': 'user', 'content': jsonEncode(texts)},
+        {'role': 'user', 'content': jsonEncode(userPayload)},
       ],
     });
-    final resp = await client.post(Uri.parse(url), headers: headers, body: body).timeout(const Duration(seconds: 45));
+    final resp = await client.post(Uri.parse(url), headers: headers, body: body).timeout(const Duration(seconds: 60));
     if (resp.statusCode < 200 || resp.statusCode >= 300) {
       final snippet = utf8.decode(resp.bodyBytes, allowMalformed: true);
       throw HttpException('AI 翻譯失敗（HTTP ${resp.statusCode}）：${snippet.length > 160 ? snippet.substring(0, 160) : snippet}');
     }
     final decoded = jsonDecode(utf8.decode(resp.bodyBytes));
     final content = '${decoded['choices']?[0]?['message']?['content'] ?? ''}'.trim();
-    final list = _parseJsonStringList(content, texts.length);
-    if (list != null) return list;
+    final parsed = parseLlmResponse(content, texts.length, existingGlossary: glossary);
+    if (parsed != null) return parsed;
     throw Exception('AI 回傳格式無法解析：$content');
+  }
+
+  /// 相容舊呼叫介面：直接回傳譯文清單
+  static Future<List<String>> translateLlm(
+    List<String> texts, {
+    required String targetLang,
+    String sourceLang = 'auto',
+    Map<String, String> glossary = const {},
+    String? baseUrl,
+    String? apiKey,
+    String? model,
+    String? customPrompt,
+  }) async {
+    final res = await translateLlmWithGlossary(
+      texts,
+      targetLang: targetLang,
+      sourceLang: sourceLang,
+      glossary: glossary,
+      baseUrl: baseUrl,
+      apiKey: apiKey,
+      model: model,
+      systemPrompt: customPrompt,
+    );
+    return res.texts;
+  }
+
+  /// 從 OpenAI 相容端點抓取可用模型清單（`GET $baseUrl/models`）
+  static Future<List<String>> fetchModels({required String baseUrl, String apiKey = ''}) async {
+    var b = baseUrl.trim().replaceAll(RegExp(r'/+$'), '');
+    if (b.isEmpty) throw Exception('請先填寫 API 網址');
+    if (b.endsWith('/chat/completions')) {
+      b = b.substring(0, b.length - '/chat/completions'.length);
+    }
+    final uri = Uri.parse('$b/models');
+    final resp = await client.get(
+      uri,
+      headers: {if (apiKey.trim().isNotEmpty) 'Authorization': 'Bearer ${apiKey.trim()}'},
+    ).timeout(const Duration(seconds: 20));
+    if (resp.statusCode < 200 || resp.statusCode >= 300) {
+      throw HttpException('取得模型清單失敗（HTTP ${resp.statusCode}）');
+    }
+    final decoded = jsonDecode(utf8.decode(resp.bodyBytes));
+    final data = decoded is Map ? decoded['data'] : decoded;
+    if (data is! List) return const [];
+    final out = <String>[];
+    for (final item in data) {
+      if (item is Map && item['id'] is String) {
+        final id = (item['id'] as String).trim();
+        if (id.isNotEmpty) out.add(id);
+      } else if (item is String && item.trim().isNotEmpty) {
+        out.add(item.trim());
+      }
+    }
+    out.sort();
+    return out;
+  }
+
+  /// 解析 LLM 回傳：優先解析 VeneraX 格式 `{"lines":[{"id":0,"text":"..."}],"names":{"原":"譯"}}`，
+  /// 同時向下相容純 JSON 字串陣列與編號多行格式。
+  static LlmTranslationResult? parseLlmResponse(
+    String raw,
+    int expected, {
+    Map<String, String> existingGlossary = const {},
+  }) {
+    final cleaned = raw
+        .replaceAll(RegExp(r'<think>[\s\S]*?</think>', caseSensitive: false), '')
+        .replaceFirst(RegExp(r'^```(?:json)?\s*'), '')
+        .replaceFirst(RegExp(r'\s*```$'), '')
+        .trim();
+
+    // 1. 優先嘗試 JSON 物件格式 {"lines": [...], "names": {...}}
+    final objStart = cleaned.indexOf('{');
+    final objEnd = cleaned.lastIndexOf('}');
+    if (objStart >= 0 && objEnd > objStart) {
+      try {
+        final decoded = jsonDecode(cleaned.substring(objStart, objEnd + 1));
+        if (decoded is Map && decoded['lines'] is List) {
+          final linesRaw = decoded['lines'] as List;
+          final aligned = List<String?>.filled(expected, null);
+          var matched = 0;
+          for (var i = 0; i < linesRaw.length; i++) {
+            final item = linesRaw[i];
+            if (item is Map) {
+              final id = (item['id'] as num?)?.toInt() ?? i;
+              if (id >= 0 && id < expected && aligned[id] == null) {
+                aligned[id] = '${item['text'] ?? ''}'.trim();
+                matched++;
+              }
+            } else if (item is String && i < expected && aligned[i] == null) {
+              aligned[i] = item.trim();
+              matched++;
+            }
+          }
+          if (matched > 0) {
+            final texts = [for (final s in aligned) s ?? ''];
+            final names = _filterNewNames(decoded['names'], existingGlossary);
+            return LlmTranslationResult(texts, names);
+          }
+        }
+      } catch (_) {}
+    }
+
+    // 2. 退回 JSON 陣列或逐行
+    final arr = _parseJsonStringList(cleaned, expected);
+    if (arr != null) return LlmTranslationResult(arr, const {});
+    return null;
+  }
+
+  static Map<String, String> _filterNewNames(dynamic rawNames, Map<String, String> existing) {
+    if (rawNames is! Map) return const {};
+    final out = <String, String>{};
+    final badRe = RegExp(r'^(https?://|\d+[\d\s\.\-:]*)$', caseSensitive: false);
+    for (final entry in rawNames.entries) {
+      final k = '${entry.key}'.trim();
+      final v = '${entry.value}'.trim();
+      if (k.isEmpty || v.isEmpty || k == v) continue;
+      if (k.length > 16 || v.length > 16) continue;
+      if (badRe.hasMatch(k) || badRe.hasMatch(v)) continue;
+      if (existing.containsKey(k)) continue;
+      out[k] = v;
+    }
+    return out;
   }
 
   /// VLM 視覺模型看圖直譯：一次回傳所有對話氣泡座標（0..1000）與譯文
@@ -691,6 +993,8 @@ class MangaTranslationService extends ChangeNotifier {
   final _mem = <String, MangaPageTranslation>{};
   final _inflight = <String, Future<MangaPageTranslation>>{};
   final _errors = <String, String>{};
+  /// 跨頁對白上下文緩衝（每本保留最近 6 句譯文供下一頁維持語氣與代名詞連貫）
+  final _recentContext = <String, List<String>>{};
   final ValueNotifier<(int done, int total)?> chapterProgress = ValueNotifier(null);
   int _chapterJobId = 0;
 
@@ -928,24 +1232,44 @@ class MangaTranslationService extends ChangeNotifier {
         }
         if (merged.isNotEmpty) {
           final texts = [for (final m in merged) m.text];
-          final translated = switch (MangaTranslateConfig.translatorEngine) {
-            'local_llm' => await LocalMangaModels.instance.translateLocalLlm(
+          List<String> translated;
+          Map<String, String> discoveredNames = const {};
+          switch (MangaTranslateConfig.translatorEngine) {
+            case 'local_llm':
+              translated = await LocalMangaModels.instance.translateLocalLlm(
                 texts,
                 targetLang: targetLang,
                 glossary: glossary,
-              ),
-            'llm' => await MangaTextTranslator.translateLlm(
+              );
+            case 'llm':
+              final llmRes = await MangaTextTranslator.translateLlmWithGlossary(
                 texts,
                 targetLang: targetLang,
                 sourceLang: srcLang,
                 glossary: glossary,
-              ),
-            _ => await MangaTextTranslator.translateFree(
+                contextLines: _recentContext[bookUrl] ?? const [],
+              );
+              translated = llmRes.texts;
+              discoveredNames = llmRes.names;
+            default:
+              translated = await MangaTextTranslator.translateFree(
                 texts,
                 sourceLang: srcLang,
                 targetLang: targetLang,
-              ),
-          };
+              );
+          }
+          // 自動將 AI 新發現的人名／專有名詞併入本書名詞表，確保跨頁一致
+          if (MangaTranslateConfig.autoGlossary && discoveredNames.isNotEmpty) {
+            final nextGlossary = Map<String, String>.from(glossary)..addAll(discoveredNames);
+            await saveGlossary(bookUrl, nextGlossary);
+            DebugLog.add('漫譯', '自動收錄 ${discoveredNames.length} 個專有名詞：${discoveredNames.keys.join("、")}');
+          }
+          // 更新跨頁上下文（取本頁最後 6 句有效譯文）
+          final validLines = translated.where((s) => s.trim().isNotEmpty).toList();
+          if (validLines.isNotEmpty) {
+            final ctx = [...?_recentContext[bookUrl], ...validLines];
+            _recentContext[bookUrl] = ctx.length > 6 ? ctx.sublist(ctx.length - 6) : ctx;
+          }
           for (var i = 0; i < merged.length; i++) {
             final m = merged[i];
             final t = i < translated.length && translated[i].isNotEmpty ? translated[i] : m.text;

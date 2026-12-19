@@ -1,6 +1,6 @@
-// 漫畫即時翻譯設定頁（分層精簡版）：
-// 主頁只保留清爽設定列（辨識方式、翻譯服務、離線模型管理、語言、名詞表與快取），
-// 詳細模型下載與 AI API 設定拆到各自子頁，畫面乾淨不雜亂。
+// 漫畫即時翻譯設定頁（融合 VeneraX 完整 AI 翻譯架構＋閱多 iOS Vision／本機小模型）：
+// - 主頁清爽分層：辨識方式（含 iOS Vision 離線 OCR）、翻譯服務（多組儲存切換）、
+//   翻譯提示詞（二次元漫畫預設＋自動名詞表）、離線模型管理、語言與消字樣式、快取。
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -48,28 +48,25 @@ class _MangaTranslateSettingsPageState extends State<MangaTranslateSettingsPage>
 
   String _ocrLabel(String v) => switch (v) {
         'manga_ocr' => '日漫離線 OCR',
-        'vlm' => 'VLM 看圖',
-        _ => '系統 OCR',
+        'vlm' => 'VLM 看圖直譯',
+        _ => 'iOS Vision 離線 OCR',
       };
 
   String _serviceSummary() {
-    switch (MangaTranslateConfig.translatorEngine) {
-      case 'local_llm':
-        final id = LocalMangaModels.selectedLlmId;
-        if (id == 'custom') {
-          final p = LocalMangaModels.customGgufPath;
-          return p.isEmpty ? '本機模型' : p.split(RegExp(r'[/\\]')).last;
-        }
-        final m = localLlmModels.firstWhere((e) => e.id == id, orElse: () => localLlmModels.first);
-        return m.name.split('（').first;
-      case 'llm':
-        final p = llmPresets.firstWhere((e) => e.id == MangaTranslateConfig.llmPreset, orElse: () => llmPresets.first);
-        return p.id == 'custom'
-            ? (MangaTranslateConfig.llmModel.isEmpty ? '自訂 AI' : MangaTranslateConfig.llmModel)
-            : p.label;
-      default:
-        return 'Google 翻譯';
+    final active = TranslationProviderStore.active;
+    if (active.kind == 'local_llm') {
+      final id = LocalMangaModels.selectedLlmId;
+      if (id == 'custom') {
+        final p = LocalMangaModels.customGgufPath;
+        return p.isEmpty ? '本機模型' : p.split(RegExp(r'[/\\]')).last;
+      }
+      final m = localLlmModels.firstWhere((e) => e.id == id, orElse: () => localLlmModels.first);
+      return m.name.split('（').first;
     }
+    if (active.kind == 'openai') {
+      return active.name.isNotEmpty ? active.name : (active.model.isNotEmpty ? active.model : '自訂 AI');
+    }
+    return 'Google 翻譯';
   }
 
   String _modelsSummary() {
@@ -94,6 +91,8 @@ class _MangaTranslateSettingsPageState extends State<MangaTranslateSettingsPage>
         'zh_Hans' => '简体中文',
         _ => '跟隨介面',
       };
+
+  String _inpaintLabel(String v) => v == 'bubble' ? '氣泡填色消字' : '筆畫重建消字';
 
   void _pickOption({
     required String title,
@@ -148,7 +147,7 @@ class _MangaTranslateSettingsPageState extends State<MangaTranslateSettingsPage>
       title: Text(tr(title)),
       trailing: Row(mainAxisSize: MainAxisSize.min, children: [
         ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 140),
+          constraints: const BoxConstraints(maxWidth: 150),
           child: Text(
             translateValue ? tr(value) : value,
             maxLines: 1,
@@ -190,36 +189,36 @@ class _MangaTranslateSettingsPageState extends State<MangaTranslateSettingsPage>
                       title: '辨識方式',
                       current: ocr,
                       items: const [
+                        ('vision', 'iOS Vision 離線 OCR'),
                         ('manga_ocr', '日漫離線 OCR'),
-                        ('vision', '系統 OCR'),
-                        ('vlm', 'VLM 看圖'),
+                        ('vlm', 'VLM 看圖直譯'),
                       ],
                       onPick: (v) => store.set('mangaOcrEngine', v),
                     ),
                   ),
-                  if (ocr != 'vlm')
-                    _navTile(
+                  _navTile(
+                    context,
+                    icon: Icons.translate,
+                    title: ocr == 'vlm' ? 'VLM 模型服務' : '翻譯服務',
+                    value: ocr == 'vlm'
+                        ? (MangaTranslateConfig.llmModel.isEmpty ? '未設定' : MangaTranslateConfig.llmModel)
+                        : _serviceSummary(),
+                    translateValue: ocr != 'vlm',
+                    onTap: () => Navigator.push(
                       context,
-                      icon: Icons.translate,
-                      title: '翻譯服務',
-                      value: _serviceSummary(),
-                      onTap: () => Navigator.push(
-                        context,
-                        MaterialPageRoute(builder: (_) => const _TranslationServicePage()),
-                      ),
-                    )
-                  else
-                    _navTile(
-                      context,
-                      icon: Icons.auto_awesome_outlined,
-                      title: 'VLM 模型設定',
-                      value: MangaTranslateConfig.llmModel.isEmpty ? '未設定' : MangaTranslateConfig.llmModel,
-                      translateValue: false,
-                      onTap: () => Navigator.push(
-                        context,
-                        MaterialPageRoute(builder: (_) => const _TranslationServicePage(vlmOnly: true)),
-                      ),
+                      MaterialPageRoute(builder: (_) => _TranslationServicePage(vlmMode: ocr == 'vlm')),
                     ),
+                  ),
+                  _navTile(
+                    context,
+                    icon: Icons.edit_note_outlined,
+                    title: '翻譯提示詞',
+                    value: MangaTranslateConfig.customSystemPrompt.isEmpty ? '二次元預設' : '自訂',
+                    onTap: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (_) => const _PromptSettingsPage()),
+                    ),
+                  ),
                   _navTile(
                     context,
                     icon: Icons.download_for_offline_outlined,
@@ -231,7 +230,7 @@ class _MangaTranslateSettingsPageState extends State<MangaTranslateSettingsPage>
                     ),
                   ),
                 ]),
-                const SectionTitle('語言'),
+                const SectionTitle('語言與顯示'),
                 GroupCard(children: [
                   _navTile(
                     context,
@@ -266,6 +265,21 @@ class _MangaTranslateSettingsPageState extends State<MangaTranslateSettingsPage>
                       ],
                       translateLabels: false,
                       onPick: (v) => store.set('mangaTransDst', v),
+                    ),
+                  ),
+                  _navTile(
+                    context,
+                    icon: Icons.auto_fix_high_outlined,
+                    title: '消字樣式',
+                    value: _inpaintLabel(MangaTranslateConfig.inpaintMode),
+                    onTap: () => _pickOption(
+                      title: '消字樣式',
+                      current: MangaTranslateConfig.inpaintMode,
+                      items: const [
+                        ('stroke', '筆畫重建消字'),
+                        ('bubble', '氣泡填色消字'),
+                      ],
+                      onPick: (v) => store.set('mangaInpaintMode', v),
                     ),
                   ),
                 ]),
@@ -314,68 +328,225 @@ class _MangaTranslateSettingsPageState extends State<MangaTranslateSettingsPage>
   }
 }
 
-/// 子頁 1：翻譯服務（Google 翻譯／本機離線模型／自訂 AI API）
-class _TranslationServicePage extends StatefulWidget {
-  final bool vlmOnly;
-  const _TranslationServicePage({this.vlmOnly = false});
+/// 子頁 1：翻譯服務（多組儲存清單，一鍵切換 Google 翻譯／本機離線模型／多組 OpenAI 相容 AI）
+class _TranslationServicePage extends StatelessWidget {
+  final bool vlmMode;
+  const _TranslationServicePage({this.vlmMode = false});
+
+  Future<void> _openEditor(BuildContext context, {TranslationProvider? existing}) async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => _ProviderEditorPage(existing: existing, vlmMode: vlmMode)),
+    );
+  }
 
   @override
-  State<_TranslationServicePage> createState() => _TranslationServicePageState();
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return ListenableBuilder(
+      listenable: Listenable.merge([AppStore.instance, LocalMangaModels.instance]),
+      builder: (context, _) {
+        final activeId = TranslationProviderStore.activeId;
+        final customs = TranslationProviderStore.customProviders;
+        final selLlmId = LocalMangaModels.selectedLlmId;
+        final selSpec = localLlmModels.firstWhere((e) => e.id == selLlmId, orElse: () => localLlmModels.first);
+        final localSub = selLlmId == 'custom'
+            ? (LocalMangaModels.customGgufPath.isEmpty
+                ? '未匯入模型'
+                : LocalMangaModels.customGgufPath.split(RegExp(r'[/\\]')).last)
+            : (LocalMangaModels.instance.isInstalledSync(selSpec.id)
+                ? selSpec.name
+                : '${selSpec.name} · ${tr('未下載')}');
+
+        return Scaffold(
+          appBar: AppBar(
+            title: Text(tr(vlmMode ? 'VLM 模型服務' : '翻譯服務')),
+            actions: [
+              IconButton(
+                tooltip: tr('新增 AI 服務'),
+                icon: const Icon(Icons.add),
+                onPressed: () => _openEditor(context),
+              ),
+            ],
+          ),
+          body: MaxWidth(
+            child: ListView(
+              padding: EdgeInsets.only(bottom: MediaQuery.of(context).padding.bottom + 32),
+              children: [
+                if (!vlmMode) ...[
+                  const SectionTitle('內建服務'),
+                  GroupCard(children: [
+                    ListTile(
+                      leading: Icon(
+                        activeId == TranslationProviderStore.googleId
+                            ? Icons.radio_button_checked
+                            : Icons.radio_button_unchecked,
+                        color: activeId == TranslationProviderStore.googleId ? cs.primary : null,
+                      ),
+                      title: Text(tr('Google 翻譯')),
+                      onTap: () => TranslationProviderStore.setActive(TranslationProviderStore.googleId),
+                    ),
+                    ListTile(
+                      leading: Icon(
+                        activeId == TranslationProviderStore.localId
+                            ? Icons.radio_button_checked
+                            : Icons.radio_button_unchecked,
+                        color: activeId == TranslationProviderStore.localId ? cs.primary : null,
+                      ),
+                      title: Text(tr('本機離線模型')),
+                      subtitle: Text(localSub, style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant)),
+                      trailing: IconButton(
+                        tooltip: tr('離線模型管理'),
+                        icon: const Icon(Icons.download_for_offline_outlined, size: 20),
+                        onPressed: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(builder: (_) => const _OfflineModelsPage()),
+                        ),
+                      ),
+                      onTap: () => TranslationProviderStore.setActive(TranslationProviderStore.localId),
+                    ),
+                  ]),
+                ],
+                SectionTitle(
+                  'AI 模型服務（OpenAI 相容）',
+                  trailing: TextButton.icon(
+                    onPressed: () => _openEditor(context),
+                    icon: const Icon(Icons.add, size: 18),
+                    label: Text(tr('新增')),
+                  ),
+                ),
+                GroupCard(children: [
+                  if (customs.isEmpty)
+                    ListTile(
+                      leading: const Icon(Icons.add_circle_outline),
+                      title: Text(tr('新增 AI 服務（DeepSeek／Gemini／OpenAI／Ollama）')),
+                      onTap: () => _openEditor(context),
+                    )
+                  else
+                    for (final p in customs)
+                      ListTile(
+                        leading: Icon(
+                          activeId == p.id ? Icons.radio_button_checked : Icons.radio_button_unchecked,
+                          color: activeId == p.id ? cs.primary : null,
+                        ),
+                        title: Text(p.name.isNotEmpty ? p.name : p.model),
+                        subtitle: Text(
+                          p.model.isNotEmpty ? p.model : p.baseUrl,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                        ),
+                        trailing: IconButton(
+                          tooltip: tr('編輯'),
+                          icon: const Icon(Icons.edit_outlined, size: 19),
+                          onPressed: () => _openEditor(context, existing: p),
+                        ),
+                        onTap: () => TranslationProviderStore.setActive(p.id),
+                      ),
+                ]),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
 }
 
-class _TranslationServicePageState extends State<_TranslationServicePage> {
+/// 子頁 1-B：新增／編輯單一 OpenAI 相容 AI 服務（含快速範本、/models 抓取與連線測試）
+class _ProviderEditorPage extends StatefulWidget {
+  final TranslationProvider? existing;
+  final bool vlmMode;
+  const _ProviderEditorPage({this.existing, this.vlmMode = false});
+
+  @override
+  State<_ProviderEditorPage> createState() => _ProviderEditorPageState();
+}
+
+class _ProviderEditorPageState extends State<_ProviderEditorPage> {
+  final _nameCtl = TextEditingController();
   final _urlCtl = TextEditingController();
   final _keyCtl = TextEditingController();
   final _modelCtl = TextEditingController();
-  final _promptCtl = TextEditingController();
+  String _presetId = 'deepseek';
   bool _hideKey = true;
   bool _testing = false;
-
-  AppStore get store => AppStore.instance;
-  LocalMangaModels get models => LocalMangaModels.instance;
+  bool _fetchingModels = false;
 
   @override
   void initState() {
     super.initState();
-    _syncFields();
-  }
-
-  void _syncFields() {
-    _urlCtl.text = MangaTranslateConfig.llmBaseUrl;
-    _keyCtl.text = MangaTranslateConfig.llmApiKey;
-    _modelCtl.text = MangaTranslateConfig.llmModel;
-    _promptCtl.text = MangaTranslateConfig.llmPrompt;
+    final e = widget.existing;
+    if (e != null) {
+      _nameCtl.text = e.name;
+      _urlCtl.text = e.baseUrl;
+      _keyCtl.text = e.apiKey;
+      _modelCtl.text = e.model;
+      _presetId = llmPresets
+          .firstWhere((p) => p.baseUrl.isNotEmpty && e.baseUrl.startsWith(p.baseUrl), orElse: () => llmPresets.last)
+          .id;
+    } else {
+      final p = llmPresets.first;
+      _presetId = p.id;
+      _nameCtl.text = p.label;
+      _urlCtl.text = p.baseUrl;
+      _modelCtl.text = widget.vlmMode ? p.vlmModel : p.defaultModel;
+    }
   }
 
   @override
   void dispose() {
+    _nameCtl.dispose();
     _urlCtl.dispose();
     _keyCtl.dispose();
     _modelCtl.dispose();
-    _promptCtl.dispose();
     super.dispose();
   }
 
-  Future<void> _applyPreset(LlmPreset p) async {
-    await store.set('mangaLlmPreset', p.id);
-    if (p.id != 'custom') {
-      await store.set('mangaLlmBaseUrl', p.baseUrl);
-      await store.set('mangaLlmModel', widget.vlmOnly ? p.vlmModel : p.defaultModel);
-      _urlCtl.text = p.baseUrl;
-      _modelCtl.text = MangaTranslateConfig.llmModel;
+  void _applyPreset(LlmPreset p) {
+    setState(() {
+      _presetId = p.id;
+      if (p.id != 'custom') {
+        _nameCtl.text = p.label;
+        _urlCtl.text = p.baseUrl;
+        _modelCtl.text = widget.vlmMode ? p.vlmModel : p.defaultModel;
+      }
+    });
+  }
+
+  Future<void> _pickRemoteModel() async {
+    setState(() => _fetchingModels = true);
+    try {
+      final list = await MangaTextTranslator.fetchModels(baseUrl: _urlCtl.text, apiKey: _keyCtl.text);
+      if (!mounted) return;
+      if (list.isEmpty) {
+        toast(context, '伺服器未回傳模型清單');
+        return;
+      }
+      final picked = await showModalBottomSheet<String>(
+        context: context,
+        builder: (c) => SafeArea(
+          child: ListView(
+            shrinkWrap: true,
+            children: [
+              for (final id in list)
+                ListTile(
+                  title: Text(id),
+                  onTap: () => Navigator.pop(c, id),
+                ),
+            ],
+          ),
+        ),
+      );
+      if (picked != null && mounted) setState(() => _modelCtl.text = picked);
+    } catch (e) {
+      if (mounted) toast(context, friendlyError(e));
+    } finally {
+      if (mounted) setState(() => _fetchingModels = false);
     }
-    if (mounted) setState(() {});
   }
 
-  Future<void> _saveApiFields() async {
-    await store.set('mangaLlmBaseUrl', _urlCtl.text.trim());
-    await store.set('mangaLlmApiKey', _keyCtl.text.trim());
-    await store.set('mangaLlmModel', _modelCtl.text.trim());
-    await store.set('mangaLlmPrompt', _promptCtl.text.trim());
-  }
-
-  Future<void> _testApi() async {
-    await _saveApiFields();
+  Future<void> _test() async {
     setState(() => _testing = true);
     try {
       final out = await MangaTextTranslator.testConnection(
@@ -391,137 +562,206 @@ class _TranslationServicePageState extends State<_TranslationServicePage> {
     }
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    return ListenableBuilder(
-      listenable: Listenable.merge([store, models]),
-      builder: (context, _) {
-        final trans = MangaTranslateConfig.translatorEngine;
-        final showApi = widget.vlmOnly || trans == 'llm';
-        final showLocal = !widget.vlmOnly && trans == 'local_llm';
-
-        Widget radio(String value, String label) {
-          final sel = trans == value;
-          return ListTile(
-            leading: Icon(sel ? Icons.radio_button_checked : Icons.radio_button_unchecked, color: sel ? cs.primary : null),
-            title: Text(tr(label)),
-            onTap: () => store.set('mangaTransEngine', value),
-          );
-        }
-
-        return Scaffold(
-          appBar: AppBar(title: Text(tr(widget.vlmOnly ? 'VLM 模型設定' : '翻譯服務'))),
-          body: MaxWidth(
-            child: ListView(
-              padding: EdgeInsets.only(bottom: MediaQuery.of(context).padding.bottom + 32),
-              children: [
-                if (!widget.vlmOnly) ...[
-                  const SectionTitle('服務類型'),
-                  GroupCard(children: [
-                    radio('free', 'Google 翻譯'),
-                    radio('local_llm', '本機離線模型'),
-                    radio('llm', '自訂 AI'),
-                  ]),
-                ],
-                if (showLocal) ...[
-                  const SectionTitle('目前本機模型'),
-                  GroupCard(children: [
-                    ListTile(
-                      leading: const Icon(Icons.memory_outlined),
-                      title: Text(tr(_selectedLocalName())),
-                      trailing: const Icon(Icons.chevron_right, size: 18),
-                      onTap: () => Navigator.push(
-                        context,
-                        MaterialPageRoute(builder: (_) => const _OfflineModelsPage()),
-                      ),
-                    ),
-                  ]),
-                ],
-                if (showApi) ...[
-                  const SectionTitle('AI 介面設定'),
-                  GroupCard(children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-                      child: Wrap(spacing: 8, runSpacing: 6, children: [
-                        for (final p in llmPresets)
-                          ChoiceChip(
-                            label: Text(tr(p.label)),
-                            selected: MangaTranslateConfig.llmPreset == p.id,
-                            onSelected: (_) => _applyPreset(p),
-                          ),
-                      ]),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 6, 16, 14),
-                      child: Column(children: [
-                        TextField(
-                          controller: _urlCtl,
-                          decoration: InputDecoration(labelText: tr('API 網址（Base URL）'), hintText: 'https://api.deepseek.com/v1'),
-                          onChanged: (v) => store.set('mangaLlmBaseUrl', v.trim()),
-                        ),
-                        const SizedBox(height: 10),
-                        TextField(
-                          controller: _keyCtl,
-                          obscureText: _hideKey,
-                          decoration: InputDecoration(
-                            labelText: 'API Key',
-                            suffixIcon: IconButton(
-                              icon: Icon(_hideKey ? Icons.visibility_outlined : Icons.visibility_off_outlined),
-                              onPressed: () => setState(() => _hideKey = !_hideKey),
-                            ),
-                          ),
-                          onChanged: (v) => store.set('mangaLlmApiKey', v.trim()),
-                        ),
-                        const SizedBox(height: 10),
-                        TextField(
-                          controller: _modelCtl,
-                          decoration: InputDecoration(labelText: tr('模型名稱'), hintText: 'deepseek-chat / gemini-2.5-flash'),
-                          onChanged: (v) => store.set('mangaLlmModel', v.trim()),
-                        ),
-                        const SizedBox(height: 10),
-                        TextField(
-                          controller: _promptCtl,
-                          maxLines: 2,
-                          decoration: InputDecoration(labelText: tr('補充提示詞（選填）')),
-                          onChanged: (v) => store.set('mangaLlmPrompt', v.trim()),
-                        ),
-                        const SizedBox(height: 12),
-                        SizedBox(
-                          width: double.infinity,
-                          child: OutlinedButton.icon(
-                            onPressed: _testing ? null : _testApi,
-                            icon: _testing
-                                ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
-                                : const Icon(Icons.bolt_outlined, size: 18),
-                            label: Text(tr(_testing ? '測試中…' : '測試連線')),
-                          ),
-                        ),
-                      ]),
-                    ),
-                  ]),
-                ],
-              ],
-            ),
-          ),
-        );
-      },
+  Future<void> _save() async {
+    final url = _urlCtl.text.trim();
+    final model = _modelCtl.text.trim();
+    if (url.isEmpty || model.isEmpty) {
+      toast(context, '請填寫 API 網址與模型名稱');
+      return;
+    }
+    final name = _nameCtl.text.trim().isEmpty ? model : _nameCtl.text.trim();
+    final id = widget.existing?.id ?? 'ai_${DateTime.now().millisecondsSinceEpoch}';
+    await TranslationProviderStore.upsert(
+      TranslationProvider(id: id, name: name, kind: 'openai', baseUrl: url, apiKey: _keyCtl.text.trim(), model: model),
+      activate: true,
     );
+    if (mounted) Navigator.pop(context);
   }
 
-  String _selectedLocalName() {
-    final id = LocalMangaModels.selectedLlmId;
-    if (id == 'custom') {
-      final p = LocalMangaModels.customGgufPath;
-      return p.isEmpty ? '前往下載或匯入模型' : p.split(RegExp(r'[/\\]')).last;
-    }
-    final spec = localLlmModels.firstWhere((e) => e.id == id, orElse: () => localLlmModels.first);
-    final ok = models.isInstalledSync(spec.id);
-    return ok ? spec.name : '${spec.name}（未下載）';
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(tr(widget.existing == null ? '新增 AI 服務' : '編輯 AI 服務')),
+        actions: [
+          if (widget.existing != null)
+            IconButton(
+              tooltip: tr('刪除'),
+              icon: const Icon(Icons.delete_outline),
+              onPressed: () async {
+                await TranslationProviderStore.remove(widget.existing!.id);
+                if (context.mounted) Navigator.pop(context);
+              },
+            ),
+          TextButton(onPressed: _save, child: Text(tr('儲存'))),
+        ],
+      ),
+      body: MaxWidth(
+        child: ListView(
+          padding: EdgeInsets.only(bottom: MediaQuery.of(context).padding.bottom + 32),
+          children: [
+            const SectionTitle('快速範本'),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Wrap(spacing: 8, runSpacing: 6, children: [
+                for (final p in llmPresets)
+                  ChoiceChip(
+                    label: Text(tr(p.label)),
+                    selected: _presetId == p.id,
+                    onSelected: (_) => _applyPreset(p),
+                  ),
+              ]),
+            ),
+            const SectionTitle('連線參數'),
+            GroupCard(children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+                child: Column(children: [
+                  TextField(
+                    controller: _nameCtl,
+                    decoration: InputDecoration(labelText: tr('顯示名稱'), hintText: 'DeepSeek'),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: _urlCtl,
+                    decoration: InputDecoration(labelText: tr('API 網址（Base URL）'), hintText: 'https://api.deepseek.com/v1'),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: _keyCtl,
+                    obscureText: _hideKey,
+                    decoration: InputDecoration(
+                      labelText: 'API Key',
+                      suffixIcon: IconButton(
+                        icon: Icon(_hideKey ? Icons.visibility_outlined : Icons.visibility_off_outlined),
+                        onPressed: () => setState(() => _hideKey = !_hideKey),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: _modelCtl,
+                    decoration: InputDecoration(
+                      labelText: tr('模型名稱'),
+                      hintText: 'deepseek-chat / gemini-2.5-flash',
+                      suffixIcon: _fetchingModels
+                          ? const Padding(
+                              padding: EdgeInsets.all(12),
+                              child: SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+                            )
+                          : IconButton(
+                              tooltip: tr('取得模型清單'),
+                              icon: const Icon(Icons.list_alt_outlined),
+                              onPressed: _pickRemoteModel,
+                            ),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      onPressed: _testing ? null : _test,
+                      icon: _testing
+                          ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                          : const Icon(Icons.bolt_outlined, size: 18),
+                      label: Text(tr(_testing ? '測試中…' : '測試連線')),
+                    ),
+                  ),
+                ]),
+              ),
+            ]),
+          ],
+        ),
+      ),
+    );
   }
 }
 
-/// 子頁 2：離線模型管理（OCR 模型包 + GGUF 翻譯模型 + 匯入 + HF 鏡像）
+/// 子頁 2：翻譯提示詞與自動名詞表設定（預設使用 VeneraX 二次元漫畫本地化提示詞）
+class _PromptSettingsPage extends StatefulWidget {
+  const _PromptSettingsPage();
+
+  @override
+  State<_PromptSettingsPage> createState() => _PromptSettingsPageState();
+}
+
+class _PromptSettingsPageState extends State<_PromptSettingsPage> {
+  late final TextEditingController _ctl;
+
+  @override
+  void initState() {
+    super.initState();
+    final saved = MangaTranslateConfig.customSystemPrompt;
+    _ctl = TextEditingController(text: saved.isEmpty ? defaultMangaTranslatePrompt(r'$target') : saved);
+  }
+
+  @override
+  void dispose() {
+    _ctl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    final v = _ctl.text.trim();
+    final def = defaultMangaTranslatePrompt(r'$target').trim();
+    await AppStore.instance.set('mangaSystemPrompt', (v.isEmpty || v == def) ? '' : v);
+    if (mounted) toast(context, '已儲存提示詞');
+  }
+
+  Future<void> _reset() async {
+    final def = defaultMangaTranslatePrompt(r'$target');
+    _ctl.text = def;
+    await AppStore.instance.set('mangaSystemPrompt', '');
+    if (mounted) toast(context, '已還原預設提示詞');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: AppStore.instance,
+      builder: (context, _) => Scaffold(
+        appBar: AppBar(
+          title: Text(tr('翻譯提示詞')),
+          actions: [
+            TextButton(onPressed: _reset, child: Text(tr('還原預設'))),
+            TextButton(onPressed: _save, child: Text(tr('儲存'))),
+          ],
+        ),
+        body: MaxWidth(
+          child: ListView(
+            padding: EdgeInsets.only(bottom: MediaQuery.of(context).padding.bottom + 32),
+            children: [
+              const SectionTitle('跨頁一致'),
+              GroupCard(children: [
+                SwitchListTile(
+                  secondary: const Icon(Icons.auto_awesome_outlined),
+                  title: Text(tr('自動收錄新專有名詞')),
+                  value: MangaTranslateConfig.autoGlossary,
+                  onChanged: (v) => AppStore.instance.set('mangaAutoGlossary', v),
+                ),
+              ]),
+              const SectionTitle('系統提示詞（支援 \$target）'),
+              GroupCard(children: [
+                Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: TextField(
+                    controller: _ctl,
+                    maxLines: 14,
+                    minLines: 8,
+                    style: const TextStyle(fontSize: 13.5, height: 1.5),
+                    decoration: const InputDecoration(border: InputBorder.none),
+                  ),
+                ),
+              ]),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 子頁 3：離線模型管理（OCR 模型包 + GGUF 翻譯模型 + 匯入 + HF 鏡像）
 class _OfflineModelsPage extends StatefulWidget {
   const _OfflineModelsPage();
 
@@ -555,7 +795,7 @@ class _OfflineModelsPageState extends State<_OfflineModelsPage> {
         await store.set('mangaOcrEngine', 'manga_ocr');
       } else {
         await store.set('mangaLocalLlmId', spec.id);
-        await store.set('mangaTransEngine', 'local_llm');
+        await TranslationProviderStore.setActive(TranslationProviderStore.localId);
       }
       if (mounted) toast(context, '已下載 ${spec.name}');
     } catch (e) {
@@ -575,7 +815,7 @@ class _OfflineModelsPageState extends State<_OfflineModelsPage> {
         return;
       }
       await models.setCustomGguf(path);
-      await store.set('mangaTransEngine', 'local_llm');
+      await TranslationProviderStore.setActive(TranslationProviderStore.localId);
       if (mounted) toast(context, '已匯入本機模型');
     } catch (e) {
       if (mounted) toast(context, '匯入失敗：${friendlyError(e)}');
@@ -665,7 +905,7 @@ class _OfflineModelsPageState extends State<_OfflineModelsPage> {
                       selected: selLlm == m.id,
                       onSelect: () async {
                         await store.set('mangaLocalLlmId', m.id);
-                        await store.set('mangaTransEngine', 'local_llm');
+                        await TranslationProviderStore.setActive(TranslationProviderStore.localId);
                       },
                     ),
                   ListTile(
@@ -702,7 +942,7 @@ class _OfflineModelsPageState extends State<_OfflineModelsPage> {
   }
 }
 
-/// 子頁 3：單本漫畫專有名詞表
+/// 子頁 4：單本漫畫專有名詞表（含 AI 自動收錄與手動編輯）
 class _GlossaryPage extends StatefulWidget {
   final String bookUrl;
   const _GlossaryPage({required this.bookUrl});

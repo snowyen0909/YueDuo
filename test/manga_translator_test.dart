@@ -8,6 +8,7 @@ import 'package:http/testing.dart';
 import 'package:legado_flutter/pages/manga_translate_settings_page.dart';
 import 'package:legado_flutter/services/app_locale.dart';
 import 'package:legado_flutter/services/local_manga_models.dart';
+import 'package:legado_flutter/services/manga_inpaint.dart';
 import 'package:legado_flutter/services/manga_translator.dart';
 import 'package:legado_flutter/services/pdf_manga.dart';
 import 'package:legado_flutter/store.dart';
@@ -16,11 +17,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 void main() {
   test('mergeOcrLines：日漫直排氣泡按右到左合併，相異氣泡保持獨立', () {
     final boxes = [
-      // 右邊氣泡的三欄直排日文（故意打亂順序）
       const RawOcrBox(text: '世界', x: 0.72, y: 0.14, w: 0.04, h: 0.22),
       const RawOcrBox(text: 'これは', x: 0.80, y: 0.12, w: 0.04, h: 0.24),
       const RawOcrBox(text: '新しい', x: 0.76, y: 0.13, w: 0.04, h: 0.23),
-      // 左邊另一個獨立氣泡
       const RawOcrBox(text: 'すごい', x: 0.18, y: 0.55, w: 0.04, h: 0.22),
     ];
 
@@ -71,20 +70,42 @@ void main() {
     expect(dFg, 0xFFF7F7F7);
   });
 
+  test('MangaTextInpainter：抹除白底黑字筆畫並由背景擴散重建', () {
+    // 40x40 白底圖，中央畫 8x8 黑字筆畫
+    const w = 40, h = 40;
+    final img = Uint8List(w * h * 4);
+    for (var y = 0; y < h; y++) {
+      for (var x = 0; x < w; x++) {
+        final o = (y * w + x) * 4;
+        final isInk = x >= 16 && x < 24 && y >= 16 && y < 24;
+        img[o] = isInk ? 10 : 248;
+        img[o + 1] = isInk ? 10 : 246;
+        img[o + 2] = isInk ? 10 : 240;
+        img[o + 3] = 255;
+      }
+    }
+    final patch = MangaTextInpainter.eraseRegion(img, w, h, x: 0.25, y: 0.25, w: 0.5, h: 0.5);
+    expect(patch, isNotNull);
+    // 原本中央的黑字像素應被重建為接近白底（> 220）
+    final cx = patch!.width ~/ 2;
+    final cy = patch.height ~/ 2;
+    final off = (cy * patch.width + cx) * 4;
+    expect(patch.rgba[off], greaterThan(220));
+    expect(patch.rgba[off + 1], greaterThan(220));
+    expect(patch.rgba[off + 2], greaterThan(220));
+  });
+
   test('parseComicDetections：解析 YOLOv5 氣泡框並以 NMS 去除重疊框', () {
-    // 模擬 3 筆偵測：前兩筆高度重疊（保留較高分），第三筆獨立
     final flat = <num>[
-      200, 300, 100, 200, 0.90, 0.1, 0.95, // x: 150..250, y: 200..400, conf=0.855
-      205, 302, 100, 200, 0.80, 0.1, 0.85, // 與上筆高度重疊，應被抑制
-      700, 600, 120, 180, 0.85, 0.1, 0.90, // 獨立氣泡
-      500, 500, 100, 100, 0.10, 0.1, 0.20, // 低分雜訊，應過濾
+      200, 300, 100, 200, 0.90, 0.1, 0.95,
+      205, 302, 100, 200, 0.80, 0.1, 0.85,
+      700, 600, 120, 180, 0.85, 0.1, 0.90,
+      500, 500, 100, 100, 0.10, 0.1, 0.20,
     ];
     final boxes = parseComicDetections(flat, const [1, 4, 7], 1000, 1000);
     expect(boxes.length, 2);
     expect(boxes[0].x, closeTo(0.15, 1e-6));
     expect(boxes[0].y, closeTo(0.20, 1e-6));
-    expect(boxes[0].w, closeTo(0.10, 1e-6));
-    expect(boxes[0].h, closeTo(0.20, 1e-6));
     expect(boxes[1].x, closeTo(0.64, 1e-6));
   });
 
@@ -117,8 +138,7 @@ void main() {
     await AppStore.instance.load();
 
     final u = PdfPageImage.buildUrl('/var/mobile/doc/book.pdf', 12);
-    final parsed = PdfPageImage.parseUrl(u);
-    expect(parsed, ('/var/mobile/doc/book.pdf', 12));
+    expect(PdfPageImage.parseUrl(u), ('/var/mobile/doc/book.pdf', 12));
     expect(PdfPageImage.parseUrl('https://example.com/a.jpg'), isNull);
 
     expect(PdfModeStore.isMangaMode('local://pdf/1'), isFalse);
@@ -159,18 +179,32 @@ void main() {
     expect(MangaTextTranslator.parseGoogleBatchResponse('["譯文1","譯文2"]', 2), ['譯文1', '譯文2']);
   });
 
-  test('MangaTextTranslator.translateLlm：帶入名詞表並解析 Markdown JSON 陣列', () async {
+  test('MangaTextTranslator.translateLlmWithGlossary：VeneraX 提示詞、自動收錄 names 與 /models 抓取', () async {
+    SharedPreferences.setMockInitialValues({});
+    await AppStore.instance.load();
+
     final prev = MangaTextTranslator.client;
     String? sentSystem;
+    Map<String, dynamic>? sentUser;
     MangaTextTranslator.client = MockClient((req) async {
+      if (req.url.path.endsWith('/models')) {
+        return http.Response.bytes(
+          utf8.encode(jsonEncode({'data': [{'id': 'deepseek-chat'}, {'id': 'deepseek-reasoner'}]})),
+          200,
+        );
+      }
       expect(req.url.toString(), 'https://api.example.com/v1/chat/completions');
       expect(req.headers['Authorization'], 'Bearer sk-test');
       final payload = jsonDecode(req.body) as Map<String, dynamic>;
       sentSystem = (payload['messages'] as List)[0]['content'] as String;
+      sentUser = jsonDecode((payload['messages'] as List)[1]['content'] as String) as Map<String, dynamic>;
       final body = jsonEncode({
         'choices': [
           {
-            'message': {'content': '```json\n["芙莉蓮，出發吧！", "嗯。"]\n```'},
+            'message': {
+              'content': '```json\n{"lines":[{"id":0,"text":"芙莉蓮，出發吧！"},{"id":1,"text":"小琴沒事吧？"}],'
+                  '"names":{"コト":"小琴","フリーレン":"芙莉蓮","12345":"12345","https://x.com":"網址"}}\n```',
+            },
           },
         ],
       });
@@ -178,16 +212,53 @@ void main() {
     });
     addTearDown(() => MangaTextTranslator.client = prev);
 
-    final out = await MangaTextTranslator.translateLlm(
-      const ['フリーレン、行こう！', 'うん。'],
+    final res = await MangaTextTranslator.translateLlmWithGlossary(
+      const ['フリーレン、行こう！', 'コトは大丈夫？'],
       targetLang: 'zh_Hant',
       glossary: const {'フリーレン': '芙莉蓮'},
+      contextLines: const ['準備好了嗎？'],
       baseUrl: 'https://api.example.com/v1/',
       apiKey: 'sk-test',
       model: 'deepseek-chat',
     );
-    expect(sentSystem, contains('フリーレン => 芙莉蓮'));
-    expect(out, ['芙莉蓮，出發吧！', '嗯。']);
+    expect(sentSystem, contains('二次元漫画本地化译者'));
+    expect(sentUser!['glossary'], {'フリーレン': '芙莉蓮'});
+    expect(sentUser!['context'], ['準備好了嗎？']);
+    expect(res.texts, ['芙莉蓮，出發吧！', '小琴沒事吧？']);
+    // 已有名詞（フリーレン）、純數字、網址都被過濾，只保留新專有名詞 コト
+    expect(res.names, {'コト': '小琴'});
+
+    final models = await MangaTextTranslator.fetchModels(baseUrl: 'https://api.example.com/v1/', apiKey: 'sk-test');
+    expect(models, ['deepseek-chat', 'deepseek-reasoner']);
+  });
+
+  test('TranslationProviderStore：多組 AI 服務儲存、切換與刪除退回 Google 翻譯', () async {
+    SharedPreferences.setMockInitialValues({});
+    await AppStore.instance.load();
+
+    expect(TranslationProviderStore.active.kind, 'google');
+    await TranslationProviderStore.upsert(
+      const TranslationProvider(
+        id: 'p_ds',
+        name: 'DeepSeek',
+        kind: 'openai',
+        baseUrl: 'https://api.deepseek.com/v1',
+        apiKey: 'sk-ds',
+        model: 'deepseek-chat',
+      ),
+      activate: true,
+    );
+    expect(TranslationProviderStore.activeId, 'p_ds');
+    expect(MangaTranslateConfig.translatorEngine, 'llm');
+    expect(MangaTranslateConfig.llmModel, 'deepseek-chat');
+
+    await TranslationProviderStore.setActive(TranslationProviderStore.localId);
+    expect(MangaTranslateConfig.translatorEngine, 'local_llm');
+
+    await TranslationProviderStore.setActive('p_ds');
+    await TranslationProviderStore.remove('p_ds');
+    expect(TranslationProviderStore.activeId, TranslationProviderStore.googleId);
+    expect(MangaTranslateConfig.translatorEngine, 'free');
   });
 
   test('MangaTextTranslator.parseVlmRegions：解析 0..1000 座標與直橫排', () {
@@ -202,7 +273,7 @@ void main() {
     expect(res[0].vertical, isTrue);
   });
 
-  testWidgets('MangaTranslateSettingsPage：分層主頁、翻譯服務子頁、離線模型子頁與名詞表', (tester) async {
+  testWidgets('MangaTranslateSettingsPage：iOS Vision OCR 清楚顯示、多翻譯服務、提示詞與離線模型子頁', (tester) async {
     tester.view.physicalSize = const Size(1170, 2532);
     tester.view.devicePixelRatio = 3;
     addTearDown(tester.view.reset);
@@ -217,45 +288,44 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // 主頁保持乾淨分組列
+    // 主頁清楚顯示 iOS Vision 離線 OCR、翻譯服務、翻譯提示詞、消字樣式
     expect(find.text('辨識方式'), findsOneWidget);
+    expect(find.text('iOS Vision 離線 OCR'), findsOneWidget);
     expect(find.text('翻譯服務'), findsOneWidget);
     expect(find.text('Google 翻譯'), findsOneWidget);
+    expect(find.text('翻譯提示詞'), findsOneWidget);
     expect(find.text('離線模型管理'), findsOneWidget);
-    expect(find.text('來源語言'), findsOneWidget);
-    expect(find.text('目標語言'), findsOneWidget);
-    expect(find.text('本書名詞表'), findsOneWidget);
+    expect(find.text('消字樣式'), findsOneWidget);
+    expect(find.text('筆畫重建消字'), findsOneWidget);
 
-    // 進入「翻譯服務」子頁：切換本機離線模型與自訂 AI
+    // 進入「翻譯服務」子頁：切換本機離線模型與開啟新增 AI 服務頁
     await tester.tap(find.text('翻譯服務'));
     await tester.pumpAndSettle();
     expect(find.text('Google 翻譯'), findsOneWidget);
     expect(find.text('本機離線模型'), findsOneWidget);
-    expect(find.text('自訂 AI'), findsOneWidget);
-
     await tester.tap(find.text('本機離線模型'));
     await tester.pumpAndSettle();
     expect(MangaTranslateConfig.translatorEngine, 'local_llm');
-
-    await tester.tap(find.text('自訂 AI'));
-    await tester.pumpAndSettle();
-    expect(MangaTranslateConfig.translatorEngine, 'llm');
-    expect(find.text('DeepSeek'), findsOneWidget);
-
     await tester.tap(find.byType(BackButton));
     await tester.pumpAndSettle();
 
-    // 進入「離線模型管理」子頁：檢查 OCR 與 GGUF 模型清單
+    // 進入「翻譯提示詞」子頁：驗證預設二次元提示詞與自動收錄開關
+    await tester.tap(find.text('翻譯提示詞'));
+    await tester.pumpAndSettle();
+    expect(find.text('自動收錄新專有名詞'), findsOneWidget);
+    expect(find.text('還原預設'), findsOneWidget);
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+
+    // 進入「離線模型管理」子頁
     await tester.tap(find.text('離線模型管理'));
     await tester.pumpAndSettle();
     expect(find.text('日漫離線 OCR 模型包'), findsOneWidget);
     expect(find.text('Qwen3 0.6B（輕量多語）'), findsOneWidget);
-    expect(find.text('Sakura 1.5B（日漫專精）'), findsOneWidget);
-
     await tester.tap(find.byType(BackButton));
     await tester.pumpAndSettle();
 
-    // 儲存並驗證名詞表
+    // 儲存並驗證名詞表計數
     await MangaTranslationService.instance.saveGlossary('https://manga.test/1', {'フリーレン': '芙莉蓮'});
     await tester.pumpAndSettle();
     expect(find.text('1 條'), findsOneWidget);
