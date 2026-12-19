@@ -375,5 +375,34 @@ void main() {
       expect(changeSourceMatchScore(target, suffix), 1);
       expect(changeSourceMatchScore(target, other), 0);
     });
+
+    test('段首縮排兩格：自動清掉既有空白避免變四格、跨頁續段不重複縮排且 offset 對齊', () {
+      final longPara = List.filled(25, '這是一段很長的正文測試內容，用來確認跨頁斷行時只有第一段開頭會縮排。').join();
+      final content = '第一段沒有空格。\n　　第二段原本有兩格。\n$longPara';
+      const offStyle = ReaderStyle(fontSize: 18, lineHeight: 1.8, paraSpacing: 0.6, color: Colors.black, paraIndent: false);
+      const onStyle = ReaderStyle(fontSize: 18, lineHeight: 1.8, paraSpacing: 0.6, color: Colors.black, paraIndent: true);
+
+      final pagesOff = paginate('第一章', content, const Size(260, 260), offStyle);
+      expect(pagesOff.expand((p) => p.items).any((it) => it.indent), isFalse);
+
+      final pagesOn = paginate('第一章', content, const Size(260, 260), onStyle);
+      final allItems = pagesOn.expand((p) => p.items).toList();
+      // 標題不縮排
+      expect(allItems.first.isTitle, isTrue);
+      expect(allItems.first.indent, isFalse);
+      // 第一段縮排、offset = 0
+      final p1 = allItems.firstWhere((it) => it.text.startsWith('第一段'));
+      expect(p1.indent, isTrue);
+      expect(p1.offset, 0);
+      // 第二段原本有兩個全形空白，去除後不重複變四格，且 offset 仍對齊原文中的「第」字
+      final p2 = allItems.firstWhere((it) => it.text.startsWith('第二段'));
+      expect(p2.indent, isTrue);
+      expect(content.substring(p2.offset, p2.offset + 3), '第二段');
+      // 長段落跨頁：首片段有縮排，後續跨頁片段不重複縮排
+      final longFrags = allItems.where((it) => it.text.contains('這是一段很長')).toList();
+      expect(longFrags.length, greaterThan(1));
+      expect(longFrags.first.indent, isTrue);
+      expect(longFrags.skip(1).every((it) => !it.indent), isTrue);
+    });
   });
 }

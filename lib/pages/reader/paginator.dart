@@ -21,6 +21,9 @@ class PageItem {
   /// 獨立成行的評論卡片（神評論／本章說）
   final ParaCommentCard? commentCard;
 
+  /// 段落首行縮排兩格（僅套用於該段的第一個片段）
+  final bool indent;
+
   PageItem(
     this.text, {
     this.isTitle = false,
@@ -29,6 +32,7 @@ class PageItem {
     this.image,
     this.comment,
     this.commentCard,
+    this.indent = false,
   });
 }
 
@@ -49,7 +53,18 @@ class ReaderStyle {
 
   /// 量字與畫字必須用同一個字型，否則換行位置不同會溢出
   final String? fontFamily;
-  const ReaderStyle({required this.fontSize, required this.lineHeight, required this.paraSpacing, required this.color, this.fontFamily});
+
+  /// 是否對每段首行統一縮排兩格（每本書可獨立開關）
+  final bool paraIndent;
+
+  const ReaderStyle({
+    required this.fontSize,
+    required this.lineHeight,
+    required this.paraSpacing,
+    required this.color,
+    this.fontFamily,
+    this.paraIndent = false,
+  });
 
   // inherit: false —— 不吃主題的預設文字樣式（例如 Material 3 的 leadingDistribution），
   // 這樣 TextPainter 量出來的高度和畫面上的 Text 完全一致。
@@ -98,40 +113,56 @@ List<TextPage> paginate(String title, String content, Size size, ReaderStyle sty
   }
 
   void addBlock(String text, TextStyle ts, StrutStyle strut, bool isTitle, double gapAfter, int offset,
-      {ParaComment? comment}) {
+      {ParaComment? comment, bool indent = false}) {
     final badgeW = comment == null ? 0.0 : commentBadgeWidth(comment, style.fontSize);
     final badgeH = comment == null ? 0.0 : commentBadgeHeight(style.fontSize);
     final badgeSpanSize = Size(badgeW + 6, badgeH);
+    final indentW = style.fontSize * 2;
 
-    InlineSpan buildSpan(String s, {required bool withBadge}) {
-      if (!withBadge || comment == null) return TextSpan(text: s, style: ts);
+    InlineSpan buildSpan(String s, {required bool withIndent, required bool withBadge}) {
+      if (!withIndent && (!withBadge || comment == null)) return TextSpan(text: s, style: ts);
       return TextSpan(style: ts, children: [
+        if (withIndent)
+          WidgetSpan(
+            alignment: PlaceholderAlignment.baseline,
+            baseline: TextBaseline.alphabetic,
+            child: SizedBox(width: indentW, height: 1),
+          ),
         if (s.isNotEmpty) TextSpan(text: s),
-        WidgetSpan(
-          alignment: PlaceholderAlignment.middle,
-          child: SizedBox(width: badgeSpanSize.width, height: badgeSpanSize.height),
-        ),
+        if (withBadge && comment != null)
+          WidgetSpan(
+            alignment: PlaceholderAlignment.middle,
+            child: SizedBox(width: badgeSpanSize.width, height: badgeSpanSize.height),
+          ),
       ]);
     }
 
+    List<PlaceholderDimensions> placeholdersFor({required bool withIndent, required bool withBadge}) => [
+          if (withIndent)
+            PlaceholderDimensions(
+              size: Size(indentW, 1),
+              alignment: PlaceholderAlignment.baseline,
+              baseline: TextBaseline.alphabetic,
+            ),
+          if (withBadge && comment != null)
+            PlaceholderDimensions(size: badgeSpanSize, alignment: PlaceholderAlignment.middle),
+        ];
+
     final tp = TextPainter(
-      text: buildSpan(text, withBadge: comment != null),
+      text: buildSpan(text, withIndent: indent, withBadge: comment != null),
       textDirection: TextDirection.ltr,
       strutStyle: strut,
       textScaler: TextScaler.noScaling,
     );
-    if (comment != null) {
-      tp.setPlaceholderDimensions([
-        PlaceholderDimensions(size: badgeSpanSize, alignment: PlaceholderAlignment.middle),
-      ]);
-    }
+    final initPh = placeholdersFor(withIndent: indent, withBadge: comment != null);
+    if (initPh.isNotEmpty) tp.setPlaceholderDimensions(initPh);
     tp.layout(maxWidth: size.width);
     final lines = tp.computeLineMetrics();
     if (lines.isEmpty) {
       tp.dispose();
       return;
     }
-    // 每一行的起始字元位置
+    // 每一行的起始字元位置（若含首行縮排 WidgetSpan，原始偏移多 1）
     final starts = <int>[];
     var top = 0.0;
     for (final l in lines) {
@@ -139,18 +170,17 @@ List<TextPage> paginate(String title, String content, Size size, ReaderStyle sty
       starts.add(tp.getLineBoundary(TextPosition(offset: pos)).start);
       top += l.height;
     }
-    double measure(String frag, {required bool withBadge}) {
+    int toTextIdx(int raw) => (indent ? raw - 1 : raw).clamp(0, text.length);
+
+    double measure(String frag, {required bool withIndent, required bool withBadge}) {
       final p = TextPainter(
-        text: buildSpan(frag, withBadge: withBadge),
+        text: buildSpan(frag, withIndent: withIndent, withBadge: withBadge),
         textDirection: TextDirection.ltr,
         strutStyle: strut,
         textScaler: TextScaler.noScaling,
       );
-      if (withBadge && comment != null) {
-        p.setPlaceholderDimensions([
-          PlaceholderDimensions(size: badgeSpanSize, alignment: PlaceholderAlignment.middle),
-        ]);
-      }
+      final ph = placeholdersFor(withIndent: withIndent, withBadge: withBadge);
+      if (ph.isNotEmpty) p.setPlaceholderDimensions(ph);
       p.layout(maxWidth: size.width);
       final h = p.height;
       p.dispose();
@@ -176,13 +206,14 @@ List<TextPage> paginate(String title, String content, Size size, ReaderStyle sty
       late int lineStart;
       late int to;
       late bool complete;
+      final fragIndent = indent && i == 0;
       while (true) {
         final endLine = i + take - 1;
         complete = endLine == lines.length - 1;
-        lineStart = starts[i].clamp(0, text.length);
-        to = complete ? text.length : starts[endLine + 1].clamp(0, text.length);
+        lineStart = toTextIdx(starts[i]);
+        to = complete ? text.length : toTextIdx(starts[endLine + 1]);
         frag = lineStart <= to ? text.substring(lineStart, to).trimRight() : '';
-        h = measure(frag, withBadge: complete);
+        h = measure(frag, withIndent: fragIndent, withBadge: complete);
         if (used + h <= size.height + 0.5 || take == 1) break;
         take--;
       }
@@ -196,6 +227,7 @@ List<TextPage> paginate(String title, String content, Size size, ReaderStyle sty
         gapAfter: complete ? gapAfter : 0,
         offset: isTitle ? -1 : offset + lineStart,
         comment: complete ? comment : null,
+        indent: fragIndent,
       ));
       if (!isTitle) lastEnd = offset + to;
       used += h + (complete ? gapAfter : 0);
@@ -229,7 +261,21 @@ List<TextPage> paginate(String title, String content, Size size, ReaderStyle sty
     } else if (para.trim().isNotEmpty) {
       final (clean, cmt) = ParaComments.extractInline(para);
       if (clean.trim().isNotEmpty || cmt != null) {
-        addBlock(clean, style.body, style.bodyStrut, false, style.gap, offset, comment: cmt);
+        if (style.paraIndent && clean.trim().isNotEmpty) {
+          final lead = leadingIndentLength(clean);
+          addBlock(
+            clean.substring(lead),
+            style.body,
+            style.bodyStrut,
+            false,
+            style.gap,
+            offset + lead,
+            comment: cmt,
+            indent: true,
+          );
+        } else {
+          addBlock(clean, style.body, style.bodyStrut, false, style.gap, offset, comment: cmt);
+        }
       }
     }
     offset += para.length + 1;
@@ -237,6 +283,20 @@ List<TextPage> paginate(String title, String content, Size size, ReaderStyle sty
   flush();
   if (pages.isEmpty) pages.add(TextPage([PageItem('（本章沒有內容）')], 0, 0));
   return pages;
+}
+
+/// 計算段落開頭既有空白字元數（半形／全形空格、Tab、不換行空格），避免套用縮排時重複變四格
+int leadingIndentLength(String s) {
+  var i = 0;
+  while (i < s.length) {
+    final c = s.codeUnitAt(i);
+    if (c == 0x20 || c == 0x09 || c == 0x3000 || c == 0x00A0) {
+      i++;
+    } else {
+      break;
+    }
+  }
+  return i;
 }
 
 /// 段評氣泡寬度（分頁計算與實際繪製共用）
@@ -471,19 +531,26 @@ class PageView2 extends StatelessWidget {
   InlineSpan _itemSpan(PageItem item) {
     final base = highlightSpan(item.text, item.offset, highlight, highlightColor);
     final cmt = item.comment;
-    if (cmt == null) return base;
+    if (!item.indent && cmt == null) return base;
     return TextSpan(children: [
-      if (item.text.isNotEmpty) base,
-      WidgetSpan(
-        alignment: PlaceholderAlignment.middle,
-        child: CommentBadge(
-          comment: cmt,
-          fontSize: style.fontSize,
-          color: style.color,
-          onPointerDown: onCommentPointerDown,
-          onTap: onCommentTap,
+      if (item.indent)
+        WidgetSpan(
+          alignment: PlaceholderAlignment.baseline,
+          baseline: TextBaseline.alphabetic,
+          child: SizedBox(width: style.fontSize * 2, height: 1),
         ),
-      ),
+      if (item.text.isNotEmpty) base,
+      if (cmt != null)
+        WidgetSpan(
+          alignment: PlaceholderAlignment.middle,
+          child: CommentBadge(
+            comment: cmt,
+            fontSize: style.fontSize,
+            color: style.color,
+            onPointerDown: onCommentPointerDown,
+            onTap: onCommentTap,
+          ),
+        ),
     ]);
   }
 }

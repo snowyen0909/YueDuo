@@ -548,12 +548,26 @@ class _ReaderPageState extends State<ReaderPage> {
 
   String _title(int i) => zh(ReplaceRules.instance.applyTitle(_book, _chapters[i].title));
 
+  /// 本書是否開啟「段首縮排兩格」（僅對目前這本書生效，不影響其他書籍）
+  bool get _bookParaIndent {
+    final list = store.get<List?>('bookParaIndent');
+    return list != null && list.any((e) => '$e' == _book.bookUrl);
+  }
+
+  Future<void> _setBookParaIndent(bool on) async {
+    final list = [for (final e in (store.get<List?>('bookParaIndent') ?? const [])) '$e'];
+    list.remove(_book.bookUrl);
+    if (on) list.add(_book.bookUrl);
+    await store.set('bookParaIndent', list);
+  }
+
   ReaderStyle get _style => ReaderStyle(
         fontSize: store.getD('fontSize'),
         lineHeight: store.getD('lineHeight'),
         paraSpacing: store.getD('paraSpacing'),
         color: readerThemeOf(_themeIndex, store.settings).$3,
         fontFamily: _fontFamily,
+        paraIndent: _bookParaIndent,
       );
 
   /// 閱讀字體：選了自訂字體而且已載入就用它，否則跟 App 一樣
@@ -566,7 +580,7 @@ class _ReaderPageState extends State<ReaderPage> {
   void _relayout(Size size, ReaderStyle style) {
     final key =
         '$_ci|$_mode|$_spread|${size.width.round()}x${size.height.round()}|${style.fontSize}|${style.lineHeight}|'
-        '${style.paraSpacing}|${style.fontFamily}|${_content.hashCode}';
+        '${style.paraSpacing}|${style.fontFamily}|${style.paraIndent}|${_content.hashCode}';
     if (key == _layoutKey) return;
     _layoutKey = key;
     _pages = paginate(_title(_ci), _content ?? '', size, style);
@@ -1086,21 +1100,31 @@ class _ReaderPageState extends State<ReaderPage> {
 
   Widget _scrollParagraph(int offset, String raw, ReaderStyle style) {
     final (clean, cmt) = ParaComments.extractInline(raw);
-    final base = highlightSpan(clean, offset, _speaking ? _hl : null, _hlColor);
-    final span = cmt == null
+    final indent = style.paraIndent && clean.trim().isNotEmpty;
+    final lead = indent ? leadingIndentLength(clean) : 0;
+    final body = lead > 0 ? clean.substring(lead) : clean;
+    final base = highlightSpan(body, offset + lead, _speaking ? _hl : null, _hlColor);
+    final span = (!indent && cmt == null)
         ? base
         : TextSpan(children: [
-            if (clean.isNotEmpty) base,
-            WidgetSpan(
-              alignment: PlaceholderAlignment.middle,
-              child: CommentBadge(
-                comment: cmt,
-                fontSize: style.fontSize,
-                color: style.color,
-                onPointerDown: () => _touchingComment = true,
-                onTap: _openComment,
+            if (indent)
+              WidgetSpan(
+                alignment: PlaceholderAlignment.baseline,
+                baseline: TextBaseline.alphabetic,
+                child: SizedBox(width: style.fontSize * 2, height: 1),
               ),
-            ),
+            if (body.isNotEmpty) base,
+            if (cmt != null)
+              WidgetSpan(
+                alignment: PlaceholderAlignment.middle,
+                child: CommentBadge(
+                  comment: cmt,
+                  fontSize: style.fontSize,
+                  color: style.color,
+                  onPointerDown: () => _touchingComment = true,
+                  onTap: _openComment,
+                ),
+              ),
           ]);
     return Text.rich(
       span,
@@ -1612,6 +1636,14 @@ class _ReaderPageState extends State<ReaderPage> {
         _slider('行距', 'lineHeight', 1.2, 2.8, 16, (v) => v.toStringAsFixed(1)),
         _slider('段距', 'paraSpacing', 0, 2, 20, (v) => v.toStringAsFixed(1)),
         _slider('邊距', 'padding', 8, 48, 20, (v) => v.round().toString()),
+        const Divider(height: 16),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          secondary: const Icon(Icons.format_indent_increase),
+          title: const Text('本書段首縮排兩格'),
+          value: _bookParaIndent,
+          onChanged: _setBookParaIndent,
+        ),
       ]);
 
   Widget _fontPicker(ColorScheme cs) {
