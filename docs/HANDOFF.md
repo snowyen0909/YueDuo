@@ -1,154 +1,117 @@
-# 交接文件：閱多（YueDuo）
+# 交接文件：閱多（YueDuo）iOS 移植專案
 
-> 給接手這個專案的人或 AI（Claude、Gemini Antigravity…）。先讀完「一、二、三」再動手。  
-> 最後更新：2026-12-19，版本 **v1.0.0**（build 59）。功能總覽見根目錄 `README.md`，詳細歷程見 `git log`。
-
----
-
-## 一、專案是什麼
-
-- 專案正式定名為 **閱多（YueDuo）**，以 **Flutter** 打造的跨平台開源多媒體閱讀器（主力目標為 **iOS**，亦支援 Windows／Android 本地測試）。
-- 相容 Android **Legado（開源閱讀）3.25** 的書源／訂閱源／淨化規則／TXT 目錄規則 JSON 格式；同時內建自研 WASM 直譯器，相容 **Aidoku**（iOS 漫畫 App）新版 `.aix` 書源（0.7+，已自動過濾不支援的 0.6 以前舊版書源）。
-- 一站整合：小說（含 3D 仿真翻頁、本機多格式與多引擎 TTS 朗讀）、漫畫（Legado＋Aidoku）、有聲書（內建本機串流代理）、影視（橫向全螢幕手勢播放器）、RSS 訂閱與閱讀瀏覽器。
-- Repo：<https://github.com/snowyen0909/YueDuo>（舊名 `rD`），分支 `main`，授權 **GNU GPL-3.0**（根目錄有正式 `LICENSE` 檔）。
-- **識別碼相容性（極重要）**：
-  - iOS 桌面與檔案 App 資料夾顯示名稱：`閱多`（`CFBundleDisplayName`）
-  - 產出物：`yueduo.ipa`（Actions Artifact `yueduo-ipa`，GitHub Release 附件 `yueduo.ipa`）
-  - **刻意保留原 iOS Bundle ID**（`--org com.legado.flutter --project-name legado_flutter` → `com.legado.flutter.legadoFlutter`）、Dart package 名 `legado_flutter` 與 WebDAV 目錄 `legado_flutter/`，讓舊版使用者覆蓋安裝即可無痛升級，**書架、書源、設定與雲端備份全部保留**。除非使用者明確同意做資料遷移，否則不要更動這三項。
-- 使用者**沒有 Mac**：每次推到 `main`（或推 `v*` tag），GitHub Actions（`macos-15`）自動跑測試並打包**未簽章 `yueduo.ipa`**，使用者下載後用 Sideloadly 裝到自己的 iPhone／iPad 實測。
-- 介面全部**繁體中文（台灣用字）**。
+> 給接手這個專案的人或 AI（Claude、Gemini Antigravity…）。先讀完「一、二、三」再動手。
+> 最後更新：2026-12-19，正式版本 **v1.1.0（build 71）**。
 
 ---
 
-## 二、和使用者（Snow）的合作默契
+## 一、專案現況總覽
 
-### 溝通
-- **一律用繁體中文回覆**。使用者時區 UTC+8（台北）。
-- 使用者的訊息通常簡短、一次塞多項需求，常附截圖或螢幕錄影：
-  - **紅圈／紅框**＝要改或要新增／移除的地方；**黃圈**＝要搬移的元素。
-  - 附「別的 App」截圖／錄影＝「照這個互動與體驗做」（常見參考：原版 Aidoku、安卓原版閱讀、其他中文閱讀／影音 App）。務必先分辨截圖是我們的 App 還是參考 App。
-- 回覆格式：**粗體小標＋條列**，聚焦使用者「在手機／iPad 上實際看到的改變」，不要長篇大論技術細節；最後再列還沒做或需使用者補充的項目。
-- 說不清楚的 bug：先修能定位到的根因，回覆時列出具體症狀請使用者對號入座；無法重現的問題請使用者到「**我的 → 關於・日誌 → 日誌**」或聽書頁右上角「**聽書紀錄**」複製紀錄。
-
-### 做事方式
-- 需求清楚就**直接做完、推上去、等 CI 綠燈**再回報，不先列長篇計畫等批准。
-- 使用者說「給我看先不改」或要求重新設計時，先出提案再動手。
-- 使用者對 UI 的品味：
-  - 偏好簡潔、**說明文字越少越好**。
-  - 喜歡高度自訂（導覽列順序與顯示、閱讀頁上方按鈕、點擊翻閱區、配色…）。
-  - 改版後不喜歡的部分會直接說「改回來」→ 立刻還原。
-- **每次發版固定步驟**：
-  1. `lib/version.dart` 的 `appVersion` 與 `pubspec.yaml` 的 `version: x.y.z+N` 一起遞增（`N` 每次 +1）。
-  2. `README.md` 的「更新紀錄」最上面補一節（用使用者看得懂的白話；注意使用者曾精簡 `README.md` 的「關於」段落，不要把已刪掉的行加回去）。
-  3. Commit 訊息用繁體中文並以版本號開頭，例如 `v1.0.1: 修正…`。
-  4. 推送前務必 `git fetch origin main && git rebase FETCH_HEAD`（使用者會在 GitHub 網頁直接改 `README.md`，也可能切換不同 AI 工具開發）。
-  5. 正式版可打 annotated tag（`git tag -a vX.Y.Z -m "..." && git push origin vX.Y.Z`），CI 會自動建立 GitHub Release 並附上 `yueduo.ipa`。
-  6. 等 GitHub Actions 全綠通過再回報（無 `gh` CLI 時可用 GitHub 公開 REST API 查詢 `/actions/runs` 與 `/jobs`）。
-- **同一個工作目錄不要兩個 AI 同時改**：開工前先看 `git status` 與 `git log -n 3`。
-
-### 不做的事（界線，接手後請維持）
-- 使用者曾提供某書源的**測試帳號密碼**：**絕對不要用來登入、不要寫進任何檔案或 repo**。登入一律由使用者在自己手機上測。
-- **微軟 Edge 語音**（`lib/tts/edge_tts.dart`）是使用者既有的非官方介面；不要擴充繞過驗證（`Sec-MS-GEC`）的部分。
-- 不移植**微軟離線語音包**（專有授權）。
-- 不繞過音訊／網站的**地區封鎖**（geo-blocking）。
-- 使用者若提供閉源 IPA 或逆向工程資料夾（例如 StoneRead、`源阅-1.0.ipa`）：**不要反編譯或複製反編譯程式碼、不要用對方的伺服器或金鑰**；僅可參考開源專案（如 `gedoor/legado`、`Aminark/legado-ios`、`Aidoku/Aidoku`、`autobcb/read`）並以乾淨方式自行實作。
-- **成人書源**（如禁漫天堂 `zh.jmcomic`）：可協助除錯相容性，但**不要將其書源或圖片放進 repo 測試資料**。
-- 不用 `git reset --hard` 之類會遺失資料的指令。
+- **正式名稱**：**閱多（YueDuo）**（iOS 桌面名稱 `閱多`，URL Scheme 支援 `yueduo://`、`yuedu://`、`legado://`、`aidoku://`）。
+- **相容識別（切勿改動，確保覆蓋安裝資料不遺失）**：
+  - iOS Bundle ID：`com.legado.flutter.legadoFlutter`
+  - Dart 套件名：`legado_flutter`
+  - WebDAV 遠端資料夾：`legado_flutter/`
+- **GitHub Repo**：<https://github.com/snowyen0909/YueDuo>，主分支 `main`，授權 **GNU GPLv3**。
+- **正式版 Tag**：`v1.0.0`、`v1.1.0`（推 `v*` tag 會由 CI 自動從 `README.md` 對應 `### vX.Y.Z` 區段擷取更新說明並發布 GitHub Release 附 `yueduo.ipa`）。
+- **iOS 最低部署版本**：**iOS 16.4**（由 CI `Patch Info.plist & Native Bridges` 腳本套用，配合 `flutter_onnxruntime` 16.0+ 與 `llamadart` 16.4+）。
+- **使用者環境**：無 Mac；每次推送到 `main` 由 GitHub Actions（`macos-15`）跑完 26 支 Flutter 測試＋2 支 JavaScriptCore 測試後編譯未簽章 `yueduo-ipa`，使用者再以 Sideloadly 安裝至 iPhone／iPad 實機測試。
 
 ---
 
-## 三、開發環境與 CI 流程
+## 二、自接手（v0.24.1）至 v1.1.0 完整變更清單
 
-### Windows 環境（目前使用者本機）
-- 目前本機路徑：`C:\Users\Snow\.gemini\antigravity\scratch\rD`（`git remote origin` 已指向 `https://github.com/snowyen0909/YueDuo.git`）。
-- 本機為 Windows PowerShell 5.1，**沒有 Flutter SDK、沒有 Mac、沒有 `gh` CLI**；編譯與測試統一由 GitHub Actions 驗證。
-- 若改在有 Flutter SDK 的 Linux／macOS 環境開發：
-  ```bash
-  flutter analyze
-  flutter test
-  ```
-  - 截圖測試：`SCREENSHOTS=1 flutter test test/screens_test.dart --update-goldens --plain-name '書架'`
-  - Shader 驗證：以 `impellerc` 編譯 `shaders/page_curl.frag`。
+### 階段 A：v0.24.2 ～ v1.0.0（核心閱讀、音視訊與品牌定名）
+1. **3D 仿真翻頁重做（v0.24.2）**：重寫 `shaders/page_curl.frag` 與 `lib/pages/reader/curl_pager.dart`，實作圓柱光影、雙側柔和投影、跟手連翻，以及 iPad 雙頁以中縫書脊為軸貼合翻頁。
+2. **進度記憶與朗讀預載（v0.24.3）**：
+   - 漫畫記住「第幾話＋第幾頁」、有聲書記住「第幾話＋第幾分鐘」、影視記住「第幾集＋第幾分鐘」，重開直接續看／續聽。
+   - 小說 TTS（`lib/tts/read_aloud.dart`、`reader_speaker.dart`）改用雙播放器預先合成下一句與下一章前兩句，消除句間停頓延遲。
+3. **跨模式體驗與導覽列調整（v0.24.4 ～ v0.24.5）**：
+   - 修正漫畫從滑動／仿真切回上下捲動時會跳回該章首頁的問題，完整繼承目前頁碼。
+   - 漫畫、有聲書、影視頁頂部皆補上「加入書架／離線下載／換源」快捷鈕。
+   - 切換書源選單打開時不再自動彈出鍵盤（點搜尋欄才跳出）；調整初次安裝預設導覽列為「書架、發現、瀏覽、書源、我的」。
+4. **書源與音訊強化（v0.24.6 ～ v0.24.7）**：
+   - 過濾並禁止導入已不支援的 Aidoku 0.6 以前舊版書源／清單；導入 Legado／Aidoku 書源前一律跳出預覽確認視窗。
+   - 新增「與背景音樂同時播放」TTS 音訊混音開關（同步放置於朗讀頁與設定頁）。
+   - 新增書架封面磁碟快取（`lib/services/cover_cache.dart`），離線與重開秒顯封面。
+   - 重寫 `README.md`、補上根目錄 `LICENSE`（GPL-3.0）與 App 內「開源協議／參考致謝／免責聲明」。
+5. **影視播放器全面升級（v0.24.8、v0.24.15）**：
+   - `lib/pages/video_page.dart` 新增橫向全螢幕、長按 2 倍速、長按左右拖曳微調進度、快退／快進 10 秒、倍速選單（0.5x～3.0x）、畫面比例切換、螢幕鎖定、全螢幕右側選集抽屜、403 多組標頭自動重試。
+   - 修正全螢幕緩衝／拖曳提示時畫面縮至左上角的版面 Bug，以及將手勢層移至控制列下方消除按鈕 300ms 雙擊延遲。
+6. **有聲書本機串流代理（v0.24.9 ～ v0.24.14）**：
+   - 修復章節網址尾端 `,{webView}` 選項被編碼導致 404 與 WebView 音訊嗅探問題。
+   - 新增 `lib/services/audio_proxy.dart` 本機 HTTP 串流代理：依檔頭魔術數自動修正伺服器錯誤 MIME 與補齊副檔名、單一 GET 串流支援 `206 Range`、IPv4 容錯、伺服器產生音檔回傳 404/5xx 時自動等待重試，解決聚合源聽書卡 `00:00` 進度條與無法播放問題。
+7. **正式定名「閱多（YueDuo）」與 v1.0.0 正式版**：
+   - 更新桌面名稱、專案網址至 `snowyen0909/YueDuo`，新增 CI 自動擷取 `README.md` 對應版本說明並自動建立 GitHub Release 附帶 `yueduo.ipa`。
 
-### CI（`.github/workflows/build-ios.yml`）
-- Repo 只放 `lib/`、`test/`、`assets/`、`shaders/`、`ios_assets/`；CI 在 `macos-15` 上執行 `flutter create --platforms=ios --org com.legado.flutter --project-name legado_flutter .` 動態產生 iOS 專案，再以 `PlistBuddy` 寫入：
-  - `NSAllowsArbitraryLoads = true`（允許 http 書源與本機 `127.0.0.1` 音訊代理）
-  - `CFBundleDisplayName = 閱多`
-  - `CFBundleURLSchemes`：`yuedu`、`legado`、`aidoku`、`yueduo`
-  - `UIBackgroundModes = [audio]`、`UIFileSharingEnabled = true`、`LSSupportsOpeningDocumentsInPlace = true`
-- **單元測試步驟**：使用 `flutter test --reporter=expanded` 並掛載測試清單（**新增測試檔務必加進 `.github/workflows/build-ios.yml` 第 72 行**）。測試失敗時自動擷取 `[E]` 前方 28 行例外堆疊輸出成 GitHub `::error::` annotation，不需下載 raw log 也能透過公開 Check Runs API 看到精確錯誤行數。
-- **打包與發佈**：
-  - 每次推送 `main` → 產出 `yueduo.ipa` 並上傳 artifact `yueduo-ipa`（保留 14 天）。
-  - 推送 `v*` tag → 額外自動透過 `softprops/action-gh-release@v2` 建立 **GitHub Release** 並直接附上 `yueduo.ipa`。
+### 階段 B：v1.1.0-beta.1 ～ v1.1.0 正式版（翻譯、PDF、段評、完整備份與協議）
+1. **介面語言與字體設定（`lib/services/app_locale.dart`、`lib/pages/settings_page.dart`）**：
+   - 「我的」頁新增「字體設定」（整合閱讀字體、介面字體、TTF／OTF／TTC 匯入、字級行距與即時預覽）。
+   - 新增「介面語言」即時切換（跟隨系統／繁體中文／简体中文，去除多餘說明文字）。
+2. **漫畫即時翻譯（`ios_assets/MangaOcrBridge.swift`、`lib/services/manga_translator.dart`、`lib/services/local_manga_models.dart`、`lib/ui/translated_manga_overlay.dart`、`lib/pages/manga_translate_settings_page.dart`）**：
+   - **辨識層**：預設使用 **iOS 原生 Vision 離線 OCR**（免下載、快速穩定）；另提供可自選下載的日漫離線 ONNX 模型包（CTD＋MangaOCR，純 CPU 固定輸入尺寸＋單頁排隊鎖 `_ocrLock`＋離開漫畫頁自動 `unloadOcr()` 釋放記憶體）及雲端 VLM 看圖直譯。
+   - **翻譯層**：升級免費 Google 翻譯至 `/translate_a/t?client=dict-chrome-ex` 1:1 批次端點；支援可自選下載的本機離線 GGUF 小模型（`llamadart`）；新增多組自訂 OpenAI 相容 AI 服務清單（`TranslationProviderStore`）與一鍵抓取 `/models`。
+   - **品質與呈現**：採用新版漫畫在地化系統提示詞（支援自訂與 `$target` 佔位符）、單本專有名詞表（自動收錄 `names`）與跨頁上下文記憶；採用輕量 Canvas 氣泡覆蓋層（不重繪整圖、可一鍵切換原文／譯文、順序整話預翻譯）。
+   - *實機穩定性定案*：歷經 beta.5／beta.6 實機驗證後，beta.7 回歸最穩的 B4 輕量核心（純 CPU 固定尺寸 ONNX＋嚴格單頁鎖＋離開釋放＋輕量覆蓋），同時保留所有 AI 翻譯進階功能。
+3. **PDF 漫畫模式（`ios_assets/PdfRenderBridge.swift`、`lib/services/pdf_manga.dart`、`lib/pages/pdf_page.dart`、`lib/pages/manga_page.dart`）**：
+   - 透過原生 iOS `PDFKit` 逐頁渲染 PDF，讓本機 PDF 可切換為漫畫閱讀模式並記住偏好，直接享有滑動／捲動／仿真翻頁、縮放與漫畫即時翻譯。
+4. **小說閱讀器段評／神評論／本章說（`lib/services/para_comments.dart`、`lib/engine/analyze_rule.dart`、`lib/pages/reader/paginator.dart`、`lib/pages/reader/reader_page.dart`、`lib/pages/browser_page.dart`、`lib/tts/read_aloud.dart`）**：
+   - 支援源閱 iOS `<comment count="..." onPress="java.showReadingBrowser(...)">`、神評論／本章說 `<img onPress="...">`，以及安卓／改版閱讀的 `showCmt(...)` 與 `<comment ident="..." count="..." />`。
+   - 網址以 Base64URL 封裝避免繁簡轉換與淨化規則破壞查詢參數；單次安全屬性反跳脫避免 HTML5 解析器將 `&para`／`&para_index` 誤轉成 `¶`（並對舊快取自動修復）。
+   - 翻頁與捲動模式皆在段末渲染氣泡（如 `💬 42`）並以卡片呈現神評論／本章說；點擊於底部彈窗開啟評論頁（自動同步 `CookieStore` 與 `deviceId`、關閉 `useShouldOverrideUrlLoading` 避免 iOS `WKWebView` 卡死、對中文參數做 `safeWebUri` 編碼），且不誤觸翻頁、不干擾長按選字、書籤摘要與 TTS 朗讀高亮偏移。
+5. **完整備份 v3（`lib/services/backup.dart`、`lib/engine/cookie_store.dart`、`lib/engine/kv_store.dart`、`lib/store.dart`、`lib/aidoku/aidoku_manager.dart`）**：
+   - iCloud 雲碟／檔案匯出、自動備份與 WebDAV 同步全部升級為完整備份（`version: 3`），一併保存並還原：**全部 Cookie**、**全部 KvStore**（書源登入資訊 `loginInfo_*`、書源變數 `srcVar_*`、書籍變數 `book:*`、裝置 ID）、**WebDAV 帳號密碼**、**翻譯金鑰與服務清單**、**Aidoku 登入密碼與憑證**、**TXT 目錄規則**。
+   - 向下相容舊版 v1／v2 備份（還原舊備份不會覆蓋本機既有 WebDAV 設定）；`AidokuManager.backupData()` 預設仍維持 `includeSecrets: false` 保持既有測試相容，由 `Backup` 顯式傳入 `includeSecrets: true`。
+6. **首次啟動 30 秒免責協議與關於頁完善（`lib/pages/disclaimer_page.dart`、`lib/main.dart`、`lib/pages/settings_page.dart`）**：
+   - 首次啟動顯示完整《閱讀前的重要說明》（`協議版本：v1.0 · 更新日期：2026-12-19`，第一至第八節），不可返回跳過並強制倒數 30 秒後才啟用「我已閱讀並同意」；之後可在「我的 → 關於・日誌 → 免責協議」隨時重看。
+   - 新增 `url_launcher: ^6.3.1`，點擊「關於・日誌 → 閱多（YueDuo）」改以系統外部瀏覽器（Safari）開啟 `https://github.com/snowyen0909/YueDuo`；補全 App 內與 `README.md` 的所有參考專案致謝。
 
 ---
 
-## 四、程式架構地圖（`lib/`）
+## 三、合作默契與硬性規範（接手請務必維持）
 
-| 位置 | 內容 |
+### 溝通與介面原則
+- **一律用繁體中文（台灣用字）回覆**，精簡分點、聚焦手機／平板實際體驗。
+- 說明文字越少越好，走乾淨的 iOS 設定分組風格。
+- **發版規則**：
+  - **測試版（beta）**：只推 `main`、**不打 `v*` tag**、**不在 `README.md` 新增測試版更新紀錄**；`pubspec.yaml` 的 `version` 維持純數字 `x.y.z+N`，測試版號（如 `1.1.0-beta.8`）只寫在 `lib/version.dart`。
+  - **正式版**：同步更新 `lib/version.dart`、`pubspec.yaml`、`README.md` 的 `### vX.Y.Z` 正式版更新紀錄，推上 `main` 後再推 `vX.Y.Z` tag 觸發自動 GitHub Release。
+  - 每次推送前先 `git fetch origin main` 再 `git rebase FETCH_HEAD`。
+
+### 不可踩的技術地雷（實機驗證過的教訓）
+1. **漫畫翻譯穩定性（切勿重蹈 beta.5/beta.6 覆轍）**：
+   - 不要把動態形狀 ONNX 模型預設開 CoreML，保持純 CPU 固定輸入尺寸＋單頁排隊鎖 `_ocrLock`＋離開漫畫頁 `unloadOcr()`。
+   - `TranslatedMangaOverlay` 保持輕量 Canvas 氣泡繪製，**不要**在主執行緒做逐像素 BFS 消字或對原圖 `ui.Image` 大量複製，也不要在每張圖片都監聽全域 `AppStore.instance`。
+2. **iOS `InAppWebView` 兩大雷區**：
+   - 若設定 `useShouldOverrideUrlLoading: true` 但沒傳 `shouldOverrideUrlLoading` 回呼，iOS `WKWebView` 會永久掛起白屏！不需要攔截時務必設 `useShouldOverrideUrlLoading = false`（或同時給回呼）。
+   - 網址含未編碼中文（如 `?source=番茄`）會讓 Swift `URL(string:)` 回傳 `nil` 導致整片空白，務必一律經由 `safeWebUri(...)` 編碼。
+3. **HTML5 實體破壞 URL 參數**：
+   - 切勿用 `html_parser.parseFragment` 對 URL 屬性反跳脫，HTML5 會把 `&para`／`&para_index` 誤轉成 `¶`（U+00B6）；一律用單次 `_unescapeAttr`。
+4. **首頁 Widget 測試與免責協議**：
+   - `MyApp()` 首次啟動會先進入 `DisclaimerPage(blocking: true)`；需要直接進 `HomePage` 的 widget 測試請在 `SharedPreferences.setMockInitialValues` 預填 `'settings': '{"disclaimerAcceptedVersion":"v1.0"}'`。
+5. **專案界線**：
+   - 絕不將使用者測試帳密寫入檔案或 repo；不擴充 Edge TTS 驗證繞過；不移植專有授權語音包；不繞過地區封鎖；不複製反編譯程式碼；成人書源不放進 repo 測試資料；不用 `git reset --hard`。
+
+---
+
+## 四、架構關鍵檔案對照
+
+| 類別 | 關鍵檔案 |
 |---|---|
-| `version.dart` | `appName`（`閱多`）、`appEnglishName`（`YueDuo`）、`appVersion`、`appBuild` |
-| `main.dart` | 啟動流程：載入 store、字型、書籤、TXT 目錄規則、OpenCC、Aidoku 原生網路層與真人驗證、深層連結、全域錯誤日誌 |
-| `store.dart` | `AppStore`：書源、書架、訂閱源、設定（`settings` map，`getS/getB/getD/set`）、`saveProgress`（含小說／漫畫／有聲／影視進度） |
-| `engine/` | Legado 規則引擎：`analyze_rule`（CSS/JSONPath/XPath/正則/JS；修正 `,{webView}` 選項不被 `absoluteUrl` 編碼）、`analyze_url`（含 `%7B` 舊快取相容、`AnalyzeUrl.client`）、`js_engine`（flutter_js＋`java.*`／Rhino 相容層與執行紀錄）、`web_book`（含聚合源依 `book.type` 分流）、`cookie_store`、`kv_store`、`native_client`（iOS `cupertino_http`）、`rss` |
-| `aidoku/` | Aidoku 0.7+ 相容：`wasm.dart`（自寫 WASM 直譯器，無 SIMD）、`runtime.dart`（host imports、`_serial` 排隊、`nativeClient`、`VerifiedHosts`）、`aidoku_manager.dart`（自動過濾 0.6 以前舊源、清單／`.aix` 安裝、OAuth／網頁登入、備份）、`canvas_draw.dart`、`image_provider.dart`（打亂切片重組）、`postcard.dart`、`home.dart`、`selector.dart` |
-| `pages/reader/` | 小說閱讀器：`reader_page.dart`、`curl_pager.dart`＋`shaders/page_curl.frag`（3D 圓柱光影、雙側柔和投影、抗鋸齒斜邊、iPad 書脊貼合雙頁翻頁）、`tap_zone_page.dart` |
-| `pages/manga_page.dart` | 漫畫閱讀：上下捲動／滑動／仿真（切換模式保留頁數、記住第幾話第幾頁）、方向、iPad 雙頁、音量鍵、點擊區、上方加入書架／下載／換源 |
-| `pages/audio_page.dart` | 有聲書播放：串接 `AudioProxySession`、遇到伺服器產生音檔回傳 404／5xx 每 2～3 秒自動重試（最多約 30 秒）、無總長度串流免重下無縫切本機檔補齊進度條、記住第幾話第幾分鐘、上方加入書架／下載／換源 |
-| `pages/video_page.dart` | 影視播放：橫向全螢幕、長按 2 倍速、長按／水平拖曳調進度、快進／快退 10 秒、倍速（0.5x～3.0x）、畫面比例切換、螢幕鎖定、全螢幕選集抽屜、多組標頭防 403 重試、記住第幾集第幾分鐘、上方加入書架／下載／換源 |
-| `pages/listen_page.dart` | 小說朗讀全頁播放介面（含「背景混音」快捷按鈕與語速／定時／章節／音色切換） |
-| `pages/web_browser_page.dart` | 閱讀瀏覽器（導覽列「瀏覽」）：無痕／紀錄／收藏、閱讀模式、一鍵加入書架／下載、遮蔽廣告 |
-| `pages/settings_page.dart` | 「我的」：外觀、導覽列自訂、WebDAV／iCloud 備份還原、快取清除（含封面快取）、關於頁（致謝／GPL-3.0 授權／第三方授權／免責聲明） |
-| `services/audio_proxy.dart` | **App 內建本機音訊串流代理**（`127.0.0.1`）：單一普通 GET 上游（不先送 `Range: bytes=0-1`）、前 32 bytes 魔術數偵測真實格式（`sniffAudioFormat`）、補副檔名與正確 MIME、支援 `HEAD` 與 `206 Range` 拖曳、去標頭與 IPv4 自動容錯、邊播邊寫暫存檔 |
-| `services/cover_cache.dart` | 書架封面磁碟快取（供 `BookCover` 離線秒開與清除快取時清理） |
-| `services/` | 其餘核心服務：`book_cache`、`local_book`（TXT/EPUB/MOBI/UMD/PDF）、`txt_toc_rules`、`backup`（v2 格式）、`webdav`、`replace_rules`、`bookmarks`、`reading_stats`、`web_reader`、`deep_link`（支援 `yueduo://`、`yuedu://`、`legado://`、`aidoku://`，匯入前一律預覽確認）、`debug_log`、`chinese_convert` |
-| `tts/` | 朗讀：`read_aloud.dart`、`reader_speaker.dart`（雙播放器預載下一句與跨章預合成、`ttsMixWithOthers` 背景音樂混音）、`offline_voices.dart`、`azure_tts.dart`、`edge_tts.dart` |
-| `ui/` | `theme.dart`、`nav_tabs.dart`（預設 `[書架, 發現, 瀏覽, 書源, 我的]`、預設全顯示文字、RSS 預設隱藏）、`headless_web.dart`（背景 WebView 同步 Cookie＋JS 攔截 `fetch`/`XHR`/`Audio`/`iframe`）、`volume_keys.dart`、`widgets.dart` |
+| 入口與版本 | `lib/main.dart`, `lib/version.dart`, `lib/store.dart` |
+| 規則引擎與網路 | `lib/engine/analyze_rule.dart`, `analyze_url.dart`, `js_engine.dart`, `web_book.dart`, `cookie_store.dart`, `kv_store.dart`, `native_client.dart` |
+| 小說閱讀與段評 | `lib/pages/reader/reader_page.dart`, `paginator.dart`, `curl_pager.dart`, `shaders/page_curl.frag`, `lib/services/para_comments.dart`, `lib/pages/browser_page.dart` |
+| 漫畫、翻譯與 PDF | `lib/pages/manga_page.dart`, `pdf_page.dart`, `manga_translate_settings_page.dart`, `lib/services/manga_translator.dart`, `local_manga_models.dart`, `pdf_manga.dart`, `lib/ui/translated_manga_overlay.dart`, `ios_assets/MangaOcrBridge.swift`, `ios_assets/PdfRenderBridge.swift` |
+| 朗讀、有聲與影視 | `lib/tts/read_aloud.dart`, `reader_speaker.dart`, `lib/services/audio_proxy.dart`, `lib/pages/audio_page.dart`, `video_page.dart`, `listen_page.dart` |
+| Aidoku 相容層 | `lib/aidoku/wasm.dart`, `runtime.dart`, `aidoku_manager.dart`, `image_provider.dart`, `canvas_draw.dart`, `postcard.dart` |
+| 備份、語言與協議 | `lib/services/backup.dart`, `webdav.dart`, `app_locale.dart`, `cover_cache.dart`, `lib/pages/disclaimer_page.dart`, `settings_page.dart` |
+| CI 與測試 | `.github/workflows/build-ios.yml`（26 支單元／介面測試＋2 支 JSC 測試，新增測試檔務必同步登錄於此） |
 
 ---
 
-## 五、開發容易踩的坑（歷次實戰總結）
+## 五、後續可規劃方向（待使用者決定）
 
-1. **全螢幕 `Scaffold.body` 與 `Stack` 尺寸塌陷**：
-   - `Scaffold.body` 傳給子元件的是 **loose constraints**；如果 `Stack` 內只有 `Positioned` 的影片與控制列，一旦出現任何非 `Positioned` 元件（緩衝 `CircularProgressIndicator`、拖曳進度膠囊、提示膠囊），整個 `Stack` 會瞬間縮到左上角小方塊。
-   - 解法已固定：`Scaffold.body` 外包 `SizedBox.expand`，且播放器外層 `Container` 強制 `width: double.infinity, height: double.infinity`（見 `test/video_page_test.dart` 回歸測試）。
-2. **控制列不可包在含 `onDoubleTap` 的 `GestureDetector` 裡**：
-   - 外層 `onDoubleTap` 會讓控制列裡每顆 `IconButton` 延遲 300ms 才觸發，連點快進還會誤觸雙擊暫停。手勢層必須放在 `Stack` 底層（控制列下方），且 `onLongPressCancel` 須以 `_inLongPress` 旗標保護，避免打斷水平拖曳進度。
-3. **有聲書 CDN 奇葩行為（已由 `AudioProxySession` 統一處理）**：
-   - 番茄聽書（`fqnovelvod.com`）：網址無副檔名、回報 `Content-Type: video/mp4` 但內容實為 `FF FB` MP3、帶 `Referer` 回 403、雙棧 4G 下 IPv6 偶發 404、AI 朗讀剛拿到網址時會先回 404 等待產生。
-   - 水山聽書（`m.ting13.cc`）：章節帶 `,{webView:"true"}` 且串流不給 `Content-Length`（iOS AVPlayer 顯示 `00:00/00:00`）。代理寫完暫存檔後無縫切 `setFilePath` 即補齊總長度，免重複下載。
-   - `audio_page.dart` re-export `sniffAudioFormat` 供 `test/speaker_test.dart` 使用，請勿移除。
-4. **iOS App 資料夾路徑每次更新都會變**：
-   - 絕不存絕對路徑（Aidoku 書源、本機書、封面快取都每次由根目錄組合）。
-5. **Aidoku WASM 單執行緒排隊（`_serial`）**：
-   - 所有 WASM 呼叫都要排進 `_serial`；圖片請求須走 `AidokuManager.fetch` 沿用 Cloudflare 驗證後的 UA 與 Cookie（`VerifiedHosts`）。
-6. **跨書架物件存進度**：
-   - `AppStore.saveProgress(book)` 即使在 `i == 0` 且傳入不同 `Book` 實例時也必須同步 `durChapterPos`，避免漫畫頁數／音影秒數存不到。
-7. **漫畫仿真翻頁 Key**：
-   - `CurlPager` 必須使用 `GlobalKey`（`_curlKey`），換模式／換話／轉向時換新 key。
-8. **測試中推全螢幕路由**：
-   - `VideoPage._fullscreen()` 會 `await SystemChrome.setPreferredOrientations` 與 `setEnabledSystemUIMode`，在 `testWidgets` 必須攔截 `SystemChannels.platform` 並推進足夠轉場時間，且結束前先退出全螢幕再 `pumpWidget(SizedBox())` 避免 `_ui` 早於全螢幕頁釋放。
-
----
-
-## 六、目前狀態與後續可做方向
-
-### 已完成（至 v1.0.0）
-- 小說（含新版 3D 仿真翻頁、本機書、TTS 雙播放器預載與跨章預合成、背景音樂混音）、漫畫（Legado＋Aidoku 0.7+、模式切換保頁、上方快捷列）、有聲書（本機串流代理、MIME 修正、IPv4 容錯、404 自動等待重試、無長度串流無縫補進度條）、影視（全螢幕手勢、長按 2 倍速、左右拖曳進度、比例／鎖屏／選集、403 重試）、書架封面磁碟快取、書源匯入前預覽確認、正式定名 **閱多（YueDuo）**、GPL-3.0 授權與首個正式版發佈流程。
-
-### 尚未實作／未來可考慮
-- **瀏覽器「瀏覽中網頁」改版**：浮動工具列、偵測章節提示、格狀「更多」選單、頁內搜尋（之前只改了首頁）。
-- **Aidoku 進階支援**：WASM SIMD、canvas 繪製中文字、需背景網頁跑腳本的書源、搜尋分類篩選器下拉選單；打亂圖片重組移至背景 Isolate 減少大圖捲動卡頓。
-- **Legado 書源類型 3**（檔案下載）。
-- **專屬「閱多」新 App Icon**（若使用者後續想為「閱多」重新設計圖示，檔案在 `ios_assets/AppIcon.appiconset`）。
-
----
-
-## 七、使用者偏好的快速備忘
-- 配色只留「自訂」和預設「簡白」；有白天／黑夜快捷按鈕。
-- 預設導覽列：`書架、發現、瀏覽、書源、我的`（文字全顯示、RSS 預設不放導覽列，可自訂）；閱讀統計從「我的 → 本週閱讀」進。
-- 打開「發現」的切換書源選單時**不要自動彈出鍵盤**，點搜尋欄才開鍵盤。
-- 導入任何 Legado／Aidoku 書源前都要先跳預覽確認；Aidoku 0.6 以前舊源不讓導入；不內建 Aidoku 社群清單網址。
-- 漫畫、有聲書、影片閱讀／播放頁上方都要有「加入書架、下載、換源」。
-- 朗讀支援與背景音樂同時播放，開關放在朗讀頁方便切換。
-- 繁簡轉換只留「繁體」「簡體」兩項；退出不在書架上的書時問要不要加入書架；免責聲明放「關於・日誌」。
+- 閱讀瀏覽器「瀏覽中網頁」工具列改版與頁內搜尋。
+- Aidoku 進階相容：WASM SIMD、Canvas 中文字繪製、搜尋篩選器下拉選單、打亂圖片重組移至 Isolate 降低大圖捲動卡頓。
+- Legado 書源類型 3（檔案下載）。
+- 依實機回饋持續微調段評顯示與漫畫翻譯體驗。
