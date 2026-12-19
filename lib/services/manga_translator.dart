@@ -211,7 +211,7 @@ abstract final class TranslationProviderStore {
         if (p.id.isNotEmpty && p.kind == 'openai') out.add(p);
       }
     }
-    if (out.isEmpty) {
+    if (raw == null) {
       final legacyUrl = _s.getS('mangaLlmBaseUrl').trim();
       final legacyKey = _s.getS('mangaLlmApiKey').trim();
       final legacyModel = _s.getS('mangaLlmModel').trim();
@@ -275,9 +275,10 @@ abstract final class TranslationProviderStore {
   }
 
   static Future<void> remove(String id) async {
+    final wasActive = activeId == id;
     final list = customProviders..removeWhere((p) => p.id == id);
     await _s.set(_listKey, [for (final p in list) p.toJson()]);
-    if (activeId == id) {
+    if (wasActive) {
       await setActive(googleId);
     }
   }
