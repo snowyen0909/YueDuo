@@ -109,6 +109,51 @@ void main() {
     expect(boxes[1].x, closeTo(0.64, 1e-6));
   });
 
+  test('parseDbNetProbMap、decodeCtcLogits 與 RT-DETR 對白過濾', () {
+    // 1. DBNet 機率圖：32x32 畫面中畫一塊 8x6 高機率文字區
+    const mw = 32, mh = 32;
+    final prob = List<double>.filled(mw * mh, 0.05);
+    for (var y = 10; y < 16; y++) {
+      for (var x = 8; x < 16; x++) {
+        prob[y * mw + x] = 0.85;
+      }
+    }
+    final dbBoxes = parseDbNetProbMap(prob, mw, mh);
+    expect(dbBoxes.length, 1);
+    expect(dbBoxes.first.x, lessThan(0.28));
+    expect(dbBoxes.first.w, greaterThan(0.2));
+
+    // 2. PP-OCR CTC Greedy 解碼（含 blank=0 與連續重複字元折疊）
+    final dict = ['H', 'i', '!'];
+    // 步驟序列：blank(0), H(1), H(1), blank(0), i(2), !(3)
+    const steps = 6, vocab = 4;
+    final logits = List<double>.filled(steps * vocab, -5.0);
+    final seq = [0, 1, 1, 0, 2, 3];
+    for (var t = 0; t < steps; t++) {
+      logits[t * vocab + seq[t]] = 5.0;
+    }
+    expect(decodeCtcLogits(logits, steps, vocab, dict), 'Hi!');
+
+    // 3. RT-DETR 氣泡偵測與背景雜字過濾（label 0=氣泡, 2=背景字）
+    final rtdetr = parseRtDetrBoxes(
+      const [0, 2],
+      const [100, 100, 300, 300, 600, 600, 800, 800],
+      const [0.9, 0.85],
+      1000,
+      1000,
+    );
+    expect(rtdetr.length, 2);
+    final filtered = filterBoxesByDialogueBubbles(
+      const [
+        (x: 0.12, y: 0.12, w: 0.15, h: 0.15), // 在氣泡內，保留
+        (x: 0.62, y: 0.62, w: 0.15, h: 0.15), // 僅在背景字框內，應過濾
+      ],
+      rtdetr,
+    );
+    expect(filtered.length, 1);
+    expect(filtered.first.x, closeTo(0.12, 1e-6));
+  });
+
   test('decodeMangaOcrTokens 與 cleanLocalLlmOutput 與提示詞建構', () {
     final vocab = ['[PAD]', '[UNK]', '[CLS]', '[SEP]', '[MASK]', 'こ', '##ん', 'に', 'ち', 'は', '...'];
     expect(decodeMangaOcrTokens([2, 5, 6, 7, 8, 9, 10, 3], vocab), 'こんにちは…');
@@ -273,7 +318,7 @@ void main() {
     expect(res[0].vertical, isTrue);
   });
 
-  testWidgets('MangaTranslateSettingsPage：iOS Vision OCR 清楚顯示、多翻譯服務、提示詞與離線模型子頁', (tester) async {
+  testWidgets('MangaTranslateSettingsPage：模型管理四分頁、來源與授權、加速與並行設定', (tester) async {
     tester.view.physicalSize = const Size(1170, 2532);
     tester.view.devicePixelRatio = 3;
     addTearDown(tester.view.reset);
@@ -288,40 +333,57 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // 主頁清楚顯示 iOS Vision 離線 OCR、翻譯服務、翻譯提示詞、消字樣式
+    // 主頁清楚顯示 iOS Vision 離線 OCR、翻譯服務、模型管理、翻譯提示詞、加速與並行設定
     expect(find.text('辨識方式'), findsOneWidget);
     expect(find.text('iOS Vision 離線 OCR'), findsOneWidget);
-    expect(find.text('翻譯服務'), findsOneWidget);
-    expect(find.text('Google 翻譯'), findsOneWidget);
-    expect(find.text('翻譯提示詞'), findsOneWidget);
-    expect(find.text('離線模型管理'), findsOneWidget);
-    expect(find.text('消字樣式'), findsOneWidget);
-    expect(find.text('筆畫重建消字'), findsOneWidget);
+    expect(find.text('模型管理'), findsOneWidget);
+    expect(find.text('加速與並行設定'), findsOneWidget);
 
-    // 進入「翻譯服務」子頁：切換本機離線模型與開啟新增 AI 服務頁
-    await tester.tap(find.text('翻譯服務'));
+    // 進入「模型管理」：驗證 4 分類分頁（文字偵測／文字辨識／選用增強／離線翻譯）與「模型來源與授權」
+    await tester.tap(find.text('模型管理'));
     await tester.pumpAndSettle();
-    expect(find.text('Google 翻譯'), findsOneWidget);
-    expect(find.text('本機離線模型'), findsOneWidget);
-    await tester.tap(find.text('本機離線模型'));
-    await tester.pumpAndSettle();
-    expect(MangaTranslateConfig.translatorEngine, 'local_llm');
-    await tester.tap(find.byType(BackButton));
-    await tester.pumpAndSettle();
+    expect(find.text('我的模型'), findsOneWidget);
+    expect(find.text('模型庫'), findsOneWidget);
+    expect(find.text('Hugging Face 下載來源'), findsOneWidget);
+    expect(find.text('PP-OCRv5 mobile'), findsOneWidget);
+    expect(find.text('PP-OCRv6 small'), findsOneWidget);
 
-    // 進入「翻譯提示詞」子頁：驗證預設二次元提示詞與自動收錄開關
-    await tester.tap(find.text('翻譯提示詞'));
+    await tester.tap(find.text('文字辨識'));
     await tester.pumpAndSettle();
-    expect(find.text('自動收錄新專有名詞'), findsOneWidget);
-    expect(find.text('還原預設'), findsOneWidget);
-    await tester.tap(find.byType(BackButton));
-    await tester.pumpAndSettle();
+    expect(find.text('日語辨識（漫畫專用）'), findsOneWidget);
+    expect(find.text('中文辨識（簡體 + 繁體）'), findsOneWidget);
+    expect(find.text('英語辨識'), findsOneWidget);
+    expect(find.text('韓語辨識'), findsOneWidget);
 
-    // 進入「離線模型管理」子頁
-    await tester.tap(find.text('離線模型管理'));
+    await tester.tap(find.text('選用增強'));
     await tester.pumpAndSettle();
-    expect(find.text('日漫離線 OCR 模型包'), findsOneWidget);
+    expect(find.text('RT-DETR INT8 · 對白辨識'), findsOneWidget);
+
+    await tester.tap(find.text('離線翻譯'));
+    await tester.pumpAndSettle();
     expect(find.text('Qwen3 0.6B（輕量多語）'), findsOneWidget);
+
+    // 點右上角 ? 進入「模型來源與授權」頁
+    await tester.tap(find.byIcon(Icons.help_outline));
+    await tester.pumpAndSettle();
+    expect(find.text('模型來源與授權'), findsOneWidget);
+    expect(find.text('漫畫翻譯模型與授權'), findsOneWidget);
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+
+    // 進入「加速與並行設定」頁
+    await tester.tap(find.text('加速與並行設定'));
+    await tester.pumpAndSettle();
+    expect(find.text('本機辨識加速'), findsOneWidget);
+    expect(find.text('文字消除'), findsOneWidget);
+    expect(find.text('僅翻譯對白氣泡'), findsOneWidget);
+    expect(find.text('預翻譯每次請求合併頁數'), findsOneWidget);
+    expect(find.text('OCR 並行數（0 = 自動）'), findsOneWidget);
+    expect(find.text('圖片下載並發數'), findsOneWidget);
+    expect(find.text('翻譯請求並發數'), findsOneWidget);
     await tester.tap(find.byType(BackButton));
     await tester.pumpAndSettle();
 

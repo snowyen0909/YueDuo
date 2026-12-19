@@ -194,7 +194,8 @@ class _TranslatedMangaOverlayState extends State<TranslatedMangaOverlay> {
         final data = svc.peek(widget.bookUrl, widget.pageUrl);
         final busy = svc.isTranslating(widget.bookUrl, widget.pageUrl);
         final err = svc.lastError(widget.bookUrl, widget.pageUrl);
-        final useStroke = MangaTranslateConfig.inpaintMode == 'stroke';
+        final mode = MangaTranslateConfig.inpaintMode;
+        final useStroke = mode == 'stroke';
         if (widget.showTranslated && useStroke && data != null && data.regions.isNotEmpty) {
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (mounted) _ensureInpaintPatches(key, data);
@@ -210,6 +211,7 @@ class _TranslatedMangaOverlayState extends State<TranslatedMangaOverlay> {
                     regions: data.regions,
                     imageSize: _imgSize,
                     fit: widget.fit,
+                    inpaintMode: mode,
                     inpaintPatches: useStroke && _inpaintBuiltFor == key ? _inpaintPatches : const [],
                   ),
                 ),
@@ -280,12 +282,14 @@ class _MangaBubblePainter extends CustomPainter {
   final List<MangaTextRegion> regions;
   final Size? imageSize;
   final BoxFit fit;
+  final String inpaintMode;
   final List<(Rect normRect, ui.Image patch)> inpaintPatches;
 
   const _MangaBubblePainter({
     required this.regions,
     required this.imageSize,
     required this.fit,
+    this.inpaintMode = 'stroke',
     this.inpaintPatches = const [],
   });
 
@@ -333,7 +337,7 @@ class _MangaBubblePainter extends CustomPainter {
 
       final bgColor = Color(r.bgColor);
       final fgColor = Color(r.fgColor);
-      if (!hasStrokePatches) {
+      if (inpaintMode != 'none' && !hasStrokePatches) {
         final radius = Radius.circular(math.min(rect.width, rect.height) * 0.24);
         final rrect = RRect.fromRectAndRadius(rect, radius);
 
@@ -503,5 +507,6 @@ class _MangaBubblePainter extends CustomPainter {
       old.regions != regions ||
       old.imageSize != imageSize ||
       old.fit != fit ||
+      old.inpaintMode != inpaintMode ||
       old.inpaintPatches != inpaintPatches;
 }
