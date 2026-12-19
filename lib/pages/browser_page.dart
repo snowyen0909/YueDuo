@@ -6,38 +6,59 @@ import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
 import '../services/app_locale.dart';
+import '../services/debug_log.dart';
 import '../services/deep_link.dart';
 import '../engine/analyze_url.dart';
 import '../engine/cookie_store.dart';
+import '../engine/kv_store.dart';
 import '../store.dart';
 
-/// 把 [CookieStore] 裡對應網域的 Cookie 同步到內建瀏覽器，讓段評／登入網頁直接帶入既有憑證。
-Future<void> syncCookiesToWebView(String url) async {
-  if (!BrowserPage.supported || !url.startsWith('http')) return;
+/// 把網址中未編碼的非 ASCII 字元（如 `?source=番茄`）或空白轉成合法 percent-encoding。
+/// iOS `WKWebView` 底層的 Swift `URL(string:)` 遇到未編碼中文字元會回傳 nil，導致頁面整片空白。
+WebUri safeWebUri(String url) {
+  final s = url.trim();
+  if (s.isEmpty) return WebUri('');
   try {
-    final uri = Uri.tryParse(url);
-    if (uri == null || uri.host.isEmpty) return;
-    final raw = CookieStore.instance.getCookie(url);
-    if (raw.isEmpty) return;
+    return WebUri(Uri.parse(s).toString());
+  } catch (_) {
+    return WebUri(Uri.encodeFull(s));
+  }
+}
+
+/// 把 [CookieStore] 裡對應網域的 Cookie 同步到內建瀏覽器，讓段評／登入網頁直接帶入既有憑證。
+/// 同時回傳對應的 Cookie 標頭字串，方便附帶在初次請求裡。
+Future<String> syncCookiesToWebView(String url) async {
+  if (!url.startsWith('http')) return '';
+  final raw = CookieStore.instance.getCookie(url);
+  final entries = CookieStore.parseCookieString(raw);
+  final devId = KvStore.instance.get('deviceId') ?? '';
+  if (devId.isNotEmpty && !entries.containsKey('deviceId')) {
+    entries['deviceId'] = devId;
+  }
+  final header = entries.entries.map((e) => '${e.key}=${e.value}').join('; ');
+  if (!BrowserPage.supported || entries.isEmpty) return header;
+  try {
+    final webUri = safeWebUri(url);
     final cm = CookieManager.instance();
-    final webUri = WebUri(url);
-    final entries = CookieStore.parseCookieString(raw);
     for (final e in entries.entries) {
       await cm.setCookie(url: webUri, name: e.key, value: e.value, path: '/');
     }
   } catch (_) {}
+  return header;
 }
 
-/// 閱讀器內的段評／神評論／本章說底部彈窗瀏覽器（下滑可關閉，不中斷閱讀）。
+/// 閱讀器內的段評／神評論／本章說底部彈窗瀏覽器（下滑標題列或點空白處可關閉，不中斷閱讀）。
 Future<void> showCommentSheet(BuildContext context, {required String url, String title = ''}) async {
-  await syncCookiesToWebView(url);
+  final cookieHeader = await syncCookiesToWebView(url);
   if (!context.mounted) return;
   await showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
+    enableDrag: false,
+    showDragHandle: false,
     backgroundColor: Colors.transparent,
-    builder: (c) => _CommentBrowserSheet(url: url, title: title),
+    builder: (c) => _CommentBrowserSheet(url: url, title: title, cookieHeader: cookieHeader),
   );
 }
 
@@ -170,7 +191,7 @@ class _BrowserPageState extends State<BrowserPage> {
   Future<void> _saveCookies() async {
     if (!_current.startsWith('http')) return;
     try {
-      final list = await CookieManager.instance().getCookies(url: WebUri(_current));
+      final list = await CookieManager.instance().getCookies(url: safeWebUri(_current));
       if (list.isNotEmpty) {
         CookieStore.instance.setCookie(_current, list.map((c) => '${c.name}=${c.value}').join('; '));
         BrowserPage.lastCookies = {for (final c in list) c.name: '${c.value}'};
@@ -268,10 +289,10 @@ class _BrowserPageState extends State<BrowserPage> {
             child: !BrowserPage.supported
             ? const Center(child: Text('此平台不支援內嵌網頁'))
             : InAppWebView(
-                initialUrlRequest: widget.html == null ? URLRequest(url: WebUri(widget.url)) : null,
+                initialUrlRequest: widget.html == null ? URLRequest(url: safeWebUri(widget.url)) : null,
                 initialData: widget.html == null
                     ? null
-                    : InAppWebViewInitialData(data: widget.html!, baseUrl: WebUri(widget.baseUrl ?? 'https://localhost/'), mimeType: 'text/html', encoding: 'utf-8'),
+                    : InAppWebViewInitialData(data: widget.html!, baseUrl: safeWebUri(widget.baseUrl ?? 'https://localhost/'), mimeType: 'text/html', encoding: 'utf-8'),
                 initialSettings: browserSettings(userAgent: widget.userAgent),
                 onWebViewCreated: (c) => _web = c,
                 onProgressChanged: (_, p) => setState(() => _progress = p / 100),
@@ -307,7 +328,8 @@ class _BrowserPageState extends State<BrowserPage> {
 class _CommentBrowserSheet extends StatefulWidget {
   final String url;
   final String title;
-  const _CommentBrowserSheet({required this.url, required this.title});
+  final String cookieHeader;
+  const _CommentBrowserSheet({required this.url, required this.title, this.cookieHeader = ''});
 
   @override
   State<_CommentBrowserSheet> createState() => _CommentBrowserSheetState();
@@ -316,23 +338,42 @@ class _CommentBrowserSheet extends StatefulWidget {
 class _CommentBrowserSheetState extends State<_CommentBrowserSheet> {
   InAppWebViewController? _web;
   double _progress = 0;
+  bool _loading = true;
+  String? _error;
   String _current = '';
   String _pageTitle = '';
 
   @override
   void initState() {
     super.initState();
-    _current = widget.url;
+    _current = safeWebUri(widget.url).toString();
+    DebugLog.add('段評', '開啟：$_current');
   }
 
   Future<void> _saveCookies() async {
     if (!_current.startsWith('http')) return;
     try {
-      final list = await CookieManager.instance().getCookies(url: WebUri(_current));
+      final list = await CookieManager.instance().getCookies(url: safeWebUri(_current));
       if (list.isNotEmpty) {
         CookieStore.instance.setCookie(_current, list.map((c) => '${c.name}=${c.value}').join('; '));
       }
     } catch (_) {}
+  }
+
+  URLRequest _initialRequest() => URLRequest(
+        url: safeWebUri(widget.url),
+        headers: widget.cookieHeader.isEmpty ? null : {'Cookie': widget.cookieHeader},
+      );
+
+  Future<void> _reload() async {
+    setState(() {
+      _error = null;
+      _loading = true;
+      _progress = 0;
+    });
+    if (_web != null) {
+      await _web!.loadUrl(urlRequest: _initialRequest());
+    }
   }
 
   @override
@@ -344,7 +385,7 @@ class _CommentBrowserSheetState extends State<_CommentBrowserSheet> {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final h = MediaQuery.of(context).size.height * 0.82;
+    final h = MediaQuery.of(context).size.height * 0.84;
     final displayTitle = widget.title.isNotEmpty
         ? tr(widget.title)
         : (_pageTitle.isNotEmpty ? _pageTitle : tr('段評'));
@@ -356,70 +397,137 @@ class _CommentBrowserSheetState extends State<_CommentBrowserSheet> {
       ),
       clipBehavior: Clip.antiAlias,
       child: Column(children: [
-        const SizedBox(height: 8),
-        Container(
-          width: 36,
-          height: 4,
-          decoration: BoxDecoration(
-            color: cs.onSurfaceVariant.withValues(alpha: 0.35),
-            borderRadius: BorderRadius.circular(2),
-          ),
-        ),
-        SizedBox(
-          height: 48,
-          child: Row(children: [
-            const SizedBox(width: 16),
-            Expanded(
-              child: Text(
-                displayTitle,
-                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
+        // 頂部標題列支援往下滑關閉，內文 WebView 捲動不受干擾
+        GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onVerticalDragEnd: (d) {
+            if ((d.primaryVelocity ?? 0) > 250) Navigator.pop(context);
+          },
+          child: Column(children: [
+            const SizedBox(height: 8),
+            Container(
+              width: 36,
+              height: 4,
+              decoration: BoxDecoration(
+                color: cs.onSurfaceVariant.withValues(alpha: 0.35),
+                borderRadius: BorderRadius.circular(2),
               ),
             ),
-            IconButton(
-              tooltip: tr('重新整理'),
-              icon: const Icon(Icons.refresh, size: 20),
-              onPressed: () => _web?.reload(),
+            SizedBox(
+              height: 46,
+              child: Row(children: [
+                const SizedBox(width: 16),
+                Expanded(
+                  child: Text(
+                    displayTitle,
+                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                IconButton(
+                  tooltip: tr('重新整理'),
+                  icon: const Icon(Icons.refresh, size: 20),
+                  onPressed: _reload,
+                ),
+                IconButton(
+                  tooltip: tr('全螢幕開啟'),
+                  icon: const Icon(Icons.open_in_full, size: 19),
+                  onPressed: () {
+                    final u = _current.startsWith('http') ? _current : widget.url;
+                    Navigator.pop(context);
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (_) => BrowserPage(url: u, title: displayTitle)),
+                    );
+                  },
+                ),
+                IconButton(
+                  tooltip: tr('關閉'),
+                  icon: const Icon(Icons.close, size: 20),
+                  onPressed: () => Navigator.pop(context),
+                ),
+                const SizedBox(width: 4),
+              ]),
             ),
-            IconButton(
-              tooltip: tr('全螢幕開啟'),
-              icon: const Icon(Icons.open_in_full, size: 19),
-              onPressed: () {
-                final u = _current.startsWith('http') ? _current : widget.url;
-                Navigator.pop(context);
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (_) => BrowserPage(url: u, title: displayTitle)),
-                );
-              },
-            ),
-            IconButton(
-              tooltip: tr('關閉'),
-              icon: const Icon(Icons.close, size: 20),
-              onPressed: () => Navigator.pop(context),
-            ),
-            const SizedBox(width: 4),
           ]),
         ),
-        if (_progress < 1)
-          LinearProgressIndicator(value: _progress, minHeight: 2)
+        if (_loading)
+          LinearProgressIndicator(value: _progress > 0 && _progress < 1 ? _progress : null, minHeight: 2)
         else
           Divider(height: 1, color: cs.outlineVariant.withValues(alpha: 0.45)),
         Expanded(
           child: !BrowserPage.supported
               ? Center(child: Text(tr('此平台不支援內嵌網頁')))
-              : InAppWebView(
-                  initialUrlRequest: URLRequest(url: WebUri(widget.url)),
-                  initialSettings: browserSettings(),
-                  onWebViewCreated: (c) => _web = c,
-                  onProgressChanged: (_, p) => setState(() => _progress = p / 100),
-                  onTitleChanged: (_, t) => setState(() => _pageTitle = t ?? ''),
-                  onLoadStop: (_, u) {
-                    if (u != null) _current = u.toString();
-                    _saveCookies();
-                  },
-                ),
+              : Stack(children: [
+                  InAppWebView(
+                    initialUrlRequest: _initialRequest(),
+                    initialSettings: browserSettings(),
+                    onWebViewCreated: (c) => _web = c,
+                    onLoadStart: (_, u) {
+                      if (u != null) _current = u.toString();
+                      if (mounted) {
+                        setState(() {
+                          _loading = true;
+                          _error = null;
+                        });
+                      }
+                    },
+                    onProgressChanged: (_, p) {
+                      if (mounted) {
+                        setState(() {
+                          _progress = p / 100;
+                          if (p >= 100) _loading = false;
+                        });
+                      }
+                    },
+                    onTitleChanged: (_, t) {
+                      if (mounted) setState(() => _pageTitle = t ?? '');
+                    },
+                    onLoadStop: (_, u) {
+                      if (u != null) _current = u.toString();
+                      if (mounted) setState(() => _loading = false);
+                      _saveCookies();
+                    },
+                    onReceivedError: (_, req, err) {
+                      if (req.isForMainFrame == true && mounted) {
+                        DebugLog.add('段評', '載入失敗：${err.description}');
+                        setState(() {
+                          _loading = false;
+                          _error = err.description.isNotEmpty ? err.description : '無法載入評論頁面';
+                        });
+                      }
+                    },
+                    onReceivedHttpError: (_, req, resp) {
+                      if (req.isForMainFrame == true && (resp.statusCode ?? 0) >= 400 && mounted) {
+                        DebugLog.add('段評', 'HTTP ${resp.statusCode}：${req.url}');
+                        setState(() {
+                          _loading = false;
+                          _error = '伺服器回應 HTTP ${resp.statusCode}';
+                        });
+                      }
+                    },
+                  ),
+                  if (_error != null)
+                    Container(
+                      color: cs.surface,
+                      alignment: Alignment.center,
+                      padding: const EdgeInsets.all(24),
+                      child: Column(mainAxisSize: MainAxisSize.min, children: [
+                        Icon(Icons.cloud_off_outlined, size: 40, color: cs.onSurfaceVariant),
+                        const SizedBox(height: 10),
+                        Text(tr('評論載入失敗'), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+                        const SizedBox(height: 6),
+                        Text(_error!, textAlign: TextAlign.center, style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant)),
+                        const SizedBox(height: 16),
+                        FilledButton.icon(
+                          onPressed: _reload,
+                          icon: const Icon(Icons.refresh, size: 18),
+                          label: Text(tr('重試')),
+                        ),
+                      ]),
+                    ),
+                ]),
         ),
       ]),
     );

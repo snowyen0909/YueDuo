@@ -8,9 +8,11 @@ import 'package:legado_flutter/engine/kv_store.dart';
 import 'package:legado_flutter/main.dart';
 import 'package:legado_flutter/models/book.dart';
 import 'package:legado_flutter/models/book_source.dart';
+import 'package:legado_flutter/pages/browser_page.dart' show safeWebUri;
 import 'package:legado_flutter/pages/disclaimer_page.dart';
 import 'package:legado_flutter/pages/reader/paginator.dart';
 import 'package:legado_flutter/services/backup.dart';
+import 'package:legado_flutter/services/manga_translator.dart';
 import 'package:legado_flutter/services/para_comments.dart';
 import 'package:legado_flutter/services/txt_toc_rules.dart';
 import 'package:legado_flutter/store.dart';
@@ -133,6 +135,21 @@ void main() {
       expect(tapped.last, ('https://example.com/review/1', '番茄本章說'));
       expect(pointerDownCount, 2);
       expect(tester.takeException(), isNull);
+    });
+
+    test('safeWebUri：對未編碼中文查詢參數進行 percent-encoding 且不重複編碼', () {
+      final u1 = safeWebUri('https://v1.qingtian618.com/get_review?book_id=1&source=番茄');
+      expect(u1.toString(), 'https://v1.qingtian618.com/get_review?book_id=1&source=%E7%95%AA%E8%8C%84');
+      final u2 = safeWebUri('https://v1.qingtian618.com/get_review?book_id=1&source=%E7%95%AA%E8%8C%84');
+      expect(u2.toString(), 'https://v1.qingtian618.com/get_review?book_id=1&source=%E7%95%AA%E8%8C%84');
+    });
+
+    test('漫畫翻譯預設提示詞使用新版在地化規範並正確套用目標語言', () {
+      final p = defaultMangaTranslatePrompt('繁體中文（台灣常用口語）');
+      expect(p, contains('你是專業的漫畫在地化譯者，負責將漫畫對白翻譯為「繁體中文（台灣常用口語）」'));
+      expect(p, contains('口語自然，拒絕翻譯腔'));
+      expect(p, contains('OCR 容錯'));
+      expect(p, contains('{"lines":[{"id":0,"text":"譯文"}],"names":{"原文":"譯文"}}'));
     });
   });
 

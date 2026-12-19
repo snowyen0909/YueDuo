@@ -19,6 +19,7 @@ import '../services/book_cache.dart';
 import '../services/bookmarks.dart';
 import '../services/reading_stats.dart';
 import 'bookmarks_page.dart';
+import 'browser_page.dart';
 import '../services/webdav.dart';
 import '../services/debug_log.dart';
 import '../store.dart';
@@ -628,6 +629,13 @@ class _SettingsPageState extends State<SettingsPage> {
               leading: Icon(Icons.auto_stories, color: cs.primary),
               title: Text(tr('$appName（$appEnglishName）')),
               subtitle: Text(tr('相容 Legado 與 Aidoku 書源 · GPL-3.0')),
+              trailing: const Icon(Icons.open_in_new, size: 18),
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => BrowserPage(url: _repoUrl, title: tr('$appName（$appEnglishName）')),
+                ),
+              ),
             ),
             ListTile(
               leading: const Icon(Icons.new_releases_outlined),
@@ -637,7 +645,7 @@ class _SettingsPageState extends State<SettingsPage> {
             ListTile(
               leading: const Icon(Icons.code_outlined),
               title: Text(tr('開源專案與參考致謝')),
-              subtitle: Text(tr('Legado、legado-ios、Aidoku 等')),
+              subtitle: Text(tr('Legado、legado-ios、Aidoku、VeneraX 等')),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => showCredits(context),
             ),
@@ -811,10 +819,15 @@ Future<void> showCredits(BuildContext context) => showDialog<void>(
               '參考項目：\n'
               '・gedoor/legado（GPL-3.0）\n  https://github.com/gedoor/legado\n'
               '・Aminark/legado-ios\n  https://github.com/Aminark/legado-ios\n'
-              '・Aidoku/Aidoku（MIT）\n  https://github.com/Aidoku/Aidoku\n\n'
+              '・Aidoku/Aidoku（MIT）\n  https://github.com/Aidoku/Aidoku\n'
+              '・Kyosee/VeneraX\n  https://github.com/Kyosee/VeneraX\n'
+              '・autobcb/read\n  https://github.com/autobcb/read\n'
+              '・autobcb/qysg\n  https://github.com/autobcb/qysg\n\n'
               '第三方開源元件：\n'
               '・OpenCC（Apache-2.0）\n'
               '・Sherpa-ONNX（Apache-2.0）\n'
+              '・ONNX Runtime（MIT）\n'
+              '・llama.cpp / llamadart（MIT）\n'
               '・flutter_page_curl（MIT）\n'
               '・Flutter 及相關社群套件',
             ),

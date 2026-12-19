@@ -84,9 +84,13 @@
 - **[gedoor/legado](https://github.com/gedoor/legado)**（GPL-3.0）— 原版 Android「閱讀」，本專案相容其書源、訂閱源、淨化規則與 TXT 目錄規則語法及行為。
 - **[Aminark/legado-ios](https://github.com/Aminark/legado-ios)** — iOS 端閱讀移植專案的架構與操作體驗參考。
 - **[Aidoku/Aidoku](https://github.com/Aidoku/Aidoku)**（MIT）— iOS 漫畫閱讀器，本專案參考其新版 `.aix` 書源格式與 WASM 介面規範實作相容層。
+- **[Kyosee/VeneraX](https://github.com/Kyosee/VeneraX)** — 漫畫即時翻譯流程、提示詞、自動名詞表與多翻譯服務設計參考。
+- **[autobcb/read](https://github.com/autobcb/read)** & **[autobcb/qysg](https://github.com/autobcb/qysg)** — 有聲書串流代理與音訊相容處理參考。
 - **第三方開源元件**：
   - [OpenCC](https://github.com/BYVoid/OpenCC)（Apache-2.0）— 繁簡轉換字典
   - [Sherpa-ONNX](https://github.com/k2-fsa/sherpa-onnx)（Apache-2.0）— 離線神經語音合成
+  - [ONNX Runtime](https://github.com/microsoft/onnxruntime)（MIT）— 本機漫畫 OCR 推論引擎
+  - [llama.cpp](https://github.com/ggml-org/llama.cpp) / [llamadart](https://pub.dev/packages/llamadart)（MIT）— 本機離線翻譯小模型推論引擎
   - [flutter_page_curl](https://github.com/Nghi-NV/flutter_page_curl)（MIT）— 早期仿真翻頁著色器靈感來源
   - Flutter 及 `pubspec.yaml` 中所列之各開源套件
 
