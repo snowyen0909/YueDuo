@@ -98,7 +98,7 @@ void main() {
     expect(book.durChapterIndex, 0);
     expect(find.textContaining('$pages/$pages'), findsOneWidget);
 
-    // 打開選單 → 設定 → 翻頁設定 → 切成捲動模式，並測試音量鍵翻頁開關
+    // 打開選單 → 設定 → 翻頁設定 → 切成捲動模式（繼承閱讀位置，不跳回首頁），並測試音量鍵翻頁開關
     await tester.tapAt(const Offset(195, 400));
     await settle(tester);
     await tester.tap(find.text('設定'));
@@ -106,6 +106,17 @@ void main() {
     expect(find.text('字體與間距'), findsOneWidget);
     await tester.tap(find.text('翻頁設定'));
     await settle(tester);
+    await tester.tap(find.text('捲動'));
+    await settle(tester);
+    expect(store.getS('pageMode'), 'scroll');
+    final readerState = tester.state(find.byType(ReaderPage)) as dynamic;
+    expect(readerState.debugScrollOffset, greaterThan(0), reason: '從末頁切到上下捲動應繼承閱讀位置，不可跳回首頁');
+    // 再切回滑動模式，仍停在後面而非跳回第 1 頁
+    await tester.tap(find.text('滑動'));
+    await settle(tester);
+    expect(store.getS('pageMode'), 'slide');
+    expect(readerState.debugPageIndex, greaterThan(0), reason: '從捲動切回滑動應保留目前閱讀位置');
+    // 測回捲動與音量鍵翻頁開關
     await tester.tap(find.text('捲動'));
     await settle(tester);
     expect(store.getS('pageMode'), 'scroll');

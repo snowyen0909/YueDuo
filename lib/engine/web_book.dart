@@ -74,6 +74,8 @@ class WebBook {
     if (raw.isEmpty) return [];
     final pieces = AnalyzeRule.splitJs(raw);
     if (pieces != null) {
+      // 讓 UI 先完成換頁或按鈕動畫繪製，再於 JS 引擎執行較重的發現腳本
+      await Future<void>.delayed(Duration.zero);
       final v = await JsEngine.run(() {
         dynamic cur = '';
         for (final p in pieces) {

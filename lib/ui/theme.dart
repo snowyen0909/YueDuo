@@ -289,6 +289,7 @@ ButtonStyle neutralButton(ColorScheme cs, {double height = 44}) => FilledButton.
 String friendlyError(Object e) => '$e'.replaceFirst(RegExp(r'^(Exception|FormatException|HttpException|ClientException):\s*'), '');
 
 /// 閱讀器背景主題：(名稱, 背景, 文字)
+/// 編號 0..3 為日間預設；4..7 為夜間預設（維持舊版編號 0..5 不變，升級不跑色）。
 const readerThemes = <(String, Color, Color)>[
   ('宣紙', Color(0xFFF2EBDD), Color(0xFF2E2620)),
   ('素白', Color(0xFFFAF8F4), Color(0xFF26231F)),
@@ -296,18 +297,39 @@ const readerThemes = <(String, Color, Color)>[
   ('月白', Color(0xFFE1E8EE), Color(0xFF1E2A35)),
   ('檀褐', Color(0xFF3A322A), Color(0xFFD9CDBA)),
   ('夜墨', Color(0xFF111110), Color(0xFF8F8A82)),
+  ('墨綠', Color(0xFF16211B), Color(0xFFB5C7BA)),
+  ('深藍', Color(0xFF131B26), Color(0xFFB8C7DB)),
 ];
 
-/// 閱讀器「自訂」主題的編號（存在 readerTheme 設定裡）
-const customReaderTheme = 100;
+/// 日間與夜間各自顯示的預設主題編號順序
+const dayReaderThemeIds = <int>[0, 1, 2, 3];
+const nightReaderThemeIds = <int>[5, 4, 6, 7];
 
-/// 目前閱讀器的 (名稱, 背景, 文字)；自訂主題的顏色存在 readerCustomBg / readerCustomFg
+/// 閱讀器「日間自訂」與「夜間自訂」主題編號（彼此獨立、不互蓋）
+const customDayReaderTheme = 100;
+const customNightReaderTheme = 101;
+
+/// 舊名稱相容別名（等同日間自訂）
+const customReaderTheme = customDayReaderTheme;
+
+/// 判斷某個主題編號是否屬於夜間主題清單
+bool isNightReaderThemeId(int index) =>
+    index == customNightReaderTheme || nightReaderThemeIds.contains(index);
+
+/// 目前閱讀器的 (名稱, 背景, 文字)；日間／夜間自訂各自獨立存放
 (String, Color, Color) readerThemeOf(int index, Map<String, dynamic> settings) {
-  if (index == customReaderTheme) {
+  if (index == customDayReaderTheme) {
     return (
-      '自訂',
+      '日間自訂',
       Color((settings['readerCustomBg'] as num?)?.toInt() ?? 0xFFF2EBDD),
       Color((settings['readerCustomFg'] as num?)?.toInt() ?? 0xFF2E2620),
+    );
+  }
+  if (index == customNightReaderTheme) {
+    return (
+      '夜間自訂',
+      Color((settings['readerNightCustomBg'] as num?)?.toInt() ?? 0xFF15171A),
+      Color((settings['readerNightCustomFg'] as num?)?.toInt() ?? 0xFFD0CEC8),
     );
   }
   return readerThemes[index.clamp(0, readerThemes.length - 1)];

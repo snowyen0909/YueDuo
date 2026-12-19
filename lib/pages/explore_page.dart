@@ -73,7 +73,12 @@ class _ExplorePageState extends State<ExplorePage> {
     if (a != null) {
       _aidoku = a;
     } else if (s != null) {
-      _selectSource(s);
+      // 先完成首幀切頁繪製，下一幀再執行書源 exploreUrl JS，避免切到「發現」時卡頓
+      _source = s;
+      _loadingKinds = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _source?.url == s.url) _selectSource(s);
+      });
     } else if (_aidokuSources.isNotEmpty) {
       _aidoku = _aidokuSources.first;
     }

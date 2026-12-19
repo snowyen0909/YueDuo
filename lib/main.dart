@@ -95,46 +95,94 @@ void main() async {
   DeepLinks.init(navigatorKey);
 }
 
-class MyApp extends StatelessWidget {
+class MyApp extends StatefulWidget {
   const MyApp({super.key});
+
+  @override
+  State<MyApp> createState() => _MyAppState();
+}
+
+class _MyAppState extends State<MyApp> {
+  String _appKey = '';
+  String _themeKey = '';
+  ThemeData? _lightTheme;
+  ThemeData? _darkTheme;
+
+  String _computeThemeKey() {
+    final s = AppStore.instance;
+    final cp = s.get<Map?>('customPalette');
+    final af = s.getS('appFont');
+    final afLoaded = af.isNotEmpty && CustomFonts.instance.isLoaded(af);
+    return '${s.getS('basePalette')}|${s.getB('useCustomPalette')}|$cp|${afLoaded ? af : ''}';
+  }
+
+  String _computeAppKey() {
+    final s = AppStore.instance;
+    return '${_computeThemeKey()}|${s.getS('themeMode')}|${s.getS('appLanguage')}|$isDisclaimerAccepted';
+  }
+
+  void _syncThemes() {
+    final tk = _computeThemeKey();
+    if (tk == _themeKey && _lightTheme != null && _darkTheme != null) return;
+    _themeKey = tk;
+    final store = AppStore.instance;
+    AppTheme.plain = store.getS('basePalette') == 'plain';
+    AppTheme.useCustom = store.getB('useCustomPalette') && store.get<Map?>('customPalette') != null;
+    AppTheme.custom = paletteFromMap(store.get<Map?>('customPalette'));
+    final af = store.getS('appFont');
+    AppTheme.userFontFamily = (af.isNotEmpty && CustomFonts.instance.isLoaded(af)) ? af : null;
+    _lightTheme = AppTheme.light();
+    _darkTheme = AppTheme.dark();
+  }
+
+  void _onStoreChanged() {
+    final next = _computeAppKey();
+    if (next == _appKey) return;
+    _appKey = next;
+    _syncThemes();
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _appKey = _computeAppKey();
+    _syncThemes();
+    AppStore.instance.addListener(_onStoreChanged);
+  }
+
+  @override
+  void dispose() {
+    AppStore.instance.removeListener(_onStoreChanged);
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final store = AppStore.instance;
-    return ListenableBuilder(
-      listenable: store,
-      builder: (_, __) {
-        AppTheme.plain = store.getS('basePalette') == 'plain';
-        AppTheme.useCustom = store.getB('useCustomPalette') &&
-            store.get<Map?>('customPalette') != null;
-        AppTheme.custom = paletteFromMap(store.get<Map?>('customPalette'));
-        final af = store.getS('appFont');
-        AppTheme.userFontFamily =
-            (af.isNotEmpty && CustomFonts.instance.isLoaded(af)) ? af : null;
-        return MaterialApp(
-          title: tr(appName),
-          locale: AppLocale.locale,
-          supportedLocales: AppLocale.supportedLocales,
-          localizationsDelegates: const [
-            GlobalMaterialLocalizations.delegate,
-            GlobalWidgetsLocalizations.delegate,
-            GlobalCupertinoLocalizations.delegate,
-          ],
-          navigatorKey: navigatorKey,
-          scaffoldMessengerKey: messengerKey,
-          debugShowCheckedModeBanner: false,
-          theme: AppTheme.light(),
-          darkTheme: AppTheme.dark(),
-          themeMode: switch (store.getS('themeMode')) {
-            'light' => ThemeMode.light,
-            'dark' => ThemeMode.dark,
-            _ => ThemeMode.system,
-          },
-          home: isDisclaimerAccepted
-              ? const HomePage()
-              : const DisclaimerPage(blocking: true),
-        );
+    _syncThemes();
+    return MaterialApp(
+      title: tr(appName),
+      locale: AppLocale.locale,
+      supportedLocales: AppLocale.supportedLocales,
+      localizationsDelegates: const [
+        GlobalMaterialLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+      ],
+      navigatorKey: navigatorKey,
+      scaffoldMessengerKey: messengerKey,
+      debugShowCheckedModeBanner: false,
+      theme: _lightTheme,
+      darkTheme: _darkTheme,
+      themeMode: switch (store.getS('themeMode')) {
+        'light' => ThemeMode.light,
+        'dark' => ThemeMode.dark,
+        _ => ThemeMode.system,
       },
+      home: isDisclaimerAccepted
+          ? const HomePage()
+          : const DisclaimerPage(blocking: true),
     );
   }
 }

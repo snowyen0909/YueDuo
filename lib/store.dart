@@ -331,11 +331,13 @@ class AppStore extends ChangeNotifier {
   Timer? _syncTimer;
 
   /// 記錄閱讀進度（存在本機，並在停止翻頁 5 秒後同步到 WebDAV）。
+  /// 僅在換章或書架順序改變時通知全域 UI；不對每次翻頁觸發完整自動備份，避免退出閱讀後切分頁卡頓。
   void saveProgress(Book b) {
     b.lastReadTime = DateTime.now().millisecondsSinceEpoch;
     final i = shelf.indexWhere((e) => e.bookUrl == b.bookUrl);
     if (i < 0) return;
     final target = shelf[i];
+    final chapterChanged = target.durChapterIndex != b.durChapterIndex || target.durChapterTitle != b.durChapterTitle;
     if (!identical(target, b)) {
       target
         ..durChapterIndex = b.durChapterIndex
@@ -344,12 +346,17 @@ class AppStore extends ChangeNotifier {
         ..totalChapters = b.totalChapters
         ..lastReadTime = b.lastReadTime;
     }
-    // 把書移到最前面
-    if (i > 0) {
+    final moved = i > 0;
+    if (moved) {
       shelf.removeAt(i);
       shelf.insert(0, target);
     }
-    saveShelf();
+    if (moved || chapterChanged) {
+      notifyListeners();
+    }
+    SharedPreferences.getInstance()
+        .then((p) => p.setString('shelf', jsonEncode(shelf.map((e) => e.toJson()).toList())))
+        .catchError((_) => false);
     final dav = getB('syncProgress') ? WebDav.fromSettings() : null;
     if (dav != null) {
       _syncTimer?.cancel();

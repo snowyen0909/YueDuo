@@ -1,9 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show compute, Uint8List;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -158,17 +158,21 @@ class Backup {
 
   static Future<File> autoFile() async => File('${(await getApplicationDocumentsDirectory()).path}/$autoName');
 
-  /// 資料有變動時呼叫；2 秒內的變動合併成一次寫入
+  /// 資料有變動時呼叫；12 秒內的變動合併成一次寫入，避免剛退出閱讀切換分頁時搶佔主執行緒
   static void schedule() {
     if (!AppStore.instance.getB('autoBackup')) return;
     _timer?.cancel();
-    _timer = Timer(const Duration(seconds: 2), writeAuto);
+    _timer = Timer(const Duration(seconds: 12), writeAuto);
   }
 
   static Future<void> writeAuto() async {
     try {
-      await (await autoFile()).writeAsString(await encode());
+      final payload = await data();
+      final text = await compute(_encodeBackupJson, payload);
+      await (await autoFile()).writeAsString(text);
       AppStore.instance.settings['autoBackupTime'] = DateTime.now().millisecondsSinceEpoch;
     } catch (_) {}
   }
 }
+
+String _encodeBackupJson(Map<String, dynamic> payload) => jsonEncode(payload);

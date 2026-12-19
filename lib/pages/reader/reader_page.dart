@@ -72,6 +72,8 @@ class _ReaderPageState extends State<ReaderPage> {
   PageController? _pc;
   GlobalKey<CurlPagerState> _curlKey = GlobalKey();
   final _scroll = ScrollController();
+  int? _pendingScrollToPos;
+  bool _syncScrollScheduled = false;
 
   bool _menu = false;
 
@@ -200,12 +202,20 @@ class _ReaderPageState extends State<ReaderPage> {
       if (!mounted || _ci != i) return;
       setState(() {
         _content = text;
-        _pos = pos;
+        _pos = toLast && !_paged ? (text.length - 1).clamp(0, text.length) : pos;
         _toLast = toLast;
         _layoutKey = '';
         _loading = false;
       });
-      if (_scroll.hasClients) _scroll.jumpTo(0);
+      if (!_paged) {
+        if (_pos > 0) {
+          _scheduleScrollToPos(_pos);
+        } else if (_scroll.hasClients) {
+          _scroll.jumpTo(0);
+        }
+      } else if (_scroll.hasClients) {
+        _scroll.jumpTo(0);
+      }
       _saveProgress();
       // 預先載入後面幾章（設定：預先載入章數，預設 1）
       _preload(i);
@@ -364,65 +374,163 @@ class _ReaderPageState extends State<ReaderPage> {
     }
   }
 
+  void _switchPageMode(String nextMode) {
+    if (nextMode == _mode) return;
+    _stopAuto();
+    if (!_paged) {
+      _captureScrollPos();
+    } else if (_pages.isNotEmpty) {
+      _pos = _pages[_pi.clamp(0, _pages.length - 1)].start;
+    }
+    _saveProgress();
+    store.set('pageMode', nextMode);
+    _layoutKey = '';
+    if (nextMode == 'scroll') {
+      _scheduleScrollToPos(_pos);
+    } else {
+      _pendingScrollToPos = null;
+    }
+  }
+
+  /// 捲動模式：計算目前視窗最上方所對應的正文字元位置
+  void _captureScrollPos() {
+    if (!_scroll.hasClients) return;
+    final scrollOff = _scroll.offset;
+    final maxExt = _scroll.position.maxScrollExtent;
+    if (scrollOff <= 1) {
+      _pos = 0;
+      return;
+    }
+    final keys = _paraKeys.keys.toList()..sort();
+    int? best;
+    for (final k in keys) {
+      final ro = _paraKeys[k]?.currentContext?.findRenderObject();
+      if (ro == null || !ro.attached) continue;
+      final vp = RenderAbstractViewport.maybeOf(ro);
+      if (vp == null) continue;
+      final top = vp.getOffsetToReveal(ro, 0).offset;
+      if (top <= scrollOff + 24) {
+        best = k;
+      } else {
+        best ??= k;
+        break;
+      }
+    }
+    if (best != null) {
+      _pos = best;
+    } else if (maxExt > 0) {
+      _pos = ((_content?.length ?? 0) * scrollOff / maxExt).round();
+    }
+  }
+
+  /// 切入捲動模式或開啟已有進度的章節時，跳轉到 [_pos] 對應的段落位置
+  void _scheduleScrollToPos(int pos) {
+    _pendingScrollToPos = pos;
+    if (_syncScrollScheduled) return;
+    _syncScrollScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) => _applyPendingScroll());
+  }
+
+  void _applyPendingScroll() {
+    _syncScrollScheduled = false;
+    final targetPos = _pendingScrollToPos;
+    if (!mounted || _paged || targetPos == null) return;
+    if (!_scroll.hasClients) {
+      // ListView 尚未掛載完成，下一幀再試
+      _scheduleScrollToPos(targetPos);
+      return;
+    }
+    _pendingScrollToPos = null;
+    if (targetPos <= 0) {
+      _scroll.jumpTo(0);
+      return;
+    }
+    final pos = _scroll.position;
+    int? paraOff;
+    for (final k in _paraKeys.keys) {
+      if (k <= targetPos && (paraOff == null || k > paraOff)) paraOff = k;
+    }
+    RenderParagraph? findPara(RenderObject? r) {
+      if (r is RenderParagraph) return r;
+      RenderParagraph? out;
+      r?.visitChildren((c) => out ??= findPara(c));
+      return out;
+    }
+
+    final rp = paraOff == null ? null : findPara(_paraKeys[paraOff]?.currentContext?.findRenderObject());
+    if (rp != null && rp.attached) {
+      final vp = RenderAbstractViewport.maybeOf(rp);
+      if (vp != null) {
+        final plainLen = rp.text.toPlainText().length;
+        final caret = rp.getOffsetForCaret(TextPosition(offset: (targetPos - paraOff!).clamp(0, plainLen)), Rect.zero).dy;
+        final y = vp.getOffsetToReveal(rp, 0).offset + caret;
+        _scroll.jumpTo(y.clamp(pos.minScrollExtent, pos.maxScrollExtent));
+        return;
+      }
+    }
+    final len = _content?.length ?? 0;
+    if (len > 0 && pos.maxScrollExtent > 0) {
+      _scroll.jumpTo((pos.maxScrollExtent * targetPos / len).clamp(pos.minScrollExtent, pos.maxScrollExtent));
+    }
+  }
+
   // ───────────────────────── 版面 ─────────────────────────
 
   /// App 現在是夜間模式
   bool get _appDark => Theme.of(context).brightness == Brightness.dark;
 
-  static bool _isDarkTheme(int i) => readerThemeOf(i, AppStore.instance.settings).$2.computeLuminance() < 0.2;
+  static bool _isLegacyDarkTheme(int i) =>
+      isNightReaderThemeId(i) || readerThemeOf(i, AppStore.instance.settings).$2.computeLuminance() < 0.2;
 
-  /// 日間用的配色（選了深色主題時退回上次的淺色）
-  int get _dayTheme {
-    final sel = store.get<int>('readerTheme');
-    return _isDarkTheme(sel) ? (store.get<int?>('lastDayTheme') ?? 0) : sel;
+  /// 目前閱讀器是否處於夜間模式（跟隨 App 時看 App 日夜；獨立模式看 readerNightMode）
+  bool get _readerDark {
+    if (store.getB('readerFollowApp')) return _appDark;
+    if (store.settings.containsKey('readerNightMode')) {
+      return store.getB('readerNightMode');
+    }
+    return _isLegacyDarkTheme(store.get<int>('readerTheme'));
   }
 
-  /// 夜間用的配色（沒選過就用自己選的深色主題，否則夜墨）
+  /// 日間專用配色（含日間自訂，與夜間完全獨立）
+  int get _dayTheme {
+    final d = store.get<int?>('readerDayTheme');
+    if (d != null && (dayReaderThemeIds.contains(d) || d == customDayReaderTheme)) return d;
+    final legacy = store.get<int?>('lastDayTheme') ?? store.get<int>('readerTheme');
+    if (dayReaderThemeIds.contains(legacy) || legacy == customDayReaderTheme) return legacy;
+    return dayReaderThemeIds.first;
+  }
+
+  /// 夜間專用配色（含夜間自訂，與日間完全獨立）
   int get _nightTheme {
     final n = store.get<int?>('readerNightTheme');
-    if (n != null) return n;
-    final sel = store.get<int>('readerTheme');
-    return _isDarkTheme(sel) ? sel : readerThemes.length - 1;
+    if (n != null && (nightReaderThemeIds.contains(n) || n == customNightReaderTheme)) return n;
+    final legacy = store.get<int>('readerTheme');
+    if (nightReaderThemeIds.contains(legacy)) return legacy;
+    return nightReaderThemeIds.first; // 夜墨
   }
 
-  /// 實際使用的閱讀配色：跟隨 App 時，日間、夜間各用各的
-  int get _themeIndex {
-    if (!store.getB('readerFollowApp')) return store.get<int>('readerTheme');
-    return _appDark ? _nightTheme : _dayTheme;
-  }
+  /// 實際使用的閱讀配色：日間走日間配色，夜間走夜間配色
+  int get _themeIndex => _readerDark ? _nightTheme : _dayTheme;
 
-  bool get _readerDark => _isDarkTheme(_themeIndex);
-
-  /// 選配色：跟隨 App 時，深色配色存成夜間配色並把 App 切到夜間，淺色反之
+  /// 選配色：只更新目前日／夜模式各自的配色，不會誤切另一個模式
   void _pickTheme(int i) {
-    if (!store.getB('readerFollowApp')) {
-      if (!_isDarkTheme(i)) store.set('lastDayTheme', i);
-      store.set('readerTheme', i);
-      return;
-    }
-    if (_isDarkTheme(i)) {
+    if (_readerDark) {
       store.set('readerNightTheme', i);
-      if (!_appDark) store.set('themeMode', 'dark');
     } else {
+      store.set('readerDayTheme', i);
       store.set('readerTheme', i);
       store.set('lastDayTheme', i);
-      if (_appDark) store.set('themeMode', 'light');
     }
   }
 
-  /// 夜間按鈕：跟隨 App 時切換整個 App 的日夜，否則只切換閱讀配色
+  /// 夜間按鈕：跟隨 App 時切換整個 App 的日夜；否則只切換閱讀器自己的日夜模式
   void _toggleNight() {
-    final night = _readerDark;
+    final nextNight = !_readerDark;
     if (store.getB('readerFollowApp')) {
-      store.set('themeMode', night ? 'light' : 'dark');
+      store.set('themeMode', nextNight ? 'dark' : 'light');
       return;
     }
-    if (night) {
-      store.set('readerTheme', store.get<int?>('lastDayTheme') ?? 0);
-    } else {
-      store.set('lastDayTheme', store.get<int>('readerTheme'));
-      store.set('readerTheme', store.get<int?>('readerNightTheme') ?? readerThemes.length - 1);
-    }
+    store.set('readerNightMode', nextNight);
   }
 
   /// 插圖：本機書的圖存在書的資料夾裡；網頁上的圖直接載
@@ -457,7 +565,7 @@ class _ReaderPageState extends State<ReaderPage> {
 
   void _relayout(Size size, ReaderStyle style) {
     final key =
-        '$_ci|$_spread|${size.width.round()}x${size.height.round()}|${style.fontSize}|${style.lineHeight}|'
+        '$_ci|$_mode|$_spread|${size.width.round()}x${size.height.round()}|${style.fontSize}|${style.lineHeight}|'
         '${style.paraSpacing}|${style.fontFamily}|${_content.hashCode}';
     if (key == _layoutKey) return;
     _layoutKey = key;
@@ -920,13 +1028,13 @@ class _ReaderPageState extends State<ReaderPage> {
       if (p.trim().isNotEmpty) paras.add((off, p));
       off += p.length + 1;
     }
+    if (_pendingScrollToPos != null && !_syncScrollScheduled) {
+      _scheduleScrollToPos(_pendingScrollToPos!);
+    }
     return NotificationListener<ScrollNotification>(
       onNotification: (n) {
         if (n is ScrollEndNotification && n.metrics.maxScrollExtent > 0) {
-          _pos = ((_content?.length ?? 0) *
-                  n.metrics.pixels /
-                  n.metrics.maxScrollExtent)
-              .round();
+          _captureScrollPos();
           _saveProgress();
         }
         if (n is OverscrollNotification &&
@@ -1299,7 +1407,16 @@ class _ReaderPageState extends State<ReaderPage> {
     final fs = store.getD('fontSize');
     final lh = store.getD('lineHeight'), ps = store.getD('paraSpacing'), pd = store.getD('padding');
     final brightness = store.get<double?>('readerBrightness') ?? _sysBrightness ?? 0.5;
-    final themes = [for (var i = 0; i < readerThemes.length; i++) i, if (store.settings.containsKey('readerCustomBg')) customReaderTheme];
+    final night = _readerDark;
+    final themes = night
+        ? [
+            ...nightReaderThemeIds,
+            if (store.settings.containsKey('readerNightCustomBg')) customNightReaderTheme,
+          ]
+        : [
+            ...dayReaderThemeIds,
+            if (store.settings.containsKey('readerCustomBg')) customDayReaderTheme,
+          ];
     final current = _themeIndex;
 
     return Padding(
@@ -1378,7 +1495,7 @@ class _ReaderPageState extends State<ReaderPage> {
           SizedBox(width: 58, child: chip('更多', _showSpacing)),
         ]),
         row([
-          label('背景'),
+          label(night ? '夜間' : '日間'),
           Expanded(
             child: SizedBox(
               height: 48,
@@ -1388,7 +1505,7 @@ class _ReaderPageState extends State<ReaderPage> {
             ),
           ),
           const SizedBox(width: 6),
-          SizedBox(width: 58, child: chip('更多', () => editReaderColors(context).then((_) => _pickTheme(customReaderTheme)))),
+          SizedBox(width: 58, child: chip('更多', () => editReaderColors(context, initialNight: night))),
         ]),
         row([
           Expanded(child: chip(_auto ? '停止自動' : '自動閱讀', _toggleAuto, icon: Icons.slow_motion_video, selected: _auto)),
@@ -1403,10 +1520,11 @@ class _ReaderPageState extends State<ReaderPage> {
 
   Widget _themeDot(int i, bool selected, ColorScheme cs) {
     final t = readerThemeOf(i, store.settings);
+    final isCustom = i == customDayReaderTheme || i == customNightReaderTheme;
     return Padding(
       padding: const EdgeInsets.only(right: 10),
       child: Tooltip(
-        message: i == customReaderTheme ? '自訂' : t.$1,
+        message: t.$1,
         child: GestureDetector(
           onTap: () => _pickTheme(i),
           child: Container(
@@ -1420,7 +1538,7 @@ class _ReaderPageState extends State<ReaderPage> {
             alignment: Alignment.center,
             child: selected
                 ? Icon(Icons.check, size: 20, color: t.$3)
-                : Text(i == customReaderTheme ? '自' : '文', style: TextStyle(color: t.$3, fontSize: 13, fontWeight: FontWeight.w700)),
+                : Text(isCustom ? '自' : '文', style: TextStyle(color: t.$3, fontSize: 13, fontWeight: FontWeight.w700)),
           ),
         ),
       ),
@@ -1571,11 +1689,7 @@ class _ReaderPageState extends State<ReaderPage> {
               avatar: Icon(icon, size: 18),
               label: Text(l),
               selected: _mode == v,
-              onSelected: (_) {
-                _stopAuto();
-                store.set('pageMode', v);
-                _layoutKey = '';
-              },
+              onSelected: (_) => _switchPageMode(v),
             ),
         ]),
         const SizedBox(height: 8),
@@ -1651,8 +1765,7 @@ class _ReaderPageState extends State<ReaderPage> {
           trailing: const Icon(Icons.chevron_right),
           onTap: () async {
             Navigator.pop(context);
-            await editReaderColors(context);
-            _pickTheme(customReaderTheme);
+            await editReaderColors(context, initialNight: _readerDark);
           },
         ),
       ]);
@@ -2159,54 +2272,100 @@ class _MenuButton extends StatelessWidget {
 }
 
 
-/// 編輯閱讀器的自訂背景與文字顏色（有即時預覽）
-Future<void> editReaderColors(BuildContext context) async {
+/// 編輯閱讀器的自訂背景與文字顏色（日間、夜間各自獨立，有即時預覽）
+Future<void> editReaderColors(BuildContext context, {bool initialNight = false}) async {
   final store = AppStore.instance;
-  if (!store.settings.containsKey('readerCustomBg')) {
-    final cur = readerThemeOf(store.get<int>('readerTheme'), store.settings);
-    await store.set('readerCustomBg', cur.$2.toARGB32());
-    await store.set('readerCustomFg', cur.$3.toARGB32());
+  var editingNight = initialNight;
+
+  Future<void> ensureInit(bool night) async {
+    final bgKey = night ? 'readerNightCustomBg' : 'readerCustomBg';
+    final fgKey = night ? 'readerNightCustomFg' : 'readerCustomFg';
+    if (!store.settings.containsKey(bgKey)) {
+      final baseId = night
+          ? (store.get<int?>('readerNightTheme') ?? nightReaderThemeIds.first)
+          : (store.get<int?>('readerDayTheme') ?? dayReaderThemeIds.first);
+      final cur = readerThemeOf(baseId, store.settings);
+      await store.set(bgKey, cur.$2.toARGB32());
+      await store.set(fgKey, cur.$3.toARGB32());
+    }
   }
-  await store.set('readerTheme', customReaderTheme);
+
+  void activate(bool night) {
+    if (night) {
+      store.set('readerNightTheme', customNightReaderTheme);
+    } else {
+      store.set('readerDayTheme', customDayReaderTheme);
+      store.set('readerTheme', customDayReaderTheme);
+      store.set('lastDayTheme', customDayReaderTheme);
+    }
+  }
+
+  await ensureInit(editingNight);
+  activate(editingNight);
   if (!context.mounted) return;
   await showModalBottomSheet(
     context: context,
     showDragHandle: true,
-    builder: (c) => ListenableBuilder(
-      listenable: store,
-      builder: (c, _) {
-        final t = readerThemeOf(customReaderTheme, store.settings);
-        Widget row(String label, String key, Color color) => ListTile(
-              leading: Container(
-                width: 30,
-                height: 30,
-                decoration: BoxDecoration(color: color, shape: BoxShape.circle, border: Border.all(color: Colors.black26)),
-              ),
-              title: Text(label),
-              trailing: Row(mainAxisSize: MainAxisSize.min, children: [Text(hexOf(color)), const Icon(Icons.chevron_right)]),
-              onTap: () async {
-                final picked = await showColorPicker(c, color, title: label);
-                if (picked != null) await store.set(key, picked.toARGB32());
-              },
-            );
-        return SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-            child: Column(mainAxisSize: MainAxisSize.min, children: [
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(color: t.$2, borderRadius: BorderRadius.circular(16)),
-                child: Text('　　天色漸暗，街燈一盞一盞亮起來。他翻開書，紙頁發出細微的聲響。',
-                    style: TextStyle(color: t.$3, fontSize: 17, height: 1.8)),
-              ),
-              const SizedBox(height: 8),
-              row('背景顏色', 'readerCustomBg', t.$2),
-              row('文字顏色', 'readerCustomFg', t.$3),
-            ]),
-          ),
-        );
-      },
+    builder: (c) => StatefulBuilder(
+      builder: (c, setSheet) => ListenableBuilder(
+        listenable: store,
+        builder: (c, _) {
+          final themeId = editingNight ? customNightReaderTheme : customDayReaderTheme;
+          final bgKey = editingNight ? 'readerNightCustomBg' : 'readerCustomBg';
+          final fgKey = editingNight ? 'readerNightCustomFg' : 'readerCustomFg';
+          final t = readerThemeOf(themeId, store.settings);
+          Widget row(String label, String key, Color color) => ListTile(
+                leading: Container(
+                  width: 30,
+                  height: 30,
+                  decoration: BoxDecoration(color: color, shape: BoxShape.circle, border: Border.all(color: Colors.black26)),
+                ),
+                title: Text(label),
+                trailing: Row(mainAxisSize: MainAxisSize.min, children: [Text(hexOf(color)), const Icon(Icons.chevron_right)]),
+                onTap: () async {
+                  final picked = await showColorPicker(c, color, title: label);
+                  if (picked != null) {
+                    await store.set(key, picked.toARGB32());
+                    activate(editingNight);
+                  }
+                },
+              );
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                SizedBox(
+                  width: double.infinity,
+                  child: SegmentedButton<bool>(
+                    showSelectedIcon: false,
+                    segments: const [
+                      ButtonSegment(value: false, icon: Icon(Icons.light_mode_outlined, size: 18), label: Text('日間自訂')),
+                      ButtonSegment(value: true, icon: Icon(Icons.dark_mode_outlined, size: 18), label: Text('夜間自訂')),
+                    ],
+                    selected: {editingNight},
+                    onSelectionChanged: (s) async {
+                      final next = s.first;
+                      await ensureInit(next);
+                      setSheet(() => editingNight = next);
+                    },
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(color: t.$2, borderRadius: BorderRadius.circular(16)),
+                  child: Text('　　天色漸暗，街燈一盞一盞亮起來。他翻開書，紙頁發出細微的聲響。',
+                      style: TextStyle(color: t.$3, fontSize: 17, height: 1.8)),
+                ),
+                const SizedBox(height: 8),
+                row('背景顏色', bgKey, t.$2),
+                row('文字顏色', fgKey, t.$3),
+              ]),
+            ),
+          );
+        },
+      ),
     ),
   );
 }

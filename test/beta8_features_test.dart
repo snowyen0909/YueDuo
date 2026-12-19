@@ -17,6 +17,7 @@ import 'package:legado_flutter/services/para_comments.dart';
 import 'package:legado_flutter/services/txt_toc_rules.dart';
 import 'package:legado_flutter/store.dart';
 import 'package:legado_flutter/tts/read_aloud.dart';
+import 'package:legado_flutter/ui/theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -311,6 +312,29 @@ void main() {
       expect(find.byType(HomePage), findsOneWidget);
       expect(find.byType(DisclaimerPage), findsNothing);
       expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('閱讀器日間／夜間配色與各自獨立自訂', () {
+    test('日間自訂與夜間自訂各自獨立儲存且互不覆蓋', () {
+      final settings = <String, dynamic>{
+        'readerCustomBg': 0xFFF5F0E1,
+        'readerCustomFg': 0xFF222222,
+        'readerNightCustomBg': 0xFF0E141B,
+        'readerNightCustomFg': 0xFFC8D4E0,
+      };
+      final day = readerThemeOf(customDayReaderTheme, settings);
+      final night = readerThemeOf(customNightReaderTheme, settings);
+      expect(day.$1, '日間自訂');
+      expect(day.$2, const Color(0xFFF5F0E1));
+      expect(day.$3, const Color(0xFF222222));
+      expect(night.$1, '夜間自訂');
+      expect(night.$2, const Color(0xFF0E141B));
+      expect(night.$3, const Color(0xFFC8D4E0));
+      expect(isNightReaderThemeId(customDayReaderTheme), isFalse);
+      expect(isNightReaderThemeId(customNightReaderTheme), isTrue);
+      expect(dayReaderThemeIds.every((id) => !isNightReaderThemeId(id)), isTrue);
+      expect(nightReaderThemeIds.every(isNightReaderThemeId), isTrue);
     });
   });
 }
