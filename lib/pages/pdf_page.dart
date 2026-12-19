@@ -77,7 +77,7 @@ class _PdfPageState extends State<PdfPage> {
                   MaterialPageRoute(
                     builder: (_) => MangaPage(
                       book: widget.book,
-                      chapters: [BookChapter(title: widget.book.name, url: 'local://pdf', index: 0)],
+                      chapters: [BookChapter(widget.book.name, 'local://pdf', 0)],
                       index: 0,
                     ),
                   ),

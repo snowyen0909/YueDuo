@@ -120,7 +120,7 @@ class _MangaTranslateSettingsPageState extends State<MangaTranslateSettingsPage>
 
   Future<void> _importCustomGguf() async {
     try {
-      final res = await FilePicker.platform.pickFiles(type: FileType.any);
+      final res = await FilePicker.pickFiles(type: FileType.any);
       final path = res?.files.single.path;
       if (path == null) return;
       if (!path.toLowerCase().endsWith('.gguf')) {

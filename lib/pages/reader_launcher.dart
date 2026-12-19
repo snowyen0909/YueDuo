@@ -100,7 +100,7 @@ Future<void> openReader(
             book: book,
             chapters: chapters.isNotEmpty
                 ? chapters
-                : [BookChapter(title: book.name, url: 'local://pdf', index: 0)],
+                : [BookChapter(book.name, 'local://pdf', 0)],
             index: 0,
           )
         : PdfPage(book: book),
