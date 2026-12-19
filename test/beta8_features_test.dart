@@ -137,6 +137,30 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    test('URL 中的 &para_index / &para 不會被 HTML5 實體誤轉成 ¶，且舊快取可自動修復', () {
+      const html =
+          '''<div rs-native>測試段落。<comment count="5" onPress="java.showReadingBrowser('https://v1.qingtian618.com/get_comment?book_id=123&amp;para_index=5&amp;para=2&amp;source=番茄','番茄段评')"></div>''';
+      final formatted = HtmlFormatter.format(html);
+      final (_, cmt) = ParaComments.extractInline(formatted);
+      expect(cmt, isNotNull);
+      expect(
+        cmt!.url,
+        'https://v1.qingtian618.com/get_comment?book_id=123&para_index=5&para=2&source=番茄',
+      );
+      expect(cmt.url.contains('¶'), isFalse);
+
+      // 模擬舊快取中被誤轉成 ¶ 的標記也能自動還原
+      final corruptedMarker = ParaComments.encodeInline(
+        const ParaComment(
+          count: '5',
+          url: 'https://v1.qingtian618.com/get_comment?book_id=123¶_index=5&source=番茄',
+          title: '番茄段評',
+        ),
+      );
+      final (_, healed) = ParaComments.extractInline('　　段落$corruptedMarker');
+      expect(healed!.url, 'https://v1.qingtian618.com/get_comment?book_id=123&para_index=5&source=番茄');
+    });
+
     test('safeWebUri：對未編碼中文查詢參數進行 percent-encoding 且不重複編碼', () {
       final u1 = safeWebUri('https://v1.qingtian618.com/get_review?book_id=1&source=番茄');
       expect(u1.toString(), 'https://v1.qingtian618.com/get_review?book_id=1&source=%E7%95%AA%E8%8C%84');

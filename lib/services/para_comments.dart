@@ -57,7 +57,9 @@ class ParaComments {
   static String _dec(String s) {
     if (s.isEmpty) return '';
     try {
-      return utf8.decode(base64Url.decode(base64Url.normalize(s)), allowMalformed: true);
+      final raw = utf8.decode(base64Url.decode(base64Url.normalize(s)), allowMalformed: true);
+      // 自動修復先前快取中被 HTML5 解析器誤轉成 ¶ (U+00B6) 的 &para 查詢參數
+      return raw.contains('¶') ? raw.replaceAll('¶', '&para') : raw;
     } catch (_) {
       return '';
     }
@@ -71,22 +73,30 @@ class ParaComments {
   static String encodeCard(ParaCommentCard c) =>
       '$_cardStart${_enc(c.url)}|${_cleanField(c.title)}|${_cleanField(c.subtitle)}|${_enc(c.imageUrl)}$_end';
 
-  static String _unescape(String s) {
+  /// 僅還原標準 HTML 屬性跳脫字元，避免 HTML5 parser 把 URL 裡的 `&para_index` / `&para` 誤轉成 `¶`。
+  static String _unescapeAttr(String s) {
     if (!s.contains('&')) return s;
-    return html_parser.parseFragment(s).text ?? s;
+    return s
+        .replaceAll('&quot;', '"')
+        .replaceAll('&#34;', '"')
+        .replaceAll('&#39;', "'")
+        .replaceAll('&apos;', "'")
+        .replaceAll('&lt;', '<')
+        .replaceAll('&gt;', '>')
+        .replaceAll('&amp;', '&');
   }
 
   static String? _attr(String attrs, String name) {
     final dq = RegExp('$name\\s*=\\s*"([^"]*)"', caseSensitive: false).firstMatch(attrs);
-    if (dq != null) return _unescape(dq.group(1)!);
+    if (dq != null) return _unescapeAttr(dq.group(1)!);
     final sq = RegExp("$name\\s*=\\s*'([^']*)'", caseSensitive: false).firstMatch(attrs);
-    if (sq != null) return _unescape(sq.group(1)!);
+    if (sq != null) return _unescapeAttr(sq.group(1)!);
     return null;
   }
 
   /// 從 `java.showReadingBrowser('url','title')` / `showCmt('url','src','title')` 等動作取出 (url, title)。
   static (String, String)? _extractActionUrlAndTitle(String action) {
-    final s = _unescape(action);
+    final s = _unescapeAttr(action);
     // 支援 showReadingBrowser / startBrowser / startBrowserDp / showBrowser / showCmt 等呼叫
     final call = RegExp(
       r'''(?:showReadingBrowser|startBrowserDp|startBrowser|showBrowser|showCmt)\s*\(([^)]*)\)''',
@@ -95,7 +105,7 @@ class ParaComments {
     final argsStr = call != null ? call.group(1)! : s;
     final args = <String>[];
     for (final m in RegExp(r'''['"]([^'"]*)['"]''').allMatches(argsStr)) {
-      args.add(_unescape(m.group(1) ?? '').trim());
+      args.add((m.group(1) ?? '').trim());
     }
     if (args.isEmpty) return null;
     final url = args.first;

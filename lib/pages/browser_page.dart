@@ -496,6 +496,11 @@ class _CommentBrowserSheetState extends State<_CommentBrowserSheet> {
                           if (mounted) setState(() => _loading = false);
                           _saveCookies();
                         },
+                        onConsoleMessage: (_, msg) {
+                          if (msg.messageLevel == ConsoleMessageLevel.ERROR) {
+                            DebugLog.add('段評', 'JS 錯誤：${msg.message}');
+                          }
+                        },
                         onReceivedError: (_, req, err) {
                           if (req.isForMainFrame == true && mounted) {
                             DebugLog.add('段評', '載入失敗：${err.description}');
