@@ -285,6 +285,19 @@ List<TextPage> paginate(String title, String content, Size size, ReaderStyle sty
   return pages;
 }
 
+/// 解析某本書實際是否套用「段首縮排兩格」（單本設定優先，未設定時跟隨全域開關）
+bool resolveBookParaIndent(Map<String, dynamic> settings, String bookUrl) {
+  final map = settings['bookParaIndentMap'];
+  if (map is Map && map.containsKey(bookUrl)) {
+    return map[bookUrl] == true;
+  }
+  final legacy = settings['bookParaIndent'];
+  if (legacy is List && legacy.any((e) => '$e' == bookUrl)) {
+    return true;
+  }
+  return settings['globalParaIndent'] == true;
+}
+
 /// 計算段落開頭既有空白字元數（半形／全形空格、Tab、不換行空格），避免套用縮排時重複變四格
 int leadingIndentLength(String s) {
   var i = 0;

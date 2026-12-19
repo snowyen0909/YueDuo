@@ -403,6 +403,18 @@ void main() {
       expect(longFrags.length, greaterThan(1));
       expect(longFrags.first.indent, isTrue);
       expect(longFrags.skip(1).every((it) => !it.indent), isTrue);
+
+      // 全域與單本覆蓋優先序
+      final settings = <String, dynamic>{
+        'globalParaIndent': true,
+        'bookParaIndentMap': {'book_off': false},
+      };
+      expect(resolveBookParaIndent(settings, 'book_default'), isTrue);
+      expect(resolveBookParaIndent(settings, 'book_off'), isFalse);
+      settings['globalParaIndent'] = false;
+      settings['bookParaIndentMap'] = {'book_on': true};
+      expect(resolveBookParaIndent(settings, 'book_default'), isFalse);
+      expect(resolveBookParaIndent(settings, 'book_on'), isTrue);
     });
   });
 }

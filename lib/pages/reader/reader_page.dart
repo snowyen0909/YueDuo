@@ -548,17 +548,30 @@ class _ReaderPageState extends State<ReaderPage> {
 
   String _title(int i) => zh(ReplaceRules.instance.applyTitle(_book, _chapters[i].title));
 
-  /// 本書是否開啟「段首縮排兩格」（僅對目前這本書生效，不影響其他書籍）
-  bool get _bookParaIndent {
-    final list = store.get<List?>('bookParaIndent');
-    return list != null && list.any((e) => '$e' == _book.bookUrl);
+  bool get _globalParaIndent => store.getB('globalParaIndent');
+
+  /// 本書實際是否套用「段首縮排兩格」
+  bool get _bookParaIndent => resolveBookParaIndent(store.settings, _book.bookUrl);
+
+  Future<void> _setGlobalParaIndent(bool on) async {
+    await store.set('globalParaIndent', on);
+    // 若目前這本書先前有獨立覆蓋，切換全域時同步清除此書的覆蓋讓畫面即時跟隨
+    final rawMap = store.get<Map?>('bookParaIndentMap');
+    if (rawMap != null && rawMap.containsKey(_book.bookUrl)) {
+      final map = Map<String, dynamic>.from(rawMap)..remove(_book.bookUrl);
+      await store.set('bookParaIndentMap', map);
+    }
+    final legacy = store.get<List?>('bookParaIndent');
+    if (legacy != null && legacy.any((e) => '$e' == _book.bookUrl)) {
+      final list = [for (final e in legacy) '$e']..remove(_book.bookUrl);
+      await store.set('bookParaIndent', list);
+    }
   }
 
   Future<void> _setBookParaIndent(bool on) async {
-    final list = [for (final e in (store.get<List?>('bookParaIndent') ?? const [])) '$e'];
-    list.remove(_book.bookUrl);
-    if (on) list.add(_book.bookUrl);
-    await store.set('bookParaIndent', list);
+    final map = Map<String, dynamic>.from(store.get<Map?>('bookParaIndentMap') ?? const {});
+    map[_book.bookUrl] = on;
+    await store.set('bookParaIndentMap', map);
   }
 
   ReaderStyle get _style => ReaderStyle(
@@ -1640,6 +1653,14 @@ class _ReaderPageState extends State<ReaderPage> {
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
           secondary: const Icon(Icons.format_indent_increase),
+          title: const Text('全域段首縮排兩格'),
+          subtitle: const Text('已有空兩格的段落不重複縮排'),
+          value: _globalParaIndent,
+          onChanged: _setGlobalParaIndent,
+        ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          secondary: const Icon(Icons.menu_book_outlined),
           title: const Text('本書段首縮排兩格'),
           value: _bookParaIndent,
           onChanged: _setBookParaIndent,
