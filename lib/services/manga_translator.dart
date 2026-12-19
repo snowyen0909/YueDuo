@@ -844,7 +844,7 @@ class MangaTextTranslator {
   static Map<String, String> _filterNewNames(dynamic rawNames, Map<String, String> existing) {
     if (rawNames is! Map) return const {};
     final out = <String, String>{};
-    final badRe = RegExp(r'^(https?://|\d+[\d\s\.\-:]*)$', caseSensitive: false);
+    final badRe = RegExp(r'(^https?://|^\d+[\d\s\.\-:]*$)', caseSensitive: false);
     for (final entry in rawNames.entries) {
       final k = '${entry.key}'.trim();
       final v = '${entry.value}'.trim();
