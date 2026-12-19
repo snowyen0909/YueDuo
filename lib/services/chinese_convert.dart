@@ -101,6 +101,17 @@ class ChineseConvert {
     }
     return out;
   }
+
+  /// 將任意文字明確轉為繁體（台灣用字）或簡體（供本機翻譯模型輸出後處理，不影響閱讀器設定）
+  Future<String> convertTo(String text, {required bool simplified}) async {
+    if (text.isEmpty) return text;
+    final ds = await _chain(simplified ? 't2s' : 's2tw');
+    var out = text;
+    for (final d in ds) {
+      out = d.apply(out);
+    }
+    return out;
+  }
 }
 
 class _Dict {

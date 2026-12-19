@@ -40,25 +40,37 @@ jobs:
           cp -R ios_assets/AppIcon.appiconset ios/Runner/Assets.xcassets/AppIcon.appiconset
 
       # 很多書源網站是 http，需要允許明文連線；順便把桌面名稱設為「閱多」
-      - name: Patch Info.plist & Native OCR Bridge
+      - name: Patch Info.plist & Native Bridges (OCR + PDF)
         run: |
           PLIST=ios/Runner/Info.plist
           python3 - <<'EOF'
-          import re
+          import os, re
+          # 提升 iOS 最低版本到 16.4（flutter_onnxruntime 需 16.0+、llamadart 需 16.4+）
+          pbx = 'ios/Runner.xcodeproj/project.pbxproj'
+          p = open(pbx, encoding='utf-8').read()
+          p = re.sub(r'IPHONEOS_DEPLOYMENT_TARGET = \d+(\.\d+)?;', 'IPHONEOS_DEPLOYMENT_TARGET = 16.4;', p)
+          open(pbx, 'w', encoding='utf-8').write(p)
+          if os.path.exists('ios/Podfile'):
+              pf = open('ios/Podfile', encoding='utf-8').read()
+              pf = re.sub(r"#?\s*platform\s*:ios,\s*'[^']+'", "platform :ios, '16.4'", pf)
+              open('ios/Podfile', 'w', encoding='utf-8').write(pf)
+
           path = 'ios/Runner/AppDelegate.swift'
           src = open(path, encoding='utf-8').read()
-          if 'import Vision' not in src:
-              src = 'import Vision\n' + src
+          for imp in ('import Vision', 'import PDFKit'):
+              if imp not in src:
+                  src = imp + '\n' + src
           if 'MangaOcrBridge.register' not in src:
               src, n = re.subn(
                   r'(GeneratedPluginRegistrant\.register\(with:\s*([^)]+)\))',
-                  r'\1\n    MangaOcrBridge.register(with: \2)',
+                  r'\1\n    MangaOcrBridge.register(with: \2)\n    PdfRenderBridge.register(with: \2)',
                   src,
                   count=1,
               )
               assert n == 1, 'Could not find GeneratedPluginRegistrant.register in AppDelegate.swift'
-              bridge = open('ios_assets/MangaOcrBridge.swift', encoding='utf-8').read()
-              src = src.rstrip() + '\n\n' + bridge + '\n'
+              ocr_bridge = open('ios_assets/MangaOcrBridge.swift', encoding='utf-8').read()
+              pdf_bridge = open('ios_assets/PdfRenderBridge.swift', encoding='utf-8').read()
+              src = src.rstrip() + '\n\n' + ocr_bridge + '\n\n' + pdf_bridge + '\n'
           open(path, 'w', encoding='utf-8').write(src)
           EOF
           /usr/libexec/PlistBuddy -c "Delete :NSAppTransportSecurity" $PLIST || true
@@ -107,7 +119,15 @@ jobs:
         run: flutter test test/js_cookie_test.dart test/crypto_xpath_rhino_test.dart
 
       - name: Build (unsigned)
-        run: flutter build ios --release --no-codesign --build-number=${{ github.run_number }} --dart-define=BUILD_NUMBER=${{ github.run_number }}
+        run: |
+          set +e
+          flutter build ios --release --no-codesign --build-number=${{ github.run_number }} --dart-define=BUILD_NUMBER=${{ github.run_number }} 2>&1 | tee /tmp/ios_build.log
+          rc=${PIPESTATUS[0]}
+          if [ "$rc" -ne 0 ]; then
+            MSG=$(grep -E -B 2 -A 3 'error:|Error:|duplicate symbol|Undefined symbol|ld:|FAILURE|Could not' /tmp/ios_build.log | tail -n 35 | python3 -c 'import sys; print(sys.stdin.read().replace("%","%25").replace("\r","%0D").replace("\n","%0A"), end="")')
+            echo "::error::${MSG}"
+          fi
+          exit $rc
 
       - name: Package IPA
         run: |

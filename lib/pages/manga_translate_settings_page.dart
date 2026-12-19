@@ -1,9 +1,14 @@
-// 漫畫即時翻譯設定頁：辨識方式（iOS 離線 OCR／VLM）、翻譯引擎（免費／OpenAI 相容 AI）、
-// 語言、API 範本與連線測試、預翻譯、快取與單本漫畫名詞表。
+// 漫畫即時翻譯設定頁：
+// - 辨識方式：日漫離線 OCR（可選下載 ONNX）／系統 OCR／VLM 看圖
+// - 翻譯引擎：本機離線 AI（可選下載 GGUF）／免費翻譯／自訂 AI
+// - 離線模型管理（下載進度、取消、刪除、匯入自備 .gguf、HF 鏡像切換）
+// - 語言、API 範本與連線測試、單本漫畫名詞表、快取與預翻
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import '../services/app_locale.dart';
+import '../services/local_manga_models.dart';
 import '../services/manga_translator.dart';
 import '../store.dart';
 import '../ui/theme.dart';
@@ -29,12 +34,14 @@ class _MangaTranslateSettingsPageState extends State<MangaTranslateSettingsPage>
   int? _cacheBytes;
 
   AppStore get store => AppStore.instance;
+  LocalMangaModels get models => LocalMangaModels.instance;
 
   @override
   void initState() {
     super.initState();
     _syncFields();
     _loadCacheSize();
+    models.refreshInstalled();
   }
 
   void _syncFields() {
@@ -93,6 +100,41 @@ class _MangaTranslateSettingsPageState extends State<MangaTranslateSettingsPage>
     }
   }
 
+  Future<void> _downloadModel(LocalModelSpec spec) async {
+    try {
+      await models.download(spec);
+      if (!mounted) return;
+      if (spec.kind == 'ocr') {
+        await store.set('mangaOcrEngine', 'manga_ocr');
+      } else {
+        await store.set('mangaLocalLlmId', spec.id);
+        await store.set('mangaTransEngine', 'local_llm');
+      }
+      if (mounted) toast(context, '已下載 ${spec.name}');
+    } catch (e) {
+      if (mounted && !'$e'.contains('取消')) {
+        toast(context, '下載失敗：${friendlyError(e)}');
+      }
+    }
+  }
+
+  Future<void> _importCustomGguf() async {
+    try {
+      final res = await FilePicker.platform.pickFiles(type: FileType.any);
+      final path = res?.files.single.path;
+      if (path == null) return;
+      if (!path.toLowerCase().endsWith('.gguf')) {
+        if (mounted) toast(context, '請選擇 .gguf 模型檔');
+        return;
+      }
+      await models.setCustomGguf(path);
+      await store.set('mangaTransEngine', 'local_llm');
+      if (mounted) toast(context, '已匯入本機模型');
+    } catch (e) {
+      if (mounted) toast(context, '匯入失敗：${friendlyError(e)}');
+    }
+  }
+
   Future<void> _addGlossaryEntry() async {
     final url = widget.bookUrl;
     if (url == null) return;
@@ -130,15 +172,70 @@ class _MangaTranslateSettingsPageState extends State<MangaTranslateSettingsPage>
     return '${(b / 1024 / 1024).toStringAsFixed(1)} MB';
   }
 
+  static String _fmtSizeMb(int mb) => mb >= 1024 ? '${(mb / 1024).toStringAsFixed(2)} GB' : '$mb MB';
+
+  Widget _modelTile(BuildContext context, LocalModelSpec spec, {required bool selected, VoidCallback? onSelect}) {
+    final cs = Theme.of(context).colorScheme;
+    final installed = models.isInstalledSync(spec.id);
+    final prog = models.downloadProgress(spec.id);
+    final ratio = prog == null || prog.total <= 0 ? null : (prog.received / prog.total).clamp(0.0, 1.0);
+
+    return ListTile(
+      leading: spec.kind == 'llm'
+          ? Icon(
+              selected ? Icons.radio_button_checked : Icons.radio_button_unchecked,
+              color: selected ? cs.primary : cs.onSurfaceVariant,
+            )
+          : Icon(
+              installed ? Icons.check_circle : Icons.document_scanner_outlined,
+              color: installed ? cs.primary : cs.onSurfaceVariant,
+            ),
+      title: Text(tr(spec.name)),
+      subtitle: prog != null
+          ? Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const SizedBox(height: 6),
+              ThinProgress(ratio ?? 0),
+              const SizedBox(height: 4),
+              Text('${_fmtBytes(prog.received)} / ${_fmtBytes(prog.total)}', style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant)),
+            ])
+          : Text(
+              installed ? '${_fmtSizeMb(spec.approxMb)} · ${tr('已下載')}' : _fmtSizeMb(spec.approxMb),
+              style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+            ),
+      trailing: prog != null
+          ? IconButton(
+              tooltip: tr('取消'),
+              icon: const Icon(Icons.close, size: 20),
+              onPressed: () => models.cancelDownload(spec.id),
+            )
+          : installed
+              ? IconButton(
+                  tooltip: tr('刪除模型'),
+                  icon: const Icon(Icons.delete_outline, size: 20),
+                  onPressed: () async {
+                    await models.deleteModel(spec);
+                    if (context.mounted) toast(context, '已刪除');
+                  },
+                )
+              : TextButton(
+                  onPressed: () => _downloadModel(spec),
+                  child: Text(tr('下載')),
+                ),
+      onTap: installed ? onSelect : (prog == null ? () => _downloadModel(spec) : null),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     return ListenableBuilder(
-      listenable: store,
+      listenable: Listenable.merge([store, models]),
       builder: (context, _) {
         final ocr = MangaTranslateConfig.ocrEngine;
         final trans = MangaTranslateConfig.translatorEngine;
-        final needLlm = ocr == 'vlm' || trans == 'llm';
+        final needRemoteLlm = ocr == 'vlm' || trans == 'llm';
+        final customPath = LocalMangaModels.customGgufPath;
+        final selLlm = LocalMangaModels.selectedLlmId;
         final glossary = widget.bookUrl != null ? MangaTranslationService.instance.glossaryOf(widget.bookUrl!) : const <String, String>{};
 
         return Scaffold(
@@ -153,8 +250,9 @@ class _MangaTranslateSettingsPageState extends State<MangaTranslateSettingsPage>
                   child: SegmentedButton<String>(
                     showSelectedIcon: false,
                     segments: [
-                      ButtonSegment(value: 'vision', label: Text(tr('系統離線 OCR'))),
-                      ButtonSegment(value: 'vlm', label: Text(tr('VLM 看圖直譯'))),
+                      ButtonSegment(value: 'manga_ocr', label: Text(tr('日漫離線'))),
+                      ButtonSegment(value: 'vision', label: Text(tr('系統 OCR'))),
+                      ButtonSegment(value: 'vlm', label: Text(tr('VLM 看圖'))),
                     ],
                     selected: {ocr},
                     onSelectionChanged: (v) async {
@@ -163,21 +261,62 @@ class _MangaTranslateSettingsPageState extends State<MangaTranslateSettingsPage>
                     },
                   ),
                 ),
-                if (ocr == 'vision') ...[
+                if (ocr != 'vlm') ...[
                   const SectionTitle('翻譯引擎'),
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 16),
                     child: SegmentedButton<String>(
                       showSelectedIcon: false,
                       segments: [
+                        ButtonSegment(value: 'local_llm', label: Text(tr('本機模型'))),
                         ButtonSegment(value: 'free', label: Text(tr('免費翻譯'))),
-                        ButtonSegment(value: 'llm', label: Text(tr('自訂 AI 模型'))),
+                        ButtonSegment(value: 'llm', label: Text(tr('自訂 AI'))),
                       ],
                       selected: {trans},
                       onSelectionChanged: (v) => store.set('mangaTransEngine', v.first),
                     ),
                   ),
                 ],
+                const SectionTitle('離線模型（自選下載）'),
+                GroupCard(children: [
+                  _modelTile(
+                    context,
+                    mangaOcrModelPack,
+                    selected: ocr == 'manga_ocr',
+                    onSelect: () => store.set('mangaOcrEngine', 'manga_ocr'),
+                  ),
+                  for (final m in localLlmModels)
+                    _modelTile(
+                      context,
+                      m,
+                      selected: selLlm == m.id,
+                      onSelect: () async {
+                        await store.set('mangaLocalLlmId', m.id);
+                        await store.set('mangaTransEngine', 'local_llm');
+                      },
+                    ),
+                  ListTile(
+                    leading: Icon(
+                      selLlm == 'custom' && customPath.isNotEmpty ? Icons.radio_button_checked : Icons.folder_open_outlined,
+                      color: selLlm == 'custom' && customPath.isNotEmpty ? cs.primary : cs.onSurfaceVariant,
+                    ),
+                    title: Text(customPath.isEmpty ? tr('匯入本機 .gguf 模型') : customPath.split(RegExp(r'[/\\]')).last),
+                    trailing: customPath.isNotEmpty
+                        ? IconButton(
+                            tooltip: tr('移除'),
+                            icon: const Icon(Icons.close, size: 20),
+                            onPressed: () => models.removeCustomGguf(),
+                          )
+                        : const Icon(Icons.chevron_right),
+                    onTap: _importCustomGguf,
+                  ),
+                  SwitchListTile(
+                    secondary: const Icon(Icons.public_outlined),
+                    title: Text(tr('使用 HF 鏡像下載')),
+                    value: LocalMangaModels.useHfMirror,
+                    onChanged: (v) => store.set('mangaUseHfMirror', v),
+                  ),
+                ]),
                 const SectionTitle('語言'),
                 GroupCard(children: [
                   Padding(
@@ -221,7 +360,7 @@ class _MangaTranslateSettingsPageState extends State<MangaTranslateSettingsPage>
                     ]),
                   ),
                 ]),
-                if (needLlm) ...[
+                if (needRemoteLlm) ...[
                   const SectionTitle('AI 模型設定'),
                   GroupCard(children: [
                     Padding(

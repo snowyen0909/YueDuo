@@ -12,7 +12,10 @@ import '../models/book.dart';
 import 'reader/curl_pager.dart';
 import '../services/app_locale.dart';
 import '../services/book_cache.dart';
+import '../services/local_book.dart';
+import '../services/local_manga_models.dart';
 import '../services/manga_translator.dart';
+import '../services/pdf_manga.dart';
 import '../services/reading_stats.dart';
 import '../ui/translated_manga_overlay.dart';
 import '../ui/volume_keys.dart';
@@ -24,6 +27,7 @@ import 'aidoku_verify.dart';
 import 'change_source_sheet.dart';
 import 'download_sheet.dart';
 import 'manga_translate_settings_page.dart';
+import 'pdf_page.dart';
 import 'reader/reader_page.dart';
 import 'reader_launcher.dart';
 
@@ -78,6 +82,7 @@ class _MangaPageState extends State<MangaPage> with WidgetsBindingObserver {
 
   bool get _isCurl => _mode == 'curl' || _mode == 'curl_rtl';
   bool get _isRtl => _mode == 'rtl' || _mode == 'curl_rtl';
+  bool get _isPdf => book.type == pdfBookType;
 
   /// 翻頁方式（捲動／滑動／仿真）與方向（左→右／右→左）組合成 mangaMode
   void _setMode(String style, bool rtl) {
@@ -340,6 +345,7 @@ class _MangaPageState extends State<MangaPage> with WidgetsBindingObserver {
   @override
   void dispose() {
     MangaTranslationService.instance.cancelChapter();
+    LocalMangaModels.instance.unloadLlm();
     WidgetsBinding.instance.removeObserver(this);
     _saveProgressNow();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
@@ -411,6 +417,13 @@ class _MangaPageState extends State<MangaPage> with WidgetsBindingObserver {
   final _imgHeaders = <String, Map<String, String>>{};
 
   Future<List<String>> _images(int i) async {
+    if (_isPdf) {
+      final path = await LocalBook.pdfPath(book);
+      if (!File(path).existsSync()) throw Exception('PDF 檔案不見了，請重新匯入');
+      final count = await PdfRenderService.pageCount(path);
+      if (count <= 0) throw Exception('PDF 沒有可顯示的頁面');
+      return [for (var p = 0; p < count; p++) PdfPageImage.buildUrl(path, p)];
+    }
     final ch = _chapters[i];
     var raw = await BookCache.getContent(book, ch);
     if (raw == null && book.origin.startsWith(aidokuOriginPrefix)) {
@@ -501,6 +514,26 @@ class _MangaPageState extends State<MangaPage> with WidgetsBindingObserver {
     _append(i);
   }
 
+  void _jumpPdfPage(int page) {
+    if (_segments.isEmpty) return;
+    final total = _segments.first.images.length;
+    if (total == 0) return;
+    final target = page.clamp(0, total - 1);
+    _setCurrent(0, page: target);
+    if (_mode == 'scroll') {
+      _scrollToPage(0, target);
+    } else {
+      _flatIndex = target;
+      final spread = target ~/ _sp;
+      if (_isCurl) {
+        _curlGen++;
+      } else if (_pc?.hasClients == true) {
+        _pc!.jumpToPage(spread);
+      }
+      setState(() {});
+    }
+  }
+
   /// 手動換話模式的「下一話」按鈕
   Widget _nextChapterButton() {
     final next = _segments.isEmpty ? _current : _segments.last.chapter + 1;
@@ -580,7 +613,7 @@ class _MangaPageState extends State<MangaPage> with WidgetsBindingObserver {
     _current = i;
     _currentPage = nextPage;
     book.durChapterIndex = i;
-    book.durChapterTitle = _chapters[i].title;
+    book.durChapterTitle = _isPdf ? '第 ${nextPage + 1} 頁' : _chapters[i].title;
     book.durChapterPos = nextPage;
     book.totalChapters = _chapters.length;
     AppStore.instance.saveProgress(book);
@@ -713,48 +746,69 @@ class _MangaPageState extends State<MangaPage> with WidgetsBindingObserver {
                 bottom: false,
                 child: Row(children: [
                   const BackButton(),
-                  Expanded(child: Text('${book.name} · ${_chapters[_current].title}', maxLines: 1, overflow: TextOverflow.ellipsis)),
-                  ListenableBuilder(
-                    listenable: AppStore.instance,
-                    builder: (_, __) {
-                      final inShelf = AppStore.instance.inShelf(book);
-                      return IconButton(
-                        visualDensity: VisualDensity.compact,
-                        tooltip: inShelf ? '移出書架' : '加入書架',
-                        icon: Icon(inShelf ? Icons.library_add_check : Icons.library_add_outlined, color: inShelf ? cs.primary : null),
-                        onPressed: () => _toggleShelf(inShelf),
-                      );
-                    },
+                  Expanded(
+                    child: Text(
+                      _isPdf ? book.name : '${book.name} · ${_chapters[_current].title}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
-                  ValueListenableBuilder(
-                    valueListenable: CacheDownloader.instance.progress,
-                    builder: (_, p, __) {
-                      final v = p[book.bookUrl];
-                      return IconButton(
-                        visualDensity: VisualDensity.compact,
-                        tooltip: v == null ? '下載章節' : '下載中 ${v.$1}/${v.$2}',
-                        icon: v == null
-                            ? const Icon(Icons.download_outlined)
-                            : SizedBox(
-                                width: 20,
-                                height: 20,
-                                child: CircularProgressIndicator(strokeWidth: 2.5, value: v.$2 == 0 ? null : v.$1 / v.$2)),
-                        onPressed: () => showDownloadSheet(context, book, _chapters, from: _current),
-                      );
-                    },
-                  ),
+                  if (!_isPdf) ...[
+                    ListenableBuilder(
+                      listenable: AppStore.instance,
+                      builder: (_, __) {
+                        final inShelf = AppStore.instance.inShelf(book);
+                        return IconButton(
+                          visualDensity: VisualDensity.compact,
+                          tooltip: inShelf ? '移出書架' : '加入書架',
+                          icon: Icon(inShelf ? Icons.library_add_check : Icons.library_add_outlined, color: inShelf ? cs.primary : null),
+                          onPressed: () => _toggleShelf(inShelf),
+                        );
+                      },
+                    ),
+                    ValueListenableBuilder(
+                      valueListenable: CacheDownloader.instance.progress,
+                      builder: (_, p, __) {
+                        final v = p[book.bookUrl];
+                        return IconButton(
+                          visualDensity: VisualDensity.compact,
+                          tooltip: v == null ? '下載章節' : '下載中 ${v.$1}/${v.$2}',
+                          icon: v == null
+                              ? const Icon(Icons.download_outlined)
+                              : SizedBox(
+                                  width: 20,
+                                  height: 20,
+                                  child: CircularProgressIndicator(strokeWidth: 2.5, value: v.$2 == 0 ? null : v.$1 / v.$2)),
+                          onPressed: () => showDownloadSheet(context, book, _chapters, from: _current),
+                        );
+                      },
+                    ),
+                  ],
                   IconButton(
                     visualDensity: VisualDensity.compact,
                     tooltip: tr(_translateOn ? '關閉即時翻譯' : '即時翻譯'),
                     icon: Icon(Icons.translate, color: _translateOn ? cs.primary : null),
                     onPressed: _toggleTranslate,
                   ),
-                  IconButton(
-                    visualDensity: VisualDensity.compact,
-                    tooltip: tr('換源'),
-                    icon: const Icon(Icons.swap_horiz),
-                    onPressed: _changeSource,
-                  ),
+                  if (_isPdf)
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      tooltip: tr('切換為文件模式'),
+                      icon: const Icon(Icons.picture_as_pdf_outlined),
+                      onPressed: () async {
+                        await PdfModeStore.setMangaMode(book.bookUrl, false);
+                        book.durChapterPos = 0;
+                        if (!context.mounted) return;
+                        Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => PdfPage(book: book)));
+                      },
+                    )
+                  else
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      tooltip: tr('換源'),
+                      icon: const Icon(Icons.swap_horiz),
+                      onPressed: _changeSource,
+                    ),
                 ]),
               ),
             ),
@@ -933,21 +987,41 @@ class _MangaPageState extends State<MangaPage> with WidgetsBindingObserver {
                       const Icon(Icons.speed, size: 18),
                     ]),
                   ),
-                Row(children: [
-                  TextButton(onPressed: _current > 0 ? () => _jump(_current - 1) : null, child: const Text('上一話')),
-                  Expanded(
-                    child: Slider(
-                      value: _current.toDouble().clamp(0, (_chapters.length - 1).clamp(0, 1 << 30).toDouble()),
-                      max: (_chapters.length - 1).clamp(0, 1 << 30).toDouble(),
-                      onChanged: (v) => setState(() => _current = v.round()),
-                      onChangeEnd: (v) => _jump(v.round()),
+                if (_isPdf && _segments.isNotEmpty)
+                  Row(children: [
+                    TextButton(
+                      onPressed: _currentPage > 0 ? () => _jumpPdfPage(_currentPage - 1) : null,
+                      child: Text(tr('上一頁')),
                     ),
-                  ),
-                  TextButton(
-                    onPressed: _current + 1 < _chapters.length ? () => _jump(_current + 1) : null,
-                    child: const Text('下一話'),
-                  ),
-                ]),
+                    Expanded(
+                      child: Slider(
+                        value: _currentPage.toDouble().clamp(0, (_segments.first.images.length - 1).clamp(0, 1 << 30).toDouble()),
+                        max: (_segments.first.images.length - 1).clamp(1, 1 << 30).toDouble(),
+                        onChanged: (v) => setState(() => _currentPage = v.round()),
+                        onChangeEnd: (v) => _jumpPdfPage(v.round()),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: _currentPage + 1 < _segments.first.images.length ? () => _jumpPdfPage(_currentPage + 1) : null,
+                      child: Text(tr('下一頁')),
+                    ),
+                  ])
+                else
+                  Row(children: [
+                    TextButton(onPressed: _current > 0 ? () => _jump(_current - 1) : null, child: const Text('上一話')),
+                    Expanded(
+                      child: Slider(
+                        value: _current.toDouble().clamp(0, (_chapters.length - 1).clamp(0, 1 << 30).toDouble()),
+                        max: (_chapters.length - 1).clamp(0, 1 << 30).toDouble(),
+                        onChanged: (v) => setState(() => _current = v.round()),
+                        onChangeEnd: (v) => _jump(v.round()),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: _current + 1 < _chapters.length ? () => _jump(_current + 1) : null,
+                      child: const Text('下一話'),
+                    ),
+                  ]),
                 ]),
               ),
             ),
@@ -961,6 +1035,8 @@ class _MangaPageState extends State<MangaPage> with WidgetsBindingObserver {
   final _process = <String, Map<String, String>?>{};
 
   ImageProvider _provider(String url, Map<String, String> headers) {
+    final pdfRef = PdfPageImage.parseUrl(url);
+    if (pdfRef != null) return PdfPageImage(pdfRef.$1, pdfRef.$2);
     if (url.startsWith('localfile:')) return FileImage(File(BookCache.localFile(book, url.substring(10)) ?? ''));
     if (url.startsWith('file://')) return FileImage(File(Uri.parse(url).toFilePath()));
     if (_process.containsKey(url) && book.origin.startsWith(aidokuOriginPrefix)) {

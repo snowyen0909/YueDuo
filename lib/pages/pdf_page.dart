@@ -4,10 +4,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
 import '../models/book.dart';
+import '../services/app_locale.dart';
 import '../services/local_book.dart';
+import '../services/pdf_manga.dart';
 import '../services/reading_stats.dart';
 import '../store.dart';
 import 'browser_page.dart' show BrowserPage;
+import 'manga_page.dart';
 
 /// PDF：用系統內建的 PDF 檢視（可縮放、捲動），記住捲到哪裡
 class PdfPage extends StatefulWidget {
@@ -59,7 +62,30 @@ class _PdfPageState extends State<PdfPage> {
     return PopScope(
       onPopInvokedWithResult: (_, __) => _savePos(),
       child: Scaffold(
-        appBar: AppBar(title: Text(widget.book.name, maxLines: 1, overflow: TextOverflow.ellipsis)),
+        appBar: AppBar(
+          title: Text(widget.book.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+          actions: [
+            IconButton(
+              tooltip: tr('切換為漫畫模式'),
+              icon: const Icon(Icons.auto_stories_outlined),
+              onPressed: () async {
+                await PdfModeStore.setMangaMode(widget.book.bookUrl, true);
+                widget.book.durChapterPos = 0;
+                if (!context.mounted) return;
+                Navigator.pushReplacement(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => MangaPage(
+                      book: widget.book,
+                      chapters: [BookChapter(title: widget.book.name, url: 'local://pdf', index: 0)],
+                      index: 0,
+                    ),
+                  ),
+                );
+              },
+            ),
+          ],
+        ),
         body: path == null
             ? const Center(child: CircularProgressIndicator())
             : path.isEmpty

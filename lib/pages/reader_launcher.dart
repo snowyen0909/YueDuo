@@ -13,6 +13,7 @@ import 'audio_page.dart';
 import 'manga_page.dart';
 import 'pdf_page.dart';
 import '../services/local_book.dart' show pdfBookType;
+import '../services/pdf_manga.dart';
 import 'reader/reader_page.dart';
 import 'video_page.dart';
 
@@ -94,7 +95,15 @@ Future<void> openReader(
     1 => AudioPage(book: book, chapters: chapters, index: i),
     2 => MangaPage(book: book, chapters: chapters, index: i),
     4 => VideoPage(book: book, chapters: chapters, index: i),
-    pdfBookType => PdfPage(book: book),
+    pdfBookType => PdfModeStore.isMangaMode(book.bookUrl)
+        ? MangaPage(
+            book: book,
+            chapters: chapters.isNotEmpty
+                ? chapters
+                : [BookChapter(title: book.name, url: 'local://pdf', index: 0)],
+            index: 0,
+          )
+        : PdfPage(book: book),
     _ => ReaderPage(book: book, chapters: chapters, index: i),
   };
   return Navigator.push(context, MaterialPageRoute(builder: (_) => page)).then((_) {

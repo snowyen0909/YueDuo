@@ -20,6 +20,7 @@ import 'package:path_provider/path_provider.dart';
 import '../store.dart';
 import 'app_locale.dart';
 import 'debug_log.dart';
+import 'local_manga_models.dart';
 
 /// 原始 OCR 辨識出的單行文字與標準化座標（0..1，左上角原點）
 class RawOcrBox {
@@ -145,16 +146,18 @@ const llmPresets = <LlmPreset>[
 class MangaTranslateConfig {
   static AppStore get _s => AppStore.instance;
 
-  /// 辨識模式：'vision'（iOS 系統離線 OCR）或 'vlm'（視覺模型看圖直譯）
+  /// 辨識模式：'manga_ocr'（可選下載日漫離線 ONNX）、'vision'（iOS 系統離線 OCR）、'vlm'（視覺模型看圖直譯）
   static String get ocrEngine {
     final v = _s.getS('mangaOcrEngine');
-    return v == 'vlm' ? 'vlm' : 'vision';
+    if (v == 'vlm' || v == 'manga_ocr') return v;
+    return 'vision';
   }
 
-  /// 翻譯引擎（OCR 模式用）：'free'（免 Key 免費翻譯）或 'llm'（自訂 OpenAI 相容 API）
+  /// 翻譯引擎（OCR 模式用）：'local_llm'（本機離線 GGUF）、'free'（免 Key 免費翻譯）、'llm'（自訂 OpenAI 相容 API）
   static String get translatorEngine {
     final v = _s.getS('mangaTransEngine');
-    return v == 'llm' ? 'llm' : 'free';
+    if (v == 'llm' || v == 'local_llm') return v;
+    return 'free';
   }
 
   /// 來源語言：'auto' | 'ja' | 'ko' | 'en'
@@ -199,12 +202,25 @@ class MangaTranslateConfig {
 
   static bool get autoPreload => _s.get<bool?>('mangaTransPreload') ?? true;
 
-  static String get engineTag =>
-      ocrEngine == 'vlm' ? 'vlm:$llmModel' : '$ocrEngine+$translatorEngine:${translatorEngine == 'llm' ? llmModel : 'free'}';
+  static String get engineTag {
+    if (ocrEngine == 'vlm') return 'vlm:$llmModel';
+    final tTag = switch (translatorEngine) {
+      'llm' => 'llm:$llmModel',
+      'local_llm' => 'local:${LocalMangaModels.selectedLlmId}',
+      _ => 'free',
+    };
+    return '$ocrEngine+$tTag';
+  }
 
   static String summaryLabel() {
     if (ocrEngine == 'vlm') return 'VLM 看圖';
-    return translatorEngine == 'llm' ? '離線 OCR + AI' : '離線 OCR + 免費翻譯';
+    final o = ocrEngine == 'manga_ocr' ? '離線日漫 OCR' : '系統 OCR';
+    final t = switch (translatorEngine) {
+      'local_llm' => '本機離線 AI',
+      'llm' => '自訂 AI',
+      _ => '免費翻譯',
+    };
+    return '$o + $t';
   }
 }
 
@@ -857,24 +873,35 @@ class MangaTranslationService extends ChangeNotifier {
           ));
         }
       } else {
-        final png = await _encodeScaledPng(image, maxSide: 1600);
         final srcLang = MangaTranslateConfig.sourceLang;
-        final rawBoxes = await _runVisionOcr(png, srcLang);
-        final merged = mergeOcrLines(rawBoxes, sourceLang: srcLang);
+        final List<({String text, double x, double y, double w, double h, bool vertical})> merged;
+        if (MangaTranslateConfig.ocrEngine == 'manga_ocr') {
+          merged = await LocalMangaModels.instance.runOfflineMangaOcr(rgba, imgW, imgH);
+        } else {
+          final png = await _encodeScaledPng(image, maxSide: 1600);
+          final rawBoxes = await _runVisionOcr(png, srcLang);
+          merged = mergeOcrLines(rawBoxes, sourceLang: srcLang);
+        }
         if (merged.isNotEmpty) {
           final texts = [for (final m in merged) m.text];
-          final translated = MangaTranslateConfig.translatorEngine == 'llm'
-              ? await MangaTextTranslator.translateLlm(
-                  texts,
-                  targetLang: targetLang,
-                  sourceLang: srcLang,
-                  glossary: glossary,
-                )
-              : await MangaTextTranslator.translateFree(
-                  texts,
-                  sourceLang: srcLang,
-                  targetLang: targetLang,
-                );
+          final translated = switch (MangaTranslateConfig.translatorEngine) {
+            'local_llm' => await LocalMangaModels.instance.translateLocalLlm(
+                texts,
+                targetLang: targetLang,
+                glossary: glossary,
+              ),
+            'llm' => await MangaTextTranslator.translateLlm(
+                texts,
+                targetLang: targetLang,
+                sourceLang: srcLang,
+                glossary: glossary,
+              ),
+            _ => await MangaTextTranslator.translateFree(
+                texts,
+                sourceLang: srcLang,
+                targetLang: targetLang,
+              ),
+          };
           for (var i = 0; i < merged.length; i++) {
             final m = merged[i];
             final t = i < translated.length && translated[i].isNotEmpty ? translated[i] : m.text;
