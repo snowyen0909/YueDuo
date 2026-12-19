@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:html/parser.dart' as html_parser;
+import 'package:legado_flutter/aidoku/selector.dart';
 import 'package:legado_flutter/engine/analyze_rule.dart';
 import 'package:legado_flutter/engine/cookie_store.dart';
 import 'package:legado_flutter/engine/kv_store.dart';
@@ -9,9 +11,11 @@ import 'package:legado_flutter/main.dart';
 import 'package:legado_flutter/models/book.dart';
 import 'package:legado_flutter/models/book_source.dart';
 import 'package:legado_flutter/pages/browser_page.dart' show safeWebUri;
+import 'package:legado_flutter/pages/change_source_sheet.dart' show changeSourceMatchScore;
 import 'package:legado_flutter/pages/disclaimer_page.dart';
 import 'package:legado_flutter/pages/reader/paginator.dart';
 import 'package:legado_flutter/services/backup.dart';
+import 'package:legado_flutter/services/chinese_convert.dart';
 import 'package:legado_flutter/services/manga_translator.dart';
 import 'package:legado_flutter/services/para_comments.dart';
 import 'package:legado_flutter/services/txt_toc_rules.dart';
@@ -335,6 +339,41 @@ void main() {
       expect(isNightReaderThemeId(customNightReaderTheme), isTrue);
       expect(dayReaderThemeIds.every((id) => !isNightReaderThemeId(id)), isTrue);
       expect(nightReaderThemeIds.every(isNightReaderThemeId), isTrue);
+    });
+  });
+
+  group('Aidoku 選擇器 [*] 與換源繁簡書名比對', () {
+    test('jsoupSelect 支援 [*] 與拷貝漫畫使用的 script:not([*])', () {
+      final doc = html_parser.parse('''
+<html><head>
+<script src="app.js"></script>
+<script type="text/javascript">var typed = 1;</script>
+<script>var target = "copy_manga_data";</script>
+</head><body>
+<div id="a"><p>plain</p><span class="x">attr</span></div>
+</body></html>
+''');
+      final inlineScripts = jsoupSelect(doc, 'script:not([*])');
+      expect(inlineScripts.length, 1);
+      expect(inlineScripts.single.text, contains('copy_manga_data'));
+
+      final withAnyAttr = jsoupSelect(doc.body!, '[*]');
+      expect(withAnyAttr.map((e) => e.localName).toList(), ['div', 'span']);
+    });
+
+    test('changeSourceMatchScore 支援繁簡書名、標點與漫畫副標相容', () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      await ChineseConvert.instance.ensureT2S();
+      final target = Book(name: '入間同學入魔了', author: '西修', bookUrl: 'u1', origin: 'aidoku:zh.copymanga', type: 2);
+      final simp = Book(name: '入间同学入魔了', author: '西修', bookUrl: 'u2', origin: 'aidoku:zh.other', type: 2);
+      final punct = Book(name: '入間同學入魔了！', author: '', bookUrl: 'u3', origin: 'https://m.com', type: 2);
+      final suffix = Book(name: '入间同学入魔了（全彩）', author: '西修', bookUrl: 'u4', origin: 'aidoku:zh.color', type: 2);
+      final other = Book(name: '海賊王', author: '尾田', bookUrl: 'u5', origin: 'aidoku:zh.op', type: 2);
+
+      expect(changeSourceMatchScore(target, simp), 2);
+      expect(changeSourceMatchScore(target, punct), 2);
+      expect(changeSourceMatchScore(target, suffix), 1);
+      expect(changeSourceMatchScore(target, other), 0);
     });
   });
 }

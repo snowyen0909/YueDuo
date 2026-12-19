@@ -265,6 +265,17 @@ class _Parser {
   _Test parseAttr() {
     i++; // [
     ws();
+    // SwiftSoup / jsoup 的 [*]：元素至少有一個任意屬性（常見於 script:not([*])）
+    if (!done && ch == '*') {
+      final save = i;
+      i++;
+      ws();
+      if (!done && ch == ']') {
+        i++;
+        return (e, _) => e.attributes.isNotEmpty;
+      }
+      i = save;
+    }
     final prefixMatch = !done && ch == '^';
     if (prefixMatch) i++;
     final start = i;
@@ -273,7 +284,7 @@ class _Parser {
     }
     final name = s.substring(start, i).trim().toLowerCase();
     ws();
-    if (ch == ']') {
+    if (!done && ch == ']') {
       i++;
       if (prefixMatch) return (e, _) => e.attributes.keys.any((k) => '$k'.toLowerCase().startsWith(name));
       return (e, _) => _attr(e, name) != null;

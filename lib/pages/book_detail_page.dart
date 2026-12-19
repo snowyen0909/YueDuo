@@ -84,7 +84,11 @@ class _BookDetailPageState extends State<BookDetailPage> {
   Future<void> _changeSource() async {
     final picked = await showChangeSource(context, book);
     if (picked == null || !mounted) return;
-    setState(() => _chapters = null);
+    setState(() {
+      _chapters = null;
+      _error = null;
+      _errorObj = null;
+    });
     try {
       final inShelf = AppStore.instance.inShelf(book);
       final (neu, toc) = await switchSource(book, picked);

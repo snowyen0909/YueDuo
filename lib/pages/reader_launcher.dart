@@ -200,10 +200,16 @@ Future<(Book, List<BookChapter>)> switchSource(Book old, Book picked) async {
   var idx =
       target.isEmpty ? -1 : toc.indexWhere((c) => _norm(c.title) == target);
   if (idx < 0 && target.isNotEmpty) {
-    final num = RegExp(r'第[\d零一二三四五六七八九十百千萬两]+[章节節回]')
+    final num = RegExp(r'第?[\d零一二三四五六七八九十百千萬两]+[章节節回話话]')
         .firstMatch(old.durChapterTitle)
         ?.group(0);
     if (num != null) idx = toc.indexWhere((c) => c.title.contains(num));
+    if (idx < 0) {
+      final digits = RegExp(r'\d+').firstMatch(old.durChapterTitle)?.group(0);
+      if (digits != null) {
+        idx = toc.indexWhere((c) => RegExp(r'\d+').firstMatch(c.title)?.group(0) == digits);
+      }
+    }
   }
   if (idx < 0) idx = old.durChapterIndex.clamp(0, toc.length - 1);
   neu.durChapterIndex = idx;
