@@ -147,9 +147,16 @@ jobs:
           python3 - <<'EOF'
           import os, re
           tag = os.environ['GITHUB_REF_NAME']
-          text = open('README.md', encoding='utf-8').read()
-          m = re.search(rf'^###\s+{re.escape(tag)}\b[^\n]*\n(.*?)(?=^###\s+|\Z)', text, re.M | re.S)
-          body = m.group(1).strip() if m else f'閱多 YueDuo {tag}'
+          body = None
+          for fname in ('CHANGELOG.md', 'README.md'):
+              if not os.path.exists(fname):
+                  continue
+              text = open(fname, encoding='utf-8').read()
+              m = re.search(rf'^###\s+{re.escape(tag)}\b[^\n]*\n(.*?)(?=^###\s+|\Z)', text, re.M | re.S)
+              if m:
+                  body = m.group(1).strip()
+                  break
+          body = body or f'閱多 YueDuo {tag}'
           open('/tmp/release_notes.md', 'w', encoding='utf-8').write(body + '\n')
           EOF
 

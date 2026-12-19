@@ -1,7 +1,7 @@
 # 交接文件：閱多（YueDuo）iOS 移植專案
 
 > 給接手這個專案的人或 AI（Claude、Gemini Antigravity…）。先讀完「一、二、三」再動手。
-> 最後更新：2026-12-19，正式版本 **v1.1.0（build 71）**。
+> 最後更新：2026-12-19，正式版本 **v1.1.0（build 73）**。
 
 ---
 
@@ -13,7 +13,7 @@
   - Dart 套件名：`legado_flutter`
   - WebDAV 遠端資料夾：`legado_flutter/`
 - **GitHub Repo**：<https://github.com/snowyen0909/YueDuo>，主分支 `main`，授權 **GNU GPLv3**。
-- **正式版 Tag**：`v1.0.0`、`v1.1.0`（推 `v*` tag 會由 CI 自動從 `README.md` 對應 `### vX.Y.Z` 區段擷取更新說明並發布 GitHub Release 附 `yueduo.ipa`）。
+- **正式版 Tag**：`v1.0.0`、`v1.1.0`（推 `v*` tag 會由 CI 自動從 `CHANGELOG.md` 對應 `### vX.Y.Z` 區段擷取更新說明並發布 GitHub Release 附 `yueduo.ipa`，讓 `README.md` 保持精簡）。
 - **iOS 最低部署版本**：**iOS 16.4**（由 CI `Patch Info.plist & Native Bridges` 腳本套用，配合 `flutter_onnxruntime` 16.0+ 與 `llamadart` 16.4+）。
 - **使用者環境**：無 Mac；每次推送到 `main` 由 GitHub Actions（`macos-15`）跑完 26 支 Flutter 測試＋2 支 JavaScriptCore 測試後編譯未簽章 `yueduo-ipa`，使用者再以 Sideloadly 安裝至 iPhone／iPad 實機測試。
 
@@ -65,6 +65,10 @@
 6. **首次啟動 30 秒免責協議與關於頁完善（`lib/pages/disclaimer_page.dart`、`lib/main.dart`、`lib/pages/settings_page.dart`）**：
    - 首次啟動顯示完整《閱讀前的重要說明》（`協議版本：v1.0 · 更新日期：2026-12-19`，第一至第八節），不可返回跳過並強制倒數 30 秒後才啟用「我已閱讀並同意」；之後可在「我的 → 關於・日誌 → 免責協議」隨時重看。
    - 新增 `url_launcher: ^6.3.1`，點擊「關於・日誌 → 閱多（YueDuo）」改以系統外部瀏覽器（Safari）開啟 `https://github.com/snowyen0909/YueDuo`；補全 App 內與 `README.md` 的所有參考專案致謝。
+7. **閱讀頁日夜獨立配色／自訂、小說翻頁切換位置繼承與流暢度優化（`lib/ui/theme.dart`、`lib/pages/reader/reader_page.dart`、`lib/main.dart`、`lib/store.dart`、`lib/services/backup.dart`、`lib/pages/explore_page.dart`）**：
+   - 閱讀器日間與夜間配色完全分開（夜間新增墨綠、深藍），「自訂背景與文字顏色」拆為獨立的「日間自訂」與「夜間自訂」（`customDayReaderTheme = 100` / `customNightReaderTheme = 101`），互不覆蓋。
+   - 修復小說閱讀器在滑動／覆蓋／仿真／上下捲動間切換翻頁模式跳回章首的問題，完整保留目前段落與頁碼位置。
+   - 快取 `MyApp` 主題並停止同章翻頁觸發全域重繪與自動備份、自動備份改為 12 秒合併＋背景 Isolate `compute` 編碼、「發現」頁延至首幀後執行書源腳本，大幅改善退出閱讀與切換分頁的卡頓。
 
 ---
 
