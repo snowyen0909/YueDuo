@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:archive/archive.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show compute, Uint8List;
 import 'package:path_provider/path_provider.dart';
@@ -15,6 +16,7 @@ import '../models/book_source.dart';
 import '../models/rss_source.dart';
 import '../store.dart';
 import 'bookmarks.dart';
+import 'chapter_patches.dart';
 import 'reading_stats.dart';
 import 'replace_rules.dart';
 import 'txt_toc_rules.dart';
@@ -54,6 +56,57 @@ class Backup {
   }
 
   static Future<String> encode() async => jsonEncode(await data());
+
+  /// 產生完整備份 ZIP（內含 backup.json 與所有已替換／已插入章節文字檔）
+  static Future<Uint8List> encodeZipBytes() async {
+    final payload = await data();
+    Map<String, Uint8List> patches = const {};
+    try {
+      patches = await ChapterPatchStore.instance.exportAllFiles();
+    } catch (_) {}
+    return compute(_encodeBackupZip, <String, dynamic>{
+      'payload': payload,
+      'patches': patches,
+    });
+  }
+
+  /// 自動判斷 ZIP 或舊版 JSON 備份並合併還原；回傳 (書源數, 書架數)
+  static Future<(int, int)> restoreBytes(Uint8List bytes) async {
+    final isZip = bytes.length >= 4 &&
+        bytes[0] == 0x50 &&
+        bytes[1] == 0x4B &&
+        bytes[2] == 0x03 &&
+        bytes[3] == 0x04;
+    if (!isZip) {
+      return restore(utf8.decode(bytes, allowMalformed: true));
+    }
+    final archive = ZipDecoder().decodeBytes(bytes);
+    ArchiveFile? jsonEntry;
+    final patchFiles = <String, Uint8List>{};
+    for (final f in archive.files) {
+      if (!f.isFile) continue;
+      final name = f.name.replaceAll('\\', '/');
+      if (name == 'backup.json' || (jsonEntry == null && !name.contains('/') && name.toLowerCase().endsWith('.json'))) {
+        jsonEntry = f;
+      } else if (name.startsWith('chapter_patches/')) {
+        final raw = f.content is Uint8List ? f.content as Uint8List : Uint8List.fromList(f.content as List<int>);
+        patchFiles[name] = raw;
+      }
+    }
+    if (jsonEntry == null) {
+      throw Exception('備份壓縮包裡找不到 backup.json');
+    }
+    final jsonBytes = jsonEntry.content is Uint8List
+        ? jsonEntry.content as Uint8List
+        : Uint8List.fromList(jsonEntry.content as List<int>);
+    final res = await restore(utf8.decode(jsonBytes, allowMalformed: true));
+    if (patchFiles.isNotEmpty) {
+      try {
+        await ChapterPatchStore.instance.importAllFiles(patchFiles);
+      } catch (_) {}
+    }
+    return res;
+  }
 
   /// 合併還原；回傳 (書源數, 書架數)
   static Future<(int, int)> restore(String text) async {
@@ -119,20 +172,29 @@ class Backup {
   static String fileName() {
     final n = DateTime.now();
     String two(int v) => v.toString().padLeft(2, '0');
-    return '閱讀備份_${n.year}${two(n.month)}${two(n.day)}_${two(n.hour)}${two(n.minute)}.json';
+    return '閱多備份_${n.year}${two(n.month)}${two(n.day)}_${two(n.hour)}${two(n.minute)}.zip';
   }
 
   /// 存到使用者選的位置（iPhone 會跳出「儲存到檔案」，可以選 iCloud 雲碟）。回傳 false 代表取消。
-  static Future<bool> saveToFiles() async => saveText(fileName(), await encode(), title: '儲存備份');
+  static Future<bool> saveToFiles() async => saveBytes(
+        fileName(),
+        await encodeZipBytes(),
+        title: '儲存完整備份',
+        allowedExtensions: const ['zip'],
+      );
 
-  /// 把一段文字存成檔案（書源、淨化規則匯出共用）。回傳 false 代表取消。
-  static Future<bool> saveText(String name, String text, {String title = '儲存檔案'}) async {
-    final bytes = Uint8List.fromList(utf8.encode(text));
+  /// 把位元組存成檔案；回傳 false 代表取消。
+  static Future<bool> saveBytes(
+    String name,
+    Uint8List bytes, {
+    String title = '儲存檔案',
+    List<String> allowedExtensions = const ['zip'],
+  }) async {
     final path = await FilePicker.saveFile(
       dialogTitle: title,
       fileName: name,
       type: FileType.custom,
-      allowedExtensions: const ['json'],
+      allowedExtensions: allowedExtensions,
       bytes: bytes,
     );
     if (path == null) return false;
@@ -141,19 +203,27 @@ class Backup {
     return true;
   }
 
-  /// 從檔案 App／iCloud 雲碟選備份檔還原；取消回傳 null
+  /// 把一段文字存成檔案（書源、淨化規則匯出共用）。回傳 false 代表取消。
+  static Future<bool> saveText(String name, String text, {String title = '儲存檔案'}) async =>
+      saveBytes(name, Uint8List.fromList(utf8.encode(text)), title: title, allowedExtensions: const ['json']);
+
+  /// 從檔案 App／iCloud 雲碟選備份檔還原（同時相容新版 .zip 與舊版 .json）；取消回傳 null
   static Future<(int, int)?> restoreFromFiles() async {
-    final res = await FilePicker.pickFiles(type: FileType.custom, allowedExtensions: const ['json'], withData: true);
+    final res = await FilePicker.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: const ['zip', 'json'],
+      withData: true,
+    );
     final f = res?.files.firstOrNull;
     if (f == null) return null;
     final bytes = f.bytes ?? (f.path != null ? await File(f.path!).readAsBytes() : null);
     if (bytes == null) throw Exception('讀不到檔案');
-    return restore(utf8.decode(bytes, allowMalformed: true));
+    return restoreBytes(bytes);
   }
 
   // ───────── 自動備份：寫到 App 的「文件」資料夾（檔案 App →「我的 iPhone」→「閱多」） ─────────
 
-  static const autoName = '閱讀自動備份.json';
+  static const autoName = '閱多自動備份.zip';
   static Timer? _timer;
 
   static Future<File> autoFile() async => File('${(await getApplicationDocumentsDirectory()).path}/$autoName');
@@ -167,12 +237,21 @@ class Backup {
 
   static Future<void> writeAuto() async {
     try {
-      final payload = await data();
-      final text = await compute(_encodeBackupJson, payload);
-      await (await autoFile()).writeAsString(text);
+      final zipBytes = await encodeZipBytes();
+      await (await autoFile()).writeAsBytes(zipBytes);
       AppStore.instance.settings['autoBackupTime'] = DateTime.now().millisecondsSinceEpoch;
     } catch (_) {}
   }
 }
 
-String _encodeBackupJson(Map<String, dynamic> payload) => jsonEncode(payload);
+Uint8List _encodeBackupZip(Map<String, dynamic> args) {
+  final payload = args['payload'] as Map<String, dynamic>;
+  final patches = args['patches'] as Map<String, Uint8List>;
+  final archive = Archive();
+  final jsonBytes = utf8.encode(jsonEncode(payload));
+  archive.addFile(ArchiveFile('backup.json', jsonBytes.length, jsonBytes));
+  for (final e in patches.entries) {
+    archive.addFile(ArchiveFile(e.key, e.value.length, e.value));
+  }
+  return Uint8List.fromList(ZipEncoder().encode(archive)!);
+}

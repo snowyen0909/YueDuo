@@ -5,6 +5,7 @@ import '../engine/web_book.dart';
 import '../models/book.dart';
 import '../store.dart';
 import 'book_cache.dart';
+import 'chapter_patches.dart';
 import 'chinese_convert.dart';
 import 'replace_rules.dart';
 import 'web_reader.dart';
@@ -16,12 +17,22 @@ class ChapterLoader {
   static final _html = <String, String>{};
   static void primeHtml(String url, String html) => _html[url] = html;
 
-  /// 正文（已套用淨化規則）
-  static Future<String> load(Book book, List<BookChapter> chapters, int i, {bool refresh = false}) async =>
-      ChineseConvert.instance.convertAsync(ReplaceRules.instance.applyContent(book, await _raw(book, chapters, i, refresh: refresh)));
+  /// 正文（已套用淨化規則；若本章有使用者匯入的替換／插入版本，優先載入，除非 [useOriginal] 為 true）
+  static Future<String> load(Book book, List<BookChapter> chapters, int i,
+          {bool refresh = false, bool useOriginal = false}) async =>
+      ChineseConvert.instance.convertAsync(ReplaceRules.instance.applyContent(
+          book, await _raw(book, chapters, i, refresh: refresh, useOriginal: useOriginal)));
 
-  static Future<String> _raw(Book book, List<BookChapter> chapters, int i, {bool refresh = false}) async {
+  static Future<String> _raw(Book book, List<BookChapter> chapters, int i,
+      {bool refresh = false, bool useOriginal = false}) async {
     final ch = chapters[i];
+    if (!useOriginal || ChapterPatchStore.isInsertedChapter(ch)) {
+      final patched = await ChapterPatchStore.instance.readContent(book, ch);
+      if (patched != null && patched.trim().isNotEmpty) return patched;
+      if (ChapterPatchStore.isInsertedChapter(ch)) {
+        throw Exception('找不到已匯入的自訂章節內容');
+      }
+    }
     if (!refresh || book.origin == 'local') {
       final m = _mem[ch.url];
       if (m != null) return m;
@@ -48,7 +59,13 @@ class ChapterLoader {
     }
     final source = AppStore.instance.sourceOf(book.origin);
     if (source == null) throw Exception('找不到書源「${book.originName}」，可以試試換源');
-    final next = i + 1 < chapters.length ? chapters[i + 1].url : null;
+    String? next;
+    for (var k = i + 1; k < chapters.length; k++) {
+      if (!ChapterPatchStore.isInsertedChapter(chapters[k])) {
+        next = chapters[k].url;
+        break;
+      }
+    }
     final text = await WebBook(source).getContent(ch, book: book, nextChapterUrl: next);
     _mem[ch.url] = text;
     BookCache.putContent(book, ch, text);

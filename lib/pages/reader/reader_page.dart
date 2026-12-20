@@ -14,6 +14,7 @@ import '../../models/book.dart';
 import '../aidoku_verify.dart';
 import '../download_sheet.dart';
 import '../../services/chapter_loader.dart';
+import '../../services/chapter_patches.dart';
 import '../../services/book_cache.dart';
 import '../../services/local_book.dart';
 import '../../services/bookmarks.dart';
@@ -33,6 +34,7 @@ import '../../ui/theme.dart';
 import '../palette_editor_page.dart' show showColorPicker, hexOf;
 import '../../ui/widgets.dart';
 import '../change_source_sheet.dart';
+import '../chapter_patch_sheet.dart';
 import '../reader_launcher.dart';
 import '../txt_toc_rules_page.dart';
 import 'curl_pager.dart';
@@ -62,6 +64,7 @@ class _ReaderPageState extends State<ReaderPage> {
   String? _error;
   Object? _errorObj;
   bool _loading = true;
+  bool _viewOriginal = false;
 
   // 分頁狀態
   List<TextPage> _pages = [];
@@ -150,6 +153,9 @@ class _ReaderPageState extends State<ReaderPage> {
     _wasSpeaking = _speaking;
     _initBrightness();
     Bookmarks.instance.load();
+    ChapterPatchStore.instance.loadBook(_book).then((_) {
+      if (mounted) setState(() {});
+    });
     if (!_speaking) _volKeys.start();
     if (_speaking) {
       _ci = _aloud.ci;
@@ -185,20 +191,23 @@ class _ReaderPageState extends State<ReaderPage> {
 
   // ───────────────────────── 載入章節 ─────────────────────────
 
-  Future<String> _fetch(int i, {bool refresh = false}) => ChapterLoader.load(_book, _chapters, i, refresh: refresh);
+  Future<String> _fetch(int i, {bool refresh = false, bool useOriginal = false}) =>
+      ChapterLoader.load(_book, _chapters, i, refresh: refresh, useOriginal: useOriginal);
 
   Future<void> _open(int i,
-      {int pos = 0, bool toLast = false, bool refresh = false}) async {
+      {int pos = 0, bool toLast = false, bool refresh = false, bool? useOriginal}) async {
     if (i < 0 || i >= _chapters.length) return;
     // 往下一章：上一章算讀完
     if (i == _ci + 1 && (_content?.isNotEmpty ?? false)) ReadingStats.instance.chapter();
+    final nextOrig = useOriginal ?? (i == _ci ? _viewOriginal : false);
     setState(() {
       _ci = i;
+      _viewOriginal = nextOrig;
       _loading = true;
       _error = null;
     });
     try {
-      final text = await _fetch(i, refresh: refresh);
+      final text = await _fetch(i, refresh: refresh, useOriginal: nextOrig);
       if (!mounted || _ci != i) return;
       setState(() {
         _content = text;
@@ -1178,13 +1187,34 @@ class _ReaderPageState extends State<ReaderPage> {
                           style: const TextStyle(fontWeight: FontWeight.w700),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis),
-                      Text('${_chapters[_ci].title} · ${_book.originName}',
+                      Text(
+                          '${_chapters[_ci].title} · ${_book.originName}${ChapterPatchStore.instance.hasReplacePatchSync(_book, _chapters[_ci]) ? (_viewOriginal ? ' · 原版對照' : ' · 未刪減') : ''}',
                           style: TextStyle(
                               fontSize: 12, color: cs.onSurfaceVariant),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis),
                     ]),
               ),
+              if (ChapterPatchStore.instance.hasReplacePatchSync(_book, _chapters[_ci]))
+                Padding(
+                  padding: const EdgeInsets.only(right: 4),
+                  child: ActionChip(
+                    visualDensity: VisualDensity.compact,
+                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    backgroundColor: _viewOriginal ? cs.surfaceContainerHighest : cs.primaryContainer,
+                    side: BorderSide.none,
+                    label: Text(
+                      _viewOriginal ? '原版' : '未刪減',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: _viewOriginal ? cs.onSurfaceVariant : cs.onPrimaryContainer,
+                      ),
+                    ),
+                    onPressed: _toggleOriginalVersion,
+                  ),
+                ),
               // 上方按鈕：可在「更多設定 → 上方按鈕」選要放哪幾個
               for (final k in _topButtons.keys)
                 if (_topOn.contains(k)) _topButton(k, cs),
@@ -1813,6 +1843,21 @@ class _ReaderPageState extends State<ReaderPage> {
         ),
         ListTile(
           contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.auto_fix_high_outlined),
+          title: const Text('替換章節（匯入未刪減）'),
+          subtitle: Text(
+            ChapterPatchStore.instance.patchesOf(_book).isEmpty
+                ? '支援單檔、多檔、ZIP 匯入或貼上正文'
+                : '已套用 ${ChapterPatchStore.instance.patchesOf(_book).length} 章',
+          ),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () {
+            Navigator.pop(context);
+            _openChapterPatchManager();
+          },
+        ),
+        ListTile(
+          contentPadding: EdgeInsets.zero,
           leading: const Icon(Icons.palette_outlined),
           title: const Text('自訂背景與文字顏色'),
           trailing: const Icon(Icons.chevron_right),
@@ -1895,6 +1940,36 @@ class _ReaderPageState extends State<ReaderPage> {
         ),
       ),
     );
+  }
+
+  Future<void> _toggleOriginalVersion() async {
+    final next = !_viewOriginal;
+    await _open(_ci, pos: 0, useOriginal: next);
+    if (mounted) toast(context, next ? '已切回書源原版' : '已切回未刪減替換版');
+  }
+
+  Future<void> _openChapterPatchManager() async {
+    final curUrl = _chapters[_ci].url;
+    final curTitle = _chapters[_ci].title;
+    final changed = await showChapterPatchManager(
+      context,
+      _book,
+      _chapters,
+      currentChapterIndex: _ci,
+    );
+    if (!changed || !mounted) return;
+    final merged = await ChapterPatchStore.instance.mergeToc(_book, _chapters);
+    var nextCi = merged.indexWhere((c) => c.url == curUrl);
+    if (nextCi < 0) nextCi = merged.indexWhere((c) => c.title == curTitle);
+    if (nextCi < 0) nextCi = _ci.clamp(0, merged.isEmpty ? 0 : merged.length - 1);
+    setState(() {
+      _chapters = merged;
+      _ci = nextCi;
+      _viewOriginal = false;
+    });
+    if (merged.isNotEmpty) {
+      await _open(_ci, pos: 0, useOriginal: false);
+    }
   }
 
   Future<void> _changeSource() async {
@@ -1983,6 +2058,9 @@ class _ReaderPageState extends State<ReaderPage> {
     final ctrl = ScrollController(
         initialScrollOffset: (_ci * 48.0 - 200).clamp(0, double.infinity));
     Bookmarks.instance.load();
+    ChapterPatchStore.instance.loadBook(_book).then((_) {
+      if (mounted) setState(() {});
+    });
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -1992,10 +2070,17 @@ class _ReaderPageState extends State<ReaderPage> {
           length: 2,
           initialIndex: tab,
           child: Column(children: [
-            if (_localTxt)
-              Align(
-                alignment: Alignment.centerRight,
-                child: TextButton.icon(
+            Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+              TextButton.icon(
+                icon: const Icon(Icons.auto_fix_high_outlined, size: 18),
+                label: const Text('替換章節'),
+                onPressed: () {
+                  Navigator.pop(c);
+                  _openChapterPatchManager();
+                },
+              ),
+              if (_localTxt)
+                TextButton.icon(
                   icon: const Icon(Icons.format_list_numbered, size: 18),
                   label: const Text('目錄規則'),
                   onPressed: () {
@@ -2003,7 +2088,7 @@ class _ReaderPageState extends State<ReaderPage> {
                     _resplit();
                   },
                 ),
-              ),
+            ]),
             TabBar(tabs: [
               Tab(text: '目錄（${_chapters.length}）'),
               ListenableBuilder(
@@ -2017,16 +2102,25 @@ class _ReaderPageState extends State<ReaderPage> {
                   controller: ctrl,
                   itemExtent: 48,
                   itemCount: _chapters.length,
-                  itemBuilder: (_, i) => ListTile(
-                    dense: true,
-                    selected: i == _ci,
-                    title: Text(_title(i), maxLines: 1, overflow: TextOverflow.ellipsis),
-                    onTap: () {
-                      Navigator.pop(c);
-                      setState(() => _menu = false);
-                      _open(i);
-                    },
-                  ),
+                  itemBuilder: (_, i) {
+                    final ch = _chapters[i];
+                    final inserted = ChapterPatchStore.isInsertedChapter(ch);
+                    final replaced = !inserted && ChapterPatchStore.instance.hasReplacePatchSync(_book, ch);
+                    final cs = Theme.of(context).colorScheme;
+                    return ListTile(
+                      dense: true,
+                      selected: i == _ci,
+                      title: Text(_title(i), maxLines: 1, overflow: TextOverflow.ellipsis),
+                      trailing: inserted
+                          ? Tag('已插入', color: cs.tertiaryContainer)
+                          : (replaced ? Tag('已替換', color: cs.primaryContainer) : null),
+                      onTap: () {
+                        Navigator.pop(c);
+                        setState(() => _menu = false);
+                        _open(i);
+                      },
+                    );
+                  },
                 ),
                 ListenableBuilder(
                   listenable: Bookmarks.instance,

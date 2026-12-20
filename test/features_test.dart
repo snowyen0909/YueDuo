@@ -104,7 +104,7 @@ void main() {
     });
 
     test('備份、還原、進度同步', () async {
-      final files = <String, String>{};
+      final files = <String, List<int>>{};
       AnalyzeUrl.client = MockClient((req) async {
         expect(req.headers['Authorization'], 'Basic ${base64.encode(utf8.encode('u:p'))}');
         final path = req.url.path;
@@ -114,10 +114,10 @@ void main() {
           case 'MKCOL':
             return http.Response('', 201);
           case 'PUT':
-            files[path] = req.body;
+            files[path] = req.bodyBytes;
             return http.Response('', 201);
           case 'GET':
-            return files.containsKey(path) ? http.Response.bytes(utf8.encode(files[path]!), 200) : http.Response('', 404);
+            return files.containsKey(path) ? http.Response.bytes(files[path]!, 200) : http.Response('', 404);
         }
         return http.Response('', 405);
       });
@@ -134,7 +134,7 @@ void main() {
       final dav = WebDav('https://dav.example.com/dav', 'u', 'p');
       expect(await dav.check(), isNull);
       await dav.backup();
-      expect(files.keys, contains('/dav/legado_flutter/backup.json'));
+      expect(files.keys, contains('/dav/legado_flutter/backup.zip'));
 
       store.sources.clear();
       store.shelf.clear();

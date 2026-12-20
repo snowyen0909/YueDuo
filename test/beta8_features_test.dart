@@ -1,5 +1,9 @@
 import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
 
+import 'package:archive/archive.dart';
+import 'package:fast_gbk/fast_gbk.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:html/parser.dart' as html_parser;
@@ -16,6 +20,8 @@ import 'package:legado_flutter/pages/disclaimer_page.dart';
 import 'package:legado_flutter/pages/manga_page.dart' show isMangaModeLocked, resolveMangaMode;
 import 'package:legado_flutter/pages/reader/paginator.dart';
 import 'package:legado_flutter/services/backup.dart';
+import 'package:legado_flutter/services/chapter_doc_parser.dart';
+import 'package:legado_flutter/services/chapter_patches.dart';
 import 'package:legado_flutter/services/chinese_convert.dart';
 import 'package:legado_flutter/services/manga_translator.dart';
 import 'package:legado_flutter/services/para_comments.dart';
@@ -479,6 +485,254 @@ void main() {
 
       await tester.tap(find.text('拷貝漫畫'));
       expect(tapped, isTrue);
+    });
+  });
+
+  group('未刪減章節匯入、OLE2 .doc／.docx／.zip 解析、目錄插入與 ZIP 完整備份', () {
+    Uint8List buildSyntheticWord97Doc(String text) {
+      // 建構符合規範的最小 OLE2 Compound Binary (.doc)：
+      // Sector 0 = FAT, Sector 1 = Directory, Sector 2..10 = WordDocument (4608B), Sector 11..19 = 1Table (4608B)
+      const secSize = 512;
+      const totalSectors = 20;
+      final img = Uint8List((totalSectors + 1) * secSize);
+      final hdr = ByteData.sublistView(img, 0, 512);
+      const magic = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
+      for (var i = 0; i < 8; i++) {
+        img[i] = magic[i];
+      }
+      hdr.setUint16(24, 0x003E, Endian.little);
+      hdr.setUint16(26, 0x0003, Endian.little);
+      hdr.setUint16(28, 0xFFFE, Endian.little);
+      hdr.setUint16(30, 9, Endian.little); // 512B sector
+      hdr.setUint16(32, 6, Endian.little); // 64B mini sector
+      hdr.setUint32(44, 1, Endian.little); // 1 FAT sector
+      hdr.setUint32(48, 1, Endian.little); // firstDirSector = 1
+      hdr.setUint32(56, 4096, Endian.little); // miniStreamCutoff
+      hdr.setUint32(60, 0xFFFFFFFE, Endian.little); // no miniFAT
+      hdr.setUint32(68, 0xFFFFFFFE, Endian.little); // no extra DIFAT
+      hdr.setUint32(76, 0, Endian.little); // DIFAT[0] = sector 0
+      for (var i = 1; i < 109; i++) {
+        hdr.setUint32(76 + i * 4, 0xFFFFFFFF, Endian.little);
+      }
+
+      // Sector 0: FAT
+      final fat = ByteData.sublistView(img, secSize, secSize * 2);
+      for (var i = 0; i < 128; i++) {
+        fat.setUint32(i * 4, 0xFFFFFFFF, Endian.little);
+      }
+      fat.setUint32(0 * 4, 0xFFFFFFFD, Endian.little); // FAT sector
+      fat.setUint32(1 * 4, 0xFFFFFFFE, Endian.little); // Dir sector
+      for (var s = 2; s < 10; s++) {
+        fat.setUint32(s * 4, s + 1, Endian.little);
+      }
+      fat.setUint32(10 * 4, 0xFFFFFFFE, Endian.little); // end WordDocument (9 sectors = 4608B)
+      for (var s = 11; s < 19; s++) {
+        fat.setUint32(s * 4, s + 1, Endian.little);
+      }
+      fat.setUint32(19 * 4, 0xFFFFFFFE, Endian.little); // end 1Table (9 sectors = 4608B)
+
+      // Sector 1: Directory entries (Root, WordDocument, 1Table)
+      void writeDirEntry(int slot, String name, int type, int startSec, int size) {
+        final base = secSize * 2 + slot * 128;
+        final bd = ByteData.sublistView(img, base, base + 128);
+        for (var i = 0; i < name.length; i++) {
+          bd.setUint16(i * 2, name.codeUnitAt(i), Endian.little);
+        }
+        bd.setUint16(64, (name.length + 1) * 2, Endian.little);
+        img[base + 66] = type;
+        bd.setUint32(116, startSec, Endian.little);
+        bd.setUint32(120, size, Endian.little);
+      }
+
+      writeDirEntry(0, 'Root Entry', 5, 0xFFFFFFFE, 0);
+      writeDirEntry(1, 'WordDocument', 2, 2, 4608);
+      writeDirEntry(2, '1Table', 2, 11, 4608);
+
+      // WordDocument stream at sector 2 (file offset 3 * 512)
+      final wdOff = 3 * secSize;
+      final wd = ByteData.sublistView(img, wdOff, wdOff + 4608);
+      wd.setUint16(0x00, 0xA5EC, Endian.little);
+      wd.setUint16(0x0A, 0x0200, Endian.little); // fWhichTblStm = 1Table
+      wd.setUint32(0x4C, text.length, Endian.little); // ccpText
+      wd.setUint32(0x1A2, 0, Endian.little); // fcClx = 0
+      wd.setUint32(0x1A6, 21, Endian.little); // lcbClx = 1 + 4 + (8 + 8) = 21
+      const textOff = 0x200;
+      for (var i = 0; i < text.length; i++) {
+        wd.setUint16(textOff + i * 2, text.codeUnitAt(i), Endian.little);
+      }
+
+      // 1Table stream at sector 11 (file offset 12 * 512): Pcdt with 1 UTF-16LE piece
+      final tblOff = 12 * secSize;
+      img[tblOff] = 0x02; // clxt = Pcdt
+      final tbl = ByteData.sublistView(img, tblOff, tblOff + 4608);
+      tbl.setUint32(1, 16, Endian.little); // lcb = 4 + 12*1
+      tbl.setUint32(5, 0, Endian.little); // cp[0] = 0
+      tbl.setUint32(9, text.length, Endian.little); // cp[1] = text.length
+      tbl.setUint32(13 + 2, textOff, Endian.little); // fc (bit 30 = 0 → UTF-16LE)
+      return img;
+    }
+
+    Uint8List buildSyntheticDocx(List<String> paragraphs) {
+      final body = paragraphs.map((p) => '<w:p><w:r><w:t>$p</w:t></w:r></w:p>').join();
+      final xml = '<?xml version="1.0" encoding="UTF-8"?>'
+          '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+          '<w:body>$body</w:body></w:document>';
+      final ar = Archive();
+      final bytes = utf8.encode(xml);
+      ar.addFile(ArchiveFile('word/document.xml', bytes.length, bytes));
+      return Uint8List.fromList(ZipEncoder().encode(ar)!);
+    }
+
+    test('章號解析、.doc／.docx／.zip（含 GBK 檔名與合章拆分）提取與自動配對', () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      await ChineseConvert.instance.ensureT2S();
+
+      expect(parseChapterNumber('第100章 日常戲鬧.doc'), 100);
+      expect(parseChapterNumber('第一百十三章 這福氣給你.doc'), 113);
+      expect(parseChapterRange('第214-216章未删减.doc'), (214, 216));
+      expect(parseChapterRange('第279章 至第281章 完整版.zip'), (279, 281));
+      expect(isExtraChapterTitle('第295章番外 功德圓滿.zip'), isTrue);
+
+      // 1. 純 Dart OLE2 .doc 解析
+      final docBytes = buildSyntheticWord97Doc('第一段未刪減內容。\r第二段完整版。');
+      final docItems = extractChapterDocs('第一百十三章 測試.doc', docBytes);
+      expect(docItems.length, 1);
+      expect(docItems.single.chapterNum, 113);
+      expect(docItems.single.content, '第一段未刪減內容。\n第二段完整版。');
+
+      // 2. .docx 與合章自動拆分
+      final docxBytes = buildSyntheticDocx([
+        '第214章 上篇',
+        '這是第二百一十四章的完整未刪減正文內容，長度大於二十字以便拆章。',
+        '第215章 中篇',
+        '這是第二百一十五章的完整未刪減正文內容，長度同樣大於二十字。',
+      ]);
+      final mergedItems = extractChapterDocs('第214-215章未删减.docx', docxBytes);
+      expect(mergedItems.length, 2);
+      expect(mergedItems.map((e) => e.chapterNum).toList(), [214, 215]);
+
+      // 3. 含 GBK 檔名與外層章號提示的 .zip 壓縮包
+      final innerZip = Archive();
+      final gbkNameBytes = gbk.encode('第295章番外 甜甜蜜蜜.txt');
+      final gbkLatinName = String.fromCharCodes(gbkNameBytes);
+      final extraTxt = utf8.encode('這是番外完整正文內容。');
+      innerZip.addFile(ArchiveFile(gbkLatinName, extraTxt.length, extraTxt));
+      final zipBytes = Uint8List.fromList(ZipEncoder().encode(innerZip)!);
+      final zipItems = extractChapterDocs('第295章番外 完整.zip', zipBytes);
+      expect(zipItems.length, 1);
+      expect(zipItems.single.isExtra, isTrue);
+      expect(zipItems.single.chapterNum, 295);
+      expect(zipItems.single.content, '這是番外完整正文內容。');
+
+      // 4. 自動配對計畫（同章衝突自動二選一、番外預設插入、超出目錄章節依序接尾）
+      final rawToc = [
+        BookChapter('第113章 原版', 'https://b/113', 0),
+        BookChapter('第164章 原版', 'https://b/164', 1),
+        BookChapter('第295章 原版', 'https://b/295', 2),
+      ];
+      final plan = buildPatchPlan([
+        docItems.single,
+        const ImportedDocItem(sourceFile: '第164章 清晨.doc', displayTitle: '第164章 清晨', content: '版本A較長的正文內容內容內容內容', chapterNum: 164),
+        const ImportedDocItem(sourceFile: '第164章 加强版.doc', displayTitle: '第164章 加强版', content: '版本B', chapterNum: 164),
+        zipItems.single,
+        const ImportedDocItem(sourceFile: '第298章 後續.docx', displayTitle: '第298章 後續', content: '新增後續章節', chapterNum: 298),
+      ], rawToc);
+
+      final c113 = plan.firstWhere((p) => p.doc.chapterNum == 113);
+      expect(c113.action, PatchPlanAction.replace);
+      expect(c113.targetIndex, 0);
+
+      final c164 = plan.where((p) => p.doc.chapterNum == 164).toList();
+      expect(c164.length, 2);
+      expect(c164.every((p) => p.hasConflict), isTrue);
+      expect(c164.where((p) => p.selected).length, 1);
+
+      final c295Extra = plan.firstWhere((p) => p.doc.isExtra);
+      expect(c295Extra.action, PatchPlanAction.insert);
+      expect(c295Extra.insertAfterIndex, 2);
+
+      final c298 = plan.firstWhere((p) => p.doc.chapterNum == 298);
+      expect(c298.action, PatchPlanAction.insert);
+      expect(c298.insertAfterIndex, 2);
+    });
+
+    test('ChapterPatchStore 替換／插入合併目錄、換源延續與 ZIP 完整備份往返', () async {
+      SharedPreferences.setMockInitialValues({});
+      final tmp = await Directory.systemTemp.createTemp('yueduo_patch_test_');
+      ChapterPatchStore.rootOverride = tmp;
+      ChapterPatchStore.instance.clearMemoryCache();
+      try {
+        final book = Book(
+          name: '測試小說',
+          author: '作者',
+          bookUrl: 'https://src-a.example/book/1',
+          origin: 'https://src-a.example',
+          originName: '來源A',
+        );
+        final rawToc = [
+          BookChapter('第1章 開端', 'https://src-a.example/c1', 0),
+          BookChapter('第2章 轉折', 'https://src-a.example/c2', 1),
+        ];
+
+        await ChapterPatchStore.instance.applyReplace(book, rawToc[0], '第一章未刪減完整版', sourceFile: '第1章.doc');
+        await ChapterPatchStore.instance.applyInsert(
+          book,
+          title: '第1章番外 彩蛋',
+          content: '番外完整內容',
+          afterChapter: rawToc[0],
+          chapterNum: 1,
+          sourceFile: '第1章番外.zip',
+        );
+
+        final merged = await ChapterPatchStore.instance.mergeToc(book, rawToc);
+        expect(merged.map((c) => c.title).toList(), ['第1章 開端', '第1章番外 彩蛋', '第2章 轉折']);
+        expect(await ChapterPatchStore.instance.readContent(book, merged[0]), '第一章未刪減完整版');
+        expect(await ChapterPatchStore.instance.readContent(book, merged[1]), '番外完整內容');
+        expect(await ChapterPatchStore.instance.readContent(book, merged[2]), isNull);
+
+        // 換源延續
+        final newBook = Book(
+          name: '測試小說',
+          author: '作者',
+          bookUrl: 'https://src-b.example/book/99',
+          origin: 'https://src-b.example',
+          originName: '來源B',
+        );
+        await ChapterPatchStore.instance.migrateBook(book, newBook);
+        final newRawToc = [
+          BookChapter('第1章 開端', 'https://src-b.example/new_c1', 0),
+          BookChapter('第2章 轉折', 'https://src-b.example/new_c2', 1),
+        ];
+        final newMerged = await ChapterPatchStore.instance.mergeToc(newBook, newRawToc);
+        expect(newMerged.map((c) => c.title).toList(), ['第1章 開端', '第1章番外 彩蛋', '第2章 轉折']);
+        expect(await ChapterPatchStore.instance.readContent(newBook, newMerged[0]), '第一章未刪減完整版');
+
+        // 完整備份 ZIP 往返（同時包含書架＋替換章節）
+        final store = AppStore.instance;
+        await store.load();
+        store.shelf
+          ..clear()
+          ..add(book);
+        final zipBytes = await Backup.encodeZipBytes();
+        expect(zipBytes.take(4).toList(), [0x50, 0x4B, 0x03, 0x04]);
+
+        // 清空本機書架與替換章節後從 ZIP 還原
+        store.shelf.clear();
+        await ChapterPatchStore.instance.clearBook(book);
+        await ChapterPatchStore.instance.clearBook(newBook);
+        ChapterPatchStore.instance.clearMemoryCache();
+        expect(await ChapterPatchStore.instance.readContent(book, merged[0]), isNull);
+
+        final (_, bookCount) = await Backup.restoreBytes(zipBytes);
+        expect(bookCount, 1);
+        expect(await ChapterPatchStore.instance.readContent(book, merged[0]), '第一章未刪減完整版');
+        final restoredToc = await ChapterPatchStore.instance.mergeToc(book, rawToc);
+        expect(restoredToc.map((c) => c.title).toList(), ['第1章 開端', '第1章番外 彩蛋', '第2章 轉折']);
+      } finally {
+        ChapterPatchStore.rootOverride = null;
+        ChapterPatchStore.instance.clearMemoryCache();
+        if (await tmp.exists()) await tmp.delete(recursive: true);
+      }
     });
   });
 }

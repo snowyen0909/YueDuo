@@ -527,13 +527,13 @@ class _SettingsPageState extends State<SettingsPage> {
             ListTile(
               leading: const Icon(Icons.cloud_upload_outlined),
               title: Text(tr('完整備份到 iCloud 雲碟')),
-              subtitle: Text(tr('含書源、書架、登入資訊、Cookie 與設定，請勿公開分享')),
+              subtitle: Text(tr('ZIP 壓縮封裝：含書源、書架、登入資訊、Cookie、設定與已替換章節，請勿公開分享')),
               onTap: _busy ? null : () => _fileJob(() async => await Backup.saveToFiles() ? '已儲存備份' : null),
             ),
             ListTile(
               leading: const Icon(Icons.cloud_download_outlined),
               title: Text(tr('從 iCloud 雲碟還原')),
-              subtitle: Text(tr('選擇備份檔，與目前資料合併')),
+              subtitle: Text(tr('選擇 .zip 或舊版 .json 備份檔，與目前資料合併')),
               onTap: _busy
                   ? null
                   : () => _fileJob(() async {
@@ -565,7 +565,7 @@ class _SettingsPageState extends State<SettingsPage> {
             ListTile(
               leading: const Icon(Icons.backup_outlined),
               title: Text(tr('完整備份到雲端')),
-              subtitle: Text(tr('含書源、書架、登入資訊、Cookie 與設定')),
+              subtitle: Text(tr('ZIP 壓縮：含書源、書架、登入資訊、Cookie、設定與已替換章節')),
               onTap: _busy
                   ? null
                   : () => _davJob((d) async {

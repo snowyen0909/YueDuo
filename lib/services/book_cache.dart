@@ -10,6 +10,7 @@ import '../engine/web_book.dart';
 import '../models/book.dart';
 import 'web_reader.dart';
 import '../models/book_source.dart';
+import 'chapter_patches.dart';
 import 'notifier.dart';
 
 /// 快取檔名用的雜湊
@@ -196,7 +197,7 @@ class CacheDownloader {
     final keys = await BookCache.cachedKeys(book);
     final todo = [
       for (var i = from; i < end; i++)
-        if (!keys.contains(md5Key(chapters[i].url))) i
+        if (!ChapterPatchStore.isInsertedChapter(chapters[i]) && !keys.contains(md5Key(chapters[i].url))) i
     ];
     var done = 0, failed = 0;
     void report() =>

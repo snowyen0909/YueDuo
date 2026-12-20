@@ -5,6 +5,7 @@ import '../engine/analyze_url.dart';
 import '../engine/web_book.dart';
 import '../models/book.dart';
 import '../services/book_cache.dart';
+import '../services/chapter_patches.dart';
 import '../services/web_reader.dart';
 import '../services/webdav.dart';
 import '../store.dart';
@@ -17,9 +18,16 @@ import '../services/pdf_manga.dart';
 import 'reader/reader_page.dart';
 import 'video_page.dart';
 
-/// 取得目錄：先上網抓，失敗時用離線快取；成功就更新快取。
+/// 取得目錄：先上網抓，失敗時用離線快取；成功就更新快取，並自動合併使用者插入的自訂章節。
 /// 回傳 (目錄, 詳情頁回應)。
 Future<(List<BookChapter>, StrResponse?)> loadToc(Book book,
+    {bool preferCache = false}) async {
+  final (rawToc, info) = await _loadRawToc(book, preferCache: preferCache);
+  final merged = await ChapterPatchStore.instance.mergeToc(book, rawToc);
+  return (merged, info);
+}
+
+Future<(List<BookChapter>, StrResponse?)> _loadRawToc(Book book,
     {bool preferCache = false}) async {
   if (book.origin.startsWith(aidokuOriginPrefix)) {
     if (preferCache) {
@@ -193,6 +201,7 @@ Future<(Book, List<BookChapter>)> switchSource(Book old, Book picked) async {
     ..lastReadTime = old.lastReadTime;
   if (neu.coverUrl.isEmpty) neu.coverUrl = old.coverUrl;
   if (neu.intro.isEmpty) neu.intro = old.intro;
+  await ChapterPatchStore.instance.migrateBook(old, neu);
   final (toc, _) = await loadToc(neu);
   if (toc.isEmpty) throw Exception('新書源的目錄是空的');
   // 依章名找對應章節，找不到就用相同序號

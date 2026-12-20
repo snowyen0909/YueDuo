@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
@@ -34,10 +35,14 @@ class WebDav {
         'User-Agent': 'legado_flutter',
       };
 
-  Future<http.Response> _send(String method, String path, {String? body, Map<String, String>? headers}) async {
+  Future<http.Response> _send(String method, String path, {String? body, Uint8List? bodyBytes, Map<String, String>? headers}) async {
     final req = http.Request(method, Uri.parse('$url$path'))..headers.addAll({..._auth, ...?headers});
-    if (body != null) req.bodyBytes = utf8.encode(body);
-    final streamed = await AnalyzeUrl.client.send(req).timeout(const Duration(seconds: 20));
+    if (bodyBytes != null) {
+      req.bodyBytes = bodyBytes;
+    } else if (body != null) {
+      req.bodyBytes = utf8.encode(body);
+    }
+    final streamed = await AnalyzeUrl.client.send(req).timeout(const Duration(seconds: 30));
     return http.Response.fromStream(streamed);
   }
 
@@ -69,6 +74,11 @@ class WebDav {
     if (r.statusCode >= 400) throw Exception('上傳失敗：HTTP ${r.statusCode}');
   }
 
+  Future<void> _putBytes(String path, Uint8List bytes, String contentType) async {
+    final r = await _send('PUT', path, bodyBytes: bytes, headers: {'Content-Type': contentType});
+    if (r.statusCode >= 400) throw Exception('上傳失敗：HTTP ${r.statusCode}');
+  }
+
   Future<String?> _get(String path) async {
     final r = await _send('GET', path);
     if (r.statusCode == 404) return null;
@@ -76,18 +86,25 @@ class WebDav {
     return utf8.decode(r.bodyBytes, allowMalformed: true);
   }
 
+  Future<Uint8List?> _getBytes(String path) async {
+    final r = await _send('GET', path);
+    if (r.statusCode == 404) return null;
+    if (r.statusCode >= 400) throw Exception('下載失敗：HTTP ${r.statusCode}');
+    return r.bodyBytes;
+  }
+
   // ───────────────────────── 備份 / 還原 ─────────────────────────
 
   Future<void> backup() async {
     await _mkdirs();
-    await _put('${dir}backup.json', await Backup.encode());
+    await _putBytes('${dir}backup.zip', await Backup.encodeZipBytes(), 'application/zip');
   }
 
-  /// 回傳 (書源數, 書架數)
+  /// 回傳 (書源數, 書架數)；優先讀取新版 backup.zip，若無則相容讀取舊版 backup.json
   Future<(int, int)> restore() async {
-    final text = await _get('${dir}backup.json');
-    if (text == null) throw Exception('伺服器上還沒有備份');
-    return Backup.restore(text);
+    final bytes = await _getBytes('${dir}backup.zip') ?? await _getBytes('${dir}backup.json');
+    if (bytes == null) throw Exception('伺服器上還沒有備份');
+    return Backup.restoreBytes(bytes);
   }
 
   // ───────────────────────── 進度同步 ─────────────────────────

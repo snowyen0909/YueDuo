@@ -5,10 +5,12 @@ import 'aidoku_verify.dart';
 import 'download_sheet.dart';
 import '../models/book.dart';
 import '../services/book_cache.dart';
+import '../services/chapter_patches.dart';
 import '../store.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'change_source_sheet.dart';
+import 'chapter_patch_sheet.dart';
 import 'reader_launcher.dart';
 
 class BookDetailPage extends StatefulWidget {
@@ -78,7 +80,19 @@ class _BookDetailPageState extends State<BookDetailPage> {
     if (chapters == null || chapters.isEmpty) return;
     await openReader(context, book, chapters, index);
     _cached = await BookCache.cachedKeys(book);
-    if (mounted) setState(() {});
+    final merged = await ChapterPatchStore.instance.mergeToc(book, chapters);
+    if (mounted) {
+      setState(() => _chapters = merged);
+    }
+  }
+
+  Future<void> _openChapterPatches() async {
+    final chapters = _chapters;
+    if (chapters == null) return;
+    final changed = await showChapterPatchManager(context, book, chapters);
+    if (!changed || !mounted) return;
+    final merged = await ChapterPatchStore.instance.mergeToc(book, chapters);
+    if (mounted) setState(() => _chapters = merged);
   }
 
   Future<void> _changeSource() async {
@@ -353,6 +367,19 @@ class _BookDetailPageState extends State<BookDetailPage> {
                   style: TextStyle(fontSize: 12.5, color: cs.onSurfaceVariant),
                 ),
               ),
+              if (book.type == 0 && chapters != null)
+                ListenableBuilder(
+                  listenable: ChapterPatchStore.instance,
+                  builder: (_, __) {
+                    final n = ChapterPatchStore.instance.patchesOf(book).length;
+                    return TextButton.icon(
+                      style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                      icon: const Icon(Icons.auto_fix_high_outlined, size: 16),
+                      label: Text(n > 0 ? '替換 $n' : '替換章節'),
+                      onPressed: _openChapterPatches,
+                    );
+                  },
+                ),
               IconButton(
               tooltip: '反轉排序',
               icon: Icon(_reversed ? Icons.arrow_upward : Icons.arrow_downward,
@@ -401,10 +428,19 @@ class _BookDetailPageState extends State<BookDetailPage> {
                                 current ? FontWeight.w800 : FontWeight.w500,
                           )),
                     ),
-                    if (_cached.contains(_key(c)))
+                    if (ChapterPatchStore.isInsertedChapter(c)) ...[
+                      const SizedBox(width: 6),
+                      Tag('已插入', color: cs.tertiaryContainer),
+                    ] else if (ChapterPatchStore.instance.hasReplacePatchSync(book, c)) ...[
+                      const SizedBox(width: 6),
+                      Tag('已替換', color: cs.primaryContainer),
+                    ],
+                    if (_cached.contains(_key(c))) ...[
+                      const SizedBox(width: 6),
                       Icon(Icons.offline_pin,
                           size: 15,
                           color: cs.onSurfaceVariant.withValues(alpha: 0.6)),
+                    ],
                   ]),
                 ),
               );
