@@ -9,6 +9,7 @@ import '../services/backup.dart';
 import '../services/chapter_doc_parser.dart';
 import '../services/chapter_patches.dart';
 import '../services/chinese_convert.dart';
+import '../ui/theme.dart';
 import '../ui/widgets.dart';
 
 /// 顯示「替換／插入章節（未刪減管理）」面板。
@@ -67,7 +68,7 @@ class _ChapterPatchManagerSheetState extends State<_ChapterPatchManagerSheet> {
     if (_busy) return;
     setState(() => _busy = true);
     try {
-      final res = await FilePicker.platform.pickFiles(
+      final res = await FilePicker.pickFiles(
         allowMultiple: !zipOnly && !forCurrentOnly,
         type: zipOnly ? FileType.custom : FileType.any,
         allowedExtensions: zipOnly ? const ['zip'] : null,
