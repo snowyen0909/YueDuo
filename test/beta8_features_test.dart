@@ -13,6 +13,7 @@ import 'package:legado_flutter/models/book_source.dart';
 import 'package:legado_flutter/pages/browser_page.dart' show safeWebUri;
 import 'package:legado_flutter/pages/change_source_sheet.dart' show changeSourceMatchScore;
 import 'package:legado_flutter/pages/disclaimer_page.dart';
+import 'package:legado_flutter/pages/manga_page.dart' show isMangaModeLocked, resolveMangaMode;
 import 'package:legado_flutter/pages/reader/paginator.dart';
 import 'package:legado_flutter/services/backup.dart';
 import 'package:legado_flutter/services/chinese_convert.dart';
@@ -415,6 +416,27 @@ void main() {
       settings['bookParaIndentMap'] = {'book_on': true};
       expect(resolveBookParaIndent(settings, 'book_default'), isFalse);
       expect(resolveBookParaIndent(settings, 'book_on'), isTrue);
+    });
+
+    test('漫畫單本固定翻頁模式：固定書不受全域變更影響，未固定書跟隨全域', () {
+      final settings = <String, dynamic>{
+        'mangaMode': 'curl_rtl',
+        'mangaBookModes': {'webtoon_1': 'scroll'},
+      };
+      expect(isMangaModeLocked(settings, 'webtoon_1'), isTrue);
+      expect(isMangaModeLocked(settings, 'jp_manga_2'), isFalse);
+      expect(resolveMangaMode(settings, 'webtoon_1'), 'scroll');
+      expect(resolveMangaMode(settings, 'jp_manga_2'), 'curl_rtl');
+
+      // 更改全域模式，已固定的韓漫仍維持上下捲動
+      settings['mangaMode'] = 'ltr';
+      expect(resolveMangaMode(settings, 'webtoon_1'), 'scroll');
+      expect(resolveMangaMode(settings, 'jp_manga_2'), 'ltr');
+
+      // 取消固定後改跟隨全域模式
+      (settings['mangaBookModes'] as Map).remove('webtoon_1');
+      expect(isMangaModeLocked(settings, 'webtoon_1'), isFalse);
+      expect(resolveMangaMode(settings, 'webtoon_1'), 'ltr');
     });
   });
 }

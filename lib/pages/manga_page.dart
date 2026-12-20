@@ -31,6 +31,23 @@ import 'pdf_page.dart';
 import 'reader/reader_page.dart';
 import 'reader_launcher.dart';
 
+/// 解析某本漫畫實際使用的翻頁模式（若本書有固定模式則優先套用，否則跟隨全域 mangaMode）
+String resolveMangaMode(Map<String, dynamic> settings, String bookUrl) {
+  final map = settings['mangaBookModes'];
+  if (map is Map) {
+    final v = '${map[bookUrl] ?? ''}'.trim();
+    if (v.isNotEmpty) return v;
+  }
+  final global = '${settings['mangaMode'] ?? ''}'.trim();
+  return global.isEmpty ? 'scroll' : global;
+}
+
+/// 某本漫畫是否已固定專屬翻頁模式
+bool isMangaModeLocked(Map<String, dynamic> settings, String bookUrl) {
+  final map = settings['mangaBookModes'];
+  return map is Map && '${map[bookUrl] ?? ''}'.trim().isNotEmpty;
+}
+
 /// 漫畫閱讀器（書源類型 2：正文是圖片）。上下捲動，捲到底自動接下一話。
 class MangaPage extends StatefulWidget {
   final Book book;
@@ -84,13 +101,61 @@ class _MangaPageState extends State<MangaPage> with WidgetsBindingObserver {
   bool get _isRtl => _mode == 'rtl' || _mode == 'curl_rtl';
   bool get _isPdf => book.type == pdfBookType;
 
-  /// 翻頁方式（捲動／滑動／仿真）與方向（左→右／右→左）組合成 mangaMode
+  bool get _modeLocked => isMangaModeLocked(AppStore.instance.settings, book.bookUrl);
+
+  static String _modeLabel(String m) => switch (m) {
+        'scroll' => '上下捲動',
+        'ltr' => '滑動（左→右）',
+        'rtl' => '滑動（右→左）',
+        'curl' => '仿真（左→右）',
+        'curl_rtl' => '仿真（右→左）',
+        _ => '上下捲動',
+      };
+
+  /// 翻頁方式（捲動／滑動／仿真）與方向（左→右／右→左）組合成 mangaMode。
+  /// 若本書已固定翻頁模式，切換只更新本書固定值，不影響其他漫畫；否則更新全域預設。
   void _setMode(String style, bool rtl) {
     final m = switch (style) { 'scroll' => 'scroll', 'curl' => rtl ? 'curl_rtl' : 'curl', _ => rtl ? 'rtl' : 'ltr' };
+    if (_modeLocked) {
+      final map = Map<String, dynamic>.from(AppStore.instance.get<Map?>('mangaBookModes') ?? const {});
+      map[book.bookUrl] = m;
+      AppStore.instance.set('mangaBookModes', map);
+    } else {
+      AppStore.instance.set('mangaMode', m);
+    }
+    _applyModeTransition(style);
+  }
+
+  /// 切換本書翻頁模式的固定狀態（固定時記住目前模式＋方向；取消固定時改回跟隨全域模式）
+  Future<void> _toggleModeLock() async {
+    final store = AppStore.instance;
+    final map = Map<String, dynamic>.from(store.get<Map?>('mangaBookModes') ?? const {});
+    if (_modeLocked) {
+      final prevMode = _mode;
+      map.remove(book.bookUrl);
+      await store.set('mangaBookModes', map);
+      final nextMode = _mode;
+      if (nextMode != prevMode) {
+        _applyModeTransition(nextMode == 'scroll' ? 'scroll' : (nextMode.startsWith('curl') ? 'curl' : 'slide'));
+      } else if (mounted) {
+        setState(() {});
+      }
+      if (mounted) toast(context, tr('已取消固定，改為跟隨全域翻頁模式'));
+    } else {
+      final cur = _mode;
+      map[book.bookUrl] = cur;
+      await store.set('mangaBookModes', map);
+      if (mounted) {
+        setState(() {});
+        toast(context, tr('已為本書固定「${_modeLabel(cur)}」'));
+      }
+    }
+  }
+
+  void _applyModeTransition(String style) {
     final targetCh = _current;
     final targetPage = _currentPage;
     if (_autoScroll) _toggleAutoScroll();
-    AppStore.instance.set('mangaMode', m);
     _pc?.dispose();
     _pc = null;
     _curlGen++;
@@ -296,8 +361,14 @@ class _MangaPageState extends State<MangaPage> with WidgetsBindingObserver {
     if (picked == null || !mounted) return;
     setState(() => _loading = true);
     try {
+      final oldUrl = book.bookUrl;
       final (neu, toc) = await switchSource(book, picked);
       if (!mounted) return;
+      if (oldUrl != neu.bookUrl && isMangaModeLocked(AppStore.instance.settings, oldUrl)) {
+        final map = Map<String, dynamic>.from(AppStore.instance.get<Map?>('mangaBookModes') ?? const {});
+        map[neu.bookUrl] = map[oldUrl];
+        await AppStore.instance.set('mangaBookModes', map);
+      }
       _book = neu;
       _chapters = toc;
       _imgHeaders.clear();
@@ -358,8 +429,8 @@ class _MangaPageState extends State<MangaPage> with WidgetsBindingObserver {
     super.dispose();
   }
 
-  /// scroll：上下捲動；ltr：左→右翻頁；rtl：右→左翻頁（日漫）
-  String get _mode => AppStore.instance.getS('mangaMode').isEmpty ? 'scroll' : AppStore.instance.getS('mangaMode');
+  /// scroll：上下捲動；ltr：左→右翻頁；rtl：右→左翻頁（日漫）；若本書有固定模式優先採用
+  String get _mode => resolveMangaMode(AppStore.instance.settings, book.bookUrl);
 
   /// 所有已載入圖片攤平成一串（翻頁模式用）
   List<(int, int, String)> get _flat => [
@@ -871,21 +942,32 @@ class _MangaPageState extends State<MangaPage> with WidgetsBindingObserver {
                   ]),
                 ),
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                  padding: const EdgeInsets.fromLTRB(12, 8, 8, 0),
                   child: Row(children: [
                     Text(tr('翻頁')),
-                    const SizedBox(width: 12),
+                    const SizedBox(width: 10),
                     Expanded(
                       child: SegmentedButton<String>(
                         showSelectedIcon: false,
-                        segments: const [
-                          ButtonSegment(value: 'scroll', label: Text('上下捲動')),
-                          ButtonSegment(value: 'slide', label: Text('滑動')),
-                          ButtonSegment(value: 'curl', label: Text('仿真')),
+                        segments: [
+                          ButtonSegment(value: 'scroll', label: Text(tr('上下捲動'))),
+                          ButtonSegment(value: 'slide', label: Text(tr('滑動'))),
+                          ButtonSegment(value: 'curl', label: Text(tr('仿真'))),
                         ],
                         selected: {_mode == 'scroll' ? 'scroll' : (_isCurl ? 'curl' : 'slide')},
                         onSelectionChanged: (v) => _setMode(v.first, _isRtl),
                       ),
+                    ),
+                    const SizedBox(width: 4),
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      tooltip: tr(_modeLocked ? '已固定本書翻頁模式（點一下取消）' : '固定本書翻頁模式'),
+                      icon: Icon(
+                        _modeLocked ? Icons.lock : Icons.lock_open_outlined,
+                        size: 20,
+                        color: _modeLocked ? cs.primary : cs.onSurfaceVariant,
+                      ),
+                      onPressed: _toggleModeLock,
                     ),
                   ]),
                 ),
