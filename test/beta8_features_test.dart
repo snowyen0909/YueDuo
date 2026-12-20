@@ -11,7 +11,7 @@ import 'package:legado_flutter/main.dart';
 import 'package:legado_flutter/models/book.dart';
 import 'package:legado_flutter/models/book_source.dart';
 import 'package:legado_flutter/pages/browser_page.dart' show safeWebUri;
-import 'package:legado_flutter/pages/change_source_sheet.dart' show changeSourceMatchScore;
+import 'package:legado_flutter/pages/change_source_sheet.dart' show ChangeSourceTile, changeSourceMatchScore;
 import 'package:legado_flutter/pages/disclaimer_page.dart';
 import 'package:legado_flutter/pages/manga_page.dart' show isMangaModeLocked, resolveMangaMode;
 import 'package:legado_flutter/pages/reader/paginator.dart';
@@ -23,6 +23,7 @@ import 'package:legado_flutter/services/txt_toc_rules.dart';
 import 'package:legado_flutter/store.dart';
 import 'package:legado_flutter/tts/read_aloud.dart';
 import 'package:legado_flutter/ui/theme.dart';
+import 'package:legado_flutter/ui/widgets.dart' show BookCover;
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -437,6 +438,47 @@ void main() {
       (settings['mangaBookModes'] as Map).remove('webtoon_1');
       expect(isMangaModeLocked(settings, 'webtoon_1'), isFalse);
       expect(resolveMangaMode(settings, 'webtoon_1'), 'ltr');
+    });
+
+    testWidgets('ChangeSourceTile 顯示書籍封面、書名與來源書源', (tester) async {
+      var tapped = false;
+      final aidokuBook = Book(
+        name: '入間同學入魔了',
+        author: '西修',
+        bookUrl: 'https://copymanga.site/comic/iruma',
+        origin: 'aidoku:zh.copymanga',
+        originName: '拷貝漫畫',
+        lastChapter: '第360話',
+        type: 2,
+      );
+      final currentBook = Book(
+        name: '入間同學入魔了',
+        author: '西修',
+        bookUrl: 'https://src.example/iruma',
+        origin: 'https://src.example',
+        originName: '範例漫畫源',
+        type: 2,
+      );
+
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: Column(children: [
+            ChangeSourceTile(book: aidokuBook, current: false, onTap: () => tapped = true),
+            ChangeSourceTile(book: currentBook, current: true, onTap: () => tapped = false),
+          ]),
+        ),
+      ));
+
+      expect(find.byType(BookCover), findsNWidgets(2));
+      expect(find.text('入間同學入魔了'), findsNWidgets(2));
+      expect(find.text('拷貝漫畫'), findsOneWidget);
+      expect(find.text('Aidoku'), findsOneWidget);
+      expect(find.text('範例漫畫源'), findsOneWidget);
+      expect(find.text('目前'), findsOneWidget);
+      expect(find.textContaining('第360話'), findsOneWidget);
+
+      await tester.tap(find.text('拷貝漫畫'));
+      expect(tapped, isTrue);
     });
   });
 }

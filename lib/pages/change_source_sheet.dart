@@ -149,29 +149,112 @@ class _ChangeSourceState extends State<_ChangeSource> {
       Expanded(
         child: _results.isEmpty && _done >= _total
             ? EmptyHint(icon: Icons.swap_horiz, title: tr('沒有找到其他來源'))
-            : ListView.builder(
+            : ListView.separated(
                 itemCount: _results.length,
+                separatorBuilder: (_, __) => const Divider(indent: 74, height: 1),
                 itemBuilder: (_, i) {
                   final r = _results[i].$2;
-                  final current = r.origin == widget.book.origin;
-                  final isAidoku = r.origin.startsWith(aidokuOriginPrefix);
-                  final sub = r.lastChapter.isNotEmpty
-                      ? tr('最新：${r.lastChapter}')
-                      : [if (isAidoku) 'Aidoku', if (r.author.isNotEmpty) r.author].join(' · ');
-                  return ListTile(
-                    leading: Icon(
-                      current
-                          ? Icons.check_circle
-                          : (isAidoku ? Icons.extension_outlined : Icons.source_outlined),
-                      color: current ? cs.primary : cs.onSurfaceVariant,
-                    ),
-                    title: Text(r.originName),
-                    subtitle: sub.isEmpty ? null : Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis),
-                    onTap: current ? null : () => Navigator.pop(context, r),
+                  final current = r.origin == widget.book.origin &&
+                      (widget.book.bookUrl.isEmpty || r.bookUrl == widget.book.bookUrl);
+                  return ChangeSourceTile(
+                    book: r,
+                    current: current,
+                    onTap: () => Navigator.pop(context, r),
                   );
                 },
               ),
       ),
     ]);
+  }
+}
+
+/// 換源清單單列：顯示書籍封面、書名、所屬書源與作者／最新章節。
+class ChangeSourceTile extends StatelessWidget {
+  final Book book;
+  final bool current;
+  final VoidCallback? onTap;
+  const ChangeSourceTile({
+    super.key,
+    required this.book,
+    required this.current,
+    this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final isAidoku = book.origin.startsWith(aidokuOriginPrefix);
+    final sourceLabel = book.originName.trim().isNotEmpty ? book.originName.trim() : book.origin;
+    final title = book.name.trim().isNotEmpty ? book.name.trim() : sourceLabel;
+    final metaParts = <String>[
+      if (book.author.trim().isNotEmpty) book.author.trim(),
+      if (book.lastChapter.trim().isNotEmpty) tr('最新：${book.lastChapter.trim()}'),
+    ];
+    return InkWell(
+      onTap: current ? null : onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+          BookCover(book: book, width: 46, radius: 5),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(children: [
+                  Expanded(
+                    child: Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                  if (current) ...[
+                    const SizedBox(width: 6),
+                    Tag(tr('目前'), color: cs.primaryContainer),
+                  ],
+                ]),
+                const SizedBox(height: 4),
+                Row(children: [
+                  Icon(
+                    isAidoku ? Icons.extension_outlined : Icons.source_outlined,
+                    size: 14,
+                    color: cs.primary,
+                  ),
+                  const SizedBox(width: 4),
+                  Flexible(
+                    child: Text(
+                      sourceLabel,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 13, color: cs.primary, fontWeight: FontWeight.w500),
+                    ),
+                  ),
+                  if (isAidoku) ...[
+                    const SizedBox(width: 6),
+                    const Tag('Aidoku'),
+                  ],
+                ]),
+                if (metaParts.isNotEmpty) ...[
+                  const SizedBox(height: 3),
+                  Text(
+                    metaParts.join(' · '),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          if (current) ...[
+            const SizedBox(width: 8),
+            Icon(Icons.check_circle, color: cs.primary, size: 20),
+          ],
+        ]),
+      ),
+    );
   }
 }
