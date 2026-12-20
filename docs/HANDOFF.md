@@ -1,7 +1,7 @@
 # 交接文件：閱多（YueDuo）iOS 移植專案
 
 > 給接手這個專案的人或 AI（Claude、Gemini Antigravity…）。先讀完「一、二、三」再動手。
-> 最後更新：2026-12-20，正式版本 **v1.1.1（build 78）**。
+> 最後更新：2026-12-21，正式版本 **v1.1.2（build 81）**。
 
 ---
 
@@ -13,13 +13,13 @@
   - Dart 套件名：`legado_flutter`
   - WebDAV 遠端資料夾：`legado_flutter/`
 - **GitHub Repo**：<https://github.com/snowyen0909/YueDuo>，主分支 `main`，授權 **GNU GPLv3**。
-- **正式版 Tag**：`v1.0.0`、`v1.1.0`、`v1.1.1`（推 `v*` tag 會由 CI 自動從 `CHANGELOG.md` 對應 `### vX.Y.Z` 區段擷取更新說明並發布 GitHub Release 附 `yueduo.ipa`，讓 `README.md` 保持精簡）。
+- **正式版 Tag**：`v1.0.0`、`v1.1.0`、`v1.1.1`、`v1.1.2`（推 `v*` tag 會由 CI 自動從 `CHANGELOG.md` 對應 `### vX.Y.Z` 區段擷取更新說明並發布 GitHub Release 附 `yueduo.ipa`，讓 `README.md` 保持精簡）。
 - **iOS 最低部署版本**：**iOS 16.4**（由 CI `Patch Info.plist & Native Bridges` 腳本套用，配合 `flutter_onnxruntime` 16.0+ 與 `llamadart` 16.4+）。
 - **使用者環境**：無 Mac；每次推送到 `main` 由 GitHub Actions（`macos-15`）跑完 26 支 Flutter 測試＋2 支 JavaScriptCore 測試後編譯未簽章 `yueduo-ipa`，使用者再以 Sideloadly 安裝至 iPhone／iPad 實機測試。
 
 ---
 
-## 二、自接手（v0.24.1）至 v1.1.1 完整變更清單
+## 二、自接手（v0.24.1）至 v1.1.2 完整變更清單
 
 ### 階段 A：v0.24.2 ～ v1.0.0（核心閱讀、音視訊與品牌定名）
 1. **3D 仿真翻頁重做（v0.24.2）**：重寫 `shaders/page_curl.frag` 與 `lib/pages/reader/curl_pager.dart`，實作圓柱光影、雙側柔和投影、跟手連翻，以及 iPad 雙頁以中縫書脊為軸貼合翻頁。
@@ -80,6 +80,15 @@
 3. **單本漫畫固定翻頁模式（`lib/pages/manga_page.dart`）**：
    - 漫畫底部選單「翻頁」列右側新增鎖頭按鈕，固定後存入 `settings['mangaBookModes'][bookUrl]`，鎖定該本漫畫的翻頁模式與方向、不影響全域、換源自動延續、解鎖回到全域並保留目前頁碼。
 
+### 階段 D：v1.1.2-beta.1 ～ v1.1.2 正式版（換源改版、未刪減章節替換／插入與 ZIP 完整備份）
+1. **換源清單介面改版（`lib/pages/change_source_sheet.dart`）**：
+   - 新增 `ChangeSourceTile`，顯示書籍封面（相容 Legado 標頭與 Aidoku `AidokuNetImage`）、書名、來源書源名稱（含 Aidoku 標記與目前狀態）、作者與最新章節；同書源比對 `bookUrl` 支援切換同源不同版本。
+2. **未刪減章節替換與插入目錄（`lib/services/chapter_doc_parser.dart`、`chapter_patches.dart`、`chapter_loader.dart`、`lib/pages/chapter_patch_sheet.dart`、`book_detail_page.dart`、`reader_page.dart`、`reader_launcher.dart`）**：
+   - 內建純 Dart Word 97–2003 二進位 `.doc`（OLE2＋FIB/CLX Piece Table）、`.docx`、`.txt`／`.md`／`.rtf` 與 `.zip`（含巢狀 `.zip`、GBK 檔名修復、合章自動拆章）解析器；支援散張、多選、整包 ZIP 匯入與貼上正文。
+   - 支援中文／阿拉伯章號比對、同章衝突防呆二選一、番外與超出目錄章節直接插入書本目錄一起閱讀與 TTS 聽書；獨立存於 `chapter_patches/`，清除快取、重載目錄與換源皆不遺失；閱讀頁上方提供一鍵「未刪減／原版」切換對照。
+3. **完整備份與 WebDAV 改用 `.zip`（`lib/services/backup.dart`、`webdav.dart`、`settings_page.dart`）**：
+   - 完整備份、自動備份與 WebDAV 同步改以 `.zip` 壓縮封裝 `backup.json` 與全部 `chapter_patches/**`；還原依魔術數自動相容 `.zip` 與舊版 `.json`（WebDAV 優先讀 `backup.zip`，404 自動退回 `backup.json`）。
+
 ---
 
 ## 三、合作默契與硬性規範（接手請務必維持）
@@ -101,9 +110,11 @@
    - 網址含未編碼中文（如 `?source=番茄`）會讓 Swift `URL(string:)` 回傳 `nil` 導致整片空白，務必一律經由 `safeWebUri(...)` 編碼。
 3. **HTML5 實體破壞 URL 參數**：
    - 切勿用 `html_parser.parseFragment` 對 URL 屬性反跳脫，HTML5 會把 `&para`／`&para_index` 誤轉成 `¶`（U+00B6）；一律用單次 `_unescapeAttr`。
-4. **首頁 Widget 測試與免責協議**：
+4. **`file_picker` v11 API 與 iOS 選檔**：
+   - 專案使用 `file_picker: ^11.0.3`，一律呼叫靜態方法 `FilePicker.pickFiles(...)`／`FilePicker.saveFile(...)`（沒有 `FilePicker.platform`）；在 iOS 選取 `.doc` 等非標準副檔名時請使用 `FileType.any`。
+5. **首頁 Widget 測試與免責協議**：
    - `MyApp()` 首次啟動會先進入 `DisclaimerPage(blocking: true)`；需要直接進 `HomePage` 的 widget 測試請在 `SharedPreferences.setMockInitialValues` 預填 `'settings': '{"disclaimerAcceptedVersion":"v1.0"}'`。
-5. **專案界線**：
+6. **專案界線**：
    - 絕不將使用者測試帳密寫入檔案或 repo；不擴充 Edge TTS 驗證繞過；不移植專有授權語音包；不繞過地區封鎖；不複製反編譯程式碼；成人書源不放進 repo 測試資料；不用 `git reset --hard`。
 
 ---
@@ -114,7 +125,8 @@
 |---|---|
 | 入口與版本 | `lib/main.dart`, `lib/version.dart`, `lib/store.dart` |
 | 規則引擎與網路 | `lib/engine/analyze_rule.dart`, `analyze_url.dart`, `js_engine.dart`, `web_book.dart`, `cookie_store.dart`, `kv_store.dart`, `native_client.dart` |
-| 小說閱讀與段評 | `lib/pages/reader/reader_page.dart`, `paginator.dart`, `curl_pager.dart`, `shaders/page_curl.frag`, `lib/services/para_comments.dart`, `lib/pages/browser_page.dart` |
+| 小說閱讀與段評 | `lib/pages/reader/reader_page.dart`, `paginator.dart`, `curl_pager.dart`, `shaders/page_curl.frag`, `lib/services/chapter_loader.dart`, `para_comments.dart`, `lib/pages/browser_page.dart` |
+| 章節替換與插入 | `lib/services/chapter_doc_parser.dart`, `chapter_patches.dart`, `lib/pages/chapter_patch_sheet.dart`, `book_detail_page.dart`, `reader_launcher.dart` |
 | 漫畫、翻譯與 PDF | `lib/pages/manga_page.dart`, `pdf_page.dart`, `manga_translate_settings_page.dart`, `lib/services/manga_translator.dart`, `local_manga_models.dart`, `pdf_manga.dart`, `lib/ui/translated_manga_overlay.dart`, `ios_assets/MangaOcrBridge.swift`, `ios_assets/PdfRenderBridge.swift` |
 | 朗讀、有聲與影視 | `lib/tts/read_aloud.dart`, `reader_speaker.dart`, `lib/services/audio_proxy.dart`, `lib/pages/audio_page.dart`, `video_page.dart`, `listen_page.dart` |
 | Aidoku 相容層 | `lib/aidoku/wasm.dart`, `runtime.dart`, `aidoku_manager.dart`, `image_provider.dart`, `canvas_draw.dart`, `postcard.dart` |
