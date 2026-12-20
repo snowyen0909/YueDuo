@@ -1,7 +1,7 @@
 # 交接文件：閱多（YueDuo）iOS 移植專案
 
 > 給接手這個專案的人或 AI（Claude、Gemini Antigravity…）。先讀完「一、二、三」再動手。
-> 最後更新：2026-12-19，正式版本 **v1.1.0（build 73）**。
+> 最後更新：2026-12-20，正式版本 **v1.1.1（build 78）**。
 
 ---
 
@@ -13,13 +13,13 @@
   - Dart 套件名：`legado_flutter`
   - WebDAV 遠端資料夾：`legado_flutter/`
 - **GitHub Repo**：<https://github.com/snowyen0909/YueDuo>，主分支 `main`，授權 **GNU GPLv3**。
-- **正式版 Tag**：`v1.0.0`、`v1.1.0`（推 `v*` tag 會由 CI 自動從 `CHANGELOG.md` 對應 `### vX.Y.Z` 區段擷取更新說明並發布 GitHub Release 附 `yueduo.ipa`，讓 `README.md` 保持精簡）。
+- **正式版 Tag**：`v1.0.0`、`v1.1.0`、`v1.1.1`（推 `v*` tag 會由 CI 自動從 `CHANGELOG.md` 對應 `### vX.Y.Z` 區段擷取更新說明並發布 GitHub Release 附 `yueduo.ipa`，讓 `README.md` 保持精簡）。
 - **iOS 最低部署版本**：**iOS 16.4**（由 CI `Patch Info.plist & Native Bridges` 腳本套用，配合 `flutter_onnxruntime` 16.0+ 與 `llamadart` 16.4+）。
 - **使用者環境**：無 Mac；每次推送到 `main` 由 GitHub Actions（`macos-15`）跑完 26 支 Flutter 測試＋2 支 JavaScriptCore 測試後編譯未簽章 `yueduo-ipa`，使用者再以 Sideloadly 安裝至 iPhone／iPad 實機測試。
 
 ---
 
-## 二、自接手（v0.24.1）至 v1.1.0 完整變更清單
+## 二、自接手（v0.24.1）至 v1.1.1 完整變更清單
 
 ### 階段 A：v0.24.2 ～ v1.0.0（核心閱讀、音視訊與品牌定名）
 1. **3D 仿真翻頁重做（v0.24.2）**：重寫 `shaders/page_curl.frag` 與 `lib/pages/reader/curl_pager.dart`，實作圓柱光影、雙側柔和投影、跟手連翻，以及 iPad 雙頁以中縫書脊為軸貼合翻頁。
@@ -70,6 +70,16 @@
    - 修復小說閱讀器在滑動／覆蓋／仿真／上下捲動間切換翻頁模式跳回章首的問題，完整保留目前段落與頁碼位置。
    - 快取 `MyApp` 主題並停止同章翻頁觸發全域重繪與自動備份、自動備份改為 12 秒合併＋背景 Isolate `compute` 編碼、「發現」頁延至首幀後執行書源腳本，大幅改善退出閱讀與切換分頁的卡頓。
 
+### 階段 C：v1.1.1-beta.1 ～ v1.1.1 正式版（Aidoku 換源、段首縮排、漫畫單本鎖定翻頁）
+1. **Aidoku 換源與拷貝漫畫修復（`lib/aidoku/selector.dart`、`lib/pages/change_source_sheet.dart`、`lib/pages/reader_launcher.dart`、`lib/pages/book_detail_page.dart`）**：
+   - `selector.dart` 補齊 SwiftSoup `[*]`（具備任意屬性）語法，解決拷貝漫畫載入目錄報 `No element found for selector: script:not([*])`。
+   - 換源清單納入已啟用的 Aidoku 書源，加上繁簡轉換查詢備援與 `changeSourceMatchScore` 模糊比對；章節匹配新增支援「話／话」；換源後自動清除詳情頁殘留錯誤橫幅。
+2. **小說段首縮排兩格（`lib/pages/reader/paginator.dart`、`lib/pages/reader/reader_page.dart`）**：
+   - 以 `WidgetSpan` 繪製兩字元寬縮排，並以 `leadingIndentLength` 去除段落既有開頭空格／全形空格，避免原本已空兩格的段落變成四格，同時維持 TTS 字元偏移與乾淨複製。
+   - 「設定 → 字體與間距」提供「全域段首縮排兩格」（`globalParaIndent`）與「本書段首縮排兩格」（`bookParaIndentMap` 單本覆寫），經由 `resolveBookParaIndent` 統一解析。
+3. **單本漫畫固定翻頁模式（`lib/pages/manga_page.dart`）**：
+   - 漫畫底部選單「翻頁」列右側新增鎖頭按鈕，固定後存入 `settings['mangaBookModes'][bookUrl]`，鎖定該本漫畫的翻頁模式與方向、不影響全域、換源自動延續、解鎖回到全域並保留目前頁碼。
+
 ---
 
 ## 三、合作默契與硬性規範（接手請務必維持）
@@ -79,7 +89,7 @@
 - 說明文字越少越好，走乾淨的 iOS 設定分組風格。
 - **發版規則**：
   - **測試版（beta）**：只推 `main`、**不打 `v*` tag**、**不在 `README.md` 新增測試版更新紀錄**；`pubspec.yaml` 的 `version` 維持純數字 `x.y.z+N`，測試版號（如 `1.1.0-beta.8`）只寫在 `lib/version.dart`。
-  - **正式版**：同步更新 `lib/version.dart`、`pubspec.yaml`、`README.md` 的 `### vX.Y.Z` 正式版更新紀錄，推上 `main` 後再推 `vX.Y.Z` tag 觸發自動 GitHub Release。
+  - **正式版**：同步更新 `lib/version.dart`、`pubspec.yaml`、`CHANGELOG.md` 的 `### vX.Y.Z` 正式版更新紀錄與 `docs/HANDOFF.md`，推上 `main` 後再推 `vX.Y.Z` tag 觸發自動 GitHub Release。
   - 每次推送前先 `git fetch origin main` 再 `git rebase FETCH_HEAD`。
 
 ### 不可踩的技術地雷（實機驗證過的教訓）
