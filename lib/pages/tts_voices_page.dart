@@ -292,24 +292,6 @@ class _TtsVoicesPageState extends State<TtsVoicesPage> {
                   await ReadAloud.instance.applyAudioMix();
                 },
               ),
-              SwitchListTile(
-                title: const Text('多角色朗讀'),
-                subtitle: const Text('依角色與 AI 導演切換聲音'),
-                value: store.getB('ttsRoleMode'),
-                onChanged: (v) async {
-                  await store.set('ttsRoleMode', v);
-                  await ReadAloud.instance.refreshEngine();
-                },
-              ),
-              SwitchListTile(
-                title: const Text('情緒演繹'),
-                subtitle: const Text('依台詞語氣調整風格、表演指示與語調'),
-                value: store.getB('ttsEmotionMode'),
-                onChanged: (v) async {
-                  await store.set('ttsEmotionMode', v);
-                  await ReadAloud.instance.refreshEngine();
-                },
-              ),
             ]),
             const SectionTitle('使用中的聲音'),
             GroupCard(children: [
@@ -457,6 +439,29 @@ class _TtsVoicesPageState extends State<TtsVoicesPage> {
                 title: const Text('讀音替換'),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const PronunciationPage())),
+              ),
+            ]),
+            const SectionTitle('說書演繹'),
+            GroupCard(children: [
+              SwitchListTile(
+                secondary: const Icon(Icons.theater_comedy_outlined),
+                title: const Text('多角色朗讀'),
+                subtitle: const Text('依角色與 AI 導演切換聲音'),
+                value: store.getB('ttsRoleMode'),
+                onChanged: (v) async {
+                  await store.set('ttsRoleMode', v);
+                  await ReadAloud.instance.refreshEngine();
+                },
+              ),
+              SwitchListTile(
+                secondary: const Icon(Icons.mood_outlined),
+                title: const Text('情緒演繹'),
+                subtitle: const Text('依台詞語氣調整風格、表演指示與語調'),
+                value: store.getB('ttsEmotionMode'),
+                onChanged: (v) async {
+                  await store.set('ttsEmotionMode', v);
+                  await ReadAloud.instance.refreshEngine();
+                },
               ),
             ]),
           ]);
