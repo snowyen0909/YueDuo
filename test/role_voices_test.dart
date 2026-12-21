@@ -142,8 +142,8 @@ void main() {
       var calls = 0;
       AiDialogueCastService.client = MockClient((_) async {
         calls++;
-        return http.Response(
-          jsonEncode({
+        return http.Response.bytes(
+          utf8.encode(jsonEncode({
             'choices': [
               {
                 'message': {
@@ -160,8 +160,9 @@ void main() {
                 },
               },
             ],
-          }),
+          })),
           200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
         );
       });
 
