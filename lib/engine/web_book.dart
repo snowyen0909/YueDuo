@@ -1,10 +1,13 @@
 import 'dart:convert';
 
+import 'package:crypto/crypto.dart' show md5;
+
 import '../models/book.dart';
 import '../models/book_source.dart';
 import 'analyze_rule.dart';
 import 'analyze_url.dart';
 import 'js_engine.dart';
+import 'kv_store.dart';
 
 /// 對應 Legado 的 WebBook：搜尋 → 詳情 → 目錄 → 正文。
 ///
@@ -69,11 +72,24 @@ class WebBook {
   // ───────────────────────── 發現 ─────────────────────────
 
   /// 解析 exploreUrl：`分類::網址` 以換行或 && 分隔、JSON 陣列、或 JS 產生上述內容。
-  Future<List<ExploreKind>> exploreKinds() async {
+  /// 發現分類。JS 產生的分類和 Legado 一樣會快取起來，下次直接用，
+  /// 只有 [refresh]（下拉重整、書源呼叫 refreshExplore）或書源改過時才重跑腳本。
+  Future<List<ExploreKind>> exploreKinds({bool refresh = false}) async {
     var raw = source.exploreUrl.trim();
     if (raw.isEmpty) return [];
     final pieces = AnalyzeRule.splitJs(raw);
-    if (pieces != null) {
+    final cacheKey = 'exploreKinds_${source.url}';
+    final hash = md5.convert(utf8.encode(raw)).toString();
+    String? cached;
+    if (pieces != null && !refresh) {
+      try {
+        final m = jsonDecode(KvStore.instance.get(cacheKey) ?? '');
+        if (m is Map && m['h'] == hash && m['v'] is String && (m['v'] as String).isNotEmpty) cached = m['v'] as String;
+      } catch (_) {}
+    }
+    if (cached != null) {
+      raw = cached;
+    } else if (pieces != null) {
       // 讓 UI 先完成換頁或按鈕動畫繪製，再於 JS 引擎執行較重的發現腳本
       await Future<void>.delayed(Duration.zero);
       final v = await JsEngine.run(() {
@@ -86,6 +102,7 @@ class WebBook {
         return cur;
       });
       raw = v is String ? v.trim() : jsonEncode(v);
+      if (raw.isNotEmpty) KvStore.instance.put(cacheKey, jsonEncode({'h': hash, 'v': raw}));
     }
     final out = <ExploreKind>[];
     if (raw.startsWith('[')) {

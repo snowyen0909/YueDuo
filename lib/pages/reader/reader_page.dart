@@ -72,6 +72,13 @@ class _ReaderPageState extends State<ReaderPage> {
 
   // 分頁狀態
   List<TextPage> _pages = [];
+
+  /// 前後章的正文與排版：翻到章節交界時直接顯示那章真正的頁面，不出現過渡頁
+  final _adjText = <int, String>{};
+  final _adjPages = <int, List<TextPage>>{};
+  String _adjLayout = '';
+  Size? _pageSize;
+  ReaderStyle? _pageStyle;
   int _pi = 0;
   int _pos = 0; // 本章閱讀位置（字元）
   bool _toLast = false;
@@ -176,7 +183,7 @@ class _ReaderPageState extends State<ReaderPage> {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!mounted) return;
           _saveProgressSoon();
-          _preload(_ci);
+          _loadAdjacent(_ci);
         });
       } else {
         _open(_ci, pos: pos);
@@ -244,6 +251,40 @@ class _ReaderPageState extends State<ReaderPage> {
     // 往下一章：上一章算讀完
     if (i == _ci + 1 && (_content?.isNotEmpty ?? false)) ReadingStats.instance.chapter();
     final nextOrig = useOriginal ?? (i == _ci ? _viewOriginal : false);
+    final adjacent = (i - _ci).abs() == 1;
+    // 重新載入同一章（重整、淨化、切原版）：前後章也可能變了，重讀
+    if (i == _ci) {
+      _adjText.clear();
+      _adjPages.clear();
+    }
+    // 目前這章變成新章節的前／後一章，留著給交界頁用
+    if (adjacent && !_viewOriginal && !_loading && _error == null && _content != null) {
+      _adjText[_ci] = _content!;
+    }
+    final ready = adjacent && !refresh && !nextOrig ? _adjText[i] : null;
+    if (ready != null) {
+      // 相鄰章節已讀好：直接換，不轉圈、不重排兩次
+      setState(() {
+        _ci = i;
+        _viewOriginal = false;
+        _error = null;
+        _content = ready;
+        _pos = toLast && !_paged ? (ready.length - 1).clamp(0, ready.length) : pos;
+        _toLast = toLast;
+        _layoutKey = '';
+        _loading = false;
+      });
+      if (!_paged) {
+        if (_pos > 0) {
+          _scheduleScrollToPos(_pos);
+        } else if (_scroll.hasClients) {
+          _scroll.jumpTo(0);
+        }
+      }
+      _saveProgressSoon();
+      _loadAdjacent(i);
+      return;
+    }
     setState(() {
       _ci = i;
       _viewOriginal = nextOrig;
@@ -270,8 +311,8 @@ class _ReaderPageState extends State<ReaderPage> {
         _scroll.jumpTo(0);
       }
       _saveProgressSoon();
-      // 預先載入後面幾章（設定：預先載入章數，預設 1）
-      _preload(i);
+      // 前後章＋預先載入後面幾章（設定：預先載入章數，預設 1）
+      _loadAdjacent(i);
     } catch (e) {
       if (mounted && _ci == i) {
         setState(() {
@@ -281,6 +322,47 @@ class _ReaderPageState extends State<ReaderPage> {
         });
       }
     }
+  }
+
+  /// 讀好前一章（只讀本機）與下一章，交界頁才能直接顯示；接著照設定預先載入
+  Future<void> _loadAdjacent(int i) async {
+    // 開書動畫還在跑：等動畫結束再讀前後章、排版，不跟動畫搶畫面
+    final anim = ModalRoute.of(context)?.animation;
+    if (anim != null && anim.status != AnimationStatus.completed) {
+      await Future<void>.delayed(const Duration(milliseconds: 700));
+      if (!mounted || _ci != i) return;
+    }
+    _adjText.removeWhere((k, _) => (k - i).abs() > 1);
+    _adjPages.removeWhere((k, _) => (k - i).abs() > 1);
+    Future<void> put(int k, Future<String?> f) async {
+      try {
+        final t = await f;
+        if (t == null || !mounted || _ci != i) return;
+        if (_adjText[k] != t) _adjPages.remove(k);
+        _adjText[k] = t;
+        // 先排好版，翻到交界時就不用在手勢中途排
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _ci == i) _adjPagesOf(k);
+        });
+        setState(() {});
+      } catch (_) {}
+    }
+
+    if (i > 0 && !_adjText.containsKey(i - 1)) {
+      await put(i - 1, ChapterLoader.loadLocal(_book, _chapters, i - 1));
+    }
+    if (i + 1 < _chapters.length && !_adjText.containsKey(i + 1)) {
+      await put(i + 1, _fetch(i + 1));
+    }
+    if (mounted && _ci == i) _preload(i);
+  }
+
+  /// 前後章的排版（沒讀好回傳 null）
+  List<TextPage>? _adjPagesOf(int k) {
+    final text = _adjText[k], size = _pageSize, style = _pageStyle;
+    if (text == null || size == null || style == null || text.isEmpty) return null;
+    final p = _adjPages[k] ??= paginate(_title(k), text, size, style);
+    return p.isEmpty ? null : p;
   }
 
   /// 「預先載入」：讀到一章時，先在背景把後面幾章抓好
@@ -644,6 +726,14 @@ class _ReaderPageState extends State<ReaderPage> {
   }
 
   void _relayout(Size size, ReaderStyle style) {
+    _pageSize = size;
+    _pageStyle = style;
+    final adjKey = '$_spread|${size.width.round()}x${size.height.round()}|${style.fontSize}|${style.lineHeight}|'
+        '${style.paraSpacing}|${style.fontFamily}|${style.paraIndent}';
+    if (adjKey != _adjLayout) {
+      _adjLayout = adjKey;
+      _adjPages.clear();
+    }
     final key =
         '$_ci|$_mode|$_spread|${size.width.round()}x${size.height.round()}|${style.fontSize}|${style.lineHeight}|'
         '${style.paraSpacing}|${style.fontFamily}|${style.paraIndent}|${_content.hashCode}';
@@ -785,15 +875,12 @@ class _ReaderPageState extends State<ReaderPage> {
               final count = _itemCount;
               Widget itemAt(int i) {
                 if (i == 0 || i == count - 1) {
-                  return Container(
-                    color: bg,
-                    alignment: Alignment.center,
-                    child: Text(
-                        i == 0
-                            ? (_ci > 0 ? '上一章' : '已經是第一章')
-                            : (_ci + 1 < _chapters.length ? '下一章' : '已經是最後一章'),
-                        style: TextStyle(color: fg.withValues(alpha: 0.5))),
-                  );
+                  // 章節交界：直接顯示上一章最後一頁／下一章第一頁
+                  final k = i == 0 ? _ci - 1 : _ci + 1;
+                  final adj = _adjPagesOf(k);
+                  if (adj == null) return ColoredBox(color: bg);
+                  final first = i == 0 ? ((adj.length - 1) ~/ _spread) * _spread : 0;
+                  return _pageFrame(first, bg, fg, pad, top, bottom, style, gutter, chapter: k, pagesOf: adj);
                 }
                 final p = (i - 1) * _spread;
                 return _pageFrame(p, bg, fg, pad, top, bottom, style, gutter);
@@ -1036,16 +1123,20 @@ class _ReaderPageState extends State<ReaderPage> {
   }
 
   /// 一個畫面：頁首章名、一頁（或並排兩頁）、頁尾時間與頁碼
-  Widget _pageFrame(int index, Color bg, Color fg, double pad, double top, double bottom, ReaderStyle style, double gutter) {
+  Widget _pageFrame(int index, Color bg, Color fg, double pad, double top, double bottom, ReaderStyle style, double gutter,
+      {int? chapter, List<TextPage>? pagesOf}) {
+    final ci = chapter ?? _ci;
+    final pages = pagesOf ?? _pages;
+    final current = pagesOf == null;
     final dim = TextStyle(fontSize: 11.5, color: fg.withValues(alpha: 0.45));
-    final lastShown = (index + _spread - 1).clamp(0, _pages.length - 1);
-    final pct = _chapters.isEmpty ? 0 : ((_ci + (lastShown + 1) / _pages.length) / _chapters.length * 100);
-    Widget page(int i) => i < _pages.length
+    final lastShown = (index + _spread - 1).clamp(0, pages.length - 1);
+    final pct = _chapters.isEmpty ? 0 : ((ci + (lastShown + 1) / pages.length) / _chapters.length * 100);
+    Widget page(int i) => i < pages.length
         ? ClipRect(
             child: PageView2(
-                page: _pages[i],
+                page: pages[i],
                 style: style,
-                highlight: _speaking ? _hl : null,
+                highlight: _speaking && current ? _hl : null,
                 highlightColor: _hlColor,
                 image: _imageOf,
                 onCommentPointerDown: () => _touchingComment = true,
@@ -1062,7 +1153,7 @@ class _ReaderPageState extends State<ReaderPage> {
             alignment: Alignment.bottomLeft,
             child: Padding(
               padding: const EdgeInsets.only(bottom: 10),
-              child: Text(_title(_ci), style: dim, maxLines: 1, overflow: TextOverflow.ellipsis),
+              child: Text(_title(ci), style: dim, maxLines: 1, overflow: TextOverflow.ellipsis),
             ),
           ),
         ),
@@ -1087,7 +1178,7 @@ class _ReaderPageState extends State<ReaderPage> {
               child: Row(children: [
                 Text(TimeOfDay.now().format(context), style: dim),
                 const Spacer(),
-                Text('$pageNo/${_pages.length}    ${pct.toStringAsFixed(1)}%', style: dim),
+                Text('$pageNo/${pages.length}    ${pct.toStringAsFixed(1)}%', style: dim),
               ]),
             ),
           ),
