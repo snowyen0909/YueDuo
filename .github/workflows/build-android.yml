@@ -37,6 +37,7 @@ jobs:
           gradle = 'android/app/build.gradle.kts'
           g = open(gradle, encoding='utf-8').read()
           g = re.sub(r'minSdk\s*=\s*flutter\.minSdkVersion', 'minSdk = 24', g)
+          g = re.sub(r'compileSdk\s*=\s*flutter\.compileSdkVersion', 'compileSdk = 37', g)
           g = re.sub(r'ndkVersion\s*=\s*flutter\.ndkVersion', 'ndkVersion = "27.0.12077973"', g)
           if 'isCoreLibraryDesugaringEnabled' not in g:
               g = g.replace('compileOptions {', 'compileOptions {\n        isCoreLibraryDesugaringEnabled = true', 1)
