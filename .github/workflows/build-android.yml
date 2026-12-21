@@ -104,6 +104,8 @@ jobs:
         run: |
           find "$HOME/.pub-cache/hosted" -path '*/android/build.gradle*' -type f | while read f; do
             sed -i "s/proguard-android.txt/proguard-android-optimize.txt/g" "$f"
+            # 專案未啟用內建 Kotlin，讓只在舊 AGP 套用 Kotlin 外掛的套件（file_picker）照樣編譯 Kotlin
+            sed -i -E "s/^def isAgp9OrAbove = .*/def isAgp9OrAbove = false/" "$f"
           done
 
       - name: Build APK
