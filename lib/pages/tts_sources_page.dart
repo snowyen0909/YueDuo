@@ -6,6 +6,7 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:path_provider/path_provider.dart';
 
 import '../engine/analyze_url.dart';
 import '../store.dart';
@@ -15,8 +16,10 @@ import '../tts/pronunciation.dart';
 import '../tts/read_aloud.dart';
 import '../tts/reader_speaker.dart';
 import '../tts/system_voices.dart';
+import '../tts/tts_delivery.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+import 'login_page.dart';
 
 const _sample = '天色漸暗，街燈一盞一盞亮起來。他翻開書，紙頁發出細微的聲響。';
 
@@ -257,14 +260,16 @@ class _HttpTtsPageState extends State<HttpTtsPage> {
                 secondary: PopupMenuButton<String>(
                   onSelected: (v) async {
                     if (v == 'play') await previewVoice(context, 'http:${s.id}');
+                    if (v == 'login') await openLogin(context, s.asSource);
                     if (v == 'del') {
                       store.remove(s.id);
                       if (current == 'http:${s.id}') await _useVoice('');
                     }
                   },
-                  itemBuilder: (_) => const [
-                    PopupMenuItem(value: 'play', child: Text('試聽')),
-                    PopupMenuItem(value: 'del', child: Text('刪除')),
+                  itemBuilder: (_) => [
+                    const PopupMenuItem(value: 'play', child: Text('試聽')),
+                    if (s.hasLogin) const PopupMenuItem(value: 'login', child: Text('登入／參數設定')),
+                    const PopupMenuItem(value: 'del', child: Text('刪除')),
                   ],
                 ),
               ),
@@ -311,22 +316,168 @@ class _CloudTtsPageState extends State<CloudTtsPage> {
     if (v != null) await store.set(key, v);
   }
 
+  Future<void> _editClonedVoice([ClonedVoiceProfile? existing]) async {
+    final idCtrl = TextEditingController(text: existing?.id ?? '');
+    final labelCtrl = TextEditingController(text: existing?.label ?? '');
+    final refTextCtrl = TextEditingController(text: existing?.refText ?? '');
+    var gender = existing?.gender ?? TtsVoiceGender.unknown;
+    var age = existing?.age ?? TtsVoiceAge.unknown;
+    var refPath = existing?.refAudioPath ?? '';
+
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (d) => StatefulBuilder(
+        builder: (d, setD) => AlertDialog(
+          title: Text(existing == null ? '新增克隆聲音' : '編輯克隆聲音'),
+          content: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              TextField(
+                controller: idCtrl,
+                decoration: const InputDecoration(labelText: '聲音名稱 / Voice ID', hintText: '例如：my_clone_1 或伺服器角色名'),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: labelCtrl,
+                decoration: const InputDecoration(labelText: '顯示別名（可選）', hintText: '例如：低沉男主'),
+              ),
+              const SizedBox(height: 12),
+              Row(children: [
+                const Text('性別', style: TextStyle(fontSize: 13)),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: SegmentedButton<TtsVoiceGender>(
+                    showSelectedIcon: false,
+                    style: const ButtonStyle(visualDensity: VisualDensity.compact),
+                    segments: const [
+                      ButtonSegment(value: TtsVoiceGender.unknown, label: Text('不限')),
+                      ButtonSegment(value: TtsVoiceGender.female, label: Text('女')),
+                      ButtonSegment(value: TtsVoiceGender.male, label: Text('男')),
+                    ],
+                    selected: {gender},
+                    onSelectionChanged: (v) => setD(() => gender = v.first),
+                  ),
+                ),
+              ]),
+              const SizedBox(height: 8),
+              Wrap(spacing: 6, runSpacing: 4, children: [
+                for (final a in TtsVoiceAge.values)
+                  ChoiceChip(
+                    label: Text(a == TtsVoiceAge.unknown ? '年齡不限' : a.label),
+                    selected: age == a,
+                    onSelected: (_) => setD(() => age = a),
+                  ),
+              ]),
+              const SizedBox(height: 10),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                leading: const Icon(Icons.graphic_eq_outlined, size: 20),
+                title: Text(refPath.isEmpty ? '附帶參考音檔（可選，零樣本克隆用）' : refPath.split('/').last),
+                subtitle: const Text('3–15 秒清晰人聲 wav / mp3 / m4a'),
+                trailing: refPath.isEmpty
+                    ? TextButton(
+                        onPressed: () async {
+                          final r = await FilePicker.pickFiles(type: FileType.any, withData: true);
+                          final f = r?.files.firstOrNull;
+                          if (f == null) return;
+                          final bytes = f.bytes ?? (f.path != null ? await File(f.path!).readAsBytes() : null);
+                          if (bytes == null || bytes.isEmpty) return;
+                          final dir = Directory('${(await getApplicationSupportDirectory()).path}/cloned_refs');
+                          await dir.create(recursive: true);
+                          final safeName = f.name.replaceAll(RegExp(r'[^\w.\-\u4e00-\u9fff]'), '_');
+                          final dest = File('${dir.path}/${DateTime.now().millisecondsSinceEpoch}_$safeName');
+                          await dest.writeAsBytes(bytes);
+                          setD(() => refPath = dest.path);
+                        },
+                        child: const Text('選檔'),
+                      )
+                    : IconButton(icon: const Icon(Icons.close, size: 18), onPressed: () => setD(() => refPath = '')),
+              ),
+              if (refPath.isNotEmpty)
+                TextField(
+                  controller: refTextCtrl,
+                  maxLines: 2,
+                  decoration: const InputDecoration(labelText: '參考音檔說的文字（可選）'),
+                ),
+            ]),
+          ),
+          actions: [
+            if (existing != null)
+              TextButton(
+                onPressed: () async {
+                  final list = CloudTts.clonedVoices.where((p) => p.id != existing.id).toList();
+                  await CloudTts.saveClonedVoices(list);
+                  if (d.mounted) Navigator.pop(d, false);
+                },
+                child: const Text('刪除'),
+              ),
+            TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('取消')),
+            FilledButton(
+              onPressed: () {
+                if (idCtrl.text.trim().isEmpty) return;
+                Navigator.pop(d, true);
+              },
+              child: const Text('儲存'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (saved == true) {
+      final profile = ClonedVoiceProfile(
+        id: idCtrl.text.trim(),
+        label: labelCtrl.text.trim(),
+        gender: gender,
+        age: age,
+        refAudioPath: refPath,
+        refText: refTextCtrl.text.trim(),
+      );
+      final list = [...CloudTts.clonedVoices];
+      final i = list.indexWhere((p) => p.id == (existing?.id ?? profile.id));
+      if (i >= 0) {
+        list[i] = profile;
+      } else {
+        list.add(profile);
+      }
+      await CloudTts.saveClonedVoices(list);
+    }
+    idCtrl.dispose();
+    labelCtrl.dispose();
+    refTextCtrl.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     return Scaffold(
-      appBar: AppBar(title: Text(_mimo ? '小米 MiMo 語音' : 'OpenAI 相容語音')),
+      appBar: AppBar(title: Text(_mimo ? '小米 MiMo 語音' : 'OpenAI 相容／聲音克隆')),
       body: ListenableBuilder(
         listenable: store,
         builder: (_, __) {
           final current = store.getS('ttsVoice');
           final ok = CloudTts.configured(widget.service);
-          final voices = [
+          final cloned = _mimo ? const <ClonedVoiceProfile>[] : CloudTts.clonedVoices;
+          final builtin = [
             for (final v in _mimo ? CloudTts.mimoVoices : CloudTts.openaiVoices) (v.id, v.name),
-            if (!_mimo) for (final v in CloudTts.customVoices) (v, '$v・自訂'),
           ];
-          String show(String k, String empty) => store.getS(k).isEmpty ? empty : store.getS(k);
           return ListView(padding: const EdgeInsets.only(bottom: 40), children: [
+            if (!_mimo) ...[
+              const SectionTitle('快速範本'),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Wrap(spacing: 8, runSpacing: 6, children: [
+                  for (final p in CloudTts.presets)
+                    ActionChip(
+                      label: Text(p.label),
+                      onPressed: () async {
+                        await store.set('openaiTtsBase', p.baseUrl);
+                        await store.set('openaiTtsModel', p.model);
+                        if (context.mounted) toast(context, '已套用「${p.label}」範本');
+                      },
+                    ),
+                ]),
+              ),
+            ],
             const SectionTitle('連線'),
             GroupCard(children: [
               ListTile(
@@ -340,28 +491,58 @@ class _CloudTtsPageState extends State<CloudTtsPage> {
                 subtitle: Text(CloudTts.key(widget.service).isEmpty ? (_mimo ? '未設定' : '未設定（自架伺服器可不填）') : '已設定'),
                 onTap: () => _edit(_mimo ? 'mimoTtsKey' : 'openaiTtsKey', '金鑰', secret: true),
               ),
-              if (!_mimo) ...[
+              if (!_mimo)
                 ListTile(
                   title: const Text('模型'),
                   subtitle: Text(CloudTts.openaiModel),
                   onTap: () => _edit('openaiTtsModel', '模型', hint: CloudTts.defaultOpenAIModel),
                 ),
-                ListTile(
-                  title: const Text('自訂聲音'),
-                  subtitle: Text(show('openaiTtsCustomVoices', '自架伺服器上的聲音名稱（例如克隆的聲音），用逗號分開')),
-                  onTap: () => _edit('openaiTtsCustomVoices', '自訂聲音', hint: '例如：my_voice, 小明', multi: true),
-                ),
-              ],
             ]),
-            if (!_mimo)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 4, 20, 0),
-                child: Text('支援任何 OpenAI 相容的 /audio/speech 端點，包含自架的聲音克隆服務。',
-                    style: TextStyle(fontSize: 12.5, color: cs.onSurfaceVariant)),
+            if (!_mimo) ...[
+              SectionTitle(
+                '自訂／克隆聲音',
+                trailing: TextButton.icon(
+                  icon: const Icon(Icons.add, size: 18),
+                  label: const Text('新增'),
+                  onPressed: () => _editClonedVoice(),
+                ),
               ),
-            const SectionTitle('聲音'),
+              GroupCard(children: [
+                if (cloned.isEmpty)
+                  ListTile(
+                    title: const Text('尚未新增克隆聲音'),
+                    subtitle: Text('可填入 CosyVoice / GPT-SoVITS / IndexTTS 音色名，或附帶 3–15 秒參考音檔',
+                        style: TextStyle(color: cs.onSurfaceVariant, fontSize: 12.5)),
+                    onTap: () => _editClonedVoice(),
+                  ),
+                for (final p in cloned)
+                  RadioListTile<String>(
+                    value: '$_prefix${p.id}',
+                    groupValue: current,
+                    onChanged: ok ? (_) => _useVoice('$_prefix${p.id}') : null,
+                    title: Text(p.displayName),
+                    subtitle: Text([
+                      if (p.label.isNotEmpty) p.id,
+                      if (p.gender != TtsVoiceGender.unknown) p.gender.label,
+                      if (p.age != TtsVoiceAge.unknown) p.age.label,
+                      if (p.refAudioPath.isNotEmpty) '含參考音檔',
+                    ].join(' · ')),
+                    secondary: Row(mainAxisSize: MainAxisSize.min, children: [
+                      IconButton(
+                        icon: const Icon(Icons.edit_outlined, size: 20),
+                        onPressed: () => _editClonedVoice(p),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.play_arrow),
+                        onPressed: ok ? () => previewVoice(context, '$_prefix${p.id}') : null,
+                      ),
+                    ]),
+                  ),
+              ]),
+            ],
+            const SectionTitle('內建聲音'),
             GroupCard(children: [
-              for (final (id, name) in voices)
+              for (final (id, name) in builtin)
                 RadioListTile<String>(
                   value: '$_prefix$id',
                   groupValue: current,

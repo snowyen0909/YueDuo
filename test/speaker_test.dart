@@ -10,6 +10,7 @@ import 'package:legado_flutter/pages/audio_page.dart';
 import 'package:legado_flutter/store.dart';
 import 'package:legado_flutter/tts/azure_tts.dart';
 import 'package:legado_flutter/tts/reader_speaker.dart';
+import 'package:legado_flutter/tts/tts_delivery.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:plugin_platform_interface/plugin_platform_interface.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -59,7 +60,8 @@ class _FakePlayer implements ClipPlayer {
 
 class _TextSpeaker extends ClipSpeaker {
   @override
-  Future<(Uint8List, String)> makeClip(String text, double speed, double pitch) async => (Uint8List.fromList(utf8.encode(text)), 'txt');
+  Future<(Uint8List, String)> makeClip(String text, double speed, double pitch, {TtsDelivery? delivery}) async =>
+      (Uint8List.fromList(utf8.encode(text)), 'txt');
 }
 
 void main() {

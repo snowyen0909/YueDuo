@@ -6,9 +6,11 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:legado_flutter/engine/analyze_url.dart';
 import 'package:legado_flutter/store.dart';
+import 'package:legado_flutter/tts/azure_tts.dart';
 import 'package:legado_flutter/tts/cloud_tts.dart';
 import 'package:legado_flutter/tts/http_tts.dart';
 import 'package:legado_flutter/tts/pronunciation.dart';
+import 'package:legado_flutter/tts/tts_delivery.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 final mp3 = Uint8List.fromList([0x49, 0x44, 0x33, 3, 0, 0, 0, 0, 0, 0, 1, 2, 3]);
@@ -58,6 +60,28 @@ void main() {
       expect(j['r'], '50');
     });
 
+    test('httpTTS 注入 {{emotion}}／{{instruct}}／{{speaker}} 變數', () async {
+      String? body;
+      AnalyzeUrl.client = MockClient((r) async {
+        body = r.body;
+        return http.Response.bytes(mp3, 200);
+      });
+      final src = HttpTtsSource({
+        'name': 'clone',
+        'url': 'https://tts.example/v1,{"method":"POST","body":{"text":"{{speakText}}","emo":"{{emotion}}","ins":"{{instruct}}","sp":"{{speaker}}"}}',
+      });
+      await HttpTts.synthesize(
+        src,
+        '給我站住！',
+        1.0,
+        delivery: const TtsDelivery(emotion: TtsEmotion.angry, intensity: 3, instruct: '怒喝', speaker: '張若塵'),
+      );
+      final j = jsonDecode(body!);
+      expect(j['emo'], 'angry');
+      expect(j['ins'], '怒喝');
+      expect(j['sp'], '張若塵');
+    });
+
     test('伺服器回文字（額度用完等）會被拒絕', () async {
       AnalyzeUrl.client = MockClient((r) async => http.Response('{"error":"quota"}', 200, headers: {'content-type': 'application/json'}));
       final src = HttpTtsSource({'name': 't', 'url': 'https://tts.example/a?{{speakText}}'});
@@ -104,6 +128,47 @@ void main() {
       expect(j['model'], CloudTts.defaultOpenAIModel);
       expect(j['speed'], 1.5);
       expect(j['instructions'], CloudTts.narration);
+
+      // 帶情緒演繹與零樣本克隆參考音檔
+      final r2 = CloudTts.request(
+        CloudTtsService.openai,
+        'my_clone',
+        '小聲點！',
+        delivery: const TtsDelivery(emotion: TtsEmotion.whisper, intensity: 3, instruct: '氣音耳語', persona: '年輕女性'),
+        refAudioBase64: 'data:audio/wav;base64,UklGRg==',
+        refText: '參考台詞',
+      );
+      final j2 = jsonDecode(r2.body);
+      expect(j2['instructions'], contains('強烈低聲耳語'));
+      expect(j2['instructions'], contains('氣音耳語'));
+      expect((j2['references'] as List).single['text'], '參考台詞');
+    });
+
+    test('Azure SSML 支援情緒 style、styledegree 與 RolePlay role', () {
+      final xml = AzureTts.ssml(
+        '大膽狂徒！',
+        'zh-CN-YunxiNeural|SeniorMale',
+        1.0,
+        1.0,
+        const TtsDelivery(emotion: TtsEmotion.angry, intensity: 3),
+        const {'angry', 'sad', 'cheerful'},
+      );
+      expect(xml, contains("xmlns:mstts='http://www.w3.org/2001/mstts'"));
+      expect(xml, contains("role='SeniorMale'"));
+      expect(xml, contains("style='angry'"));
+      expect(xml, contains("styledegree='1.5'"));
+
+      // 不支援 style 時自動退回 prosody 微調
+      final fallback = AzureTts.ssml(
+        '沒事了。',
+        'zh-TW-HsiaoChenNeural',
+        1.0,
+        1.0,
+        const TtsDelivery(emotion: TtsEmotion.whisper, intensity: 2),
+        const <String>{},
+      );
+      expect(fallback, isNot(contains('mstts:express-as')));
+      expect(fallback, contains("volume='-35%'"));
     });
 
     test('MiMo：chat/completions、api-key、解出 base64 WAV', () async {

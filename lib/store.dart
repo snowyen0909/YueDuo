@@ -49,6 +49,9 @@ class AppStore extends ChangeNotifier {
     'ttsVolume': 1.0,
     'ttsMixWithOthers': false,
     'ttsRoleMode': false, // 多角色朗讀
+    'ttsAiDialogue': false, // AI 配音導演（角色與對白分析）
+    'ttsEmotionMode': true, // 情緒演繹（Azure style / OpenAI・MiMo 指令 / 語速音調微調）
+    'ttsAutoCast': true, // AI 認出新角色時自動配音
     'ttsPronunciation': '[]', // 讀音替換 [{from,to}]
     'ttsDialogueVoice': '', // 說話者不明的對話用的聲音（空＝旁白）
     'themeMode': 'system', // system / light / dark

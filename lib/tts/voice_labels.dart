@@ -21,7 +21,11 @@ String voiceDisplayName(String id) {
     return n.isEmpty ? '系統聲音' : n;
   }
   if (id.startsWith('edge:')) return find(EdgeTts.builtinVoices, id.substring(5));
-  if (id.startsWith('azure:')) return find(builtinAzureVoices, id.substring(6));
+  if (id.startsWith('azure:')) {
+    final (short, role) = AzureTts.parseVoiceRef(id.substring(6));
+    final base = find(AzureTts.cachedVoices.isNotEmpty ? AzureTts.cachedVoices : builtinAzureVoices, short);
+    return role == null ? base : '$base・${AzureRoleTraits.label(role)}';
+  }
   if (id.startsWith('http:')) return HttpTtsStore.instance.byId(id.substring(5))?.name ?? '朗讀引擎';
   if (id.startsWith('openai:')) return 'OpenAI ${CloudTts.voiceLabel(CloudTtsService.openai, id.substring(7))}';
   if (id.startsWith('mimo:')) return 'MiMo ${CloudTts.voiceLabel(CloudTtsService.mimo, id.substring(5))}';

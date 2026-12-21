@@ -16,7 +16,13 @@ import 'dart:convert';
 
 import '../engine/kv_store.dart';
 import '../store.dart';
+import 'ai_dialogue_cast.dart';
+import 'azure_tts.dart';
+import 'cloud_tts.dart';
 import 'edge_tts.dart';
+import 'http_tts.dart';
+import 'offline_voices.dart';
+import 'tts_delivery.dart';
 
 /// 一句被引號包住的對話，[speaker] 是判斷出的說話者（判斷不出來為 null）。
 class DialogueSpan {
@@ -383,43 +389,192 @@ class RoleCast {
     save(bookUrl, m);
   }
 
-  /// 這段要用的聲音；null 代表用旁白（目前的朗讀聲音）
-  static String? voiceFor(String bookUrl, String content, int start, int end) {
-    if (!enabled) return null;
-    final d = DialogueScript.spanFor(content, start, end);
-    if (d == null) return null;
-    final name = d.speaker;
+  /// 這段要用的（聲音 ID, 角色名, 表演指示）；聲音為 null 代表用旁白
+  static ({String? voice, String? speaker, TtsDelivery? delivery}) resolveSegment(
+    String bookUrl,
+    String content,
+    int start,
+    int end,
+  ) {
+    if (!enabled) return (voice: null, speaker: null, delivery: null);
+    final aiLine = AiDialogueCastService.enabled ? AiDialogueCastService.instance.lineFor(bookUrl, content, start, end) : null;
+    final aliases = AiDialogueCastService.instance.aliasMapOf(bookUrl);
+
+    String? name;
+    TtsDelivery? delivery;
+    if (aiLine != null) {
+      name = aiLine.speaker;
+      delivery = AiDialogueCastService.emotionEnabled ? aiLine.delivery : null;
+    } else {
+      final d = DialogueScript.spanFor(content, start, end);
+      if (d == null) return (voice: null, speaker: null, delivery: null);
+      name = d.speaker != null ? (aliases[d.speaker!] ?? d.speaker) : null;
+    }
+
+    String? voice;
     if (name != null) {
       final v = load(bookUrl)[name];
-      if (v != null) return v.isEmpty ? null : v;
+      if (v != null) voice = v.isEmpty ? null : v;
     }
-    final dv = dialogueVoice;
-    return dv.isEmpty ? null : dv;
+    if (voice == null) {
+      final dv = dialogueVoice;
+      voice = dv.isEmpty ? null : dv;
+    }
+    return (voice: voice, speaker: name, delivery: delivery);
   }
 
-  /// 自動配音候選：內建 Edge 中文神經語音（知道性別）
+  /// 這段要用的聲音；null 代表用旁白（目前的朗讀聲音）
+  static String? voiceFor(String bookUrl, String content, int start, int end) =>
+      resolveSegment(bookUrl, content, start, end).voice;
+
+  /// 從匯入朗讀引擎名稱推斷性別與年齡（移植自 Yuedu-reader TTSAutoCast.traits）
+  static (TtsVoiceGender, TtsVoiceAge) traitsOfName(String name) {
+    final lower = name.toLowerCase();
+    final gender = (lower.contains('女') || lower.contains('female') || lower.contains('woman') || lower.contains('girl'))
+        ? TtsVoiceGender.female
+        : ((lower.contains('男') || lower.contains('male') || lower.contains('man') || lower.contains('boy'))
+            ? TtsVoiceGender.male
+            : TtsVoiceGender.unknown);
+    final age = ['童', '孩', '娃', 'child', 'kid', 'boy', 'girl'].any(lower.contains)
+        ? TtsVoiceAge.child
+        : (['老', '爺', '爷', '奶', '婆', 'elder', 'old'].any(lower.contains)
+            ? TtsVoiceAge.elder
+            : (['少女', '少年', '青年', '年輕', '年轻', 'young'].any(lower.contains)
+                ? TtsVoiceAge.young
+                : TtsVoiceAge.unknown));
+    return (gender, age);
+  }
+
+  /// 依目前主引擎家族建構自動配音候選池：(voiceId, gender, age)
+  static List<(String, TtsVoiceGender, TtsVoiceAge)> candidatePool({String? narratorOverride}) {
+    final narrator = narratorOverride ?? AppStore.instance.getS('ttsVoice');
+    if (narrator.startsWith('azure:')) {
+      final voices = AzureTts.cachedVoices.isNotEmpty ? AzureTts.cachedVoices : builtinAzureVoices;
+      final out = <(String, TtsVoiceGender, TtsVoiceAge)>[
+        for (final v in voices) ('azure:${v.shortName}', TtsVoiceGender.parse(v.gender), TtsVoiceAge.unknown),
+      ];
+      // Azure RolePlay 角色扮演（孩童／年長等）排在純聲音之後
+      for (final v in voices) {
+        for (final role in v.roles) {
+          final (g, a) = AzureRoleTraits.traits(role);
+          if (g == TtsVoiceGender.unknown) continue;
+          out.add(('azure:${v.shortName}|$role', g, a));
+        }
+      }
+      return out;
+    }
+    if (narrator.startsWith('openai:')) {
+      return [
+        // 優先分配使用者自訂的克隆聲音
+        for (final p in CloudTts.clonedVoices) ('openai:${p.id}', p.gender, p.age),
+        for (final v in CloudTts.openaiVoices) ('openai:${v.id}', v.voiceGender, v.age),
+      ];
+    }
+    if (narrator.startsWith('mimo:')) {
+      return [
+        for (final v in CloudTts.mimoVoices) ('mimo:${v.id}', v.voiceGender, v.age),
+      ];
+    }
+    if (narrator.startsWith('http:')) {
+      return [
+        for (final s in HttpTtsStore.instance.sources)
+          (() {
+            final (g, a) = traitsOfName(s.name);
+            return ('http:${s.id}', g, a);
+          })(),
+      ];
+    }
+    // 離線多說話人模型
+    if (narrator.isNotEmpty && !narrator.startsWith('edge:') && !narrator.startsWith('sys:')) {
+      final hash = narrator.lastIndexOf('#');
+      final vid = hash > 0 ? narrator.substring(0, hash) : narrator;
+      final v = OfflineVoiceManager.instance.byId(vid);
+      if (v != null && v.numSpeakers > 1) {
+        return [
+          for (var i = 0; i < v.numSpeakers.clamp(1, 16); i++) ('${v.id}#$i', TtsVoiceGender.unknown, TtsVoiceAge.unknown),
+        ];
+      }
+    }
+    // 預設（Edge 或系統語音）：使用內建 Edge 中文神經語音
+    return [
+      for (final v in EdgeTts.builtinVoices) ('edge:${v.shortName}', TtsVoiceGender.parse(v.gender), TtsVoiceAge.unknown),
+    ];
+  }
+
+  /// 舊測試與呼叫端相容的候選清單
   static List<(String, String, String)> candidates() => [
         for (final v in EdgeTts.builtinVoices) ('edge:${v.shortName}', v.localName, v.gender),
       ];
 
-  /// 幫本章還沒配音的角色挑聲音：台詞多的先挑、同性別裡用得最少的優先；
-  /// 看不出性別的不配（維持旁白），也不會把旁白的聲音分出去。
-  static Map<String, String> autoAssign(String bookUrl, String content) {
+  /// 智慧自動配音（完整移植 TTSAutoCast）：
+  /// 依角色台詞數由多到少排序，結合 AI 角色名冊的性別與年齡（若無則退回啟發式性別判斷），
+  /// 在目前主引擎候選池中挑選最貼合、使用次數最少、且不與旁白撞聲的聲音。
+  static Map<String, String> autoAssign(
+    String bookUrl,
+    String content, {
+    List<TtsDialogueCharacter>? roster,
+  }) {
     final cast = load(bookUrl);
     final narrator = AppStore.instance.getS('ttsVoice');
-    final pool = candidates().where((c) => c.$1 != narrator).toList();
+    final pool = candidatePool(narratorOverride: narrator).where((c) => c.$1 != narrator).toList();
+    if (pool.isEmpty) return const {};
+
     final usage = <String, int>{};
     for (final v in cast.values) {
       usage[v] = (usage[v] ?? 0) + 1;
     }
+
+    final rosterMap = <String, TtsDialogueCharacter>{
+      for (final c in roster ?? AiDialogueCastService.instance.rosterOf(bookUrl)) c.name: c,
+    };
+    final chapterChars = <String, int>{};
+    final aiCh = AiDialogueCastService.instance.cachedChapter(bookUrl, content);
+    if (aiCh != null) {
+      for (final l in aiCh.lines) {
+        if (l.speaker != null) chapterChars[l.speaker!] = (chapterChars[l.speaker!] ?? 0) + 1;
+      }
+    }
+    for (final (n, c) in DialogueScript.characters(content)) {
+      chapterChars.putIfAbsent(n, () => c);
+    }
+    for (final c in rosterMap.values) {
+      chapterChars.putIfAbsent(c.name, () => c.lineCount);
+    }
+
+    final ordered = chapterChars.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
     final added = <String, String>{};
-    for (final (name, _) in DialogueScript.characters(content)) {
+    for (final e in ordered) {
+      final name = e.key;
       if (cast.containsKey(name)) continue;
-      final g = DialogueScript.guessGender(content, name);
-      if (g == null) continue;
-      final options = pool.where((c) => c.$3 == g).toList();
+      final meta = rosterMap[name];
+      final gender = (meta != null && meta.gender != TtsVoiceGender.unknown)
+          ? meta.gender
+          : TtsVoiceGender.parse(DialogueScript.guessGender(content, name));
+      final age = meta?.age ?? TtsVoiceAge.unknown;
+
+      // 依性別篩選；若整個池皆未標性別（如離線多說話人）則允許直接配對
+      final hasGenderedPool = pool.any((c) => c.$2 != TtsVoiceGender.unknown);
+      List<(String, TtsVoiceGender, TtsVoiceAge)> options;
+      if (hasGenderedPool) {
+        if (gender == TtsVoiceGender.unknown) continue;
+        options = pool.where((c) => c.$2 == gender).toList();
+      } else {
+        options = List.of(pool);
+      }
       if (options.isEmpty) continue;
-      options.sort((a, b) => (usage[a.$1] ?? 0).compareTo(usage[b.$1] ?? 0));
+
+      int ageScore(TtsVoiceAge candAge) {
+        if (age == TtsVoiceAge.unknown) return candAge == TtsVoiceAge.unknown ? 0 : 1;
+        if (candAge == age) return 0;
+        if (candAge == TtsVoiceAge.unknown) return 1;
+        return 2;
+      }
+
+      options.sort((a, b) {
+        final u = (usage[a.$1] ?? 0).compareTo(usage[b.$1] ?? 0);
+        if (u != 0) return u;
+        return ageScore(a.$3).compareTo(ageScore(b.$3));
+      });
       final pick = options.first.$1;
       added[name] = pick;
       usage[pick] = (usage[pick] ?? 0) + 1;

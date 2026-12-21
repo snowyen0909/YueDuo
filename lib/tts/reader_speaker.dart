@@ -15,6 +15,7 @@ import 'cloud_tts.dart';
 import 'http_tts.dart';
 import 'edge_tts.dart';
 import 'offline_voices.dart';
+import 'tts_delivery.dart';
 
 abstract class ReaderSpeaker {
   /// 一段唸完
@@ -23,7 +24,7 @@ abstract class ReaderSpeaker {
   /// 合成或播放失敗
   void Function(Object error)? onError;
 
-  Future<void> speak(String text);
+  Future<void> speak(String text, {TtsDelivery? delivery});
   Future<void> stop();
 
   /// 系統語速 0.2~1.0（0.5 為正常）
@@ -36,11 +37,13 @@ abstract class ReaderSpeaker {
   Future<void> setPitch(double pitch) async {}
 
   /// 預先準備下一段（離線語音會先合成）
-  void prepare(String text) {}
+  void prepare(String text, {TtsDelivery? delivery}) {}
 
-  /// 多角色朗讀：用指定聲音唸（[voice] 為 null＝旁白）。一般引擎忽略聲音。
-  Future<void> speakAs(String? voice, String text) => speak(text);
-  void prepareAs(String? voice, String text) => prepare(text);
+  /// 多角色朗讀：用指定聲音與表演指示唸（[voice] 為 null＝旁白）。
+  Future<void> speakAs(String? voice, String text, {TtsDelivery? delivery}) =>
+      speak(text, delivery: delivery);
+  void prepareAs(String? voice, String text, {TtsDelivery? delivery}) =>
+      prepare(text, delivery: delivery);
 
   /// 換章載入時先撐住聲音（播靜音），避免在背景被 iOS 暫停
   Future<void> hold() async {}
@@ -143,12 +146,22 @@ class SystemSpeaker extends ReaderSpeaker {
   }
 
   @override
-  Future<void> speak(String text) async {
+  Future<void> speak(String text, {TtsDelivery? delivery}) async {
     await _init();
     if (_queued.isNotEmpty && _queued.first == text) return; // 已經在唸
     if (_queued.isNotEmpty) {
       _queued.clear();
       await _tts.stop();
+    }
+    final p = TtsProsody.approximating(delivery);
+    if (!p.isZero) {
+      await _tts.setSpeechRate((AppStore.instance.getD('ttsRate') * p.rateFactor).clamp(0.15, 1.0));
+      await _tts.setPitch((AppStore.instance.getD('ttsPitch') * p.pitchFactor).clamp(0.5, 2.0));
+      await _tts.setVolume((AppStore.instance.getD('ttsVolume') * p.volumeFactor).clamp(0.1, 1.0));
+    } else {
+      await _tts.setSpeechRate(AppStore.instance.getD('ttsRate'));
+      await _tts.setPitch(AppStore.instance.getD('ttsPitch'));
+      await _tts.setVolume(AppStore.instance.getD('ttsVolume'));
     }
     _queued.add(text);
     DebugLog.add('系統語音', '開始：${_short(text)}');
@@ -156,7 +169,8 @@ class SystemSpeaker extends ReaderSpeaker {
   }
 
   @override
-  void prepare(String text) {
+  void prepare(String text, {TtsDelivery? delivery}) {
+    if (delivery != null && !delivery.isNeutral) return;
     if (!_ready || _queued.isEmpty || _queued.contains(text) || _queued.length >= 3) return;
     _queued.add(text);
     _tts.speak(text).ignore();
@@ -455,21 +469,21 @@ class RoleSpeaker extends ReaderSpeaker {
   Iterable<ReaderSpeaker> get _all => [narrator, ..._voices.values];
 
   @override
-  Future<void> speak(String text) => speakAs(null, text);
+  Future<void> speak(String text, {TtsDelivery? delivery}) => speakAs(null, text, delivery: delivery);
 
   @override
-  Future<void> speakAs(String? voice, String text) async {
+  Future<void> speakAs(String? voice, String text, {TtsDelivery? delivery}) async {
     final s = await _engine(voice);
     _current = s;
-    await s.speak(text);
+    await s.speak(text, delivery: delivery);
   }
 
   @override
-  void prepare(String text) => narrator.prepare(text);
+  void prepare(String text, {TtsDelivery? delivery}) => narrator.prepare(text, delivery: delivery);
 
   @override
-  void prepareAs(String? voice, String text) {
-    _engine(voice).then((s) => s.prepare(text)).ignore();
+  void prepareAs(String? voice, String text, {TtsDelivery? delivery}) {
+    _engine(voice).then((s) => s.prepare(text, delivery: delivery)).ignore();
   }
 
   @override
@@ -534,34 +548,38 @@ abstract class ClipSpeaker extends ReaderSpeaker {
   int _seq = 0;
 
   double _pitch = AppStore.instance.getD('ttsPitch');
+  double _baseVolume = AppStore.instance.getD('ttsVolume');
 
   ClipSpeaker() : _speed = _toSpeed(AppStore.instance.getD('ttsRate')) {
-    _player.setVolume(AppStore.instance.getD('ttsVolume')).ignore();
+    _player.setVolume(_baseVolume).ignore();
   }
 
   static double _toSpeed(double rate) => (rate / 0.5).clamp(0.5, 2.5);
 
   double get speed => _speed;
 
+  /// 是否原生支援情緒演繹（true 時不再額外套用音量近似縮放）
+  bool get nativeEmotion => false;
+
   /// 單次合成最大字數（離線語音維持較短降低 CPU 延遲；線上語音可送完整句子）
   int get maxPartLen => 60;
 
   /// 合成一小段，回傳音檔（副檔名決定格式）
-  Future<(Uint8List, String)> makeClip(String text, double speed, double pitch);
+  Future<(Uint8List, String)> makeClip(String text, double speed, double pitch, {TtsDelivery? delivery});
 
-  String _key(String text) => '$_speed|$_pitch|$text';
+  String _key(String text, TtsDelivery? delivery) => '$_speed|$_pitch|${delivery?.cacheTag ?? ''}|$text';
 
   String? _nextPreparedPart;
   String? _pendingPreloadPath;
   bool _playStarted = false;
 
-  Future<File> _synth(String text) {
-    final key = _key(text);
+  Future<File> _synth(String text, TtsDelivery? delivery) {
+    final key = _key(text, delivery);
     final speed = _speed, pitch = _pitch;
     return _cache.putIfAbsent(key, () async {
       try {
         final sw = Stopwatch()..start();
-        final (bytes, ext) = await makeClip(text, speed, pitch);
+        final (bytes, ext) = await makeClip(text, speed, pitch, delivery: delivery);
         DebugLog.add('合成', '${sw.elapsedMilliseconds} ms：${_short(text)}');
         final f = File('${(await getTemporaryDirectory()).path}/tts_${identityHashCode(this)}_${_seq++}.$ext');
         await f.writeAsBytes(bytes);
@@ -574,17 +592,18 @@ abstract class ClipSpeaker extends ReaderSpeaker {
   }
 
   @override
-  void prepare(String text) {
+  void prepare(String text, {TtsDelivery? delivery}) {
     final parts = splitSentences(text, max: maxPartLen);
     if (parts.isEmpty) return;
     final token = _token;
+    final firstKey = _key(parts.first, delivery);
     final shouldPreloadFirst = _nextPreparedPart == null;
-    if (shouldPreloadFirst) _nextPreparedPart = parts.first;
+    if (shouldPreloadFirst) _nextPreparedPart = firstKey;
     for (var i = 0; i < parts.length; i++) {
-      final fut = _synth(parts[i]);
+      final fut = _synth(parts[i], delivery);
       if (i == 0 && shouldPreloadFirst) {
         fut.then((f) {
-          if (token == _token && _nextPreparedPart == parts.first) {
+          if (token == _token && _nextPreparedPart == firstKey) {
             // 等目前這句進入播放器並切換完 active 後再預載，避免蓋掉正在起播的句子
             if (_playStarted) {
               _player.preload(f.path);
@@ -606,22 +625,25 @@ abstract class ClipSpeaker extends ReaderSpeaker {
   }
 
   @override
-  Future<void> speak(String text) async {
+  Future<void> speak(String text, {TtsDelivery? delivery}) async {
     final token = ++_token;
     _nextPreparedPart = null;
     _pendingPreloadPath = null;
     _playStarted = false;
     final parts = splitSentences(text, max: maxPartLen);
+    final volFactor = nativeEmotion ? 1.0 : TtsProsody.approximating(delivery).volumeFactor;
+    final targetVol = (_baseVolume * volFactor).clamp(0.1, 1.0);
     unawaited(() async {
       try {
+        await _player.setVolume(targetVol);
         for (var i = 0; i < parts.length; i++) {
-          final pending = _synth(parts[i]);
+          final pending = _synth(parts[i], delivery);
           final isLast = i == parts.length - 1;
           final f = await pending;
           if (token != _token) return;
           final playFut = _playFile(f, token);
           if (!isLast) {
-            _synth(parts[i + 1]).then((nf) {
+            _synth(parts[i + 1], delivery).then((nf) {
               if (token == _token) _player.preload(nf.path);
             }, onError: (_) {});
           } else {
@@ -633,7 +655,7 @@ abstract class ClipSpeaker extends ReaderSpeaker {
             }
           }
           if (!await playFut) return;
-          _cache.remove(_key(parts[i]));
+          _cache.remove(_key(parts[i], delivery));
           f.delete().ignore();
         }
         if (token == _token) onDone?.call();
@@ -667,7 +689,10 @@ abstract class ClipSpeaker extends ReaderSpeaker {
   Future<void> hold() => _player.keepAlive();
 
   @override
-  Future<void> setVolume(double volume) => _player.setVolume(volume);
+  Future<void> setVolume(double volume) {
+    _baseVolume = volume;
+    return _player.setVolume(volume);
+  }
 
   @override
   void dispose() {
@@ -685,12 +710,12 @@ class OfflineSpeaker extends ClipSpeaker {
   OfflineSpeaker(this.voice, {this.sid = 0});
 
   @override
-  Future<(Uint8List, String)> makeClip(String text, double speed, double pitch) async {
-    // 模型本身不能調音調：用較慢的語速合成，再把取樣率標高播放，
-    // 聲音變高、速度剛好抵銷回原本的語速（降低音調則相反）
-    final p = pitch.clamp(0.6, 1.6);
+  Future<(Uint8List, String)> makeClip(String text, double speed, double pitch, {TtsDelivery? delivery}) async {
+    final pr = TtsProsody.approximating(delivery);
+    final p = (pitch * pr.pitchFactor).clamp(0.6, 1.6);
+    final effSpeed = (speed * pr.rateFactor).clamp(0.3, 3.0);
     final (samples, rate) = await OfflineVoiceManager.instance
-        .synthesize(voice, text, sid: sid, speed: (speed / p).clamp(0.3, 3.0));
+        .synthesize(voice, text, sid: sid, speed: (effSpeed / p).clamp(0.3, 3.0));
     return (wavBytes(samples, (rate * p).round()), 'wav');
   }
 }
@@ -700,11 +725,14 @@ class AzureSpeaker extends ClipSpeaker {
   AzureSpeaker(this.voice);
 
   @override
+  bool get nativeEmotion => true;
+
+  @override
   int get maxPartLen => 120;
 
   @override
-  Future<(Uint8List, String)> makeClip(String text, double speed, double pitch) async =>
-      (await AzureTts.synthesize(text, voice, speed: speed, pitch: pitch), 'mp3');
+  Future<(Uint8List, String)> makeClip(String text, double speed, double pitch, {TtsDelivery? delivery}) async =>
+      (await AzureTts.synthesize(text, voice, speed: speed, pitch: pitch, delivery: delivery), 'mp3');
 }
 
 /// 匯入的朗讀引擎（Legado httpTTS）
@@ -713,13 +741,16 @@ class HttpTtsSpeaker extends ClipSpeaker {
   HttpTtsSpeaker(this.sourceId);
 
   @override
+  bool get nativeEmotion => true;
+
+  @override
   int get maxPartLen => 120;
 
   @override
-  Future<(Uint8List, String)> makeClip(String text, double speed, double pitch) async {
+  Future<(Uint8List, String)> makeClip(String text, double speed, double pitch, {TtsDelivery? delivery}) async {
     final src = HttpTtsStore.instance.byId(sourceId);
     if (src == null) throw Exception('找不到這個朗讀引擎');
-    return HttpTts.synthesize(src, text, speed);
+    return HttpTts.synthesize(src, text, speed, delivery: delivery);
   }
 }
 
@@ -730,11 +761,14 @@ class CloudSpeaker extends ClipSpeaker {
   CloudSpeaker(this.service, this.voice);
 
   @override
+  bool get nativeEmotion => true;
+
+  @override
   int get maxPartLen => 200;
 
   @override
-  Future<(Uint8List, String)> makeClip(String text, double speed, double pitch) =>
-      CloudTts.synthesize(service, voice, text, speed: speed);
+  Future<(Uint8List, String)> makeClip(String text, double speed, double pitch, {TtsDelivery? delivery}) =>
+      CloudTts.synthesize(service, voice, text, speed: speed, delivery: delivery);
 }
 
 class EdgeSpeaker extends ClipSpeaker {
@@ -745,8 +779,12 @@ class EdgeSpeaker extends ClipSpeaker {
   int get maxPartLen => 120;
 
   @override
-  Future<(Uint8List, String)> makeClip(String text, double speed, double pitch) async =>
-      (await EdgeTts.synthesize(text, voice, speed: speed, pitch: pitch), 'mp3');
+  Future<(Uint8List, String)> makeClip(String text, double speed, double pitch, {TtsDelivery? delivery}) async {
+    final pr = TtsProsody.approximating(delivery);
+    final effSpeed = (speed * pr.rateFactor).clamp(0.4, 2.5);
+    final effPitch = (pitch * pr.pitchFactor).clamp(0.5, 1.5);
+    return (await EdgeTts.synthesize(text, voice, speed: effSpeed, pitch: effPitch), 'mp3');
+  }
 }
 
 /// 把正文切成朗讀用的小段，回傳 (在正文中的位置, 文字)；位置精確對應正文，用來高亮。

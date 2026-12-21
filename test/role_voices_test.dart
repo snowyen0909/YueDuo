@@ -1,5 +1,14 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:legado_flutter/store.dart';
+import 'package:legado_flutter/tts/ai_dialogue_cast.dart';
+import 'package:legado_flutter/tts/cloud_tts.dart';
 import 'package:legado_flutter/tts/role_voices.dart';
+import 'package:legado_flutter/tts/tts_delivery.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 String? who(String text, String quote) {
   final i = text.indexOf(quote);
@@ -58,6 +67,119 @@ void main() {
       final chars = DialogueScript.characters(t);
       expect(chars.first.$1, '小美');
       expect(DialogueScript.guessGender(t, '小美'), 'Female');
+    });
+  });
+
+  group('AI 配音導演、情緒演繹與全引擎自動配音', () {
+    setUp(() async {
+      SharedPreferences.setMockInitialValues({'settings': '{"disclaimerAcceptedVersion":"v1.0"}'});
+      await AppStore.instance.load();
+    });
+
+    test('TtsProsody 與表演指示文字正確對應情緒與強度', () {
+      const whisper = TtsDelivery(emotion: TtsEmotion.whisper, intensity: 3, instruct: '壓低聲音', persona: '年輕女性');
+      final p = TtsProsody.approximating(whisper);
+      expect(p.ratePercent, lessThan(0));
+      expect(p.volumePercent, lessThan(-30));
+      final instr = whisper.toCloudInstructions();
+      expect(instr, contains('年輕女性'));
+      expect(instr, contains('強烈低聲耳語'));
+      expect(instr, contains('壓低聲音'));
+    });
+
+    test('AiDialogueAttribution 切窗標記【qN】、解析 JSON、歸併別名並過濾幻覺名字', () {
+      const text = '張若塵冷冷道：「你找死？」\n池瑤輕笑道：「塵哥何必動怒。」\n他嘆道：「走吧。」';
+      final quotes = AiDialogueAttribution.quotesIn(text);
+      expect(quotes.length, 3);
+      final wins = AiDialogueAttribution.windows(text, quotes);
+      expect(wins.length, 1);
+      expect(wins.single.body, contains('【q1】'));
+      expect(wins.single.body, contains('【q2】'));
+      expect(wins.single.body, contains('【q3】'));
+
+      final rawJson = '''```json
+{
+  "lines": {
+    "q1": ["塵哥", "angry", 3, "冷峻低沉、帶著殺意"],
+    "q2": ["池瑤", "playful", 2, "輕笑挑釁"],
+    "q3": ["路人甲不存在", "sad", 1, ""]
+  },
+  "characters": [
+    ["張若塵", "male", "young", "沉穩清冽"],
+    ["池瑤", "female", "young", "清冷威嚴"],
+    ["他", "male", "adult", ""]
+  ]
+}
+```''';
+      final parsed = AiDialogueAttribution.parseResponse(
+        rawJson,
+        chapterText: text,
+        known: const [
+          TtsDialogueCharacter(name: '張若塵', aliases: ['塵哥'], gender: TtsVoiceGender.male, age: TtsVoiceAge.young),
+        ],
+      );
+      expect(parsed.lines['q1']?.speaker, '張若塵'); // 別名自動歸併
+      expect(parsed.lines['q1']?.delivery?.emotion, TtsEmotion.angry);
+      expect(parsed.lines['q1']?.delivery?.intensity, 3);
+      expect(parsed.lines['q2']?.speaker, '池瑤');
+      expect(parsed.lines['q3']?.speaker, isNull); // 防幻覺：不在正文與已知角色名單中的名字被過濾
+      expect(parsed.characters.any((c) => c.name == '他'), isFalse); // 代名詞被過濾
+    });
+
+    test('AiDialogueCastService 整章分析快取＋全引擎自動配音（含自訂克隆音色優先）', () async {
+      await AppStore.instance.set('ttsVoice', 'openai:alloy');
+      await AppStore.instance.set('ttsRoleMode', true);
+      await AppStore.instance.set('ttsAiDialogue', true);
+      await AppStore.instance.set('ttsAutoCast', true);
+      await AppStore.instance.set('ttsAiProviderId', '_custom');
+      await AppStore.instance.set('ttsAiBaseUrl', 'https://llm.example/v1');
+      await AppStore.instance.set('ttsAiModel', 'test-model');
+      await CloudTts.saveClonedVoices(const [
+        ClonedVoiceProfile(id: 'hero_clone', label: '男主克隆', gender: TtsVoiceGender.male, age: TtsVoiceAge.young),
+        ClonedVoiceProfile(id: 'heroine_clone', label: '女主克隆', gender: TtsVoiceGender.female, age: TtsVoiceAge.young),
+      ]);
+
+      var calls = 0;
+      AiDialogueCastService.client = MockClient((_) async {
+        calls++;
+        return http.Response(
+          jsonEncode({
+            'choices': [
+              {
+                'message': {
+                  'content': jsonEncode({
+                    'lines': {
+                      'q1': ['張若塵', 'shout', 3, '震怒大喝'],
+                      'q2': ['池瑤', 'gentle', 2, '輕聲安慰'],
+                    },
+                    'characters': [
+                      ['張若塵', 'male', 'young', '清亮堅毅'],
+                      ['池瑤', 'female', 'young', '溫柔清冷'],
+                    ],
+                  }),
+                },
+              },
+            ],
+          }),
+          200,
+        );
+      });
+
+      const content = '張若塵喝道：「住手！」\n池瑤柔聲道：「別衝動。」';
+      await AiDialogueCastService.instance.analyzeChapter(bookUrl: 'book://demo', chapterIndex: 0, content: content);
+      // 重複呼叫命中快取，不重發 API 請求
+      await AiDialogueCastService.instance.analyzeChapter(bookUrl: 'book://demo', chapterIndex: 0, content: content);
+      expect(calls, 1);
+
+      final cast = RoleCast.load('book://demo');
+      expect(cast['張若塵'], 'openai:hero_clone');
+      expect(cast['池瑤'], 'openai:heroine_clone');
+
+      final q1Start = content.indexOf('「住手！」');
+      final seg = RoleCast.resolveSegment('book://demo', content, q1Start, q1Start + 5);
+      expect(seg.voice, 'openai:hero_clone');
+      expect(seg.speaker, '張若塵');
+      expect(seg.delivery?.emotion, TtsEmotion.shout);
     });
   });
 }

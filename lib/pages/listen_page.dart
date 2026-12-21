@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import '../models/book.dart';
 import '../store.dart';
 import '../tts/read_aloud.dart';
+import '../tts/tts_delivery.dart';
 import '../tts/voice_labels.dart';
 import '../ui/widgets.dart';
 import 'reader_launcher.dart';
@@ -188,14 +189,25 @@ class _ListenPageState extends State<ListenPage> {
                   await aloud.refreshEngine();
                 },
               ),
-              if (store.getB('ttsRoleMode'))
+              if (store.getB('ttsRoleMode')) ...[
+                SwitchListTile(
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 20),
+                  secondary: const Icon(Icons.mood_outlined),
+                  title: const Text('情緒演繹'),
+                  value: store.getB('ttsEmotionMode'),
+                  onChanged: (v) async {
+                    await store.set('ttsEmotionMode', v);
+                    await aloud.refreshEngine();
+                  },
+                ),
                 ListTile(
                   contentPadding: const EdgeInsets.symmetric(horizontal: 20),
                   leading: const Icon(Icons.people_alt_outlined),
-                  title: const Text('角色配音'),
+                  title: const Text('角色配音與 AI 導演'),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => Navigator.push(c, MaterialPageRoute(builder: (_) => const RoleCastPage())),
                 ),
+              ],
               TextButton(
                 onPressed: () async {
                   await store.set('ttsRate', 0.5);
@@ -339,7 +351,32 @@ class _ListenPageState extends State<ListenPage> {
                     child: BookCover(book: b, width: coverW),
                   ),
                 ),
-                const SizedBox(height: 22),
+                const SizedBox(height: 16),
+                if (AppStore.instance.getB('ttsRoleMode') &&
+                    (aloud.currentSpeaker != null ||
+                        (aloud.currentDelivery != null && aloud.currentDelivery!.emotion != TtsEmotion.neutral)))
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(20),
+                      onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const RoleCastPage())),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: Text(
+                          [
+                            if (aloud.currentSpeaker != null) aloud.currentSpeaker!,
+                            if (aloud.currentDelivery != null && aloud.currentDelivery!.emotion != TtsEmotion.neutral)
+                              aloud.currentDelivery!.emotion.label,
+                          ].join(' · '),
+                          style: const TextStyle(color: fg, fontSize: 12, fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                    ),
+                  ),
                 // 正在唸的句子
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 32),

@@ -19,6 +19,7 @@ import '../engine/js_engine.dart';
 import '../engine/kv_store.dart';
 import '../models/book_source.dart';
 import '../services/debug_log.dart';
+import 'tts_delivery.dart';
 
 class HttpTtsSource {
   final Map<String, dynamic> raw;
@@ -31,6 +32,7 @@ class HttpTtsSource {
   String? get contentType => _s('contentType');
   String? get concurrentRate => _s('concurrentRate');
   String? get loginCheckJs => _s('loginCheckJs');
+  bool get hasLogin => (_s('loginUrl') ?? '').isNotEmpty || (_s('loginUi') ?? '').isNotEmpty;
   int get lastUpdateTime => (raw['lastUpdateTime'] as num?)?.toInt() ?? 0;
 
   String? _s(String k) {
@@ -197,15 +199,28 @@ class HttpTts {
     return '';
   }
 
-  /// 合成一句：回傳（音訊, 副檔名）
-  static Future<(Uint8List, String)> synthesize(HttpTtsSource src, String text, double multiplier) async {
+  /// 合成一句：回傳（音訊, 副檔名）；同時注入 {{emotion}}／{{emotionDesc}}／{{emotionIntensity}}／{{instruct}}／{{speaker}}
+  static Future<(Uint8List, String)> synthesize(
+    HttpTtsSource src,
+    String text,
+    double multiplier, {
+    TtsDelivery? delivery,
+  }) async {
     final source = src.asSource;
     final speed = legadoSpeed(multiplier);
     final req = await JsEngine.run(() => AnalyzeUrl(
           src.url,
           source: source,
           headers: source.headers,
-          jsVars: {'speakText': text, 'speakSpeed': speed},
+          jsVars: {
+            'speakText': text,
+            'speakSpeed': speed,
+            'emotion': delivery?.emotion.name ?? 'neutral',
+            'emotionDesc': delivery?.emotionDescription ?? '平靜自然',
+            'emotionIntensity': delivery?.intensity ?? 2,
+            'instruct': delivery?.instruct ?? '',
+            'speaker': delivery?.speaker ?? '',
+          },
         ));
     final (data, ct, code) = await _RateGate.run(src.id, src.concurrentRate, () => req.getBytes());
     if (code >= 400) throw Exception('朗讀引擎回應 HTTP $code');

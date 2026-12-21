@@ -12,9 +12,11 @@ import '../services/debug_log.dart';
 import '../services/para_comments.dart';
 import '../services/reading_stats.dart';
 import '../store.dart';
+import 'ai_dialogue_cast.dart';
 import 'pronunciation.dart';
 import 'reader_speaker.dart';
 import 'role_voices.dart';
+import 'tts_delivery.dart';
 
 class ReadAloud extends ChangeNotifier {
   ReadAloud._();
@@ -67,6 +69,30 @@ class ReadAloud extends ChangeNotifier {
   String get sentence => active && index < paras.length ? paras[index].$2 : '';
   String get chapterTitle => ci < chapters.length ? chapters[ci].title : '';
 
+  /// 目前這句的說話角色名（旁白為 null）與情緒表演指示
+  String? currentSpeaker;
+  TtsDelivery? currentDelivery;
+
+  /// 這一段解析出的（聲音 ID, 角色名, 表演指示）
+  ({String? voice, String? speaker, TtsDelivery? delivery}) _segmentOf(String text, (int, String) r) {
+    final b = book;
+    if (b == null) return (voice: null, speaker: null, delivery: null);
+    return RoleCast.resolveSegment(b.bookUrl, text, r.$1, r.$1 + r.$2.length);
+  }
+
+  /// 啟動或換章時若開啟「AI 角色分析」，背景分析本章（快取命中時零耗時）
+  void _triggerAiAnalyze(Book b, int chapterIdx, String text, {String? prevText}) {
+    if (!RoleCast.enabled || !AiDialogueCastService.enabled || !AiDialogueCastService.isConfigured) return;
+    if (AiDialogueCastService.instance.cachedChapter(b.bookUrl, text) != null) return;
+    AiDialogueCastService.instance
+        .analyzeChapter(bookUrl: b.bookUrl, chapterIndex: chapterIdx, content: text, prevChapterContent: prevText)
+        .then((_) {
+      if (active && book?.bookUrl == b.bookUrl && ci == chapterIdx) notifyListeners();
+    }).catchError((Object e) {
+      DebugLog.add('AI說書', '背景分析略過：$e');
+    });
+  }
+
   static bool get _online {
     final id = AppStore.instance.getS('ttsVoice');
     return id.startsWith('edge:') || id.startsWith('azure:') || id.startsWith('http:') || id.startsWith('openai:') || id.startsWith('mimo:');
@@ -81,13 +107,6 @@ class ReadAloud extends ChangeNotifier {
     // 多角色朗讀：在對話邊界切開，每一段只用一個聲音
     if (RoleCast.enabled) ranges = DialogueScript.splitAtDialogue(text, ranges);
     return ranges;
-  }
-
-  /// 這一段要用的聲音（null＝旁白）
-  String? _voiceOf(String text, (int, String) r) {
-    final b = book;
-    if (b == null) return null;
-    return RoleCast.voiceFor(b.bookUrl, text, r.$1, r.$1 + r.$2.length);
   }
 
   // ───────────────────────── 控制 ─────────────────────────
@@ -111,6 +130,7 @@ class ReadAloud extends ChangeNotifier {
     await _activate();
     _listenInterruptions();
     ReadingStats.instance.setPlaying(true);
+    _triggerAiAnalyze(b, chapter, text);
     notifyListeners();
     _speakCurrent();
   }
@@ -143,6 +163,8 @@ class ReadAloud extends ChangeNotifier {
     _save();
     active = false;
     paused = false;
+    currentSpeaker = null;
+    currentDelivery = null;
     _interrupted = false;
     _prefetchedChapter = null;
     loading = false;
@@ -336,6 +358,7 @@ class ReadAloud extends ChangeNotifier {
     notifyListeners();
     try {
       final b = book!;
+      final prevText = content;
       final text = await ChapterLoader.load(b, chapters, i);
       if (!active) return;
       ci = i;
@@ -343,6 +366,7 @@ class ReadAloud extends ChangeNotifier {
       paras = split(text);
       index = 0;
       error = null;
+      _triggerAiAnalyze(b, i, text, prevText: prevText);
     } catch (e) {
       error = '$e';
       DebugLog.add('朗讀', '換章失敗：$e');
@@ -382,24 +406,31 @@ class ReadAloud extends ChangeNotifier {
       }
     }
     final text = paras[index].$2;
+    final seg = _segmentOf(content, paras[index]);
+    currentSpeaker = seg.speaker;
+    currentDelivery = seg.delivery;
     progressAt = DateTime.now();
-    DebugLog.add('朗讀', '第 ${ci + 1} 章 第 ${index + 1}/${paras.length} 句');
+    DebugLog.add('朗讀', '第 ${ci + 1} 章 第 ${index + 1}/${paras.length} 句${seg.speaker != null ? ' [${seg.speaker}]' : ''}');
     notifyListeners();
     if (++_sinceSave >= 8) _save();
-    await _tts?.speakAs(_voiceOf(content, paras[index]), Pronunciation.apply(text));
+    await _tts?.speakAs(seg.voice, Pronunciation.apply(text), delivery: seg.delivery);
     for (var k = 1; k <= 3 && index + k < paras.length; k++) {
-      _tts?.prepareAs(_voiceOf(content, paras[index + k]), Pronunciation.apply(paras[index + k].$2));
+      final nextSeg = _segmentOf(content, paras[index + k]);
+      _tts?.prepareAs(nextSeg.voice, Pronunciation.apply(paras[index + k].$2), delivery: nextSeg.delivery);
     }
-    // 快唸完這章時先把下一章抓下來，並預先合成下一章前兩句，換章時也幾乎無停頓
+    // 快唸完這章時先把下一章抓下來，並預先分析 AI 角色與合成下一章前兩句，換章時也幾乎無停頓
     final nextCi = ci + 1;
     if (index + 4 >= paras.length && nextCi < chapters.length && _prefetchedChapter != nextCi) {
       _prefetchedChapter = nextCi;
       final b = book!;
+      final curText = content;
       ChapterLoader.load(b, chapters, nextCi).then((nextText) {
         if (!active || paused || book?.bookUrl != b.bookUrl || ci != nextCi - 1) return;
+        _triggerAiAnalyze(b, nextCi, nextText, prevText: curText);
         final nextParas = split(nextText);
         for (var k = 0; k < 2 && k < nextParas.length; k++) {
-          _tts?.prepareAs(_voiceOf(nextText, nextParas[k]), Pronunciation.apply(nextParas[k].$2));
+          final ns = _segmentOf(nextText, nextParas[k]);
+          _tts?.prepareAs(ns.voice, Pronunciation.apply(nextParas[k].$2), delivery: ns.delivery);
         }
       }, onError: (_) {
         if (_prefetchedChapter == nextCi) _prefetchedChapter = null;
