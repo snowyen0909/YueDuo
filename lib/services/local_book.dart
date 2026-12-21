@@ -394,21 +394,23 @@ class LocalBook {
     final coverMeta = _tags(opf, 'meta').where((m) => m.attributes['name'] == 'cover').firstOrNull?.attributes['content'];
     bool isImage((String, String, String) v) =>
         v.$2.startsWith('image/') || RegExp(r'\.(jpe?g|png|gif|webp|bmp)$', caseSensitive: false).hasMatch(v.$1);
-    final coverCandidates = <String>[
+    // 書裡明確標示的封面直接採用；猜的（檔名含 cover）要真的是圖片才用
+    final declared = <String>[
       ...manifest.entries.where((e) => e.value.$3.split(' ').contains('cover-image')).map((e) => e.value.$1),
-      if (coverMeta != null && manifest[coverMeta] != null) manifest[coverMeta]!.$1,
+      if (coverMeta != null && manifest[coverMeta] != null && isImage(manifest[coverMeta]!)) manifest[coverMeta]!.$1,
       if (coverMeta != null) ...manifest.values.where((v) => v.$1 == coverMeta || v.$1.endsWith('/$coverMeta')).map((v) => v.$1),
-      ...manifest.entries
-          .where((e) => isImage(e.value) && (e.key.toLowerCase().contains('cover') || e.value.$1.toLowerCase().contains('cover')))
-          .map((e) => e.value.$1),
     ];
-    for (final href in coverCandidates) {
+    final guessed = manifest.entries
+        .where((e) => isImage(e.value) && (e.key.toLowerCase().contains('cover') || e.value.$1.toLowerCase().contains('cover')))
+        .map((e) => e.value.$1);
+    for (final (href, sure) in [for (final h in declared) (h, true), for (final h in guessed) (h, false)]) {
       final f = file(base + href);
-      if (f != null && imageExt(f.content).isNotEmpty) {
-        cover = f.content;
-        coverExt = imageExt(f.content);
-        break;
-      }
+      if (f == null) continue;
+      final sniff = imageExt(f.content);
+      if (sniff.isEmpty && !sure) continue;
+      cover = f.content;
+      coverExt = sniff.isNotEmpty ? sniff : href.split('.').last.toLowerCase();
+      break;
     }
     if (cover == null) {
       final guideCover = _tags(opf, 'reference')
