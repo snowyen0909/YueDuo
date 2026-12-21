@@ -501,6 +501,13 @@ class _SettingsPageState extends State<SettingsPage> {
               value: store.getB('showContinueCard'),
               onChanged: (v) => store.set('showContinueCard', v),
             ),
+            SwitchListTile(
+              secondary: const Icon(Icons.auto_stories_outlined),
+              title: Text(tr('開書動畫')),
+              subtitle: Text(tr('從書架打開時，封面像書一樣翻開')),
+              value: store.getB('bookOpenAnim'),
+              onChanged: (v) => store.set('bookOpenAnim', v),
+            ),
           ]),
           const SectionTitle('閱讀紀錄與書架'),
           GroupCard(children: [

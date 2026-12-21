@@ -23,6 +23,28 @@ class ChapterLoader {
       ChineseConvert.instance.convertAsync(ReplaceRules.instance.applyContent(
           book, await _raw(book, chapters, i, refresh: refresh, useOriginal: useOriginal)));
 
+  /// 只從本機（匯入的替換章節、記憶體、離線快取）讀正文，不上網；沒有就回傳 null。
+  /// 開書時先讀好，閱讀頁第一幀就能排版。
+  static Future<String?> loadLocal(Book book, List<BookChapter> chapters, int i) async {
+    if (i < 0 || i >= chapters.length) return null;
+    final ch = chapters[i];
+    String? raw;
+    final patched = await ChapterPatchStore.instance.readContent(book, ch);
+    if (patched != null && patched.trim().isNotEmpty) {
+      raw = patched;
+    } else if (ChapterPatchStore.isInsertedChapter(ch)) {
+      return null;
+    } else {
+      raw = _mem[ch.url];
+      if (raw == null) {
+        final cached = await BookCache.getContent(book, ch);
+        if (cached == null) return null;
+        raw = _mem[ch.url] = cached;
+      }
+    }
+    return ChineseConvert.instance.convertAsync(ReplaceRules.instance.applyContent(book, raw));
+  }
+
   static Future<String> _raw(Book book, List<BookChapter> chapters, int i,
       {bool refresh = false, bool useOriginal = false}) async {
     final ch = chapters[i];

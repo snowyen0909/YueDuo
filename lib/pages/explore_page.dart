@@ -91,7 +91,7 @@ class _ExplorePageState extends State<ExplorePage> {
   }
 
   void _onRefreshRequest() {
-    if (_source != null && exploreRefresh.value.$1 == _source!.url) _loadKinds(keepSelection: true);
+    if (_source != null && exploreRefresh.value.$1 == _source!.url) _loadKinds(keepSelection: true, refresh: true);
   }
 
   /// 切換「一般書源／Aidoku」：各自回到上次看的書源
@@ -178,7 +178,7 @@ class _ExplorePageState extends State<ExplorePage> {
     await _loadKinds();
   }
 
-  Future<void> _loadKinds({bool keepSelection = false}) async {
+  Future<void> _loadKinds({bool keepSelection = false, bool refresh = false}) async {
     final s = _source;
     if (s == null) return;
     final id = ++_req;
@@ -188,7 +188,7 @@ class _ExplorePageState extends State<ExplorePage> {
       _error = null;
     });
     try {
-      final kinds = await WebBook(s).exploreKinds();
+      final kinds = await WebBook(s).exploreKinds(refresh: refresh);
       if (id != _req || !mounted) return;
       for (final k in kinds) {
         if (k.type == 'select' || k.type == 'text') _info.putIfAbsent(k.title, () => k.defaultValue);
@@ -345,7 +345,7 @@ class _ExplorePageState extends State<ExplorePage> {
                     return false;
                   },
                   child: RefreshIndicator(
-                    onRefresh: () => _loadKinds(keepSelection: true),
+                    onRefresh: () => _loadKinds(keepSelection: true, refresh: true),
                     child: CustomScrollView(slivers: [
                       SliverAppBar(
                         floating: true,
@@ -759,6 +759,13 @@ class _SourcePickerSheet extends StatefulWidget {
 class _SourcePickerSheetState extends State<_SourcePickerSheet> {
   String _q = '';
 
+  /// 類型篩選：-1 全部、0 小說、1 聽書、2 漫畫、4 影片（記住上次選的）
+  int _type = int.tryParse(KvStore.instance.get('explorePickType') ?? '') ?? -1;
+  static const _types = [(0, '小說'), (1, '聽書'), (2, '漫畫'), (4, '影片')];
+
+  static int _typeOf(BookSource s) => s.type == 3 ? 0 : s.type;
+  static int _aidokuType(InstalledAidoku a) => a.novel ? 0 : 2;
+
   bool _hit(List<String> fields) {
     final q = _q.trim().toLowerCase();
     if (q.isEmpty) return true;
@@ -768,9 +775,29 @@ class _SourcePickerSheetState extends State<_SourcePickerSheet> {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final sources = [for (final s in widget.sources) if (_hit([s.name, s.group, s.url])) s];
-    final aidoku = [for (final a in widget.aidoku) if (_hit([a.name, a.id, a.novel ? '小說' : '漫畫'])) a];
+    final present = {for (final s in widget.sources) _typeOf(s), for (final a in widget.aidoku) _aidokuType(a)};
+    final type = present.contains(_type) ? _type : -1;
+    final sources = [
+      for (final s in widget.sources)
+        if ((type < 0 || _typeOf(s) == type) && _hit([s.name, s.group, s.url])) s
+    ];
+    final aidoku = [
+      for (final a in widget.aidoku)
+        if ((type < 0 || _aidokuType(a) == type) && _hit([a.name, a.id, a.novel ? '小說' : '漫畫'])) a
+    ];
     final total = widget.sources.length + widget.aidoku.length;
+    Widget chip(int t, String label) => Padding(
+          padding: const EdgeInsets.only(right: 8),
+          child: ChoiceChip(
+            label: Text(label),
+            selected: type == t,
+            showCheckmark: false,
+            onSelected: (_) {
+              KvStore.instance.put('explorePickType', '$t');
+              setState(() => _type = t);
+            },
+          ),
+        );
     return SizedBox(
       height: MediaQuery.of(context).size.height * 0.75,
       child: Column(children: [
@@ -790,6 +817,19 @@ class _SourcePickerSheetState extends State<_SourcePickerSheet> {
             onChanged: (v) => setState(() => _q = v),
           ),
         ),
+        if (present.length > 1)
+          SizedBox(
+            height: 44,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.fromLTRB(16, 0, 8, 8),
+              children: [
+                chip(-1, '全部'),
+                for (final (t, label) in _types)
+                  if (present.contains(t)) chip(t, label),
+              ],
+            ),
+          ),
         Expanded(
           child: sources.isEmpty && aidoku.isEmpty
               ? Center(child: Text('沒有符合的書源', style: TextStyle(color: cs.onSurfaceVariant)))
