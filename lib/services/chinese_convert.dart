@@ -43,6 +43,12 @@ class ChineseConvert {
     await read(phrases, d.phrases);
     for (final k in d.phrases.keys) {
       if (k.length > d.maxLen) d.maxLen = k.length;
+      // 記下每個開頭字（UTF-16 單位）最長的詞組長度，轉換時不必每個位置都試 12 種長度
+      if (k.length >= 2) {
+        final c = k.codeUnitAt(0);
+        final have = d.firstMax[c] ?? 0;
+        if (k.length > have) d.firstMax[c] = k.length;
+      }
     }
     if (d.maxLen > 12) d.maxLen = 12;
     return _dicts[key] = d;
@@ -119,13 +125,18 @@ class _Dict {
   final phrases = <String, String>{};
   int maxLen = 1;
 
+  /// 開頭字 → 以它開頭的詞組最長長度
+  final firstMax = <int, int>{};
+
   String apply(String s) {
     final sb = StringBuffer();
     var i = 0;
     final n = s.length;
     while (i < n) {
       var matched = false;
-      final top = (n - i) < maxLen ? n - i : maxLen;
+      var top = (n - i) < maxLen ? n - i : maxLen;
+      final fm = firstMax[s.codeUnitAt(i)] ?? 0;
+      if (fm < top) top = fm;
       for (var len = top; len >= 2; len--) {
         final v = phrases[s.substring(i, i + len)];
         if (v != null) {

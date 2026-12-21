@@ -11,6 +11,8 @@ import 'package:legado_flutter/models/book_source.dart';
 import 'package:legado_flutter/pages/reader/paginator.dart';
 import 'package:legado_flutter/services/webdav.dart';
 import 'package:legado_flutter/store.dart';
+import 'package:legado_flutter/ui/book_open_route.dart';
+import 'package:legado_flutter/ui/widgets.dart' show BookCover;
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -153,4 +155,63 @@ void main() {
       expect(await dav.pullProgress(other), isFalse); // 已經是最新
     });
   });
+
+  group('開書動畫', () {
+    testWidgets('封面翻開進場、閱讀頁狀態不重建、左緣右滑可合上返回', (t) async {
+      final book = Book(name: '測試書', author: '某', bookUrl: 'https://s.com/anim', origin: 'local');
+      late BuildContext shelf;
+      await t.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: Builder(builder: (c) {
+            shelf = c;
+            return Align(
+              alignment: Alignment.topLeft,
+              child: Padding(padding: const EdgeInsets.all(20), child: BookCover(book: book, width: 80)),
+            );
+          }),
+        ),
+      ));
+      final rect = findCoverRect(shelf, book.bookUrl);
+      expect(rect, isNotNull);
+      expect(rect!.left, 20);
+      expect(rect.width, 80);
+      expect(findCoverRect(shelf, 'https://s.com/other'), isNull);
+
+      Navigator.of(shelf).push(BookOpenRoute<void>(
+        builder: (_) => const _AnimCounter(),
+        book: book,
+        from: rect,
+        anchors: [shelf],
+      ));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 150));
+      // 動畫中：書架封面＋翻開中的封面
+      expect(find.byType(BookCover), findsNWidgets(2));
+      final during = t.state(find.byType(_AnimCounter));
+      await t.pumpAndSettle();
+      expect(identical(t.state(find.byType(_AnimCounter)), during), isTrue);
+
+      await t.tap(find.text('0'));
+      await t.pump();
+      expect(find.text('1'), findsOneWidget);
+
+      await t.dragFrom(const Offset(4, 300), const Offset(500, 0));
+      await t.pumpAndSettle();
+      expect(find.byType(_AnimCounter), findsNothing);
+    });
+  });
+}
+
+class _AnimCounter extends StatefulWidget {
+  const _AnimCounter();
+  @override
+  State<_AnimCounter> createState() => _AnimCounterState();
+}
+
+class _AnimCounterState extends State<_AnimCounter> {
+  int n = 0;
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        body: Center(child: TextButton(onPressed: () => setState(() => n++), child: Text('$n'))),
+      );
 }

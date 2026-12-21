@@ -162,14 +162,20 @@ List<TextPage> paginate(String title, String content, Size size, ReaderStyle sty
       tp.dispose();
       return;
     }
-    // 每一行的起始字元位置（若含首行縮排 WidgetSpan，原始偏移多 1）
+    // 每一行的起始字元位置（若含首行縮排 WidgetSpan，原始偏移多 1）；
+    // 用到才算：整段放得下時只需要第一行，省掉逐行查詢
     final starts = <int>[];
     var top = 0.0;
-    for (final l in lines) {
-      final pos = tp.getPositionForOffset(Offset(0, top + l.height / 2)).offset;
-      starts.add(tp.getLineBoundary(TextPosition(offset: pos)).start);
-      top += l.height;
+    int startOf(int k) {
+      while (starts.length <= k) {
+        final l = lines[starts.length];
+        final pos = tp.getPositionForOffset(Offset(0, top + l.height / 2)).offset;
+        starts.add(tp.getLineBoundary(TextPosition(offset: pos)).start);
+        top += l.height;
+      }
+      return starts[k];
     }
+
     int toTextIdx(int raw) => (indent ? raw - 1 : raw).clamp(0, text.length);
 
     double measure(String frag, {required bool withIndent, required bool withBadge}) {
@@ -210,10 +216,13 @@ List<TextPage> paginate(String title, String content, Size size, ReaderStyle sty
       while (true) {
         final endLine = i + take - 1;
         complete = endLine == lines.length - 1;
-        lineStart = toTextIdx(starts[i]);
-        to = complete ? text.length : toTextIdx(starts[endLine + 1]);
+        lineStart = toTextIdx(startOf(i));
+        to = complete ? text.length : toTextIdx(startOf(endLine + 1));
         frag = lineStart <= to ? text.substring(lineStart, to).trimRight() : '';
-        h = measure(frag, withIndent: fragIndent, withBadge: complete);
+        // 整段一次放得下（最常見）：跟上面排過的完全一樣，直接用整段高度，省掉第二次排版
+        h = (i == 0 && complete && lineStart == 0 && frag.length == text.length)
+            ? tp.height
+            : measure(frag, withIndent: fragIndent, withBadge: complete);
         if (used + h <= size.height + 0.5 || take == 1) break;
         take--;
       }

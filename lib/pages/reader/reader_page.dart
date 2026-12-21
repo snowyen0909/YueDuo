@@ -46,11 +46,15 @@ class ReaderPage extends StatefulWidget {
   final Book book;
   final List<BookChapter> chapters;
   final int index;
+
+  /// 開書前已從本機讀好的第 [index] 章正文（有的話第一幀就排版，不用等非同步載入）
+  final String? initialContent;
   const ReaderPage(
       {super.key,
       required this.book,
       required this.chapters,
-      required this.index});
+      required this.index,
+      this.initialContent});
 
   @override
   State<ReaderPage> createState() => _ReaderPageState();
@@ -161,8 +165,48 @@ class _ReaderPageState extends State<ReaderPage> {
       _ci = _aloud.ci;
       _open(_ci, pos: _aloud.highlight?.$1 ?? 0);
     } else {
-      _open(_ci, pos: _ci == _book.durChapterIndex ? _book.durChapterPos : 0);
+      final pos = _ci == _book.durChapterIndex ? _book.durChapterPos : 0;
+      final pre = widget.initialContent;
+      if (pre != null && _ci == widget.index) {
+        // 正文已在開書前讀好：直接進入排版，省掉一次「轉圈 → 內容」的重繪
+        _content = pre;
+        _pos = pos;
+        _loading = false;
+        if (!_paged && _pos > 0) _scheduleScrollToPos(_pos);
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          _saveProgressSoon();
+          _preload(_ci);
+        });
+      } else {
+        _open(_ci, pos: pos);
+      }
     }
+  }
+
+  bool _firstSaveDone = false;
+
+  /// 第一次存進度（會把書移到書架最前面、通知書架重排）等進場動畫跑完再做，
+  /// 避免動畫途中書架重新排版造成掉幀。之後的存檔照常立即進行。
+  void _saveProgressSoon() {
+    if (_firstSaveDone) {
+      _saveProgress();
+      return;
+    }
+    _firstSaveDone = true;
+    final anim = mounted ? ModalRoute.of(context)?.animation : null;
+    if (anim == null || anim.status == AnimationStatus.completed) {
+      _saveProgress();
+      return;
+    }
+    late AnimationStatusListener l;
+    l = (s) {
+      if (s == AnimationStatus.completed || s == AnimationStatus.dismissed) {
+        anim.removeStatusListener(l);
+        _saveProgress();
+      }
+    };
+    anim.addStatusListener(l);
   }
 
   @override
@@ -225,7 +269,7 @@ class _ReaderPageState extends State<ReaderPage> {
       } else if (_scroll.hasClients) {
         _scroll.jumpTo(0);
       }
-      _saveProgress();
+      _saveProgressSoon();
       // 預先載入後面幾章（設定：預先載入章數，預設 1）
       _preload(i);
     } catch (e) {

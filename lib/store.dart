@@ -32,6 +32,7 @@ class AppStore extends ChangeNotifier {
 
   static const defaults = <String, dynamic>{
     'showContinueCard': true,
+    'bookOpenAnim': true, // 從書架開書時封面翻開的動畫
     'fontSize': 19.0,
     'preloadChapters': 1,
     'lineHeight': 1.8,

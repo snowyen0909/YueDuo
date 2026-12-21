@@ -69,14 +69,20 @@ class BookCache {
     try {
       final f = File('${(await _dir(b)).path}/toc.json');
       if (!await f.exists()) return null;
-      final list = jsonDecode(await f.readAsString()) as List;
-      return [
-        for (var i = 0; i < list.length; i++)
-          BookChapter.fromJson(list[i] as Map, i)
-      ];
+      final text = await f.readAsString();
+      // 上千章的目錄在主執行緒解析會卡一下：大檔改到背景 Isolate 解析
+      if (text.length > 64 * 1024) return await compute(_parseToc, text);
+      return _parseToc(text);
     } catch (_) {
       return null;
     }
+  }
+
+  static List<BookChapter> _parseToc(String text) {
+    final list = jsonDecode(text) as List;
+    return [
+      for (var i = 0; i < list.length; i++) BookChapter.fromJson(list[i] as Map, i)
+    ];
   }
 
   static Future<String?> getContent(Book b, BookChapter c) async {
