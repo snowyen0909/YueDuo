@@ -91,6 +91,13 @@ jobs:
 
       - run: flutter pub get
 
+      # 新版 Android Gradle Plugin 不再接受部分舊套件寫法，打包前就地修正（只改 CI 暫存的套件快取）
+      - name: Patch plugins for new AGP
+        run: |
+          find "$HOME/.pub-cache/hosted" -path '*/android/build.gradle*' -type f | while read f; do
+            sed -i "s/proguard-android.txt/proguard-android-optimize.txt/g" "$f"
+          done
+
       - name: Build APK
         run: |
           set +e
