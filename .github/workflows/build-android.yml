@@ -77,6 +77,13 @@ jobs:
               m = re.sub(r'(</intent-filter>)', r'\1' + deep, m, count=1)
           open(mf, 'w', encoding='utf-8').write(m)
           print(m)
+
+          # 舊套件 Java/Kotlin 目標版本不一致時只警告，不擋打包
+          gp = 'android/gradle.properties'
+          t = open(gp, encoding='utf-8').read()
+          if 'kotlin.jvm.target.validation.mode' not in t:
+              t = t.rstrip() + '\nkotlin.jvm.target.validation.mode=warning\n'
+          open(gp, 'w', encoding='utf-8').write(t)
           EOF
 
       # App 圖示：沿用 iOS 的 1024 圖示縮放
