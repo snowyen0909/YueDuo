@@ -348,8 +348,8 @@ class AiDialogueCastService extends ChangeNotifier {
       TranslationProviderStore.customProviders.where((p) => p.baseUrl.isNotEmpty && p.model.isNotEmpty).toList();
 
   static String _rosterKey(String bookUrl) => 'ttsAiRoster_${md5.convert(utf8.encode(bookUrl))}';
-  static String _chapterKey(String bookUrl, String textHash) =>
-      'ttsAiCh_${md5.convert(utf8.encode('$bookUrl|$textHash'))}';
+  static String _chapterPrefix(String bookUrl) => 'ttsAiCh_${md5.convert(utf8.encode(bookUrl))}_';
+  static String _chapterKey(String bookUrl, String textHash) => '${_chapterPrefix(bookUrl)}$textHash';
   static String textHashOf(String text) => md5.convert(utf8.encode(text)).toString().substring(0, 16);
 
   /// 讀取本書已累積的 AI 角色名冊
@@ -576,7 +576,10 @@ class AiDialogueCastService extends ChangeNotifier {
 
   /// 重設一本書的 AI 角色名冊與章節分析快取（連同配音表由呼叫端一併清空）
   void clearBook(String bookUrl) {
-    KvStore.instance.remove(_rosterKey(bookUrl));
+    KvStore.instance.put(_rosterKey(bookUrl), null);
+    for (final k in KvStore.instance.withPrefix(_chapterPrefix(bookUrl)).keys.toList()) {
+      KvStore.instance.put(k, null);
+    }
     _chapterCache.removeWhere((k, _) => k.startsWith('$bookUrl|'));
     _lastErrors.removeWhere((k, _) => k.startsWith('$bookUrl|'));
     notifyListeners();
