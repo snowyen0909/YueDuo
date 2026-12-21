@@ -11,6 +11,8 @@ import 'package:path_provider/path_provider.dart';
 import '../services/debug_log.dart';
 import '../store.dart';
 import 'azure_tts.dart';
+import 'cloud_tts.dart';
+import 'http_tts.dart';
 import 'edge_tts.dart';
 import 'offline_voices.dart';
 
@@ -59,6 +61,12 @@ abstract class ReaderSpeaker {
   /// 依聲音 ID 建立引擎；離線多說話人模型可寫成 `ID#說話人編號`
   static ReaderSpeaker createFor(String id, {int? sid}) {
     if (id.startsWith('edge:') && id.length > 5) return EdgeSpeaker(id.substring(5));
+    if (id.startsWith('http:') && HttpTtsStore.instance.byId(id.substring(5)) != null) {
+      return HttpTtsSpeaker(id.substring(5));
+    }
+    if (id.startsWith('openai:') && id.length > 7) return CloudSpeaker(CloudTtsService.openai, id.substring(7));
+    if (id.startsWith('mimo:') && id.length > 5) return CloudSpeaker(CloudTtsService.mimo, id.substring(5));
+    if (id.startsWith('sys:')) return SystemSpeaker(voiceId: id.substring(4));
     if (id.startsWith('azure:') && AzureTts.configured) return AzureSpeaker(id.substring(6));
     if (id.isNotEmpty) {
       final hash = id.lastIndexOf('#');
@@ -71,6 +79,10 @@ abstract class ReaderSpeaker {
 }
 
 class SystemSpeaker extends ReaderSpeaker {
+  /// 指定的系統聲音（AVSpeechSynthesisVoice.identifier，含「個人聲音」）；null＝預設中文
+  final String? voiceId;
+  SystemSpeaker({this.voiceId});
+
   final _tts = FlutterTts();
   bool _ready = false;
 
@@ -106,6 +118,10 @@ class SystemSpeaker extends ReaderSpeaker {
       await _tts.autoStopSharedSession(false);
       await applyAudioSession();
       await _tts.setLanguage('zh-TW');
+      final vid = voiceId;
+      if (vid != null && vid.isNotEmpty) {
+        await _tts.setVoice({'identifier': vid, 'name': '', 'locale': ''});
+      }
       await _tts.setSpeechRate(AppStore.instance.getD('ttsRate'));
       await _tts.setPitch(AppStore.instance.getD('ttsPitch'));
       await _tts.setVolume(AppStore.instance.getD('ttsVolume'));
@@ -689,6 +705,36 @@ class AzureSpeaker extends ClipSpeaker {
   @override
   Future<(Uint8List, String)> makeClip(String text, double speed, double pitch) async =>
       (await AzureTts.synthesize(text, voice, speed: speed, pitch: pitch), 'mp3');
+}
+
+/// 匯入的朗讀引擎（Legado httpTTS）
+class HttpTtsSpeaker extends ClipSpeaker {
+  final String sourceId;
+  HttpTtsSpeaker(this.sourceId);
+
+  @override
+  int get maxPartLen => 120;
+
+  @override
+  Future<(Uint8List, String)> makeClip(String text, double speed, double pitch) async {
+    final src = HttpTtsStore.instance.byId(sourceId);
+    if (src == null) throw Exception('找不到這個朗讀引擎');
+    return HttpTts.synthesize(src, text, speed);
+  }
+}
+
+/// OpenAI 相容／小米 MiMo 雲端語音
+class CloudSpeaker extends ClipSpeaker {
+  final CloudTtsService service;
+  final String voice;
+  CloudSpeaker(this.service, this.voice);
+
+  @override
+  int get maxPartLen => 200;
+
+  @override
+  Future<(Uint8List, String)> makeClip(String text, double speed, double pitch) =>
+      CloudTts.synthesize(service, voice, text, speed: speed);
 }
 
 class EdgeSpeaker extends ClipSpeaker {

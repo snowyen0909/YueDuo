@@ -57,20 +57,21 @@ jobs:
 
           path = 'ios/Runner/AppDelegate.swift'
           src = open(path, encoding='utf-8').read()
-          for imp in ('import Vision', 'import PDFKit'):
+          for imp in ('import Vision', 'import PDFKit', 'import AVFoundation'):
               if imp not in src:
                   src = imp + '\n' + src
           if 'MangaOcrBridge.register' not in src:
               src, n = re.subn(
                   r'(GeneratedPluginRegistrant\.register\(with:\s*([^)]+)\))',
-                  r'\1\n    MangaOcrBridge.register(with: \2)\n    PdfRenderBridge.register(with: \2)',
+                  r'\1\n    MangaOcrBridge.register(with: \2)\n    PdfRenderBridge.register(with: \2)\n    PersonalVoiceBridge.register(with: \2)',
                   src,
                   count=1,
               )
               assert n == 1, 'Could not find GeneratedPluginRegistrant.register in AppDelegate.swift'
               ocr_bridge = open('ios_assets/MangaOcrBridge.swift', encoding='utf-8').read()
               pdf_bridge = open('ios_assets/PdfRenderBridge.swift', encoding='utf-8').read()
-              src = src.rstrip() + '\n\n' + ocr_bridge + '\n\n' + pdf_bridge + '\n'
+              voice_bridge = open('ios_assets/PersonalVoiceBridge.swift', encoding='utf-8').read()
+              src = src.rstrip() + '\n\n' + ocr_bridge + '\n\n' + pdf_bridge + '\n\n' + voice_bridge + '\n'
           open(path, 'w', encoding='utf-8').write(src)
           EOF
           /usr/libexec/PlistBuddy -c "Delete :NSAppTransportSecurity" $PLIST || true
@@ -104,7 +105,7 @@ jobs:
       - name: 單元測試（規則引擎、介面）
         run: |
           set +e
-          flutter test --reporter=expanded test/analyze_rule_test.dart test/widget_test.dart test/features_test.dart test/reader_test.dart test/wasm_test.dart test/aidoku_test.dart test/local_book_test.dart test/offline_tts_test.dart test/speaker_test.dart test/edge_tts_test.dart test/login_captcha_test.dart test/video_source_test.dart test/video_page_test.dart test/js_replay_test.dart test/stats_test.dart test/rss_test.dart test/replace_rules_test.dart test/web_reader_test.dart test/ebook_formats_test.dart test/nav_tabs_test.dart test/aidoku_compat_test.dart test/aidoku_deeplink_test.dart test/txt_toc_rules_test.dart test/audio_proxy_test.dart test/manga_translator_test.dart test/beta8_features_test.dart test/role_voices_test.dart test/book_export_test.dart test/epub_compat_test.dart | tee /tmp/flutter_test.log
+          flutter test --reporter=expanded test/analyze_rule_test.dart test/widget_test.dart test/features_test.dart test/reader_test.dart test/wasm_test.dart test/aidoku_test.dart test/local_book_test.dart test/offline_tts_test.dart test/speaker_test.dart test/edge_tts_test.dart test/login_captcha_test.dart test/video_source_test.dart test/video_page_test.dart test/js_replay_test.dart test/stats_test.dart test/rss_test.dart test/replace_rules_test.dart test/web_reader_test.dart test/ebook_formats_test.dart test/nav_tabs_test.dart test/aidoku_compat_test.dart test/aidoku_deeplink_test.dart test/txt_toc_rules_test.dart test/audio_proxy_test.dart test/manga_translator_test.dart test/beta8_features_test.dart test/role_voices_test.dart test/book_export_test.dart test/epub_compat_test.dart test/tts_engines_test.dart | tee /tmp/flutter_test.log
           rc=${PIPESTATUS[0]}
           if [ "$rc" -ne 0 ]; then
             MSG=$(grep -B 6 -A 22 '\[E\]' /tmp/flutter_test.log | head -n 32 | python3 -c 'import sys; print(sys.stdin.read().replace("%","%25").replace("\r","%0D").replace("\n","%0A"), end="")')

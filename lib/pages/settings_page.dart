@@ -8,7 +8,6 @@ import '../services/cover_cache.dart';
 import '../services/custom_fonts.dart';
 import '../services/manga_translator.dart';
 import 'manga_translate_settings_page.dart';
-import '../tts/offline_voices.dart';
 import 'downloads_page.dart';
 import 'stats_page.dart';
 import 'txt_toc_rules_page.dart';
@@ -24,6 +23,7 @@ import 'browser_page.dart';
 import '../services/webdav.dart';
 import '../services/debug_log.dart';
 import '../store.dart';
+import '../tts/voice_labels.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'cookie_page.dart';
@@ -217,13 +217,7 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
-  String _voiceName() {
-    final id = store.getS('ttsVoice');
-    if (id.startsWith('edge:')) return id.substring(5);
-    if (id.startsWith('azure:')) return id.substring(6);
-    final v = id.isEmpty ? null : OfflineVoiceManager.instance.byId(id);
-    return v == null ? '系統語音' : v.name;
-  }
+  String _voiceName() => voiceDisplayName(store.getS('ttsVoice'));
 
   String _fontSummary() {
     final cur = store.getS('readerFont');

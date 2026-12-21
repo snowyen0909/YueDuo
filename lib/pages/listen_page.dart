@@ -7,30 +7,15 @@ import 'package:flutter/material.dart';
 
 import '../models/book.dart';
 import '../store.dart';
-import '../tts/azure_tts.dart';
-import '../tts/edge_tts.dart';
-import '../tts/offline_voices.dart';
 import '../tts/read_aloud.dart';
+import '../tts/voice_labels.dart';
 import '../ui/widgets.dart';
 import 'reader_launcher.dart';
 import 'role_cast_page.dart';
 import 'tts_voices_page.dart';
 
 /// 目前朗讀聲音的名稱
-String voiceLabel() {
-  final id = AppStore.instance.getS('ttsVoice');
-  String find(List<AzureVoice> list, String short) {
-    for (final v in list) {
-      if (v.shortName == short) return '${v.localName}（${v.localeLabel}）';
-    }
-    return short;
-  }
-
-  if (id.startsWith('edge:')) return find(EdgeTts.builtinVoices, id.substring(5));
-  if (id.startsWith('azure:')) return find(builtinAzureVoices, id.substring(6));
-  final v = id.isEmpty ? null : OfflineVoiceManager.instance.byId(id);
-  return v == null ? '系統語音' : v.name;
-}
+String voiceLabel() => voiceDisplayName(AppStore.instance.getS('ttsVoice'));
 
 void openListenPage(BuildContext context, {bool fromReader = false}) {
   Navigator.push(

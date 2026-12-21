@@ -3,10 +3,13 @@
 import 'package:flutter/material.dart';
 
 import '../store.dart';
+import '../tts/cloud_tts.dart';
 import '../tts/edge_tts.dart';
+import '../tts/http_tts.dart';
 import '../tts/offline_voices.dart';
 import '../tts/read_aloud.dart';
 import '../tts/role_voices.dart';
+import '../tts/voice_labels.dart';
 import '../ui/widgets.dart';
 
 /// 聲音 ID 的顯示名稱；null／空字串＝旁白
@@ -17,18 +20,21 @@ String roleVoiceLabel(String? id) {
     for (final v in EdgeTts.builtinVoices) {
       if (v.shortName == s) return '${v.localName}（${v.gender == 'Female' ? '女' : '男'}）';
     }
-    return s;
   }
-  final hash = id.lastIndexOf('#');
-  final v = OfflineVoiceManager.instance.byId(hash > 0 ? id.substring(0, hash) : id);
-  if (v == null) return id;
-  return hash > 0 ? '${v.name} #${id.substring(hash + 1)}' : v.name;
+  return voiceDisplayName(id);
 }
 
 /// 可選的聲音：旁白、內建 Edge 中文語音、已安裝的離線語音（多說話人模型列出前幾位）
 List<String> roleVoiceOptions() => [
       '',
       for (final v in EdgeTts.builtinVoices) 'edge:${v.shortName}',
+      if (CloudTts.configured(CloudTtsService.openai)) ...[
+        for (final v in CloudTts.openaiVoices) 'openai:${v.id}',
+        for (final v in CloudTts.customVoices) 'openai:$v',
+      ],
+      if (CloudTts.configured(CloudTtsService.mimo))
+        for (final v in CloudTts.mimoVoices) 'mimo:${v.id}',
+      for (final s in HttpTtsStore.instance.sources) 'http:${s.id}',
       for (final v in OfflineVoiceManager.instance.voices)
         if (v.numSpeakers > 1)
           for (var i = 0; i < v.numSpeakers.clamp(1, 12); i++) '${v.id}#$i'

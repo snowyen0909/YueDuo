@@ -12,6 +12,7 @@ import '../services/debug_log.dart';
 import '../services/para_comments.dart';
 import '../services/reading_stats.dart';
 import '../store.dart';
+import 'pronunciation.dart';
 import 'reader_speaker.dart';
 import 'role_voices.dart';
 
@@ -68,7 +69,7 @@ class ReadAloud extends ChangeNotifier {
 
   static bool get _online {
     final id = AppStore.instance.getS('ttsVoice');
-    return id.startsWith('edge:') || id.startsWith('azure:');
+    return id.startsWith('edge:') || id.startsWith('azure:') || id.startsWith('http:') || id.startsWith('openai:') || id.startsWith('mimo:');
   }
 
   /// 線上神經語音（Edge／Azure）按整句切，離線與系統語音到逗號就切
@@ -385,9 +386,9 @@ class ReadAloud extends ChangeNotifier {
     DebugLog.add('朗讀', '第 ${ci + 1} 章 第 ${index + 1}/${paras.length} 句');
     notifyListeners();
     if (++_sinceSave >= 8) _save();
-    await _tts?.speakAs(_voiceOf(content, paras[index]), text);
+    await _tts?.speakAs(_voiceOf(content, paras[index]), Pronunciation.apply(text));
     for (var k = 1; k <= 3 && index + k < paras.length; k++) {
-      _tts?.prepareAs(_voiceOf(content, paras[index + k]), paras[index + k].$2);
+      _tts?.prepareAs(_voiceOf(content, paras[index + k]), Pronunciation.apply(paras[index + k].$2));
     }
     // 快唸完這章時先把下一章抓下來，並預先合成下一章前兩句，換章時也幾乎無停頓
     final nextCi = ci + 1;
@@ -398,7 +399,7 @@ class ReadAloud extends ChangeNotifier {
         if (!active || paused || book?.bookUrl != b.bookUrl || ci != nextCi - 1) return;
         final nextParas = split(nextText);
         for (var k = 0; k < 2 && k < nextParas.length; k++) {
-          _tts?.prepareAs(_voiceOf(nextText, nextParas[k]), nextParas[k].$2);
+          _tts?.prepareAs(_voiceOf(nextText, nextParas[k]), Pronunciation.apply(nextParas[k].$2));
         }
       }, onError: (_) {
         if (_prefetchedChapter == nextCi) _prefetchedChapter = null;

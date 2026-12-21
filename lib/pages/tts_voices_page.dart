@@ -10,7 +10,11 @@ import '../services/debug_log.dart';
 import '../tts/azure_tts.dart';
 import '../tts/edge_tts.dart';
 import '../tts/offline_voices.dart';
+import '../tts/cloud_tts.dart';
+import '../tts/http_tts.dart';
 import '../tts/read_aloud.dart';
+import '../tts/voice_labels.dart';
+import 'tts_sources_page.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 
@@ -322,6 +326,14 @@ class _TtsVoicesPageState extends State<TtsVoicesPage> {
                     onPressed: () => _previewAzure(current.substring(6)),
                   ),
                 ),
+              if (RegExp(r'^(sys|http|openai|mimo):').hasMatch(current))
+                RadioListTile<String>(
+                  value: current,
+                  groupValue: current,
+                  onChanged: (_) {},
+                  title: Text(voiceDisplayName(current)),
+                  secondary: IconButton(icon: const Icon(Icons.play_arrow), onPressed: () => previewVoice(context, current)),
+                ),
               for (final v in mgr.voices) _voiceTile(v, current == v.id, cs),
             ]),
             const SectionTitle('微軟 Edge 語音（免金鑰）'),
@@ -390,6 +402,44 @@ class _TtsVoicesPageState extends State<TtsVoicesPage> {
                             )
                           : FilledButton.tonal(onPressed: () => _download(rv), child: const Text('下載')),
                 ),
+            ]),
+            const SectionTitle('更多聲音'),
+            GroupCard(children: [
+              ListTile(
+                leading: const Icon(Icons.phone_iphone_outlined),
+                title: const Text('系統聲音與個人聲音'),
+                subtitle: const Text('可用自己錄製的聲音朗讀'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SystemVoicesPage())),
+              ),
+              ListTile(
+                leading: const Icon(Icons.settings_voice_outlined),
+                title: const Text('朗讀引擎'),
+                subtitle: Text('Legado 格式・已匯入 ${HttpTtsStore.instance.sources.length} 個'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const HttpTtsPage())),
+              ),
+              ListTile(
+                leading: const Icon(Icons.cloud_outlined),
+                title: const Text('OpenAI 相容語音'),
+                subtitle: const Text('也可接自架的聲音克隆服務'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.push(
+                    context, MaterialPageRoute(builder: (_) => const CloudTtsPage(service: CloudTtsService.openai))),
+              ),
+              ListTile(
+                leading: const Icon(Icons.cloud_outlined),
+                title: const Text('小米 MiMo 語音'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.push(
+                    context, MaterialPageRoute(builder: (_) => const CloudTtsPage(service: CloudTtsService.mimo))),
+              ),
+              ListTile(
+                leading: const Icon(Icons.spellcheck),
+                title: const Text('讀音替換'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const PronunciationPage())),
+              ),
             ]),
           ]);
         },

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:fast_gbk/fast_gbk.dart';
 import 'package:http/http.dart' as http;
@@ -44,11 +45,14 @@ class AnalyzeUrl {
     int page = 1,
     Map<String, String> headers = const {},
     BookSource? source,
+    Map<String, Object?> jsVars = const {},
   }) {
     var s = ruleUrl.trim();
 
+    // 額外的 JS 變數（朗讀引擎的 speakText／speakSpeed）
+    final prelude = jsVars.entries.map((e) => 'var ${e.key} = ${jsonEncode(e.value)};').join();
     dynamic js(String code, dynamic result) => JsEngine.instance
-        .eval(code, result: result, baseUrl: baseUrl, source: source, key: key ?? '', page: page);
+        .eval('$prelude$code', result: result, baseUrl: baseUrl, source: source, key: key ?? '', page: page);
 
     // @js: / <js></js>：先執行 JS 得到網址
     final pieces = AnalyzeRule.splitJs(s);
@@ -170,6 +174,52 @@ class AnalyzeUrl {
       }
       from = i + 1;
     }
+  }
+
+  /// 下載原始位元組（朗讀引擎的音訊）。回傳（內容, Content-Type, 狀態碼）
+  Future<(Uint8List, String, int)> getBytes({Duration timeout = const Duration(seconds: 30)}) async {
+    if (url.startsWith('data:')) {
+      final m = RegExp(r'^data:([^;,]*)[^,]*?;base64,(.*)$', dotAll: true).firstMatch(url);
+      if (m != null) {
+        final b64 = m.group(2)!.replaceAll(RegExp(r'\s'), '');
+        return (Uint8List.fromList(base64.decode(b64.padRight((b64.length + 3) ~/ 4 * 4, '='))), m.group(1) ?? '', 200);
+      }
+    }
+    var uri = Uri.parse(url);
+    var m = method;
+    var b = body;
+    final explicitCookie = _headerValue(headers, 'cookie');
+    for (var hop = 0; hop < 10; hop++) {
+      final req = http.Request(m, uri)..followRedirects = false;
+      headers.forEach((k, v) {
+        if (k.toLowerCase() != 'cookie') req.headers[k] = v;
+      });
+      final cookie = CookieStore.merge(CookieStore.instance.getCookie(uri.toString()), explicitCookie ?? '');
+      if (cookie.isNotEmpty) req.headers['Cookie'] = cookie;
+      if (b != null && m != 'GET') {
+        final isJson = b.trimLeft().startsWith('{') || b.trimLeft().startsWith('[');
+        if (_headerValue(req.headers, 'content-type') == null) {
+          req.headers['Content-Type'] = isJson ? 'application/json' : 'application/x-www-form-urlencoded';
+        }
+        req.bodyBytes = utf8.encode(b);
+      }
+      final streamed = await client.send(req).timeout(timeout);
+      CookieStore.instance.saveResponse(uri.toString(), streamed.headers['set-cookie']);
+      final code = streamed.statusCode;
+      final location = streamed.headers['location'];
+      if (const {301, 302, 303, 307, 308}.contains(code) && location != null) {
+        await streamed.stream.drain<void>();
+        uri = uri.resolve(location);
+        if (code <= 303 && m != 'GET' && m != 'HEAD') {
+          m = 'GET';
+          b = null;
+        }
+        continue;
+      }
+      final bytes = await streamed.stream.toBytes().timeout(timeout);
+      return (bytes, streamed.headers['content-type'] ?? '', code);
+    }
+    throw Exception('重新導向次數過多  $url');
   }
 
   /// [throwOnHttpError] 為 false 時 4xx/5xx 也回傳內容（java.ajax 的行為，與 Legado 相同：書源自己判斷）。
