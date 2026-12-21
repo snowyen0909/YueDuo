@@ -314,6 +314,38 @@ class LocalBook {
 
   // ───────────────────────── EPUB ─────────────────────────
 
+  /// EPUB 裡的路徑解碼：只解 %XX，中文等非 ASCII 字元原樣保留
+  /// （Dart 的 Uri.decodeFull 遇到中文檔名會丟例外，整本匯入失敗）
+  static String decodeHref(String s) {
+    if (!s.contains('%')) return s;
+    try {
+      return Uri.decodeFull(s);
+    } catch (_) {}
+    return s.replaceAllMapped(RegExp(r'(?:%[0-9A-Fa-f]{2})+'), (m) {
+      final hex = m.group(0)!;
+      final bytes = [for (var i = 0; i < hex.length; i += 3) int.parse(hex.substring(i + 1, i + 3), radix: 16)];
+      return utf8.decode(bytes, allowMalformed: true);
+    });
+  }
+
+  /// 找標籤（相容 `opf:item`、`ncx:navPoint` 這類帶前綴的寫法）
+  static List<dom.Element> _tags(dom.Node root, String name) {
+    final want = name.toLowerCase();
+    final out = <dom.Element>[];
+    void walk(dom.Node n) {
+      for (final c in n.nodes) {
+        if (c is dom.Element) {
+          final t = (c.localName ?? '').toLowerCase();
+          if (t == want || t.endsWith(':$want')) out.add(c);
+          walk(c);
+        }
+      }
+    }
+
+    walk(root);
+    return out;
+  }
+
   static ParsedBook parseEpub(Uint8List bytes, String fileName) {
     final zip = ZipDecoder().decodeBytes(bytes);
     ArchiveFile? file(String path) {
@@ -338,7 +370,7 @@ class LocalBook {
     final opf = html.parse(read(opfFile));
 
     String meta(String tag) =>
-        opf.getElementsByTagName(tag).firstOrNull?.text.trim() ?? '';
+        _tags(opf, tag.split(':').last).where((e) => e.text.trim().isNotEmpty).firstOrNull?.text.trim() ?? '';
     var (name, author) = _nameFromFile(fileName);
     if (meta('dc:title').isNotEmpty) name = meta('dc:title');
     if (meta('dc:creator').isNotEmpty) author = meta('dc:creator');
@@ -346,9 +378,9 @@ class LocalBook {
 
     final manifest = <String,
         (String, String, String)>{}; // id → (href, media-type, properties)
-    for (final it in opf.getElementsByTagName('item')) {
+    for (final it in _tags(opf, 'item')) {
       manifest[it.attributes['id'] ?? ''] = (
-        Uri.decodeFull(it.attributes['href'] ?? ''),
+        decodeHref(it.attributes['href'] ?? ''),
         it.attributes['media-type'] ?? '',
         it.attributes['properties'] ?? ''
       );
@@ -357,28 +389,55 @@ class LocalBook {
     // 封面
     Uint8List? cover;
     var coverExt = 'jpg';
-    var coverId = opf
-        .getElementsByTagName('meta')
-        .where((m) => m.attributes['name'] == 'cover')
-        .firstOrNull
-        ?.attributes['content'];
-    coverId ??= manifest.entries
-        .where((e) => e.value.$3.contains('cover-image'))
-        .firstOrNull
-        ?.key;
-    final coverItem = manifest[coverId];
-    if (coverItem != null && coverItem.$2.startsWith('image/')) {
-      final f = file(base + coverItem.$1);
-      if (f != null) {
+    // 依序找：EPUB3 cover-image、<meta name="cover">（值可能是 id 也可能是檔名）、
+    // id／檔名含 cover 的圖片、guide 的封面頁裡第一張圖
+    final coverMeta = _tags(opf, 'meta').where((m) => m.attributes['name'] == 'cover').firstOrNull?.attributes['content'];
+    bool isImage((String, String, String) v) =>
+        v.$2.startsWith('image/') || RegExp(r'\.(jpe?g|png|gif|webp|bmp)$', caseSensitive: false).hasMatch(v.$1);
+    final coverCandidates = <String>[
+      ...manifest.entries.where((e) => e.value.$3.split(' ').contains('cover-image')).map((e) => e.value.$1),
+      if (coverMeta != null && manifest[coverMeta] != null) manifest[coverMeta]!.$1,
+      if (coverMeta != null) ...manifest.values.where((v) => v.$1 == coverMeta || v.$1.endsWith('/$coverMeta')).map((v) => v.$1),
+      ...manifest.entries
+          .where((e) => isImage(e.value) && (e.key.toLowerCase().contains('cover') || e.value.$1.toLowerCase().contains('cover')))
+          .map((e) => e.value.$1),
+    ];
+    for (final href in coverCandidates) {
+      final f = file(base + href);
+      if (f != null && imageExt(f.content).isNotEmpty) {
         cover = f.content;
-        coverExt = coverItem.$1.split('.').last.toLowerCase();
+        coverExt = imageExt(f.content);
+        break;
+      }
+    }
+    if (cover == null) {
+      final guideCover = _tags(opf, 'reference')
+          .where((r) => (r.attributes['type'] ?? '').toLowerCase().contains('cover'))
+          .firstOrNull
+          ?.attributes['href'];
+      final pagePath = guideCover == null ? null : _normalize(base + decodeHref(guideCover.split('#').first));
+      final page = pagePath == null ? null : file(pagePath);
+      if (page != null) {
+        final d = html.parse(read(page));
+        for (final el in [..._tags(d, 'img'), ..._tags(d, 'image')]) {
+          final src = el.attributes['src'] ??
+              el.attributes.entries.where((e) => e.key.toString().toLowerCase().endsWith('href')).firstOrNull?.value;
+          if (src == null) continue;
+          final dir = pagePath!.contains('/') ? pagePath.substring(0, pagePath.lastIndexOf('/') + 1) : '';
+          final f = file(_normalize(dir + decodeHref(src.split('#').first)));
+          if (f != null && imageExt(f.content).isNotEmpty) {
+            cover = f.content;
+            coverExt = imageExt(f.content);
+            break;
+          }
+        }
       }
     }
 
     // 目錄標題：EPUB3 nav 或 EPUB2 ncx
     final titles = <String, String>{};
     void addTitle(String dirOfToc, String href, String title) {
-      final path = _normalize(dirOfToc + Uri.decodeFull(href.split('#').first));
+      final path = _normalize(dirOfToc + decodeHref(href.split('#').first));
       if (title.trim().isNotEmpty) titles.putIfAbsent(path, () => title.trim());
     }
 
@@ -395,14 +454,12 @@ class LocalBook {
         final dir = path.contains('/')
             ? path.substring(0, path.lastIndexOf('/') + 1)
             : '';
-        for (final np in html.parse(read(f)).getElementsByTagName('navpoint')) {
-          final label = np.getElementsByTagName('text').firstOrNull?.text ?? '';
-          final src = np
-                  .getElementsByTagName('content')
-                  .firstOrNull
-                  ?.attributes['src'] ??
-              '';
-          addTitle(dir, src, label);
+        for (final np in _tags(html.parse(read(f)), 'navpoint')) {
+          // 只取這個 navPoint 自己的標籤（巢狀的子項目各自處理）
+          final label = _tags(np, 'navlabel').firstOrNull;
+          final text = label == null ? '' : (_tags(label, 'text').firstOrNull?.text ?? label.text);
+          final src = _tags(np, 'content').firstOrNull?.attributes['src'] ?? '';
+          addTitle(dir, src, text.replaceAll(RegExp(r'\s+'), ' '));
         }
       }
     }
@@ -413,8 +470,13 @@ class LocalBook {
         final dir = path.contains('/')
             ? path.substring(0, path.lastIndexOf('/') + 1)
             : '';
-        for (final a in html.parse(read(f)).querySelectorAll('nav a')) {
-          addTitle(dir, a.attributes['href'] ?? '', a.text);
+        final navDoc = html.parse(read(f));
+        final navs = _tags(navDoc, 'nav');
+        // 優先用 epub:type="toc" 的目錄，不要 landmarks／page-list
+        final toc = navs.where((n) => n.attributes.entries.any((e) => e.key.toString().endsWith('type') && e.value.contains('toc'))).firstOrNull ??
+            navs.firstOrNull;
+        for (final a in toc == null ? const <dom.Element>[] : _tags(toc, 'a')) {
+          addTitle(dir, a.attributes['href'] ?? '', a.text.replaceAll(RegExp(r'\s+'), ' '));
         }
       }
     }
@@ -425,7 +487,7 @@ class LocalBook {
     String? Function(String) imageIn(String chapterPath) => (src) {
           if (src.startsWith('data:') || src.startsWith('http')) return null;
           final dir = chapterPath.contains('/') ? chapterPath.substring(0, chapterPath.lastIndexOf('/') + 1) : '';
-          final path = _normalize(dir + Uri.decodeFull(src.split('#').first));
+          final path = _normalize(dir + decodeHref(src.split('#').first));
           final have = imageNames[path];
           if (have != null) return have;
           final f = file(path);
@@ -438,9 +500,16 @@ class LocalBook {
           return imageNames[path] = name;
         };
     final navPath = navItem == null ? null : _normalize(base + navItem.$1);
-    for (final ref in opf.getElementsByTagName('itemref')) {
-      final item = manifest[ref.attributes['idref']];
-      if (item == null || !item.$2.contains('html')) continue;
+    // 有些書 spine 是空的：改用 manifest 裡的網頁檔順序
+    var refs = [for (final r in _tags(opf, 'itemref')) r.attributes['idref'] ?? ''];
+    if (refs.where((r) => manifest[r] != null).isEmpty) {
+      refs = [for (final e in manifest.entries) if (e.value.$2.contains('html') || e.value.$1.endsWith('html') || e.value.$1.endsWith('.htm')) e.key];
+    }
+    for (final idref in refs) {
+      final item = manifest[idref];
+      final isHtml = item != null &&
+          (item.$2.contains('html') || item.$2.contains('oeb') || RegExp(r'\.x?html?$', caseSensitive: false).hasMatch(item.$1));
+      if (item == null || !isHtml) continue;
       final path = _normalize(base + item.$1);
       if (path == navPath) continue;
       final f = file(path);
@@ -519,7 +588,7 @@ class LocalBook {
         buf.write(n.text.replaceAll(RegExp(r'[ \t\r\n]+'), ' '));
       } else if (n is dom.Element) {
         final tag = n.localName ?? '';
-        if (tag == 'script' || tag == 'style') return;
+        if (tag == 'script' || tag == 'style' || tag == 'rt' || tag == 'rp' || tag == 'head') return;
         if (image != null && (tag == 'img' || tag == 'image')) {
           // SVG 的 xlink:href 在 html 套件裡的屬性名稱不是一般字串，用名稱比對
           String? attr(String suffix) =>
