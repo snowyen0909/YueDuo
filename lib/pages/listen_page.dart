@@ -13,6 +13,7 @@ import '../tts/offline_voices.dart';
 import '../tts/read_aloud.dart';
 import '../ui/widgets.dart';
 import 'reader_launcher.dart';
+import 'role_cast_page.dart';
 import 'tts_voices_page.dart';
 
 /// 目前朗讀聲音的名稱
@@ -191,6 +192,25 @@ class _ListenPageState extends State<ListenPage> {
                   await aloud.applyAudioMix();
                 },
               ),
+              SwitchListTile(
+                contentPadding: const EdgeInsets.symmetric(horizontal: 20),
+                secondary: const Icon(Icons.theater_comedy_outlined),
+                title: const Text('多角色朗讀'),
+                subtitle: const Text('對話依角色換聲音'),
+                value: store.getB('ttsRoleMode'),
+                onChanged: (v) async {
+                  await store.set('ttsRoleMode', v);
+                  await aloud.refreshEngine();
+                },
+              ),
+              if (store.getB('ttsRoleMode'))
+                ListTile(
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 20),
+                  leading: const Icon(Icons.people_alt_outlined),
+                  title: const Text('角色配音'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.push(c, MaterialPageRoute(builder: (_) => const RoleCastPage())),
+                ),
               TextButton(
                 onPressed: () async {
                   await store.set('ttsRate', 0.5);

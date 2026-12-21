@@ -94,6 +94,32 @@ class ReaderStyle {
   double get gap => fontSize * paraSpacing;
 }
 
+class _PageCacheEntry {
+  final String title, content;
+  final List<TextPage> pages;
+  _PageCacheEntry(this.title, this.content, this.pages);
+}
+
+final _pageCache = <String, _PageCacheEntry>{};
+
+/// 排版結果快取：同一章、同樣的版面與字型參數直接拿上次的結果
+/// （來回換章、開關選單、回到剛讀過的書都不用重排）。
+List<TextPage> paginateCached(String title, String content, Size size, ReaderStyle style) {
+  final key = '${Object.hash(title, content)}|${content.length}|${size.width.round()}x${size.height.round()}|'
+      '${style.fontSize}|${style.lineHeight}|${style.paraSpacing}|${style.fontFamily}|${style.paraIndent}';
+  final hit = _pageCache.remove(key);
+  if (hit != null && hit.title == title && hit.content == content) {
+    _pageCache[key] = hit;
+    return hit.pages;
+  }
+  final pages = paginate(title, content, size, style);
+  _pageCache[key] = _PageCacheEntry(title, content, pages);
+  while (_pageCache.length > 24) {
+    _pageCache.remove(_pageCache.keys.first);
+  }
+  return pages;
+}
+
 /// 依可用區域大小把章節排成多頁。
 /// 每一段用 TextPainter 量出換行位置，一行一行塞進頁面，頁面塞滿就換頁；
 /// 畫面上用同樣的字型與行高顯示，所以換行位置一致。

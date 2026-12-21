@@ -36,6 +36,10 @@ abstract class ReaderSpeaker {
   /// 預先準備下一段（離線語音會先合成）
   void prepare(String text) {}
 
+  /// 多角色朗讀：用指定聲音唸（[voice] 為 null＝旁白）。一般引擎忽略聲音。
+  Future<void> speakAs(String? voice, String text) => speak(text);
+  void prepareAs(String? voice, String text) => prepare(text);
+
   /// 換章載入時先撐住聲音（播靜音），避免在背景被 iOS 暫停
   Future<void> hold() async {}
 
@@ -48,11 +52,19 @@ abstract class ReaderSpeaker {
   static ReaderSpeaker create() {
     final id = AppStore.instance.getS('ttsVoice');
     DebugLog.add('朗讀', '建立引擎：${id.isEmpty ? '系統語音' : id}');
+    final base = createFor(id, sid: AppStore.instance.get<int?>('ttsSpeaker'));
+    return AppStore.instance.getB('ttsRoleMode') ? RoleSpeaker(base) : base;
+  }
+
+  /// 依聲音 ID 建立引擎；離線多說話人模型可寫成 `ID#說話人編號`
+  static ReaderSpeaker createFor(String id, {int? sid}) {
     if (id.startsWith('edge:') && id.length > 5) return EdgeSpeaker(id.substring(5));
     if (id.startsWith('azure:') && AzureTts.configured) return AzureSpeaker(id.substring(6));
     if (id.isNotEmpty) {
-      final v = OfflineVoiceManager.instance.byId(id);
-      if (v != null) return OfflineSpeaker(v, sid: AppStore.instance.get<int?>('ttsSpeaker') ?? 0);
+      final hash = id.lastIndexOf('#');
+      final vid = hash > 0 ? id.substring(0, hash) : id;
+      final v = OfflineVoiceManager.instance.byId(vid);
+      if (v != null) return OfflineSpeaker(v, sid: hash > 0 ? int.tryParse(id.substring(hash + 1)) ?? 0 : sid ?? 0);
     }
     return SystemSpeaker();
   }
@@ -392,6 +404,109 @@ class JustAudioClipPlayer implements ClipPlayer {
 }
 
 /// 先把文字合成成音檔、再用播放器播放的朗讀引擎（離線語音、微軟線上語音共用）
+/// 多角色朗讀：旁白用 [narrator]，角色台詞交給各自聲音的引擎（用到才建立）。
+class RoleSpeaker extends ReaderSpeaker {
+  final ReaderSpeaker narrator;
+  final _voices = <String, ReaderSpeaker>{};
+  ReaderSpeaker? _current;
+  double _rate = 0.5, _volume = 1, _pitch = 1;
+
+  RoleSpeaker(this.narrator) {
+    _wire(narrator);
+  }
+
+  void _wire(ReaderSpeaker s) {
+    s.onDone = () {
+      if (identical(_current, s)) onDone?.call();
+    };
+    s.onError = (e) {
+      if (identical(_current, s)) onError?.call(e);
+    };
+  }
+
+  Future<ReaderSpeaker> _engine(String? voice) async {
+    if (voice == null) return narrator;
+    final have = _voices[voice];
+    if (have != null) return have;
+    final s = ReaderSpeaker.createFor(voice);
+    _wire(s);
+    await s.setRate(_rate);
+    await s.setVolume(_volume);
+    await s.setPitch(_pitch);
+    return _voices[voice] = s;
+  }
+
+  Iterable<ReaderSpeaker> get _all => [narrator, ..._voices.values];
+
+  @override
+  Future<void> speak(String text) => speakAs(null, text);
+
+  @override
+  Future<void> speakAs(String? voice, String text) async {
+    final s = await _engine(voice);
+    _current = s;
+    await s.speak(text);
+  }
+
+  @override
+  void prepare(String text) => narrator.prepare(text);
+
+  @override
+  void prepareAs(String? voice, String text) {
+    _engine(voice).then((s) => s.prepare(text)).ignore();
+  }
+
+  @override
+  Future<void> stop() async {
+    _current = null;
+    for (final s in _all) {
+      await s.stop();
+    }
+  }
+
+  @override
+  Future<void> setRate(double rate) async {
+    _rate = rate;
+    for (final s in _all) {
+      await s.setRate(rate);
+    }
+  }
+
+  @override
+  Future<void> setVolume(double volume) async {
+    _volume = volume;
+    for (final s in _all) {
+      await s.setVolume(volume);
+    }
+  }
+
+  @override
+  Future<void> setPitch(double pitch) async {
+    _pitch = pitch;
+    for (final s in _all) {
+      await s.setPitch(pitch);
+    }
+  }
+
+  @override
+  Future<void> hold() => (_current ?? narrator).hold();
+
+  @override
+  Future<void> applyAudioSession() async {
+    for (final s in _all) {
+      await s.applyAudioSession();
+    }
+  }
+
+  @override
+  void dispose() {
+    for (final s in _all) {
+      s.dispose();
+    }
+    _voices.clear();
+  }
+}
+
 abstract class ClipSpeaker extends ReaderSpeaker {
   double _speed;
 

@@ -48,6 +48,8 @@ class AppStore extends ChangeNotifier {
     'ttsPitch': 1.0,
     'ttsVolume': 1.0,
     'ttsMixWithOthers': false,
+    'ttsRoleMode': false, // 多角色朗讀
+    'ttsDialogueVoice': '', // 說話者不明的對話用的聲音（空＝旁白）
     'themeMode': 'system', // system / light / dark
     'appLanguage': 'system', // system / zh_Hant / zh_Hans
     'appFont': '',

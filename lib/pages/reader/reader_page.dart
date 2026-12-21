@@ -361,7 +361,7 @@ class _ReaderPageState extends State<ReaderPage> {
   List<TextPage>? _adjPagesOf(int k) {
     final text = _adjText[k], size = _pageSize, style = _pageStyle;
     if (text == null || size == null || style == null || text.isEmpty) return null;
-    final p = _adjPages[k] ??= paginate(_title(k), text, size, style);
+    final p = _adjPages[k] ??= paginateCached(_title(k), text, size, style);
     return p.isEmpty ? null : p;
   }
 
@@ -739,7 +739,7 @@ class _ReaderPageState extends State<ReaderPage> {
         '${style.paraSpacing}|${style.fontFamily}|${style.paraIndent}|${_content.hashCode}';
     if (key == _layoutKey) return;
     _layoutKey = key;
-    _pages = paginate(_title(_ci), _content ?? '', size, style);
+    _pages = paginateCached(_title(_ci), _content ?? '', size, style);
     if (_toLast) {
       _pi = _pages.length - 1;
       _pos = _pages[_pi].start;

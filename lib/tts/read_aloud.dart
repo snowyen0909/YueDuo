@@ -13,6 +13,7 @@ import '../services/para_comments.dart';
 import '../services/reading_stats.dart';
 import '../store.dart';
 import 'reader_speaker.dart';
+import 'role_voices.dart';
 
 class ReadAloud extends ChangeNotifier {
   ReadAloud._();
@@ -71,10 +72,22 @@ class ReadAloud extends ChangeNotifier {
   }
 
   /// 線上神經語音（Edge／Azure）按整句切，離線與系統語音到逗號就切
-  static List<(int, String)> split(String text) =>
-      sentenceRanges(ParaComments.maskForTts(text), minLen: _online ? 12 : 4, splitComma: !_online)
-          .where((r) => !r.$2.trimLeft().startsWith('<img'))
-          .toList();
+  static List<(int, String)> split(String text) {
+    final masked = ParaComments.maskForTts(text);
+    var ranges = sentenceRanges(masked, minLen: _online ? 12 : 4, splitComma: !_online)
+        .where((r) => !r.$2.trimLeft().startsWith('<img'))
+        .toList();
+    // 多角色朗讀：在對話邊界切開，每一段只用一個聲音
+    if (RoleCast.enabled) ranges = DialogueScript.splitAtDialogue(text, ranges);
+    return ranges;
+  }
+
+  /// 這一段要用的聲音（null＝旁白）
+  String? _voiceOf(String text, (int, String) r) {
+    final b = book;
+    if (b == null) return null;
+    return RoleCast.voiceFor(b.bookUrl, text, r.$1, r.$1 + r.$2.length);
+  }
 
   // ───────────────────────── 控制 ─────────────────────────
 
@@ -168,7 +181,7 @@ class ReadAloud extends ChangeNotifier {
   Future<void> refreshEngine() async {
     if (!active) return;
     await _tts?.stop();
-    final want = AppStore.instance.getS('ttsVoice');
+    final want = _engineKey;
     if (_voice != want) {
       _tts?.dispose();
       _tts = null;
@@ -218,8 +231,11 @@ class ReadAloud extends ChangeNotifier {
 
   // ───────────────────────── 內部 ─────────────────────────
 
+  static String get _engineKey =>
+      '${AppStore.instance.getS('ttsVoice')}|${AppStore.instance.getB('ttsRoleMode')}';
+
   Future<void> _ensureEngine() async {
-    final want = AppStore.instance.getS('ttsVoice');
+    final want = _engineKey;
     if (_tts != null && _voice != want) {
       _tts!.dispose();
       _tts = null;
@@ -369,9 +385,9 @@ class ReadAloud extends ChangeNotifier {
     DebugLog.add('朗讀', '第 ${ci + 1} 章 第 ${index + 1}/${paras.length} 句');
     notifyListeners();
     if (++_sinceSave >= 8) _save();
-    await _tts?.speak(text);
+    await _tts?.speakAs(_voiceOf(content, paras[index]), text);
     for (var k = 1; k <= 3 && index + k < paras.length; k++) {
-      _tts?.prepare(paras[index + k].$2);
+      _tts?.prepareAs(_voiceOf(content, paras[index + k]), paras[index + k].$2);
     }
     // 快唸完這章時先把下一章抓下來，並預先合成下一章前兩句，換章時也幾乎無停頓
     final nextCi = ci + 1;
@@ -382,7 +398,7 @@ class ReadAloud extends ChangeNotifier {
         if (!active || paused || book?.bookUrl != b.bookUrl || ci != nextCi - 1) return;
         final nextParas = split(nextText);
         for (var k = 0; k < 2 && k < nextParas.length; k++) {
-          _tts?.prepare(nextParas[k].$2);
+          _tts?.prepareAs(_voiceOf(nextText, nextParas[k]), nextParas[k].$2);
         }
       }, onError: (_) {
         if (_prefetchedChapter == nextCi) _prefetchedChapter = null;
