@@ -172,6 +172,7 @@ class InstalledAidoku {
     return const ['novel', 'ranobe', 'wenku', 'suduguu', '小说', '小說'].any(s.contains);
   }
 
+  bool get isWenku8 => id == 'zh.wenku8';
   bool matchesSearchKind(String kind) => kind == 'all' || kind == (novel ? 'text' : 'comic');
 
   String get origin => '$aidokuOriginPrefix$id';
@@ -787,10 +788,55 @@ class AidokuManager extends ChangeNotifier {
       rt.settings.set('$key.username', username);
       // 輕小說文庫只在送出表單時需要密碼，不寫入一般偏好設定與備份。
       rt.settings.set('$key.password', s.id == 'zh.wenku8' ? null : password);
-      if (notification != null && notification.isNotEmpty) await rt.notify(notification);
+      await _commitBasicLogin(rt, key, notification);
     }
     return ok;
   }
+
+  // Aidoku 在登入成功後另寫入設定主鍵，通知書源時就能讀到完整狀態。
+  Future<void> _commitBasicLogin(AidokuRuntime rt, String key, String? notification) async {
+    rt.settings.set(key, 'logged_in');
+    if (notification != null && notification.isNotEmpty) {
+      try {
+        await rt.notify(notification);
+      } catch (_) {
+        DebugLog.add('Aidoku', '登入已完成，但書源沒有接收設定更新。');
+      }
+    }
+    notifyListeners();
+  }
+
+  /// 輕小說文庫 v1 的查詢可匿名使用，今日熱榜則需要登入。
+  /// 回到 App 只表示關閉網頁，須由擴充套件讀到書單才記錄登入。
+  Future<bool> confirmWenkuLogin(InstalledAidoku source) async {
+    if (!source.isWenku8) throw ArgumentError.value(source.id, 'source');
+    final rt = await runtime(source.id);
+    final revision = _accountRevision;
+    final listings = await listingsOf(source);
+    final daily = listings.where((l) => l.id == 'dayvisit').firstOrNull;
+    if (daily == null) throw AidokuError('找不到「今日熱榜」，請更新輕小說文庫書源。');
+    final MangaPageResult response;
+    try {
+      response = await rt.mangaList(daily, 1);
+    } on AidokuError catch (e) {
+      if (!e.message.contains('列表页需要登录')) rethrow;
+      if (revision == _accountRevision && byId(source.id) == source) {
+        await logout(source, const {'key': 'login', 'notification': 'login'});
+      }
+      return false;
+    }
+    if (response.entries.isEmpty) throw AidokuError('書單沒有內容，暫時無法確認登入狀態。');
+    if (revision != _accountRevision || byId(source.id) != source) {
+      throw AidokuError('書源或帳號已變更，請重新檢查。');
+    }
+    // 網頁可能使用另一個帳號，不沿用先前填過的名稱。
+    rt.settings.set('login.username', null);
+    rt.settings.set('login.password', null);
+    await _commitBasicLogin(rt, 'login', 'login');
+    return true;
+  }
+
+  int _accountRevision = 0;
 
   Future<bool> webLogin(InstalledAidoku s, String key, Map<String, String> cookies,
       {Map<String, String> localStorage = const {}, String? notification}) async {
@@ -861,8 +907,13 @@ class AidokuManager extends ChangeNotifier {
   Future<String?> loginState(InstalledAidoku s, Map item) async {
     final rt = await runtime(s.id);
     final key = '${item['key'] ?? ''}';
-    if ('${item['method']}' == 'basic') {
+    if ((item['method'] ?? 'basic') == 'basic') {
       final u = rt.settings.get('$key.username');
+      if (rt.settings.get(key) == 'logged_in') {
+        return u == null || '$u'.isEmpty ? '官網帳號' : '$u';
+      }
+      // 舊版的備份可能只有帳號名稱，不能據此判定輕小說文庫仍已登入。
+      if (s.isWenku8) return null;
       return u == null || '$u'.isEmpty ? null : '$u';
     }
     final keys = rt.settings.get('$key.keys');
@@ -876,6 +927,7 @@ class AidokuManager extends ChangeNotifier {
   }
 
   Future<void> logout(InstalledAidoku s, Map item) async {
+    if (s.isWenku8) _accountRevision++;
     final rt = await runtime(s.id);
     final key = '${item['key'] ?? ''}';
     for (final k in ['$key.username', '$key.password', '$key.keys', '$key.values', '$key.codeVerifier', key]) {
@@ -885,7 +937,14 @@ class AidokuManager extends ChangeNotifier {
       rt.settings.set('$key.ls.$k', null);
     }
     final n = '${item['notification'] ?? ''}';
-    if (n.isNotEmpty) await rt.notify(n);
+    if (n.isNotEmpty) {
+      try {
+        await rt.notify(n);
+      } catch (_) {
+        DebugLog.add('Aidoku', '已登出，但書源沒有接收設定更新。');
+      }
+    }
+    notifyListeners();
   }
 
   /// 下載圖片（給封面等需要書源標頭的地方用）

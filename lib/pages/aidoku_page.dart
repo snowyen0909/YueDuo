@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 
 import 'package:flutter_inappwebview/flutter_inappwebview.dart' show CookieManager, WebUri;
@@ -371,6 +372,10 @@ class AidokuSettingsPage extends StatefulWidget {
 
 class _AidokuSettingsPageState extends State<AidokuSettingsPage> {
   List<Map>? _items;
+  bool _checkingAccount = false;
+  String? _accountMessage;
+  bool get _wenkuAndroid => widget.source.isWenku8 && defaultTargetPlatform == TargetPlatform.android;
+  static const _wenkuLoginUrl = 'https://www.wenku8.net/login.php';
 
   @override
   void initState() {
@@ -405,7 +410,19 @@ class _AidokuSettingsPageState extends State<AidokuSettingsPage> {
           : ListView(padding: const EdgeInsets.fromLTRB(0, 8, 0, 40), children: [
               for (final it in items) _item(it),
               if (items.isNotEmpty) const Divider(height: 24),
-              _verifyTile(),
+              if (_wenkuAndroid)
+                ListTile(
+                  leading: const Icon(Icons.sync),
+                  title: const Text('檢查登入狀態'),
+                  subtitle: Text(_accountMessage ?? '已在官網登入？讀取「今日熱榜」確認書源能否使用。'),
+                  enabled: !_checkingAccount,
+                  trailing: _checkingAccount
+                      ? const SizedBox.square(dimension: 20, child: CircularProgressIndicator(strokeWidth: 2))
+                      : null,
+                  onTap: _checkWenkuAccount,
+                )
+              else
+                _verifyTile(),
               if (items.isEmpty)
                 const Padding(
                   padding: EdgeInsets.only(top: 60),
@@ -640,8 +657,48 @@ class _AidokuSettingsPageState extends State<AidokuSettingsPage> {
 
   // ───────── 登入（帳號密碼／網頁登入／真人驗證）─────────
 
+  Future<void> _checkWenkuAccount() async {
+    if (_checkingAccount || !mounted) return;
+    setState(() {
+      _checkingAccount = true;
+      _accountMessage = '正在確認書源能否讀取今日熱榜…';
+    });
+    String message;
+    try {
+      final confirmed = await AidokuManager.instance.confirmWenkuLogin(widget.source);
+      message = confirmed ? '已登入，書源可讀取今日熱榜。' : '書源尚未登入。請在官網完成登入後再檢查。';
+    } on AidokuChallenge {
+      message = '網站仍要求書源進行驗證，尚未確認登入。無需重送帳密，可稍後再檢查。';
+    } catch (e) {
+      message = '無法確認登入狀態。${friendlyError(e)}';
+    }
+    if (!mounted) return;
+    setState(() {
+      _checkingAccount = false;
+      _accountMessage = message;
+    });
+    toast(context, message);
+  }
+
+  Future<void> _openWenkuAccount() async {
+    if (_checkingAccount) return;
+    final result = await Navigator.of(context, rootNavigator: true).push<String>(
+      MaterialPageRoute(builder: (_) => const BrowserPage(
+        url: _wenkuLoginUrl,
+        title: '輕小說文庫官網登入',
+        hint: '請在官網完成驗證和登入。看到登入成功或已登入的首頁後，按下方按鈕。閱多不會再要求輸入帳密。',
+        manualVerification: true,
+        returnToLogin: true,
+        accountLogin: true,
+      )),
+    );
+    if (!mounted || result != 'retry') return;
+    await _checkWenkuAccount();
+  }
+
   Widget _login(Map it, String key, String title) {
     final method = '${it['method'] ?? 'basic'}';
+    final wenku = _wenkuAndroid && key == 'login';
     final mgr = AidokuManager.instance;
     return FutureBuilder<String?>(
       future: mgr.loginState(widget.source, it),
@@ -651,10 +708,11 @@ class _AidokuSettingsPageState extends State<AidokuSettingsPage> {
         final verify = RegExp(r'verif|cloudflare|captcha|human', caseSensitive: false).hasMatch('$key $title');
         return ListTile(
           leading: Icon(verify ? Icons.verified_user_outlined : (logged ? Icons.account_circle : Icons.login)),
-          title: Text(logged ? '${it['logoutTitle'] ?? '登出'}' : title),
+          enabled: !wenku || !_checkingAccount,
+          title: Text(logged ? '${it['logoutTitle'] ?? '登出'}' : (wenku ? '官網登入' : title)),
           subtitle: Text(logged
               ? (method == 'basic' ? '已登入：$state' : (verify ? '已驗證；網站又擋下時再按一次' : '已登入'))
-              : (method == 'basic' ? '用帳號密碼登入' : (verify ? '在網頁裡完成真人驗證' : '在網頁裡登入'))),
+              : wenku ? '在 www.wenku8.net 完成登入和真人驗證' : (method == 'basic' ? '用帳號密碼登入' : (verify ? '在網頁裡完成真人驗證' : '在網頁裡登入'))),
           trailing: const Icon(Icons.chevron_right),
           onTap: () async {
             if (logged) {
@@ -671,12 +729,19 @@ class _AidokuSettingsPageState extends State<AidokuSettingsPage> {
               );
               if (ok != true) return;
               await mgr.logout(widget.source, it);
-              if (it['clearCookiesOnLogOut'] == true) await _clearCookies(it);
+              if (wenku) {
+                await _clearCookies(const {'url': _wenkuLoginUrl});
+                _accountMessage = null;
+              } else if (it['clearCookiesOnLogOut'] == true) {
+                await _clearCookies(it);
+              }
               if (!mounted) return;
               setState(() {});
               if (!verify) return;
             }
-            if (method == 'basic') {
+            if (wenku) {
+              await _openWenkuAccount();
+            } else if (method == 'basic') {
               await _basicLogin(it, key, title);
             } else if (method == 'oauth') {
               await _oauthLogin(it, title);

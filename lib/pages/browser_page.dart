@@ -146,6 +146,13 @@ class BrowserPage extends StatefulWidget {
   /// 由使用者明確返回並重試，是否已通過由網站決定。
   final bool manualVerification;
   final bool returnToLogin;
+  final bool accountLogin;
+
+  static bool isWenkuPage(String url) {
+    final uri = Uri.tryParse(url);
+    return uri != null && uri.scheme == 'https' && uri.port == 443 && uri.userInfo.isEmpty &&
+        const {'wenku8.net', 'www.wenku8.net'}.contains(uri.host);
+  }
 
   /// 關閉時讀回這些 localStorage 值，放在 [lastLocalStorage]
   final List<String> localStorageKeys;
@@ -167,6 +174,7 @@ class BrowserPage extends StatefulWidget {
     this.closeWhenPassed = false,
     this.manualVerification = false,
     this.returnToLogin = false,
+    this.accountLogin = false,
     this.localStorageKeys = const [],
     this.hint,
     this.callbackScheme,
@@ -197,6 +205,7 @@ class _BrowserPageState extends State<BrowserPage> {
 
   Future<void> _returnToSource() async {
     if (_closing || !_loaded || _verificationError != null) return;
+    if (widget.accountLogin && !BrowserPage.isWenkuPage(_current)) return;
     setState(() => _closing = true);
     await _saveCookies().timeout(const Duration(seconds: 3), onTimeout: () {});
     if (!mounted) return;
@@ -317,7 +326,7 @@ class _BrowserPageState extends State<BrowserPage> {
                 child: FilledButton.icon(
                   onPressed: _loaded && !_closing && _verificationError == null ? _returnToSource : null,
                   icon: const Icon(Icons.arrow_back),
-                  label: const Text('返回閱多'),
+                  label: Text(widget.accountLogin ? '完成登入並返回閱多' : '返回閱多'),
                 ),
               ),
             ),
@@ -361,6 +370,9 @@ class _BrowserPageState extends State<BrowserPage> {
                 shouldOverrideUrlLoading: (_, action) async {
                   // 書源頁面裡的 legado:// / yuedu:// / aidoku:// 匯入連結交給 App 處理
                   final u = action.request.url?.toString() ?? '';
+                  if (widget.accountLogin && action.isForMainFrame == true && !BrowserPage.isWenkuPage(u)) {
+                    return NavigationActionPolicy.CANCEL;
+                  }
                   if (widget.manualVerification) {
                     final scheme = Uri.tryParse(u)?.scheme;
                     return scheme == 'http' || scheme == 'https' ? NavigationActionPolicy.ALLOW : NavigationActionPolicy.CANCEL;

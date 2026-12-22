@@ -65,15 +65,18 @@ class AidokuDiscoverViewState extends State<AidokuDiscoverView> {
     super.dispose();
   }
 
+  int _initialization = 0;
   Future<void> _init() async {
+    final revision = ++_initialization;
+    final source = s;
     final mgr = AidokuManager.instance;
     var home = false;
     var listings = <AListing>[];
     try {
-      home = await mgr.hasHome(s);
-      listings = await mgr.listingsOf(s);
+      home = await mgr.hasHome(source);
+      listings = await mgr.listingsOf(source);
     } catch (_) {}
-    if (!mounted) return;
+    if (!mounted || revision != _initialization) return;
     setState(() {
       _hasHome = home;
       _listings = listings;
@@ -82,7 +85,13 @@ class AidokuDiscoverViewState extends State<AidokuDiscoverView> {
   }
 
   /// 重新載入（改過書源設定後）
-  void reload() => setState(() => _gen++);
+  void reload() {
+    setState(() {
+      _ready = false;
+      _gen++;
+    });
+    _init();
+  }
 
   /// 在這個書源搜尋（上方的搜尋鈕呼叫）；空白送出就回到「全部」
   Future<void> startSearch() async {
@@ -120,7 +129,7 @@ class AidokuDiscoverViewState extends State<AidokuDiscoverView> {
       clipBehavior: Clip.antiAlias,
       builder: (c) => SizedBox(height: MediaQuery.of(c).size.height * 0.82, child: AidokuSettingsPage(source: s)),
     );
-    if (mounted) setState(() => _gen++);
+    if (mounted) reload();
   }
 
   /// 分頁：首頁、清單…、全部（搜尋）

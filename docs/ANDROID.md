@@ -2,7 +2,14 @@
 
 Android 套件名為 `com.snowyen0909.yueduo`，最低 Android 8.0（API 26）。Android 與 iOS 共用 Dart 程式、備份格式及 WebDAV 路徑。請保留 `android/` 內的 Kotlin 程式與 Gradle 設定。
 
-## v1.1.3（92）輕小說文庫登入
+## v1.1.3（93）輕小說文庫官網登入
+
+- Android 的 zh.wenku8 使用「官網登入」。在閱多內開啟官網完成驗證及登入，再按「完成登入並返回閱多」。在舊版已使用內建網頁登入的人可先按「檢查登入狀態」。
+- 閱多會透過來源 v1 讀取「今日熱榜」。熱榜有書目才記錄登入並更新清單。若收到該來源明確的未登入訊息，會清除過時的本機登入標記。遇到空白頁、驗證頁、暫時性網路錯誤時保留上次狀態並顯示檢查結果。網站登入後書源若仍無法讀取，請以檢查結果為準。
+- 對照 [Aidoku 的登入設定](https://github.com/Aidoku/Aidoku/blob/main/Aidoku/App/Common/Settings/SettingView.swift) 及 [AidokuRunner 的介面](https://github.com/Aidoku/AidokuRunner/blob/main/Sources/AidokuRunner/Interpreter.swift)。輕小說文庫 Android 版使用官網登入，無需在閱多另外填一份帳密。其他來源仍支援原本的帳密或網頁登入介面。
+- 本機測試請使用 `flutter test test/wenku8_test.dart test/aidoku_login_dialog_test.dart test/aidoku_compat_test.dart`。第 93 版建置需附加 `--build-number=93 --dart-define=BUILD_NUMBER=93`。
+
+## v1.1.3（92）舊版登入流程
 
 1. 在 Aidoku 的「輕小說文庫」開啟書源設定並登入。需要驗證時，登入視窗會保留輸入並顯示「真人驗證」按鈕。
 2. 完成網站的驗證後，若看到網站自己的登入頁，按「返回閱多」。在原來的視窗按「登入」。返回本身不會自動送出表單，也不表示網站已接受登入。
