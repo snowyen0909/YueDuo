@@ -831,6 +831,7 @@ Future<void> showCredits(BuildContext context) => showDialog<void>(
               '・Aminark/legado-ios\n  https://github.com/Aminark/legado-ios\n'
               '・Aidoku/Aidoku（MIT）\n  https://github.com/Aidoku/Aidoku\n'
               '・Kyosee/VeneraX\n  https://github.com/Kyosee/VeneraX\n'
+              '・CHANG-JUI-LIN/Yuedu-reader（MPL-2.0）\n  https://github.com/CHANG-JUI-LIN/Yuedu-reader\n'
               '・autobcb/read\n  https://github.com/autobcb/read\n'
               '・autobcb/qysg\n  https://github.com/autobcb/qysg\n\n'
               '第三方開源元件：\n'
