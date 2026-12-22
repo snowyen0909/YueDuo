@@ -23,6 +23,7 @@ import 'edge_tts.dart';
 import 'http_tts.dart';
 import 'offline_voices.dart';
 import 'tts_delivery.dart';
+import 'voice_clone.dart';
 
 /// 一句被引號包住的對話，[speaker] 是判斷出的說話者（判斷不出來為 null）。
 class DialogueSpan {
@@ -448,6 +449,13 @@ class RoleCast {
   /// 依目前主引擎家族建構自動配音候選池：(voiceId, gender, age)
   static List<(String, TtsVoiceGender, TtsVoiceAge)> candidatePool({String? narratorOverride}) {
     final narrator = narratorOverride ?? AppStore.instance.getS('ttsVoice');
+    if (narrator.startsWith('clone:')) {
+      LocalVoiceCloneManager.instance.load();
+      return [
+        for (final c in LocalVoiceCloneManager.instance.clones) (c.voiceId, c.gender, c.age),
+        for (final v in EdgeTts.builtinVoices) ('edge:${v.shortName}', TtsVoiceGender.parse(v.gender), TtsVoiceAge.unknown),
+      ];
+    }
     if (narrator.startsWith('azure:')) {
       final voices = AzureTts.cachedVoices.isNotEmpty ? AzureTts.cachedVoices : builtinAzureVoices;
       final out = <(String, TtsVoiceGender, TtsVoiceAge)>[

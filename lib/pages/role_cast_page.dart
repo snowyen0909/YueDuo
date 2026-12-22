@@ -13,6 +13,7 @@ import '../tts/offline_voices.dart';
 import '../tts/read_aloud.dart';
 import '../tts/role_voices.dart';
 import '../tts/tts_delivery.dart';
+import '../tts/voice_clone.dart';
 import '../tts/voice_labels.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
@@ -33,6 +34,10 @@ String roleVoiceLabel(String? id) {
 /// 可選的聲音：旁白、目前個人/系統聲音、Edge、Azure（含角色扮演）、OpenAI＋自訂克隆聲音、MiMo、httpTTS、離線多說話人
 List<String> roleVoiceOptions() {
   final out = <String>[''];
+  LocalVoiceCloneManager.instance.load();
+  for (final c in LocalVoiceCloneManager.instance.clones) {
+    out.add(c.voiceId);
+  }
   final currentNarrator = AppStore.instance.getS('ttsVoice');
   if (currentNarrator.startsWith('sys:')) out.add(currentNarrator);
   for (final v in EdgeTts.builtinVoices) {

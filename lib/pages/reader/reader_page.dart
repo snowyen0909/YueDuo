@@ -30,6 +30,7 @@ import '../../ui/volume_keys.dart';
 import '../../store.dart';
 import '../../tts/read_aloud.dart';
 import '../listen_page.dart';
+import '../reader_listen_sheet.dart';
 import '../../ui/theme.dart';
 import '../palette_editor_page.dart' show showColorPicker, hexOf;
 import '../../ui/widgets.dart';
@@ -122,7 +123,14 @@ class _ReaderPageState extends State<ReaderPage> {
 
   /// 朗讀中的句子在正文的範圍
   (int, int)? get _hl => _speaking && _aloud.ci == _ci ? _aloud.highlight : null;
-  static const _hlColor = Color(0x55FFC94D);
+  bool get _hlTextOnly => store.getS('ttsHighlightStyle') == 'text';
+  Color? _resolvedHlColor(ColorScheme cs) {
+    final style = store.getS('ttsHighlightStyle');
+    if (style == 'off') return null;
+    final raw = store.get<int?>('ttsHighlightColor') ?? 0;
+    final base = raw == 0 ? cs.primary : Color(raw);
+    return style == 'text' ? base : base.withValues(alpha: 0.28);
+  }
   late final _volKeys = VolumeKeyPager(_turn);
   bool _wasSpeaking = false;
 
@@ -1137,7 +1145,8 @@ class _ReaderPageState extends State<ReaderPage> {
                 page: pages[i],
                 style: style,
                 highlight: _speaking && current ? _hl : null,
-                highlightColor: _hlColor,
+                highlightColor: _resolvedHlColor(Theme.of(context).colorScheme),
+                highlightTextOnly: _hlTextOnly,
                 image: _imageOf,
                 onCommentPointerDown: () => _touchingComment = true,
                 onCommentTap: _openComment))
@@ -1260,7 +1269,13 @@ class _ReaderPageState extends State<ReaderPage> {
     final indent = style.paraIndent && clean.trim().isNotEmpty;
     final lead = indent ? leadingIndentLength(clean) : 0;
     final body = lead > 0 ? clean.substring(lead) : clean;
-    final base = highlightSpan(body, offset + lead, _speaking ? _hl : null, _hlColor);
+    final base = highlightSpan(
+      body,
+      offset + lead,
+      _speaking ? _hl : null,
+      _resolvedHlColor(Theme.of(context).colorScheme),
+      textOnly: _hlTextOnly,
+    );
     final span = (!indent && cmt == null)
         ? base
         : TextSpan(children: [
@@ -2309,7 +2324,7 @@ class _ReaderPageState extends State<ReaderPage> {
   Future<void> _toggleTts() async {
     setState(() => _menu = false);
     if (_speaking) {
-      openListenPage(context, fromReader: true);
+      await showReaderListenSheet(context);
     } else {
       await _startTts();
     }

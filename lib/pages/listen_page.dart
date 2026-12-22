@@ -12,8 +12,9 @@ import '../tts/tts_delivery.dart';
 import '../tts/voice_labels.dart';
 import '../ui/widgets.dart';
 import 'reader_launcher.dart';
+import 'reader_listen_sheet.dart';
 import 'role_cast_page.dart';
-import 'tts_voices_page.dart';
+import 'voice_picker_sheet.dart';
 
 /// 目前朗讀聲音的名稱
 String voiceLabel() => voiceDisplayName(AppStore.instance.getS('ttsVoice'));
@@ -269,7 +270,7 @@ class _ListenPageState extends State<ListenPage> {
   }
 
   Future<void> _pickVoice() async {
-    await Navigator.push(context, MaterialPageRoute(builder: (_) => const TtsVoicesPage()));
+    await showVoicePickerSheet(context);
     await aloud.refreshEngine();
   }
 
@@ -330,7 +331,11 @@ class _ListenPageState extends State<ListenPage> {
                     onPressed: () => Navigator.pop(context),
                   ),
                   const Spacer(),
-                  IconButton(tooltip: '語速與聲音', icon: const Icon(Icons.tune, color: fg), onPressed: _speedSheet),
+                  IconButton(
+                    tooltip: '聽書設定',
+                    icon: const Icon(Icons.tune, color: fg),
+                    onPressed: () => showReaderListenSheet(context),
+                  ),
                 ]),
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 24),
@@ -539,7 +544,7 @@ class MiniPlayer extends StatelessWidget {
                 shadowColor: Colors.black26,
                 child: InkWell(
                   borderRadius: BorderRadius.circular(26),
-                  onTap: () => openListenPage(context, fromReader: fromReader),
+                  onTap: () => fromReader ? showReaderListenSheet(context) : openListenPage(context),
                   child: Row(mainAxisSize: MainAxisSize.min, children: [
                     const SizedBox(width: 64),
                     SizedBox(
@@ -574,7 +579,7 @@ class MiniPlayer extends StatelessWidget {
               left: 8,
               bottom: 6,
               child: GestureDetector(
-                onTap: () => openListenPage(context, fromReader: fromReader),
+                onTap: () => fromReader ? showReaderListenSheet(context) : openListenPage(context),
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(6),
                   child: BookCover(book: b, width: 46),

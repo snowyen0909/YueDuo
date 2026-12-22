@@ -71,7 +71,7 @@ class OfflineVoice {
         sampleRate: (j['sampleRate'] as num?)?.toInt() ?? 0,
       );
 
-  String get kindLabel => switch (kind) { 'kokoro' => 'Kokoro', 'matcha' => 'Matcha', _ => 'VITS' };
+  String get kindLabel => switch (kind) { 'kokoro' => 'Kokoro', 'matcha' => 'Matcha', 'zipvoice' => 'ZipVoice 複刻', _ => 'VITS' };
 }
 
 /// 從解壓後的資料夾判斷模型類型與檔案。找不到可用模型時丟出說明錯誤。
@@ -109,17 +109,26 @@ OfflineVoice detectVoice(String root, {String? id, String? name}) {
   }
 
   final voices = named((n) => n == 'voices.bin');
+  final zipEnc = onnx.where((f) => f.uri.pathSegments.last.toLowerCase().contains('encoder')).firstOrNull;
+  final zipDec = onnx.where((f) => f.uri.pathSegments.last.toLowerCase().contains('decoder')).firstOrNull;
+  final vocoder = onnx.where((f) {
+    final n = f.uri.pathSegments.last.toLowerCase();
+    return n.contains('vocos') || n.contains('hifigan') || n.contains('vocoder');
+  }).firstOrNull;
+
   String kind;
   final files = <String, String>{'tokens': candidates.first.path};
   if (voices != null) {
     kind = 'kokoro';
     files['model'] = named((n) => n == 'model.onnx') ?? onnx.first.path;
     files['voices'] = voices;
+  } else if (zipEnc != null && zipDec != null && vocoder != null) {
+    kind = 'zipvoice';
+    files['encoder'] = zipEnc.path;
+    files['decoder'] = zipDec.path;
+    files['vocoder'] = vocoder.path;
+    files['model'] = zipDec.path;
   } else {
-    final vocoder = onnx.where((f) {
-      final n = f.uri.pathSegments.last.toLowerCase();
-      return n.contains('vocos') || n.contains('hifigan') || n.contains('vocoder');
-    }).firstOrNull;
     final isMatcha = onnx.any((f) => f.path.toLowerCase().contains('matcha')) || vocoder != null;
     if (isMatcha) {
       if (vocoder == null) throw Exception('Matcha 模型還需要聲碼器（例如 vocos-22khz-univ.onnx），請放進同一個資料夾再匯入');
@@ -146,6 +155,8 @@ Map<String, Object> _configOf(OfflineVoice v, String folder) {
   return {
     'kind': v.kind,
     'model': abs(v.files['model']),
+    'encoder': abs(v.files['encoder']),
+    'decoder': abs(v.files['decoder']),
     'tokens': abs(v.files['tokens']),
     'lexicon': abs(v.files['lexicon']),
     'voices': abs(v.files['voices']),
@@ -212,6 +223,26 @@ class SherpaWorker {
     return (samples, r['sampleRate'] as int);
   }
 
+  /// 零樣本離線聲音複刻合成（ZipVoice）：帶入參考音檔路徑與參考文本
+  Future<(Float32List, int)> generateCloned(
+    String text, {
+    required String refAudioPath,
+    required String refText,
+    double speed = 1.0,
+    int numSteps = 4,
+  }) async {
+    final r = await _call({
+      'op': 'gen_clone',
+      'text': text,
+      'refAudioPath': refAudioPath,
+      'refText': refText,
+      'speed': speed,
+      'numSteps': numSteps,
+    });
+    final samples = (r['samples'] as TransferableTypedData).materialize().asFloat32List();
+    return (samples, r['sampleRate'] as int);
+  }
+
   /// iPhone 有 6 核心，用 4 執行緒合成比較快
   static final int _threads = (Platform.numberOfProcessors - 1).clamp(1, 4);
 
@@ -221,6 +252,7 @@ class SherpaWorker {
     final rp = ReceivePort();
     out.send(rp.sendPort);
     sherpa.OfflineTts? tts;
+    final refCache = <String, sherpa.WaveData>{};
     var inited = false;
     rp.listen((msg) {
       final m = msg as Map;
@@ -233,6 +265,7 @@ class SherpaWorker {
         if (m['op'] == 'load') {
           tts?.free();
           tts = null;
+          refCache.clear();
           final c = Map<String, Object>.from(m['cfg'] as Map);
           String s(String k) => '${c[k] ?? ''}';
           final model = switch (s('kind')) {
@@ -241,6 +274,16 @@ class SherpaWorker {
                   model: s('model'),
                   voices: s('voices'),
                   tokens: s('tokens'),
+                  lexicon: s('lexicon'),
+                ),
+                numThreads: _threads,
+              ),
+            'zipvoice' => sherpa.OfflineTtsModelConfig(
+                zipvoice: sherpa.OfflineTtsZipVoiceModelConfig(
+                  tokens: s('tokens'),
+                  encoder: s('encoder'),
+                  decoder: s('decoder'),
+                  vocoder: s('vocoder'),
                   lexicon: s('lexicon'),
                 ),
                 numThreads: _threads,
@@ -267,6 +310,37 @@ class SherpaWorker {
           final t = tts;
           if (t == null) throw Exception('還沒有載入語音模型');
           final a = t.generate(text: m['text'] as String, sid: m['sid'] as int, speed: (m['speed'] as num).toDouble());
+          out.send({
+            'id': id,
+            'samples': TransferableTypedData.fromList([a.samples]),
+            'sampleRate': a.sampleRate,
+          });
+        } else if (m['op'] == 'gen_clone') {
+          final t = tts;
+          if (t == null) throw Exception('還沒有載入離線聲音複刻模型');
+          final refPath = m['refAudioPath'] as String;
+          var wave = refCache[refPath];
+          if (wave == null) {
+            wave = sherpa.readWave(refPath);
+            if (wave.samples.isEmpty || wave.sampleRate <= 0) {
+              throw Exception('參考錄音檔無法讀取，請重新錄製或匯入');
+            }
+            if (refCache.length >= 6) refCache.remove(refCache.keys.first);
+            refCache[refPath] = wave;
+          }
+          final a = t.generateWithConfig(
+            text: m['text'] as String,
+            config: sherpa.OfflineTtsGenerationConfig(
+              speed: (m['speed'] as num).toDouble(),
+              numSteps: (m['numSteps'] as num?)?.toInt() ?? 4,
+              referenceAudio: wave.samples,
+              referenceSampleRate: wave.sampleRate,
+              referenceText: m['refText'] as String,
+            ),
+          );
+          if (a.samples.isEmpty || a.sampleRate <= 0) {
+            throw Exception('離線聲音複刻合成失敗');
+          }
           out.send({
             'id': id,
             'samples': TransferableTypedData.fromList([a.samples]),

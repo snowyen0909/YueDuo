@@ -47,6 +47,10 @@ class AppStore extends ChangeNotifier {
     'ttsRate': 0.5,
     'ttsPitch': 1.0,
     'ttsVolume': 1.0,
+    'ttsVolumeFollowSystem': true, // 朗讀音量跟隨系統
+    'ttsSentenceMode': false, // 逐句模式（每句唸完暫停）
+    'ttsHighlightStyle': 'text', // text（文字變色）/ box（底色塊）/ off（關閉）
+    'ttsHighlightColor': 0, // 0＝跟隨紙色／主題色，否則 ARGB32
     'ttsMixWithOthers': false,
     'ttsRoleMode': false, // 多角色朗讀
     'ttsAiDialogue': false, // AI 配音導演（角色與對白分析）

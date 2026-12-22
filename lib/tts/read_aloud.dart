@@ -69,6 +69,18 @@ class ReadAloud extends ChangeNotifier {
   String get sentence => active && index < paras.length ? paras[index].$2 : '';
   String get chapterTitle => ci < chapters.length ? chapters[ci].title : '';
 
+  /// 估算本章剩餘朗讀分鐘數（中文常速約 260 字／分鐘 × 語速倍率）
+  int get remainingMinutes {
+    if (!active || paras.isEmpty || index >= paras.length) return 0;
+    var chars = 0;
+    for (var i = index; i < paras.length; i++) {
+      chars += paras[i].$2.length;
+    }
+    final mult = (AppStore.instance.getD('ttsRate') / 0.5).clamp(0.5, 3.0);
+    final mins = (chars / (260.0 * mult)).ceil();
+    return mins < 1 ? 1 : mins;
+  }
+
   /// 目前這句的說話角色名（旁白為 null）與情緒表演指示
   String? currentSpeaker;
   TtsDelivery? currentDelivery;
@@ -347,6 +359,11 @@ class ReadAloud extends ChangeNotifier {
   void _next() {
     if (!active || paused) return;
     index++;
+    // 逐句模式：唸完一句就暫停，等使用者點一下播放再唸下一句
+    if (AppStore.instance.getB('ttsSentenceMode') && index < paras.length) {
+      pause();
+      return;
+    }
     _speakCurrent();
   }
 

@@ -53,7 +53,7 @@ Future<void> _useVoice(String id) async {
   await ReadAloud.instance.refreshEngine();
 }
 
-// ───────────────────────── 系統聲音與個人聲音 ─────────────────────────
+// ───────────────────────── 系統離線語音 ─────────────────────────
 
 class SystemVoicesPage extends StatefulWidget {
   const SystemVoicesPage({super.key});
@@ -62,7 +62,6 @@ class SystemVoicesPage extends StatefulWidget {
 }
 
 class _SystemVoicesPageState extends State<SystemVoicesPage> {
-  String _status = '';
   List<SystemVoice>? _voices;
 
   @override
@@ -72,24 +71,8 @@ class _SystemVoicesPageState extends State<SystemVoicesPage> {
   }
 
   Future<void> _refresh() async {
-    final st = await SystemVoices.status();
     final vs = await SystemVoices.list();
-    if (mounted) {
-      setState(() {
-        _status = st;
-        _voices = vs;
-      });
-    }
-  }
-
-  Future<void> _requestPersonal() async {
-    final st = await SystemVoices.request();
-    await _refresh();
-    if (!mounted) return;
-    if (st == 'denied') toast(context, '沒有授權，可到「設定 › 閱多」打開個人聲音');
-    if (st == 'authorized' && !(_voices ?? []).any((v) => v.personal)) {
-      toast(context, '還沒有個人聲音，先到「設定 › 輔助使用 › 個人聲音」錄製');
-    }
+    if (mounted) setState(() => _voices = vs);
   }
 
   @override
@@ -99,28 +82,11 @@ class _SystemVoicesPageState extends State<SystemVoicesPage> {
     final current = store.getS('ttsVoice');
     final voices = _voices;
     return Scaffold(
-      appBar: AppBar(title: const Text('系統聲音')),
+      appBar: AppBar(title: const Text('系統離線語音')),
       body: ListenableBuilder(
         listenable: store,
         builder: (_, __) => ListView(padding: const EdgeInsets.only(bottom: 40), children: [
-          const SectionTitle('個人聲音'),
-          GroupCard(children: [
-            ListTile(
-              leading: const Icon(Icons.record_voice_over_outlined),
-              title: const Text('用自己的聲音朗讀'),
-              subtitle: Text(switch (_status) {
-                'authorized' => '已授權',
-                'denied' => '未授權，可到「設定 › 閱多」打開',
-                'notDetermined' => '先在「設定 › 輔助使用 › 個人聲音」錄製，再按授權',
-                '' => '檢查中…',
-                _ => '需要 iOS 17 以上',
-              }),
-              trailing: _status == 'notDetermined'
-                  ? FilledButton.tonal(onPressed: _requestPersonal, child: const Text('授權'))
-                  : null,
-            ),
-          ]),
-          const SectionTitle('聲音'),
+          const SectionTitle('這台裝置的聲音'),
           if (voices == null)
             const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator()))
           else
@@ -136,10 +102,10 @@ class _SystemVoicesPageState extends State<SystemVoicesPage> {
                   value: 'sys:${v.identifier}',
                   groupValue: current,
                   onChanged: (_) async {
-                    await store.set('ttsSysVoiceName_${v.identifier}', v.personal ? '個人聲音・${v.name}' : v.name);
+                    await store.set('ttsSysVoiceName_${v.identifier}', v.name);
                     await _useVoice('sys:${v.identifier}');
                   },
-                  title: Text(v.personal ? '個人聲音・${v.name}' : v.name),
+                  title: Text(v.name),
                   subtitle: Text([v.language, if (v.qualityLabel.isNotEmpty) v.qualityLabel].join('・')),
                   secondary: IconButton(
                     icon: const Icon(Icons.play_arrow),

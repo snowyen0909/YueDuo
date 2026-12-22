@@ -16,6 +16,7 @@ import 'http_tts.dart';
 import 'edge_tts.dart';
 import 'offline_voices.dart';
 import 'tts_delivery.dart';
+import 'voice_clone.dart';
 
 abstract class ReaderSpeaker {
   /// 一段唸完
@@ -63,6 +64,10 @@ abstract class ReaderSpeaker {
 
   /// 依聲音 ID 建立引擎；離線多說話人模型可寫成 `ID#說話人編號`
   static ReaderSpeaker createFor(String id, {int? sid}) {
+    if (id.startsWith('clone:') && id.length > 6) {
+      final clone = LocalVoiceCloneManager.instance.byId(id.substring(6));
+      if (clone != null) return ClonedOfflineSpeaker(clone);
+    }
     if (id.startsWith('edge:') && id.length > 5) return EdgeSpeaker(id.substring(5));
     if (id.startsWith('http:') && HttpTtsStore.instance.byId(id.substring(5)) != null) {
       return HttpTtsSpeaker(id.substring(5));
@@ -716,6 +721,25 @@ class OfflineSpeaker extends ClipSpeaker {
     final effSpeed = (speed * pr.rateFactor).clamp(0.3, 3.0);
     final (samples, rate) = await OfflineVoiceManager.instance
         .synthesize(voice, text, sid: sid, speed: (effSpeed / p).clamp(0.3, 3.0));
+    return (wavBytes(samples, (rate * p).round()), 'wav');
+  }
+}
+
+/// 本機離線零樣本複刻聲音（ZipVoice）：完全不連網、不花錢
+class ClonedOfflineSpeaker extends ClipSpeaker {
+  final LocalClonedVoice clone;
+  ClonedOfflineSpeaker(this.clone);
+
+  @override
+  int get maxPartLen => 45;
+
+  @override
+  Future<(Uint8List, String)> makeClip(String text, double speed, double pitch, {TtsDelivery? delivery}) async {
+    final pr = TtsProsody.approximating(delivery);
+    final p = (pitch * pr.pitchFactor).clamp(0.6, 1.6);
+    final effSpeed = (speed * pr.rateFactor).clamp(0.5, 2.5);
+    final (samples, rate) = await LocalVoiceCloneManager.instance
+        .synthesize(clone, text, speed: (effSpeed / p).clamp(0.5, 2.5));
     return (wavBytes(samples, (rate * p).round()), 'wav');
   }
 }

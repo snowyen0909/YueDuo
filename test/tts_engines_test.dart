@@ -1,16 +1,24 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:legado_flutter/engine/analyze_url.dart';
+import 'package:legado_flutter/pages/reader/paginator.dart';
+import 'package:legado_flutter/pages/voice_clone_page.dart';
 import 'package:legado_flutter/store.dart';
 import 'package:legado_flutter/tts/azure_tts.dart';
 import 'package:legado_flutter/tts/cloud_tts.dart';
 import 'package:legado_flutter/tts/http_tts.dart';
+import 'package:legado_flutter/tts/offline_voices.dart';
 import 'package:legado_flutter/tts/pronunciation.dart';
+import 'package:legado_flutter/tts/reader_speaker.dart';
 import 'package:legado_flutter/tts/tts_delivery.dart';
+import 'package:legado_flutter/tts/voice_clone.dart';
+import 'package:legado_flutter/tts/voice_labels.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 final mp3 = Uint8List.fromList([0x49, 0x44, 0x33, 3, 0, 0, 0, 0, 0, 0, 1, 2, 3]);
@@ -193,5 +201,75 @@ void main() {
     expect(Pronunciation.apply('長老說長話'), '掌老說常話');
     await Pronunciation.save([]);
     expect(Pronunciation.apply('長老'), '長老');
+  });
+
+  group('本機離線聲音複刻（ZipVoice）與朗讀高亮', () {
+    test('detectVoice 自動辨識 ZipVoice 離線複刻模型目錄', () async {
+      final tmp = await Directory.systemTemp.createTemp('zipvoice_detect_');
+      try {
+        await File('${tmp.path}/tokens.txt').writeAsString('a 0\n');
+        await File('${tmp.path}/lexicon.txt').writeAsString('ni n i\n');
+        await File('${tmp.path}/encoder.int8.onnx').writeAsBytes([1, 2, 3, 4]);
+        await File('${tmp.path}/decoder.int8.onnx').writeAsBytes([5, 6, 7, 8]);
+        await File('${tmp.path}/vocos_24khz.onnx').writeAsBytes([9, 10, 11, 12]);
+        final v = detectVoice(tmp.path, id: LocalVoiceCloneManager.modelId, name: '離線複刻');
+        expect(v.kind, 'zipvoice');
+        expect(v.files['encoder'], 'encoder.int8.onnx');
+        expect(v.files['decoder'], 'decoder.int8.onnx');
+        expect(v.files['vocoder'], 'vocos_24khz.onnx');
+      } finally {
+        if (await tmp.exists()) await tmp.delete(recursive: true);
+      }
+    });
+
+    test('LocalVoiceCloneManager 新增／顯示／建立 ClonedOfflineSpeaker 與刪除', () async {
+      final tmp = await Directory.systemTemp.createTemp('local_clones_');
+      LocalVoiceCloneManager.rootOverride = tmp.path;
+      LocalVoiceCloneManager.instance.resetForTest();
+      try {
+        final sampleWav = File('${tmp.path}/sample.wav');
+        await sampleWav.writeAsBytes(wavBytes(Float32List(240), 24000));
+        final created = await LocalVoiceCloneManager.instance.addClone(
+          name: '沉舟自錄',
+          wavSourcePath: sampleWav.path,
+          refText: LocalVoiceCloneManager.samplePrompts.first,
+          durationMs: 8200,
+          gender: TtsVoiceGender.male,
+          age: TtsVoiceAge.young,
+        );
+        expect(created.voiceId, startsWith('clone:'));
+        expect(voiceDisplayName(created.voiceId), '沉舟自錄（本機複刻）');
+        expect(voiceOriginSubtitle(created.voiceId), '本機複刻 · 不連網');
+
+        final sp = ReaderSpeaker.createFor(created.voiceId);
+        expect(sp, isA<ClonedOfflineSpeaker>());
+        sp.dispose();
+
+        await LocalVoiceCloneManager.instance.removeClone(created.id);
+        expect(LocalVoiceCloneManager.instance.byId(created.id), isNull);
+      } finally {
+        LocalVoiceCloneManager.rootOverride = null;
+        LocalVoiceCloneManager.instance.resetForTest();
+        if (await tmp.exists()) await tmp.delete(recursive: true);
+      }
+    });
+
+    test('highlightSpan 支援文字變色與底色塊兩種朗讀高亮', () {
+      final textMode = highlightSpan('甲乙丙丁', 0, (1, 3), Colors.blue, textOnly: true);
+      expect((textMode.children![1] as TextSpan).style?.color, Colors.blue);
+      expect((textMode.children![1] as TextSpan).style?.backgroundColor, isNull);
+
+      final boxMode = highlightSpan('甲乙丙丁', 0, (1, 3), Colors.amber, textOnly: false);
+      expect((boxMode.children![1] as TextSpan).style?.backgroundColor, Colors.amber);
+    });
+
+    testWidgets('VoiceCloneSheet 呈現離線複刻頁面關鍵元素', (tester) async {
+      await tester.pumpWidget(const MaterialApp(home: Scaffold(body: VoiceCloneSheet())));
+      expect(find.text('複刻一個聲音'), findsOneWidget);
+      expect(find.text('這是我的聲音，或者我已取得本人同意'), findsOneWidget);
+      expect(find.text('不連網，錄音只留在這台裝置'), findsOneWidget);
+      expect(find.text('匯入一段錄音'), findsOneWidget);
+      expect(find.textContaining('今天早上下了一場小雨'), findsOneWidget);
+    });
   });
 }

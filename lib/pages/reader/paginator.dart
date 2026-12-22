@@ -512,9 +512,10 @@ class PageView2 extends StatelessWidget {
   final TextPage page;
   final ReaderStyle style;
 
-  /// 朗讀中的範圍（正文位置 start, end），畫上底色
+  /// 朗讀中的範圍（正文位置 start, end），畫上高亮（文字變色或底色塊）
   final (int, int)? highlight;
   final Color? highlightColor;
+  final bool highlightTextOnly;
 
   /// 插圖位址 → 圖片
   final ImageProvider? Function(String src)? image;
@@ -529,6 +530,7 @@ class PageView2 extends StatelessWidget {
     required this.style,
     this.highlight,
     this.highlightColor,
+    this.highlightTextOnly = false,
     this.image,
     this.onCommentTap,
     this.onCommentPointerDown,
@@ -577,7 +579,13 @@ class PageView2 extends StatelessWidget {
   }
 
   InlineSpan _itemSpan(PageItem item) {
-    final base = highlightSpan(item.text, item.offset, highlight, highlightColor);
+    final base = highlightSpan(
+      item.text,
+      item.offset,
+      highlight,
+      highlightColor,
+      textOnly: highlightTextOnly,
+    );
     final cmt = item.comment;
     if (!item.indent && cmt == null) return base;
     return TextSpan(children: [
@@ -603,15 +611,18 @@ class PageView2 extends StatelessWidget {
   }
 }
 
-/// 把 [text]（正文位置從 [offset] 開始）裡落在 [hl] 範圍的字加上底色；不影響排版
-TextSpan highlightSpan(String text, int offset, (int, int)? hl, Color? color) {
+/// 把 [text]（正文位置從 [offset] 開始）裡落在 [hl] 範圍的字加上高亮（文字變色或底色塊）；不影響排版
+TextSpan highlightSpan(String text, int offset, (int, int)? hl, Color? color, {bool textOnly = false}) {
   if (hl == null || offset < 0 || color == null) return TextSpan(text: text);
   final a = (hl.$1 - offset).clamp(0, text.length);
   final b = (hl.$2 - offset).clamp(0, text.length);
   if (a >= b) return TextSpan(text: text);
   return TextSpan(children: [
     if (a > 0) TextSpan(text: text.substring(0, a)),
-    TextSpan(text: text.substring(a, b), style: TextStyle(backgroundColor: color)),
+    TextSpan(
+      text: text.substring(a, b),
+      style: textOnly ? TextStyle(color: color) : TextStyle(backgroundColor: color),
+    ),
     if (b < text.length) TextSpan(text: text.substring(b)),
   ]);
 }

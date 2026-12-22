@@ -13,8 +13,12 @@ import '../tts/offline_voices.dart';
 import '../tts/cloud_tts.dart';
 import '../tts/http_tts.dart';
 import '../tts/read_aloud.dart';
+import '../tts/voice_clone.dart';
 import '../tts/voice_labels.dart';
+import 'reader_listen_sheet.dart';
 import 'tts_sources_page.dart';
+import 'voice_clone_page.dart';
+import 'voice_picker_sheet.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 
@@ -38,6 +42,7 @@ class _TtsVoicesPageState extends State<TtsVoicesPage> {
   void initState() {
     super.initState();
     mgr.load();
+    LocalVoiceCloneManager.instance.load();
   }
 
   @override
@@ -267,10 +272,11 @@ class _TtsVoicesPageState extends State<TtsVoicesPage> {
         ],
       ),
       body: ListenableBuilder(
-        listenable: Listenable.merge([mgr, store]),
+        listenable: Listenable.merge([mgr, store, LocalVoiceCloneManager.instance]),
         builder: (context, _) {
           final current = store.getS('ttsVoice');
           final installedIds = mgr.voices.map((v) => v.id).toSet();
+          final clones = LocalVoiceCloneManager.instance;
           return ListView(padding: const EdgeInsets.fromLTRB(0, 8, 0, 40), children: [
             if (_importing)
               const Padding(
@@ -326,15 +332,17 @@ class _TtsVoicesPageState extends State<TtsVoicesPage> {
                     onPressed: () => _previewAzure(current.substring(6)),
                   ),
                 ),
-              if (RegExp(r'^(sys|http|openai|mimo):').hasMatch(current))
+              if (RegExp(r'^(clone|sys|http|openai|mimo):').hasMatch(current))
                 RadioListTile<String>(
                   value: current,
                   groupValue: current,
                   onChanged: (_) {},
                   title: Text(voiceDisplayName(current)),
+                  subtitle: Text(voiceOriginSubtitle(current)),
                   secondary: IconButton(icon: const Icon(Icons.play_arrow), onPressed: () => previewVoice(context, current)),
                 ),
-              for (final v in mgr.voices) _voiceTile(v, current == v.id, cs),
+              for (final v in mgr.voices)
+                if (v.kind != 'zipvoice') _voiceTile(v, current == v.id || current.startsWith('${v.id}#'), cs),
             ]),
             const SectionTitle('微軟 Edge 語音（免金鑰）'),
             Padding(
@@ -403,12 +411,101 @@ class _TtsVoicesPageState extends State<TtsVoicesPage> {
                           : FilledButton.tonal(onPressed: () => _download(rv), child: const Text('下載')),
                 ),
             ]),
+            const SectionTitle('本機聲音複刻（不連網・不花錢）'),
+            GroupCard(children: [
+              ListTile(
+                leading: CircleAvatar(
+                  radius: 18,
+                  backgroundColor: cs.primaryContainer,
+                  child: Icon(Icons.add, color: cs.onPrimaryContainer),
+                ),
+                title: Text('複刻一個聲音', style: TextStyle(fontWeight: FontWeight.w700, color: cs.primary)),
+                subtitle: const Text('錄 10 秒自己的聲音或匯入錄音，完全離線使用'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () async {
+                  final created = await openVoiceClonePage(context);
+                  if (created != null) {
+                    await store.set('ttsVoice', created.voiceId);
+                    await ReadAloud.instance.refreshEngine();
+                  }
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.memory_outlined),
+                title: const Text('離線複刻引擎（ZipVoice 中英）'),
+                subtitle: clones.downloadProgress != null
+                    ? LinearProgressIndicator(value: clones.downloadProgress)
+                    : Text(clones.isEngineReady ? '已就緒（離線可用）' : '一鍵下載・約 ${LocalVoiceCloneManager.modelMb} MB'),
+                trailing: clones.isEngineReady
+                    ? Icon(Icons.check_circle, color: cs.primary)
+                    : (clones.downloadProgress != null
+                        ? Text('${(clones.downloadProgress! * 100).round()}%')
+                        : FilledButton.tonal(
+                            onPressed: () async {
+                              try {
+                                await clones.downloadEngine();
+                                if (context.mounted) toast(context, '離線聲音複刻引擎已下載完成');
+                              } catch (e) {
+                                if (context.mounted) toast(context, '下載失敗：${friendlyError(e)}');
+                              }
+                            },
+                            child: const Text('下載'),
+                          )),
+              ),
+              for (final c in clones.clones)
+                RadioListTile<String>(
+                  value: c.voiceId,
+                  groupValue: current,
+                  onChanged: (_) async {
+                    await store.set('ttsVoice', c.voiceId);
+                    await ReadAloud.instance.refreshEngine();
+                  },
+                  title: Text(c.name),
+                  subtitle: Text('${(c.durationMs / 1000).toStringAsFixed(1)} 秒樣本 · 僅留在本裝置'),
+                  secondary: Row(mainAxisSize: MainAxisSize.min, children: [
+                    IconButton(
+                      tooltip: '試聽',
+                      icon: const Icon(Icons.play_arrow),
+                      onPressed: () => previewVoice(context, c.voiceId),
+                    ),
+                    IconButton(
+                      tooltip: '刪除',
+                      icon: const Icon(Icons.delete_outline, size: 20),
+                      onPressed: () async {
+                        await clones.removeClone(c.id);
+                        if (current == c.voiceId) await store.set('ttsVoice', '');
+                      },
+                    ),
+                  ]),
+                ),
+            ]),
+            const SectionTitle('朗讀高亮與外觀'),
+            GroupCard(children: [
+              ListTile(
+                leading: const Icon(Icons.edit_outlined),
+                title: const Text('朗讀高亮'),
+                trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                  CircleAvatar(radius: 5, backgroundColor: ttsHighlightDotColor(cs)),
+                  const SizedBox(width: 6),
+                  Text(ttsHighlightSummary(), style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant)),
+                  const Icon(Icons.chevron_right),
+                ]),
+                onTap: () => showTtsHighlightSheet(context),
+              ),
+              ListTile(
+                leading: const Icon(Icons.graphic_eq),
+                title: const Text('開啟聲音挑選面板'),
+                subtitle: const Text('一次瀏覽離線、複刻與雲端音色'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => showVoicePickerSheet(context),
+              ),
+            ]),
             const SectionTitle('更多聲音'),
             GroupCard(children: [
               ListTile(
                 leading: const Icon(Icons.phone_iphone_outlined),
-                title: const Text('系統聲音與個人聲音'),
-                subtitle: const Text('可用自己錄製的聲音朗讀'),
+                title: const Text('這台裝置・系統語音'),
+                subtitle: const Text('免下載，直接調用系統離線語音'),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SystemVoicesPage())),
               ),

@@ -63,15 +63,15 @@ jobs:
           if 'MangaOcrBridge.register' not in src:
               src, n = re.subn(
                   r'(GeneratedPluginRegistrant\.register\(with:\s*([^)]+)\))',
-                  r'\1\n    MangaOcrBridge.register(with: \2)\n    PdfRenderBridge.register(with: \2)\n    PersonalVoiceBridge.register(with: \2)',
+                  r'\1\n    MangaOcrBridge.register(with: \2)\n    PdfRenderBridge.register(with: \2)\n    VoiceCloneBridge.register(with: \2)',
                   src,
                   count=1,
               )
               assert n == 1, 'Could not find GeneratedPluginRegistrant.register in AppDelegate.swift'
               ocr_bridge = open('ios_assets/MangaOcrBridge.swift', encoding='utf-8').read()
               pdf_bridge = open('ios_assets/PdfRenderBridge.swift', encoding='utf-8').read()
-              voice_bridge = open('ios_assets/PersonalVoiceBridge.swift', encoding='utf-8').read()
-              src = src.rstrip() + '\n\n' + ocr_bridge + '\n\n' + pdf_bridge + '\n\n' + voice_bridge + '\n'
+              clone_bridge = open('ios_assets/VoiceCloneBridge.swift', encoding='utf-8').read()
+              src = src.rstrip() + '\n\n' + ocr_bridge + '\n\n' + pdf_bridge + '\n\n' + clone_bridge + '\n'
           open(path, 'w', encoding='utf-8').write(src)
           EOF
           /usr/libexec/PlistBuddy -c "Delete :NSAppTransportSecurity" $PLIST || true
@@ -99,6 +99,9 @@ jobs:
           # 讓「檔案」App 看得到 App 的文件資料夾（方便放書源檔）
           /usr/libexec/PlistBuddy -c "Add :UIFileSharingEnabled bool true" $PLIST || true
           /usr/libexec/PlistBuddy -c "Add :LSSupportsOpeningDocumentsInPlace bool true" $PLIST || true
+          # 本機聲音複刻錄音麥克風權限
+          /usr/libexec/PlistBuddy -c "Delete :NSMicrophoneUsageDescription" $PLIST || true
+          /usr/libexec/PlistBuddy -c "Add :NSMicrophoneUsageDescription string 用於錄製約 8 至 10 秒語音樣本以進行本機離線聲音複刻，錄音只留在此裝置。" $PLIST
 
       - run: flutter pub get
 
