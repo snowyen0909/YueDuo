@@ -1,9 +1,7 @@
-// Aidoku 書源的真人驗證（Cloudflare 等），做法和原版 Aidoku 一樣：
-// 1. 被擋下時先在背景用看不見的網頁自動通過（多數「請稍候…」的檢查不用人點）
-// 2. 背景過不了才跳出網頁，讓使用者勾「我不是機器人」；通過後自動關閉
-// 3. 存下 Cookie 和驗證時的瀏覽器身分（UA），請求自動重送
+// Android 由使用者開啟驗證頁，其他平台沿用原流程。
 
 import 'dart:async';
+import 'dart:io' show Platform;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
@@ -21,9 +19,28 @@ final _inflight = <String, Future<bool>>{};
 /// 使用者剛關掉沒通過的網站：一段時間內不再自動跳出來（改顯示「驗證」按鈕）
 final _declined = <String, DateTime>{};
 
+/// Android 同時只顯示一個驗證頁，避免多書源搜尋連續蓋住使用者正在操作的網頁。
+class VerificationGate {
+  bool _showing = false;
+
+  Future<bool> show(String host, {required bool manual, required Future<bool> Function() open}) async {
+    if (!manual || _showing || host.isEmpty) return false;
+    _showing = true;
+    try {
+      return await open();
+    } finally {
+      _showing = false;
+    }
+  }
+}
+
+final _androidGate = VerificationGate();
+
 /// App 啟動時呼叫：讓書源遇到驗證時自動處理
 void installChallengeSolver() {
-  AidokuRuntime.challengeSolver = (url, ua) => _solve(url, ua, interactive: true, force: false);
+  // Android 先讓來源完成整個操作，個別子請求受阻時不在搜尋或載入首頁途中跳頁。
+  // 只有結果確實失敗時才由畫面顯示「驗證」，避免鎖住同來源的其他操作。
+  AidokuRuntime.challengeSolver = Platform.isAndroid ? null : (url, ua) => _solve(url, ua, interactive: true, force: false);
 }
 
 String _hostOf(String url) => Uri.tryParse(url)?.host ?? url;
@@ -31,7 +48,7 @@ String _hostOf(String url) => Uri.tryParse(url)?.host ?? url;
 Future<bool> _solve(String url, String ua, {required bool interactive, required bool force}) {
   final host = _hostOf(url);
   final running = _inflight[host];
-  if (running != null) return running;
+  if (running != null) return Platform.isAndroid ? Future.value(false) : running;
   final f = _run(url, ua, interactive: interactive, force: force).whenComplete(() => _inflight.remove(host));
   return _inflight[host] = f;
 }
@@ -39,6 +56,22 @@ Future<bool> _solve(String url, String ua, {required bool interactive, required 
 Future<bool> _run(String url, String ua, {required bool interactive, required bool force}) async {
   if (!BrowserPage.supported) return false;
   final host = _hostOf(url);
+  if (Platform.isAndroid) {
+    final uri = Uri.tryParse(url);
+    if (!interactive || uri == null || !{'http', 'https'}.contains(uri.scheme)) return false;
+    if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) return false;
+    final nav = navigatorKey.currentState;
+    if (nav == null) return false;
+    return _androidGate.show(uri.host, manual: force, open: () async {
+      final result = await nav.push<String>(MaterialPageRoute(builder: (_) => BrowserPage(
+        url: url,
+        title: '真人驗證',
+        manualVerification: true,
+        hint: '請在網頁完成驗證，再按「返回重試」。若網站不支援內建瀏覽器，可按左上角關閉。',
+      )));
+      return result == 'retry';
+    });
+  }
   if (await _headless(url, ua)) {
     _remember(url, ua);
     return true;
@@ -121,7 +154,7 @@ Future<bool> solveChallenge(BuildContext context, AidokuChallenge c) async {
     return false;
   }
   final ok = await _solve(c.url, c.userAgent, interactive: true, force: true);
-  if (context.mounted) toast(context, ok ? '驗證通過，重新載入中' : '還沒通過驗證');
+  if (context.mounted) toast(context, ok ? '已返回，請以網站回應為準' : '未完成驗證');
   return ok;
 }
 
@@ -140,7 +173,7 @@ class AidokuErrorAction extends StatelessWidget {
           icon: const Icon(Icons.verified_user_outlined),
           label: const Text('驗證'),
           onPressed: () async {
-            if (await solveChallenge(context, e)) retry();
+            if (await solveChallenge(context, e) && context.mounted) retry();
           },
         ),
         OutlinedButton(onPressed: retry, child: const Text('重試')),

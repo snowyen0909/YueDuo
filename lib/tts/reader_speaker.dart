@@ -134,7 +134,14 @@ class SystemSpeaker extends ReaderSpeaker {
       await _tts.setLanguage('zh-TW');
       final vid = voiceId;
       if (vid != null && vid.isNotEmpty) {
-        await _tts.setVoice({'identifier': vid, 'name': '', 'locale': ''});
+        if (Platform.isAndroid) {
+          final split = vid.indexOf('|');
+          if (split > 0) {
+            await _tts.setVoice({'locale': vid.substring(0, split), 'name': vid.substring(split + 1)});
+          }
+        } else {
+          await _tts.setVoice({'identifier': vid, 'name': '', 'locale': ''});
+        }
       }
       await _tts.setSpeechRate(AppStore.instance.getD('ttsRate'));
       await _tts.setPitch(AppStore.instance.getD('ttsPitch'));

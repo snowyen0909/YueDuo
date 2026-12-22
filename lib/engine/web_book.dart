@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart' show md5;
+import 'package:html/parser.dart' show parseFragment;
 
 import '../models/book.dart';
 import '../models/book_source.dart';
@@ -18,12 +19,13 @@ class WebBook {
   WebBook(this.source);
 
   Future<StrResponse> _fetch(String url,
-      {String? key, int page = 1, String base = '', Book? book, bool throwOnHttpError = true, String? sourceRegex}) async {
+      {String? key, int page = 1, String base = '', Book? book, BookChapter? chapter, bool throwOnHttpError = true, String? sourceRegex}) async {
     final au = await JsEngine.run(() => AnalyzeUrl(
           url,
           baseUrl: base.isEmpty ? source.url : base,
           key: key,
           page: page,
+          context: book == null && chapter == null ? null : _rule(null, url, book: book, chapter: chapter),
           headers: source.headers,
           source: source,
         ));
@@ -63,7 +65,7 @@ class WebBook {
           origin: source.url,
           originName: source.name,
           type: source.type,
-        ));
+        )..ruleVariables.addAll(a.variables));
       }
       return out;
     });
@@ -168,6 +170,9 @@ class WebBook {
       if (cover.isNotEmpty && !book.isCustom('coverUrl')) book.coverUrl = cover;
       book.tocUrl = toc.isNotEmpty ? toc : res.url;
       if (!book.isCustom('type')) book.type = source.type;
+      book.ruleVariables
+        ..clear()
+        ..addAll(ar.variables);
     });
     return res;
   }
@@ -194,7 +199,8 @@ class WebBook {
             if (title.isEmpty) continue;
             var url = a.getString(r['chapterUrl'] ?? '', isUrl: true);
             if (url.isEmpty) url = page.url;
-            found.add(BookChapter(title, url, 0));
+            final vars = Map.of(a.variables)..removeWhere((k, v) => book.ruleVariables[k] == v);
+            found.add(BookChapter(title, url, 0, ruleVariables: vars.isEmpty ? const {} : vars));
           }
           final nextRule = r['nextTocUrl'] ?? '';
           final next = nextRule.isEmpty ? <String>[] : ar.getStringList(nextRule, isUrl: true);
@@ -204,7 +210,7 @@ class WebBook {
 
     for (var i = 0; i < 100; i++) {
       visited.add(res.url);
-      final next = (await parse(res)).where((u) => !visited.contains(u)).toList();
+      final next = (await parse(res)).where((u) => !visited.contains(u)).toSet().toList();
       if (next.isEmpty) break;
       if (next.length > 1) {
         // 一次給出所有分頁網址
@@ -221,7 +227,7 @@ class WebBook {
     final seen = <String>{};
     final out = <BookChapter>[];
     for (final c in ordered) {
-      if (seen.add('${c.url}|${c.title}')) out.add(BookChapter(c.title, c.url, out.length));
+      if (seen.add('${c.url}|${c.title}')) out.add(c.reindex(out.length));
     }
     return out;
   }
@@ -232,25 +238,30 @@ class WebBook {
     final r = source.ruleContent;
     final parts = <String>[];
     final visited = <String>{};
-    var url = chapter.url;
-    for (var i = 0; i < 30; i++) {
-      visited.add(url);
+    final pages = [chapter.url];
+    const limit = 30;
+    for (var i = 0; i < pages.length; i++) {
+      final url = pages[i];
+      if (!visited.add(url)) continue;
       // 正文規則是 JS 時（常自己再呼叫 API），網頁回 4xx 也照樣交給規則處理，跟閱讀一樣
       final ruleText = r['content'] ?? '';
       final jsRule = ruleText.contains('<js>') || ruleText.trimLeft().startsWith('@js:');
       final sr = (r['sourceRegex'] ?? '').trim();
-      final res = await _fetch(url, book: book, throwOnHttpError: !jsRule, sourceRegex: sr.isEmpty ? null : sr);
+      final res = await _fetch(url, book: book, chapter: chapter, throwOnHttpError: !jsRule, sourceRegex: sr.isEmpty ? null : sr);
       final (text, next) = await JsEngine.run(() {
-        final ar = _rule(res.body, res.url, book: book, chapter: chapter);
+        final ar = _rule(res.body, res.url, book: book, chapter: chapter)..nextChapterUrl = nextChapterUrl;
         var t = ar.getString(r['content'] ?? '');
         t = t.contains('<') ? HtmlFormatter.format(t) : _formatPlain(t);
         final nextRule = r['nextContentUrl'] ?? '';
-        final n = nextRule.isEmpty ? '' : ar.getString(nextRule, isUrl: true);
+        final n = nextRule.isEmpty ? <String>[] : ar.getStringList(nextRule, isUrl: true);
         return (t, n);
       });
       parts.add(text);
-      if (next.isEmpty || visited.contains(next) || next == nextChapterUrl) break;
-      url = next;
+      visited.add(res.url);
+      for (final link in next) {
+        if (pages.length >= limit || link == nextChapterUrl) break;
+        if (!visited.contains(link) && !pages.contains(link)) pages.add(link);
+      }
     }
     var content = parts.join('\n');
     final replace = r['replaceRegex'] ?? '';
@@ -265,27 +276,32 @@ class WebBook {
     final r = source.ruleContent;
     final parts = <String>[];
     final visited = <String>{};
-    var url = chapter.url;
-    for (var i = 0; i < 50; i++) {
-      visited.add(url);
+    final pages = [chapter.url];
+    const limit = 50;
+    for (var i = 0; i < pages.length; i++) {
+      final url = pages[i];
+      if (!visited.add(url)) continue;
       // 正文規則是 JS 時（常自己再呼叫 API），網頁回 4xx 也照樣交給規則處理，跟閱讀一樣
       final ruleText = r['content'] ?? '';
       final jsRule = ruleText.contains('<js>') || ruleText.trimLeft().startsWith('@js:');
       final sr = (r['sourceRegex'] ?? '').trim();
-      final res = await _fetch(url, book: book, throwOnHttpError: !jsRule, sourceRegex: sr.isEmpty ? null : sr);
+      final res = await _fetch(url, book: book, chapter: chapter, throwOnHttpError: !jsRule, sourceRegex: sr.isEmpty ? null : sr);
       final (text, next) = await JsEngine.run(() {
-        final ar = _rule(res.body, res.url, book: book, chapter: chapter);
+        final ar = _rule(res.body, res.url, book: book, chapter: chapter)..nextChapterUrl = nextChapterUrl;
         final isMedia = source.type == 1 || source.type == 4 || book?.type == 1 || book?.type == 4;
         final t = isMedia
             ? ar.getString(r['content'] ?? '', isUrl: true)
             : _absolutizeImages(ar.getString(r['content'] ?? ''), res.url);
         final nextRule = r['nextContentUrl'] ?? '';
-        final n = nextRule.isEmpty || isMedia ? '' : ar.getString(nextRule, isUrl: true);
+        final n = nextRule.isEmpty || isMedia ? <String>[] : ar.getStringList(nextRule, isUrl: true);
         return (t, n);
       });
       parts.add(text);
-      if (next.isEmpty || visited.contains(next) || next == nextChapterUrl) break;
-      url = next;
+      visited.add(res.url);
+      for (final link in next) {
+        if (pages.length >= limit || link == nextChapterUrl) break;
+        if (!visited.contains(link) && !pages.contains(link)) pages.add(link);
+      }
     }
     return parts.join('\n');
   }
@@ -293,13 +309,15 @@ class WebBook {
   /// 把正文中的圖片（<img src / data-src / data-original> 或一行一個網址）整理成絕對網址清單。
   static String _absolutizeImages(String content, String base) {
     final urls = <String>[];
-    if (content.contains('<img')) {
-      for (final m in RegExp(r'<img[^>]*>', caseSensitive: false).allMatches(content)) {
-        final tag = m.group(0)!;
-        final src = RegExp(r'''(?:data-original|data-src|data-lazy|src)\s*=\s*["']([^"']+)["']''', caseSensitive: false)
-            .firstMatch(tag)
-            ?.group(1);
-        if (src != null && !src.startsWith('data:image/gif')) urls.add(AnalyzeRule.absoluteUrl(base, src));
+    if (RegExp(r'<img\b', caseSensitive: false).hasMatch(content)) {
+      for (final image in parseFragment(content).querySelectorAll('img')) {
+        // 延遲載入的圖片常先寫入空白 src，再給真正的圖片網址。
+        for (final attr in ['data-original', 'data-src', 'data-lazy-src', 'data-lazy', 'src']) {
+          final src = image.attributes[attr]?.trim() ?? '';
+          if (src.isEmpty || src.startsWith('data:image/') || src.startsWith('javascript:')) continue;
+          urls.add(AnalyzeRule.absoluteUrl(base, src));
+          break;
+        }
       }
     } else {
       for (final l in content.split(RegExp(r'[\n,]'))) {
@@ -316,16 +334,7 @@ class WebBook {
       final ar = _rule(content, chapter.url, book: book, chapter: chapter);
       return ar.getString(rule);
     }
-    // 一般形式：##正則##替換（只處理第一組）
-    final s = rule.startsWith('##') ? rule.substring(2) : rule;
-    final i = s.indexOf('##');
-    final pattern = i < 0 ? s : s.substring(0, i);
-    final repl = i < 0 ? '' : s.substring(i + 2).replaceAll(RegExp(r'#+$'), '');
-    try {
-      return content.replaceAll(RegExp(pattern, multiLine: true), repl);
-    } catch (_) {
-      return content;
-    }
+    return AnalyzeRule.replaceContent(content, rule);
   }
 
   static String _formatPlain(String s) => s

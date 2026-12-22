@@ -2,6 +2,14 @@
 
 Android 套件名為 `com.snowyen0909.yueduo`，最低 Android 8.0（API 26）。Android 與 iOS 共用 Dart 程式、備份格式及 WebDAV 路徑。請保留 `android/` 內的 Kotlin 程式與 Gradle 設定。
 
+## v1.1.3（91）測試重點
+
+- 搜尋時選「小說」會包含啟用的 Aidoku 文字來源。「輕小說文庫」對應 zh.wenku8。也可在指定書源清單直接選它。
+- Android 在書源操作失敗時提供手動驗證，避免背景載入或多個來源同時開啟網頁。在搜尋結果點「需要驗證」，找到該來源並按「驗證」。在網站上完成操作後按「返回重試」，只重試該筆搜尋。書單、目錄、閱讀器也有「驗證」或「重試」按鈕。返回不代表網站已接受驗證，若網站不支援內嵌瀏覽器仍可能拒絕請求。
+- Legado 規則增加冒號正則清單、分組取值、@put 與 @get、Jsoup 屬性正則、索引步長限制和多頁正文。書籍及章節暫存變數跟隨目前的閱讀物件，重新開啟 App 後可能需要重新整理目錄。這些暫存值不隨備份匯出。
+- 系統聲音取自 Android 目前的文字轉語音引擎。離線 ZipVoice 使用 Android 麥克風或匯入單聲道 16 位元 PCM WAV，長度上限 15 秒。只有在同意聲音使用聲明並按下錄音時才請求麥克風權限。錄音限於前景，模型需自行下載。
+- 測試指令為 `flutter test test/legado_325_test.dart test/verification_gate_test.dart test/voice_sample_test.dart test/wenku8_test.dart`。輕小說文庫整合測試透過 `WENKU8_AIX` 指定本機 v1 擴充檔，也可放在 `build/zh.wenku8-v1.aix`。沒有檔案時會跳過該測試。測試使用自製 HTML 回應，不連線至書站，不含第三方擴充檔。
+
 ## 本機建置
 
 使用 Flutter 3.50.3、JDK 21、Android SDK。將 Flutter 的 bin 加入 PATH，設定 JAVA_HOME 與 ANDROID_HOME。安裝 Android SDK Platform 34、35、36、37.0、Build Tools 36.0.0 和 37.0.0、NDK 28.2.13676358。較舊的 Flutter 外掛會各自指定編譯用 SDK。

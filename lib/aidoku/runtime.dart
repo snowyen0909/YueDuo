@@ -320,7 +320,7 @@ class AidokuRuntime {
         } finally {
           _remove(m);
         }
-      });
+      }, empty: (m) => chapters && (m.chapters?.isEmpty ?? true));
 
   Future<List<APage>> pageList(AManga manga, AChapter chapter) => _serial(() async {
         final copy = AManga.fromJson(manga.toJson())..chapters = null;

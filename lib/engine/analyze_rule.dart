@@ -10,6 +10,7 @@ import '../aidoku/selector.dart';
 import '../models/book.dart';
 import '../models/book_source.dart';
 import '../services/para_comments.dart';
+import 'analyze_url.dart' show AnalyzeUrl;
 import 'js_engine.dart';
 
 /// Legado 書源規則解析器（對應 Android 版 io.legado.app.model.analyzeRule.AnalyzeRule）。
@@ -25,7 +26,7 @@ import 'js_engine.dart';
 ///  - `@js:`、`<js></js>`，以及串接 `規則<js>…</js>`、`規則@js:…`
 ///  - 清單規則前綴 `-`（反轉順序）
 ///
-/// 尚未支援：XPath。
+///  - XPath、冒號開頭的正則清單與 $1 擷取、@put / @get 暫存值
 class AnalyzeRule {
   String baseUrl;
   dynamic _root;
@@ -36,10 +37,15 @@ class AnalyzeRule {
   BookSource? source;
   Book? book;
   BookChapter? chapter;
+  // 子項目繼承清單的變數，但同一搜尋結果中的各本書互不污染。
+  final variables = <String, String>{};
+  String? nextChapterUrl;
   String? key;
   int? page;
 
   AnalyzeRule(dynamic content, {this.baseUrl = '', this.source, this.book, this.chapter, this.key, this.page}) {
+    if (book != null && book!.origin == source?.url) variables.addAll(book!.ruleVariables);
+    if (chapter != null) variables.addAll(chapter!.ruleVariables);
     setContent(content);
   }
 
@@ -49,11 +55,13 @@ class AnalyzeRule {
 
   void copyContextFrom(AnalyzeRule? o) {
     if (o == null) return;
+    variables.addAll(o.variables);
     source ??= o.source;
     book ??= o.book;
     chapter ??= o.chapter;
     key ??= o.key;
     page ??= o.page;
+    nextChapterUrl ??= o.nextChapterUrl;
   }
 
   dynamic get content => _root;
@@ -82,6 +90,48 @@ class AnalyzeRule {
 
   // ───────────────────────── 對外 API ─────────────────────────
 
+  static final _put = RegExp(r"""@put:\s*(\{(?:[^{}"']|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')*\})""", caseSensitive: false);
+  static final _get = RegExp(r'@get:\{([^{}]+)\}', caseSensitive: false);
+  static final _group = RegExp(r'\$(\d{1,2})');
+
+  String _storeVariables(String rule) {
+    if (!_put.hasMatch(rule)) return rule;
+    return rule.replaceAllMapped(_put, (match) {
+      dynamic map;
+      try {
+        map = AnalyzeUrl.lenientJson(match[1]!);
+      } on FormatException {
+        return '';
+      }
+      if (map is Map) {
+        for (final entry in map.entries) {
+          if (entry.value is String) variables[entry.key.toString()] = getString(entry.value);
+        }
+      }
+      return '';
+    }).trim();
+  }
+
+  // Legado 的 :正則1&&正則2 先縮小範圍，再將每一列的群組交給欄位規則。
+  List<dynamic> _regexRows(String rule) {
+    var input = _rawText ?? (_root is Element ? (_root as Element).outerHtml : _root.toString());
+    final parts = rule.split('&&');
+    for (var i = 0; i < parts.length; i++) {
+      final pattern = _compilePattern(parts[i]);
+      if (pattern == null || parts[i].isEmpty) return [];
+      final matches = pattern.allMatches(input);
+      if (i == parts.length - 1) {
+        return [
+          for (final m in matches)
+            [for (var j = 0; j <= m.groupCount; j++) m[j] ?? '']
+        ];
+      }
+      input = matches.map((m) => m[0]!).join();
+      if (input.isEmpty) break;
+    }
+    return [];
+  }
+
   /// 取得元素清單（書籍清單、章節清單）。
   List<dynamic> getElements(String rule) {
     rule = rule.trim();
@@ -97,6 +147,12 @@ class AnalyzeRule {
     if (pieces != null) {
       final out = _asElements(_runPipeline(pieces, elements: true));
       return reverse ? out.reversed.toList() : out;
+    }
+    rule = _storeVariables(rule);
+    if (rule.isEmpty) return [];
+    if (rule.startsWith(':')) {
+      final rows = _regexRows(rule.substring(1));
+      return reverse ? rows.reversed.toList() : rows;
     }
     final split = _splitTop(rule);
     final results = <List<dynamic>>[];
@@ -131,11 +187,22 @@ class AnalyzeRule {
       if (isUrl) values = _absolutize(values);
       return values;
     }
-    final regex = _RegexPart.split(rule);
+    final regex = _RegexPart.split(_storeVariables(rule));
     rule = regex.rule;
 
     List<String> values;
-    if (_hasTemplate(rule)) {
+    if (rule.isEmpty) {
+      values = regex.regex == null ? [] : _asStrings(_rawText ?? _root);
+    } else if (_get.hasMatch(rule) || (_root is List && _group.hasMatch(rule))) {
+      final template = _hasTemplate(rule) ? _applyTemplate(rule) : rule;
+      final row = _root;
+      values = [template.replaceAllMapped(RegExp(r'@get:\{([^{}]+)\}|\$(\d{1,2})', caseSensitive: false), (m) {
+        if (m[1] != null) return variables[m[1]!.trim()] ?? '';
+        if (row is! List) return m[0]!;
+        final i = int.parse(m[2]!);
+        return i < row.length ? row[i]?.toString() ?? '' : '';
+      })];
+    } else if (_hasTemplate(rule)) {
       values = [_applyTemplate(rule)];
     } else if (_isJson && rule.contains(r'{$') && !rule.startsWith(r'$')) {
       values = [_applyJsonBraces(rule)];
@@ -186,7 +253,7 @@ class AnalyzeRule {
   }
 
   dynamic evalJs(String code, dynamic result) =>
-      JsEngine.instance.eval(code, result: result, baseUrl: baseUrl, ctx: this);
+      JsEngine.instance.eval(code, result: result, baseUrl: baseUrl, ctx: this, nextChapterUrl: nextChapterUrl);
 
   dynamic _runPipeline(List<JsPiece> pieces, {required bool elements}) {
     final start = _rawText ?? _root;
@@ -252,7 +319,7 @@ class AnalyzeRule {
       case _Mode.def:
         if (_root is! Node) return [];
         var elems = <Node>[_root as Node];
-        for (final seg in rule.split('@')) {
+        for (final seg in _splitOutside(rule, '@')) {
           if (seg.trim().isEmpty) continue;
           elems = elems.expand((e) => _selectSegment(e, seg.trim())).toList();
         }
@@ -277,7 +344,8 @@ class AnalyzeRule {
         return _jsonRead(_root, rule).expand(_jsonToStrings).toList();
       case _Mode.css:
         final body = rule.substring(5).trim();
-        final at = body.lastIndexOf('@');
+        final fields = _splitOutside(body, '@');
+        final at = fields.length == 1 ? -1 : body.length - fields.last.length - 1;
         final sel = at > 0 ? body.substring(0, at) : body;
         final attr = at > 0 ? body.substring(at + 1) : 'text';
         return _cssSelect(_root, sel).map((n) => _getAttr(n, attr)).toList();
@@ -285,7 +353,7 @@ class AnalyzeRule {
         if (_root is! Node) {
           return _root == null ? [] : _jsonToStrings(_root).toList();
         }
-        final segs = rule.split('@');
+        final segs = _splitOutside(rule, '@');
         final attr = segs.removeLast().trim();
         var elems = <Node>[_root as Node];
         for (final seg in segs) {
@@ -302,7 +370,7 @@ class AnalyzeRule {
     if (lower.startsWith('@json:') || rule.startsWith(r'$.') || rule.startsWith(r'$[')) {
       return _Mode.json;
     }
-    if (lower.startsWith('@xpath:') || rule.startsWith('/')) return _Mode.xpath;
+    if (lower.startsWith('@xpath:') || rule.startsWith('/') || rule.startsWith('./')) return _Mode.xpath;
     if (lower.startsWith('@js:') || lower.startsWith('<js>')) return _Mode.js;
     if (_isJson) return _Mode.json;
     return _Mode.def;
@@ -426,7 +494,7 @@ class AnalyzeRule {
       case 'text':
         found = _cssSelect(node, '*').where((e) {
           return e is Element &&
-              e.nodes.whereType<Text>().any((t) => t.text.contains(name));
+              e.nodes.whereType<Text>().any((t) => t.text.toLowerCase().contains(name.toLowerCase()));
         }).toList();
         break;
       case 'children':
@@ -450,36 +518,34 @@ class AnalyzeRule {
   }
 
   List<int> _parseRangeSpec(String spec, int len) {
-    final out = <int>[];
-    for (var part in spec.split(',')) {
-      part = part.trim();
-      if (part.isEmpty) continue;
-      if (part.contains(':')) {
-        final p = part.split(':').map((s) => s.trim()).toList();
-        int norm(String s, int d) {
-          if (s.isEmpty) return d;
-          final v = int.parse(s);
-          return v < 0 ? len + v : v;
-        }
-
-        final start = norm(p[0], 0);
-        final end = norm(p.length > 1 ? p[1] : '', len - 1);
-        final step = p.length > 2 && p[2].isNotEmpty ? int.parse(p[2]).abs() : 1;
-        if (start <= end) {
-          for (var i = start; i <= end; i += step) {
-            out.add(i);
-          }
-        } else {
-          for (var i = start; i >= end; i -= step) {
-            out.add(i);
-          }
+    if (len == 0) return [];
+    final out = <int>{};
+    for (final part in spec.split(',')) {
+      final fields = part.split(':').map((s) => s.trim()).toList();
+      if (fields.length > 3 || fields.any((s) => s.isNotEmpty && int.tryParse(s) == null)) continue;
+      int norm(int i) => i < 0 ? len + i : i;
+      if (fields.length == 1) {
+        final i = int.tryParse(fields.first);
+        if (i != null) out.add(norm(i));
+        continue;
+      }
+      // 範圍包含兩端。先限制到現有元素，避免極大索引或零步長卡住 UI。
+      final first = norm(int.tryParse(fields[0]) ?? 0).clamp(0, len - 1);
+      final last = norm(int.tryParse(fields[1]) ?? len - 1).clamp(0, len - 1);
+      var step = fields.length == 3 ? int.tryParse(fields[2]) ?? 1 : 1;
+      if (step <= 0) step = step > -len ? step + len : 1;
+      step = step.clamp(1, len);
+      if (first <= last) {
+        for (var i = first; i <= last; i += step) {
+          out.add(i);
         }
       } else {
-        final v = int.parse(part);
-        out.add(v < 0 ? len + v : v);
+        for (var i = first; i >= last; i -= step) {
+          out.add(i);
+        }
       }
     }
-    return out;
+    return out.toList();
   }
 
   List<Node> _pick(List<Node> list, List<int> idx, bool exclude) {
@@ -513,6 +579,16 @@ class AnalyzeRule {
       s.replaceAllMapped(RegExp(r'([^\w-])'), (m) => '\\${m.group(1)}');
 
   List<Node> _cssSelect(dynamic node, String selector) {
+    // Jsoup 的 ~= 是正則比對，標準 CSS 則只比對空格分隔的單字。
+    if (node is Node && selector.contains('~=')) {
+      try {
+        return jsoupSelect(node, selector);
+      } on SelectorError {
+        // 讓標準 CSS 解析器再試一次。
+      } on FormatException {
+        return [];
+      }
+    }
     List<Node> run(String sel) {
       if (node is Document) return node.querySelectorAll(sel);
       if (node is Element) return node.querySelectorAll(sel);
@@ -544,7 +620,7 @@ class AnalyzeRule {
     if (n is Document) n = n.body ?? n.documentElement ?? n;
     switch (attr) {
       case 'text':
-        return n.text?.replaceAll(RegExp(r'\s+'), ' ').trim() ?? '';
+        return normalizedText(n);
       case 'textNodes':
         return n.nodes
             .whereType<Text>()
@@ -620,6 +696,11 @@ class AnalyzeRule {
     return results.expand((r) => r).toList();
   }
 
+  static String replaceContent(String text, String rule) {
+    final part = _RegexPart.split(rule.startsWith('##') ? rule : '##$rule', dotAll: false);
+    return part.apply(text);
+  }
+
   static String absoluteUrl(String base, String url) {
     url = url.trim();
     if (url.isEmpty) return url;
@@ -657,6 +738,20 @@ class _Split {
 }
 
 /// 處理規則尾端的 `##正則##替換###`。
+// Dart 的 RegExp 需將 Java 正則開頭的旗標轉成建構參數。
+RegExp? _compilePattern(String pattern, {bool replacement = false, bool dotAll = false}) {
+  final flags = RegExp(r'^\(\?([ims]+)\)').firstMatch(pattern);
+  final modes = flags?[1] ?? '';
+  try {
+    return RegExp(pattern.substring(flags?.end ?? 0),
+        caseSensitive: !modes.contains('i'),
+        multiLine: replacement || modes.contains('m'),
+        dotAll: dotAll || modes.contains('s'));
+  } on FormatException {
+    return null;
+  }
+}
+
 class _RegexPart {
   final String rule;
   final RegExp? regex;
@@ -665,7 +760,7 @@ class _RegexPart {
 
   _RegexPart(this.rule, this.regex, this.replacement, this.firstOnly);
 
-  static _RegexPart split(String rule) {
+  static _RegexPart split(String rule, {bool dotAll = true}) {
     // JS 規則裡的 ## 不處理
     if (rule.startsWith('@js:') || rule.startsWith('<js>')) {
       return _RegexPart(rule, null, '', false);
@@ -682,10 +777,7 @@ class _RegexPart {
     final j = _outsideBraces(tail, 0);
     final pattern = j < 0 ? tail : tail.substring(0, j);
     final repl = j < 0 ? '' : tail.substring(j + 2);
-    RegExp? re;
-    try {
-      re = RegExp(pattern, multiLine: true, dotAll: true);
-    } catch (_) {}
+    final re = pattern.isEmpty ? null : _compilePattern(pattern, replacement: true, dotAll: dotAll);
     return _RegexPart(head, re, repl, firstOnly);
   }
 
@@ -717,7 +809,7 @@ class _RegexPart {
   }
 
   static String _expand(String repl, Match m) {
-    return repl.replaceAllMapped(RegExp(r'\$(\d)'), (g) {
+    return repl.replaceAllMapped(RegExp(r'\$(\d{1,2})'), (g) {
       final n = int.parse(g.group(1)!);
       return n <= m.groupCount ? (m.group(n) ?? '') : '';
     });

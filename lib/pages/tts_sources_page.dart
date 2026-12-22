@@ -120,7 +120,7 @@ class _SystemVoicesPageState extends State<SystemVoicesPage> {
             ]),
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 4, 20, 0),
-            child: Text('更多聲音可到「設定 › 輔助使用 › 朗讀內容 › 聲音」下載。',
+            child: Text(Platform.isAndroid ? '更多聲音可到系統設定的「文字轉語音」下載。' : '更多聲音可到「設定 › 輔助使用 › 朗讀內容 › 聲音」下載。',
                 style: TextStyle(fontSize: 12.5, color: cs.onSurfaceVariant)),
           ),
         ]),

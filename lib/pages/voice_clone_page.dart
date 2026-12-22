@@ -90,7 +90,11 @@ class _VoiceCloneSheetState extends State<VoiceCloneSheet> {
       await _player.stop();
       final tmp = '${(await getTemporaryDirectory()).path}/clone_rec_${DateTime.now().millisecondsSinceEpoch}.wav';
       final ok = await VoiceCloneRecorder.startRecording(tmp);
-      if (!ok || !mounted) return;
+      if (!ok) return;
+      if (!mounted) {
+        await VoiceCloneRecorder.stopRecording();
+        return;
+      }
       setState(() {
         _recording = true;
         _wavPath = null;
@@ -119,7 +123,7 @@ class _VoiceCloneSheetState extends State<VoiceCloneSheet> {
         _bars[_bars.length - 1] = (0.15 + m.level * 0.85).clamp(0.15, 1.0);
       });
       // 唸完停頓超過 1.1 秒自動結束（需已錄滿 2.5 秒且偵測到說過話），或達 15 秒上限自動結束
-      if ((m.hasSpeech && m.elapsedMs >= 2500 && m.silentMs >= 1100) || m.elapsedMs >= 15000) {
+      if (!m.recording || (m.hasSpeech && m.elapsedMs >= 2500 && m.silentMs >= 1100) || m.elapsedMs >= 15000) {
         await _finishRecord();
       }
     } catch (_) {}
@@ -129,7 +133,16 @@ class _VoiceCloneSheetState extends State<VoiceCloneSheet> {
     _pollTimer?.cancel();
     _pollTimer = null;
     if (!_recording) return;
-    final res = await VoiceCloneRecorder.stopRecording();
+    final ({String path, int durationMs}) res;
+    try {
+      res = await VoiceCloneRecorder.stopRecording();
+    } catch (e) {
+      if (mounted) {
+        setState(() => _recording = false);
+        toast(context, '錄音失敗：$e');
+      }
+      return;
+    }
     if (!mounted) return;
     setState(() {
       _recording = false;
@@ -149,7 +162,11 @@ class _VoiceCloneSheetState extends State<VoiceCloneSheet> {
     if (_recording || _importing) return;
     setState(() => _importing = true);
     try {
-      final res = await FilePicker.pickFiles(type: FileType.any, withData: true);
+      final res = await FilePicker.pickFiles(
+        type: Platform.isAndroid ? FileType.custom : FileType.any,
+        allowedExtensions: Platform.isAndroid ? ['wav'] : null,
+        withData: !Platform.isAndroid,
+      );
       final f = res?.files.firstOrNull;
       if (f == null) return;
       final srcPath = f.path ??
@@ -163,13 +180,16 @@ class _VoiceCloneSheetState extends State<VoiceCloneSheet> {
       final outPath = '${(await getTemporaryDirectory()).path}/clone_imp_${DateTime.now().millisecondsSinceEpoch}.wav';
       String finalPath = srcPath;
       int durMs = 0;
-      try {
-        final conv = await VoiceCloneRecorder.convertToWav(srcPath, outPath);
-        finalPath = conv.path;
-        durMs = conv.durationMs;
-      } catch (_) {
-        // 非 iOS 或本身已是 WAV 時直接使用原檔
-        if (!srcPath.toLowerCase().endsWith('.wav')) rethrow;
+      if (Platform.isAndroid) {
+        durMs = await VoiceCloneRecorder.wavDuration(File(srcPath));
+      } else {
+        try {
+          final conv = await VoiceCloneRecorder.convertToWav(srcPath, outPath);
+          finalPath = conv.path;
+          durMs = conv.durationMs;
+        } catch (_) {
+          if (!srcPath.toLowerCase().endsWith('.wav')) rethrow;
+        }
       }
       if (!mounted) return;
       setState(() {
@@ -484,7 +504,7 @@ class _VoiceCloneSheetState extends State<VoiceCloneSheet> {
                     padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
                     child: Row(mainAxisSize: MainAxisSize.min, children: [
                       Text(
-                        _importing ? '轉檔中…' : '匯入一段錄音',
+                        _importing ? '轉檔中…' : (Platform.isAndroid ? '匯入 WAV 錄音' : '匯入一段錄音'),
                         style: TextStyle(
                           fontSize: 13,
                           fontWeight: FontWeight.w600,

@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import '../engine/web_book.dart';
 import '../models/book.dart';
 import '../aidoku/aidoku_manager.dart';
+import '../aidoku/runtime.dart' show AidokuChallenge;
+import 'aidoku_verify.dart';
 import '../models/book_source.dart';
 import '../store.dart';
 import '../ui/theme.dart';
@@ -29,7 +31,8 @@ class _Group {
 class _SearchPageState extends State<SearchPage> {
   late final _ctrl = TextEditingController(text: widget.initial);
   final _groups = <String, _Group>{};
-  final _errors = <String, String>{};
+  final _errors = <String, Object>{};
+  final _failedJobs = <String, Future<List<Book>> Function()>{};
   int _done = 0;
   int _total = 0;
   int _searchId = 0;
@@ -95,18 +98,19 @@ class _SearchPageState extends State<SearchPage> {
     setState(() {
       _groups.clear();
       _errors.clear();
+      _failedJobs.clear();
       _done = 0;
     });
-    // Aidoku 漫畫源：搜「全部」或「漫畫」、沒有指定書源時一起搜
+    // 已識別的文字來源與漫畫來源分別依搜尋類型篩選。
     final aidoku = AidokuManager.instance;
     aidoku.load();
     // 指定書源時，Aidoku 源以「aidoku:<id>」記在 _picked 裡
     final aidokuSources = only != null
-        ? const <InstalledAidoku>[]
+        ? aidoku.installed.where((s) => s.origin == only).toList()
         : _picked.isNotEmpty
             ? aidoku.installed.where((s) => _picked.contains('aidoku:${s.id}')).toList()
-            : (_kind == 'all' || _kind == 'comic') && (_group.isEmpty || _group == 'Aidoku')
-                ? aidoku.installed.where((s) => s.enabled).toList()
+            : _group.isEmpty || _group == 'Aidoku'
+                ? aidoku.installed.where((s) => s.enabled && s.matchesSearchKind(_kind)).toList()
                 : const <InstalledAidoku>[];
     final jobs = <(String, Future<List<Book>> Function())>[
       if (_group != 'Aidoku' || _picked.isNotEmpty) for (final s in sources) (s.name, () => WebBook(s).search(key)),
@@ -117,22 +121,41 @@ class _SearchPageState extends State<SearchPage> {
     Future<void> worker() async {
       while (next < jobs.length && id == _searchId) {
         final (name, job) = jobs[next++];
-        try {
-          final list = await job();
-          if (id != _searchId || !mounted) return;
-          setState(() {
-            for (final b in list) {
-              _groups.putIfAbsent('${b.name}|${b.author}', () => _Group()).books.add(b);
-            }
-          });
-        } catch (e) {
-          _errors[name] = friendlyError(e);
-        }
-        if (id == _searchId && mounted) setState(() => _done++);
+        await _runSource(id, name, job);
       }
     }
 
     await Future.wait(List.generate(8, (_) => worker()));
+  }
+
+  Future<void> _runSource(int id, String name, Future<List<Book>> Function() job) async {
+    try {
+      final list = await job();
+      if (id != _searchId || !mounted) return;
+      setState(() {
+        for (final b in list) {
+          _groups.putIfAbsent('${b.name}|${b.author}', () => _Group()).books.add(b);
+        }
+      });
+    } catch (e) {
+      if (!mounted || id != _searchId) return;
+      _errors[name] = e;
+      _failedJobs[name] = job;
+    }
+    if (id == _searchId && mounted) setState(() => _done++);
+  }
+
+  Future<void> _verifyAndRetry(String name, AidokuChallenge challenge) async {
+    final id = _searchId;
+    final job = _failedJobs[name];
+    if (job == null || !await solveChallenge(context, challenge)) return;
+    if (!mounted || id != _searchId || _failedJobs[name] != job) return;
+    setState(() {
+      _errors.remove(name);
+      _failedJobs.remove(name);
+      _done--;
+    });
+    await _runSource(id, name, job);
   }
 
   @override
@@ -163,7 +186,7 @@ class _SearchPageState extends State<SearchPage> {
               prefixIcon: const Icon(Icons.search),
               isDense: true,
               suffixIcon: searching
-                  ? IconButton(icon: const Icon(Icons.stop_circle_outlined), onPressed: () => setState(() => _searchId++))
+                  ? IconButton(icon: const Icon(Icons.stop_circle_outlined), onPressed: () => setState(() { _searchId++; _done = _total; }))
                   : null,
             ),
           ),
@@ -240,7 +263,7 @@ class _SearchPageState extends State<SearchPage> {
               if (_errors.isNotEmpty)
                 TextButton.icon(
                   icon: const Icon(Icons.error_outline, size: 16),
-                  label: Text('${_errors.length} 個失敗'),
+                  label: Text(_errors.values.any((e) => e is AidokuChallenge) ? '需要驗證' : '${_errors.length} 個失敗'),
                   onPressed: _showErrors,
                 ),
             ]),
@@ -297,7 +320,7 @@ class _SearchPageState extends State<SearchPage> {
       for (final s in (AppStore.instance.sources.where((s) => s.searchUrl.isNotEmpty && !AppStore.instance.isHidden(s)).toList()
         ..sort((a, b) => (kindMatches(b, _kind) ? 1 : 0) - (kindMatches(a, _kind) ? 1 : 0))))
         (s.url, s.name, [if (!s.enabled) '已停用', if (s.group.isNotEmpty) s.group].join(' · ')),
-      for (final s in aidoku.installed) ('aidoku:${s.id}', s.name, ['Aidoku 漫畫源', if (!s.enabled) '已停用'].join(' · ')),
+      for (final s in aidoku.installed) ('aidoku:${s.id}', s.name, [s.novel ? 'Aidoku 小說源' : 'Aidoku 漫畫源', if (!s.enabled) '已停用'].join(' · ')),
     ];
     final picked = Set<String>.of(_picked);
     var q = '';
@@ -358,9 +381,22 @@ class _SearchPageState extends State<SearchPage> {
       builder: (_) => SizedBox(
         height: MediaQuery.of(context).size.height * 0.6,
         child: ListView(
-          children: _errors.entries
-              .map((e) => ListTile(title: Text(e.key), subtitle: Text(e.value, maxLines: 4)))
-              .toList(),
+          children: [
+            for (final e in _errors.entries)
+              ListTile(
+                title: Text(e.key),
+                subtitle: Text(friendlyError(e.value), maxLines: 4),
+                trailing: e.value is AidokuChallenge
+                    ? TextButton(
+                        onPressed: () {
+                          Navigator.pop(context);
+                          _verifyAndRetry(e.key, e.value as AidokuChallenge);
+                        },
+                        child: const Text('驗證'),
+                      )
+                    : null,
+              ),
+          ],
         ),
       ),
     );

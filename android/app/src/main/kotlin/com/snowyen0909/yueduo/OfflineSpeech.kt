@@ -2,6 +2,8 @@ package com.snowyen0909.yueduo
 
 import com.k2fsa.sherpa.onnx.OfflineTts
 import com.k2fsa.sherpa.onnx.OfflineTtsConfig
+import com.k2fsa.sherpa.onnx.GenerationConfig
+import com.k2fsa.sherpa.onnx.WaveReader
 import io.flutter.plugin.common.MethodCall
 
 // Called only from the offline_tts serial background queue.
@@ -19,6 +21,13 @@ class OfflineSpeech {
                 "kokoro" -> with(config.model.kokoro) {
                     model = cfg.getValue("model")
                     voices = cfg.getValue("voices")
+                    tokens = cfg.getValue("tokens")
+                    lexicon = cfg.getValue("lexicon")
+                }
+                "zipvoice" -> with(config.model.zipvoice) {
+                    encoder = cfg.getValue("encoder")
+                    decoder = cfg.getValue("decoder")
+                    vocoder = cfg.getValue("vocoder")
                     tokens = cfg.getValue("tokens")
                     lexicon = cfg.getValue("lexicon")
                 }
@@ -42,10 +51,23 @@ class OfflineSpeech {
             return mapOf("speakers" to engine.numSpeakers(), "sampleRate" to engine.sampleRate())
         }
         val engine = checkNotNull(tts) { "還沒有載入語音模型" }
-        val audio = engine.generate(
-            requireNotNull(call.argument<String>("text")),
-            call.argument<Int>("sid") ?: 0,
-            call.argument<Double>("speed")?.toFloat() ?: 1f)
+        val text = requireNotNull(call.argument<String>("text"))
+        val rate = call.argument<Double>("speed")?.toFloat() ?: 1f
+        val audio = if (call.method == "gen_clone") {
+            val wave = WaveReader.readWave(requireNotNull(call.argument<String>("refAudioPath")))
+            check(wave.sampleRate > 0 && wave.samples.isNotEmpty()) { "無法讀取參考錄音" }
+            val options = GenerationConfig().apply {
+                referenceAudio = wave.samples
+                referenceSampleRate = wave.sampleRate
+                referenceText = requireNotNull(call.argument<String>("refText"))
+                numSteps = call.argument<Int>("numSteps") ?: 4
+                speed = rate
+            }
+            engine.generateWithConfig(text, options)
+        } else {
+            engine.generate(text, call.argument<Int>("sid") ?: 0, rate)
+        }
+        check(audio.sampleRate > 0 && audio.samples.isNotEmpty()) { "無法合成語音" }
         return mapOf("samples" to audio.samples, "sampleRate" to audio.sampleRate)
     }
 }

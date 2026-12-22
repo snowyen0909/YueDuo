@@ -172,6 +172,8 @@ class InstalledAidoku {
     return const ['novel', 'ranobe', 'wenku', 'suduguu', '小说', '小說'].any(s.contains);
   }
 
+  bool matchesSearchKind(String kind) => kind == 'all' || kind == (novel ? 'text' : 'comic');
+
   String get origin => '$aidokuOriginPrefix$id';
   String get iconPath => '$dir/icon.png';
 

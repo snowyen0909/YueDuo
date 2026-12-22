@@ -396,14 +396,14 @@ class JsEngine {
 
       // 變數
       case 'get':
-        return _vars[_s(a, 0)] ?? '';
+        return (_ctx?.variables ?? _vars)[_s(a, 0)] ?? '';
       case 'put':
         if (!_canWrite) return null;
         final k = _s(a, 0);
         if (a.length < 2 || a[1] == null) {
-          _vars.remove(k);
+          (_ctx?.variables ?? _vars).remove(k);
         } else {
-          _vars[k] = '${a[1]}';
+          (_ctx?.variables ?? _vars)[k] = '${a[1]}';
         }
         return null;
 

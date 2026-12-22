@@ -143,6 +143,9 @@ class BrowserPage extends StatefulWidget {
   /// 真人驗證：頁面不再是驗證頁時自動關閉（回傳 'ok'）
   final bool closeWhenPassed;
 
+  /// 由使用者明確返回並重試，是否已通過由網站決定。
+  final bool manualVerification;
+
   /// 關閉時讀回這些 localStorage 值，放在 [lastLocalStorage]
   final List<String> localStorageKeys;
 
@@ -161,6 +164,7 @@ class BrowserPage extends StatefulWidget {
     this.baseUrl,
     this.userAgent,
     this.closeWhenPassed = false,
+    this.manualVerification = false,
     this.localStorageKeys = const [],
     this.hint,
     this.callbackScheme,
@@ -187,6 +191,19 @@ class _BrowserPageState extends State<BrowserPage> {
 
   bool _closing = false;
   bool _loaded = false;
+  String? _verificationError;
+
+  Future<void> _returnToSource() async {
+    if (_closing || !_loaded || _verificationError != null) return;
+    setState(() => _closing = true);
+    await _saveCookies().timeout(const Duration(seconds: 3), onTimeout: () {});
+    if (!mounted) return;
+    if (ModalRoute.of(context)?.isCurrent == true) {
+      Navigator.pop(context, 'retry');
+    } else {
+      setState(() => _closing = false);
+    }
+  }
 
   Future<void> _saveCookies() async {
     if (!_current.startsWith('http')) return;
@@ -249,7 +266,7 @@ class _BrowserPageState extends State<BrowserPage> {
     final cs = Theme.of(context).colorScheme;
     return PopScope(
       onPopInvokedWithResult: (didPop, _) {
-        if (didPop) _saveCookies();
+        if (didPop && !widget.manualVerification) _saveCookies();
       },
       child: Scaffold(
         appBar: AppBar(
@@ -261,7 +278,12 @@ class _BrowserPageState extends State<BrowserPage> {
               Text(Uri.tryParse(_current)?.host ?? '', style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant)),
           ]),
           actions: [
-            if (widget.userAgent == null) UaToggleButton(controller: () => _web),
+            if (widget.manualVerification)
+              TextButton(
+                onPressed: _loaded && !_closing && _verificationError == null ? _returnToSource : null,
+                child: const Text('返回重試'),
+              ),
+            if (!widget.manualVerification && widget.userAgent == null) UaToggleButton(controller: () => _web),
             IconButton(tooltip: '重新整理', icon: const Icon(Icons.refresh), onPressed: () => _web?.reload()),
             if (widget.awaitResult)
               Padding(
@@ -274,7 +296,7 @@ class _BrowserPageState extends State<BrowserPage> {
               : null,
         ),
         body: Column(children: [
-          if (widget.hint != null)
+          if (widget.hint != null || _verificationError != null)
             Container(
               width: double.infinity,
               color: cs.secondaryContainer,
@@ -282,7 +304,7 @@ class _BrowserPageState extends State<BrowserPage> {
               child: Row(children: [
                 Icon(Icons.verified_user_outlined, size: 18, color: cs.onSecondaryContainer),
                 const SizedBox(width: 10),
-                Expanded(child: Text(widget.hint!, style: TextStyle(fontSize: 13, color: cs.onSecondaryContainer))),
+                Expanded(child: Text(_verificationError ?? widget.hint!, style: TextStyle(fontSize: 13, color: cs.onSecondaryContainer))),
               ]),
             ),
           Expanded(
@@ -293,18 +315,42 @@ class _BrowserPageState extends State<BrowserPage> {
                 initialData: widget.html == null
                     ? null
                     : InAppWebViewInitialData(data: widget.html!, baseUrl: safeWebUri(widget.baseUrl ?? 'https://localhost/'), mimeType: 'text/html', encoding: 'utf-8'),
-                initialSettings: browserSettings(userAgent: widget.userAgent),
+                initialSettings: widget.manualVerification
+                    ? InAppWebViewSettings(javaScriptEnabled: true, domStorageEnabled: true, useShouldOverrideUrlLoading: true)
+                    : browserSettings(userAgent: widget.userAgent),
+                onLoadStart: (_, u) {
+                  if (!mounted || !widget.manualVerification) return;
+                  setState(() {
+                    _loaded = false;
+                    _verificationError = null;
+                    if (u != null) _current = u.toString();
+                  });
+                },
+                onReceivedError: (_, req, error) {
+                  if (!mounted || !widget.manualVerification || req.isForMainFrame != true) return;
+                  setState(() {
+                    _verificationError = '無法載入驗證頁，請重新整理或關閉網頁。';
+                    _progress = 1;
+                  });
+                },
                 onWebViewCreated: (c) => _web = c,
                 onProgressChanged: (_, p) => setState(() => _progress = p / 100),
                 onTitleChanged: (_, t) => setState(() => _pageTitle = t ?? ''),
                 onLoadStop: (_, u) {
-                  if (u != null) _current = u.toString();
-                  _loaded = true;
-                  _saveCookies();
+                  if (!mounted) return;
+                  setState(() {
+                    if (u != null) _current = u.toString();
+                    _loaded = true;
+                  });
+                  if (!widget.manualVerification) _saveCookies();
                 },
                 shouldOverrideUrlLoading: (_, action) async {
                   // 書源頁面裡的 legado:// / yuedu:// / aidoku:// 匯入連結交給 App 處理
                   final u = action.request.url?.toString() ?? '';
+                  if (widget.manualVerification) {
+                    final scheme = Uri.tryParse(u)?.scheme;
+                    return scheme == 'http' || scheme == 'https' ? NavigationActionPolicy.ALLOW : NavigationActionPolicy.CANCEL;
+                  }
                   final cb = widget.callbackScheme;
                   if (cb != null && cb.isNotEmpty && u.toLowerCase().startsWith('${cb.toLowerCase()}:')) {
                     if (context.mounted) Navigator.pop(context, u);

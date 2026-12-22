@@ -1,4 +1,6 @@
 class Book {
+  // 書源的臨時欄位僅留在此次閱讀上下文，不隨備份或進度同步匯出。
+  final ruleVariables = <String, String>{};
   String name;
   String author;
   String bookUrl;
@@ -88,14 +90,17 @@ class Book {
         customFields: (j['customFields'] as List?)?.map((e) => '$e').toSet(),
       );
 
-  Book copy() => Book.fromJson(toJson());
+  Book copy() => Book.fromJson(toJson())..ruleVariables.addAll(ruleVariables);
 }
 
 class BookChapter {
   final String title;
   final String url;
   final int index;
-  BookChapter(this.title, this.url, this.index);
+  final Map<String, String> ruleVariables;
+  BookChapter(this.title, this.url, this.index, {this.ruleVariables = const {}});
+
+  BookChapter reindex(int i) => BookChapter(title, url, i, ruleVariables: ruleVariables);
 
   Map<String, dynamic> toJson() => {'t': title, 'u': url};
   static BookChapter fromJson(Map j, int i) => BookChapter('${j['t']}', '${j['u']}', i);

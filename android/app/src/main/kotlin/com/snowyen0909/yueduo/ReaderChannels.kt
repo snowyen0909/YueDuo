@@ -38,7 +38,7 @@ fun registerReaderChannels(messenger: BinaryMessenger) {
     }
     register("pdf_render", setOf("pageCount", "renderPage"), ::pdf)
     register("manga_ocr", setOf("recognize"), ::recognize)
-    register("offline_tts", setOf("load", "gen"), OfflineSpeech()::handle)
+    register("offline_tts", setOf("load", "gen", "gen_clone"), OfflineSpeech()::handle)
 }
 
 private fun pdf(call: MethodCall): Any {

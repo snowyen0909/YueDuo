@@ -45,6 +45,7 @@ class AnalyzeUrl {
     int page = 1,
     Map<String, String> headers = const {},
     BookSource? source,
+    AnalyzeRule? context,
     Map<String, Object?> jsVars = const {},
   }) {
     var s = ruleUrl.trim();
@@ -52,7 +53,7 @@ class AnalyzeUrl {
     // 額外的 JS 變數（朗讀引擎的 speakText／speakSpeed）
     final prelude = jsVars.entries.map((e) => 'var ${e.key} = ${jsonEncode(e.value)};').join();
     dynamic js(String code, dynamic result) => JsEngine.instance
-        .eval('$prelude$code', result: result, baseUrl: baseUrl, source: source, key: key ?? '', page: page);
+        .eval('$prelude$code', result: result, baseUrl: baseUrl, source: source, key: key ?? '', page: page, ctx: context);
 
     // @js: / <js></js>：先執行 JS 得到網址
     final pieces = AnalyzeRule.splitJs(s);

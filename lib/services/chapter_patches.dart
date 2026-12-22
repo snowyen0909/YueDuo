@@ -232,7 +232,7 @@ class ChapterPatchStore extends ChangeNotifier {
     final base = rawToc.where((c) => !isInsertedChapter(c)).toList();
     final inserts = list.where((p) => p.isInsert).toList();
     if (inserts.isEmpty) {
-      return [for (var i = 0; i < base.length; i++) BookChapter(base[i].title, base[i].url, i)];
+      return [for (var i = 0; i < base.length; i++) base[i].reindex(i)];
     }
 
     // 依章號與建立順序排序插入項，確保 298、300、301 照順序接在後面
@@ -287,7 +287,7 @@ class ChapterPatchStore extends ChangeNotifier {
 
     final merged = <BookChapter>[];
     for (var i = 0; i < base.length; i++) {
-      merged.add(BookChapter(base[i].title, base[i].url, merged.length));
+      merged.add(base[i].reindex(merged.length));
       final bucket = afterBuckets[i];
       if (bucket != null) {
         for (final p in bucket) {

@@ -9,11 +9,13 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {
     private lateinit var controls: MethodChannel
     private var turnPages = false
+    private val recording = VoiceRecording(this)
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
         registerReaderChannels(messenger)
+        MethodChannel(messenger, "yueduo/voice_clone").setMethodCallHandler(recording::handle)
         controls = MethodChannel(messenger, "yueduo/controls")
         controls.setMethodCallHandler { call, result ->
             try {
@@ -35,10 +37,21 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        recording.close()
         PlaybackService.onPauseRequest = null
         stopService(Intent(this, PlaybackService::class.java))
         controls.setMethodCallHandler(null)
         super.cleanUpFlutterEngine(flutterEngine)
+    }
+
+    override fun onStop() {
+        recording.stopCapture()
+        super.onStop()
+    }
+
+    override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
+        super.onRequestPermissionsResult(code, permissions, results)
+        if (code == VoiceRecording.REQUEST) recording.permissionResult()
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {

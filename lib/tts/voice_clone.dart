@@ -3,6 +3,7 @@
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data' show ByteData, Endian;
 
 import 'package:archive/archive_io.dart';
 import 'package:flutter/foundation.dart';
@@ -41,6 +42,44 @@ class VoiceCloneRecorder {
       path: '${m['path'] ?? ''}',
       durationMs: ((m['durationMs'] as num?) ?? 0).toInt(),
     );
+  }
+
+  // Android 的 Sherpa 讀取單聲道 PCM WAV，匯入時先驗證檔頭與取樣長度。
+  static Future<int> wavDuration(File file) async {
+    final stream = await file.open();
+    try {
+      final length = await stream.length();
+      final head = await stream.read(12);
+      if (head.length != 12 || ascii.decode(head.sublist(0, 4), allowInvalid: true) != 'RIFF' ||
+          ascii.decode(head.sublist(8), allowInvalid: true) != 'WAVE') {
+        throw const FormatException('請選擇 WAV 錄音');
+      }
+      var rate = 0;
+      var pos = 12;
+      while (pos + 8 <= length) {
+        await stream.setPosition(pos);
+        final chunk = await stream.read(8);
+        final id = ascii.decode(chunk.sublist(0, 4), allowInvalid: true);
+        final size = ByteData.sublistView(chunk).getUint32(4, Endian.little);
+        if (pos + 8 + size > length) break;
+        if (id == 'fmt ' && size >= 16) {
+          final fmt = ByteData.sublistView(await stream.read(16));
+          if (fmt.getUint16(0, Endian.little) != 1 || fmt.getUint16(2, Endian.little) != 1 ||
+              fmt.getUint16(14, Endian.little) != 16) {
+            throw const FormatException('請選擇單聲道、16 位元 PCM WAV 錄音');
+          }
+          rate = fmt.getUint32(4, Endian.little);
+        } else if (id == 'data' && size > 0 && rate > 0 && rate <= 192000) {
+          final ms = size * 500 ~/ rate;
+          if (ms > 15000) throw const FormatException('請選擇 15 秒內的錄音');
+          return ms;
+        }
+        pos += 8 + size + size % 2;
+      }
+      throw const FormatException('WAV 錄音資料不完整');
+    } finally {
+      await stream.close();
+    }
   }
 
   static Future<({String path, int durationMs})> convertToWav(String inputPath, String outputPath) async {

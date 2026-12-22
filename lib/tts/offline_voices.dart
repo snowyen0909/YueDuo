@@ -249,7 +249,8 @@ class SherpaWorker {
       'speed': speed,
       'numSteps': numSteps,
     });
-    final samples = (r['samples'] as TransferableTypedData).materialize().asFloat32List();
+    final data = r['samples'];
+    final samples = data is Float32List ? data : (data as TransferableTypedData).materialize().asFloat32List();
     return (samples, r['sampleRate'] as int);
   }
 

@@ -1,7 +1,7 @@
 # 交接文件：閱多（YueDuo）iOS 與 Android
 
 > 給接手這個專案的人或 AI（Claude、Gemini Antigravity…）。先讀完「一、二、三」再動手。
-> 最後更新：2026-12-21，正式版本 **v1.1.2（build 81）**。
+> 2026-12-22 已將 iOS v1.1.3（build 91）合併至 Android 測試分支。新增功能與測試方式見 [Android 開發與驗收](ANDROID.md)。
 
 ---
 
