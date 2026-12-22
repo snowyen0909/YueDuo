@@ -32,6 +32,7 @@ class AppStore extends ChangeNotifier {
 
   static const defaults = <String, dynamic>{
     'showContinueCard': true,
+    'bookOpenAnim': true, // 從書架開書時封面翻開的動畫
     'fontSize': 19.0,
     'preloadChapters': 1,
     'lineHeight': 1.8,
@@ -46,7 +47,17 @@ class AppStore extends ChangeNotifier {
     'ttsRate': 0.5,
     'ttsPitch': 1.0,
     'ttsVolume': 1.0,
+    'ttsVolumeFollowSystem': true, // 朗讀音量跟隨系統
+    'ttsSentenceMode': false, // 逐句模式（每句唸完暫停）
+    'ttsHighlightStyle': 'text', // text（文字變色）/ box（底色塊）/ off（關閉）
+    'ttsHighlightColor': 0, // 0＝跟隨紙色／主題色，否則 ARGB32
     'ttsMixWithOthers': false,
+    'ttsRoleMode': false, // 多角色朗讀
+    'ttsAiDialogue': false, // AI 配音導演（角色與對白分析）
+    'ttsEmotionMode': true, // 情緒演繹（Azure style / OpenAI・MiMo 指令 / 語速音調微調）
+    'ttsAutoCast': true, // AI 認出新角色時自動配音
+    'ttsPronunciation': '[]', // 讀音替換 [{from,to}]
+    'ttsDialogueVoice': '', // 說話者不明的對話用的聲音（空＝旁白）
     'themeMode': 'system', // system / light / dark
     'appLanguage': 'system', // system / zh_Hant / zh_Hans
     'appFont': '',
@@ -324,6 +335,26 @@ class AppStore extends ChangeNotifier {
     final i = shelf.indexWhere((e) => e.bookUrl == old.bookUrl);
     if (i >= 0) {
       shelf[i] = neu;
+      await saveShelf();
+    }
+  }
+
+  /// 更新書架內對應書籍的編輯資訊（若在書架上則立即存檔並通知書架更新）
+  Future<void> updateBook(Book b) async {
+    final i = shelf.indexWhere((e) => e.bookUrl == b.bookUrl);
+    if (i >= 0) {
+      final target = shelf[i];
+      if (!identical(target, b)) {
+        target
+          ..name = b.name
+          ..author = b.author
+          ..coverUrl = b.coverUrl
+          ..intro = b.intro
+          ..kind = b.kind
+          ..type = b.type
+          ..group = b.group
+          ..customFields = Set<String>.from(b.customFields);
+      }
       await saveShelf();
     }
   }

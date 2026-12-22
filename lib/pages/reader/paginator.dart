@@ -94,6 +94,32 @@ class ReaderStyle {
   double get gap => fontSize * paraSpacing;
 }
 
+class _PageCacheEntry {
+  final String title, content;
+  final List<TextPage> pages;
+  _PageCacheEntry(this.title, this.content, this.pages);
+}
+
+final _pageCache = <String, _PageCacheEntry>{};
+
+/// 排版結果快取：同一章、同樣的版面與字型參數直接拿上次的結果
+/// （來回換章、開關選單、回到剛讀過的書都不用重排）。
+List<TextPage> paginateCached(String title, String content, Size size, ReaderStyle style) {
+  final key = '${Object.hash(title, content)}|${content.length}|${size.width.round()}x${size.height.round()}|'
+      '${style.fontSize}|${style.lineHeight}|${style.paraSpacing}|${style.fontFamily}|${style.paraIndent}';
+  final hit = _pageCache.remove(key);
+  if (hit != null && hit.title == title && hit.content == content) {
+    _pageCache[key] = hit;
+    return hit.pages;
+  }
+  final pages = paginate(title, content, size, style);
+  _pageCache[key] = _PageCacheEntry(title, content, pages);
+  while (_pageCache.length > 24) {
+    _pageCache.remove(_pageCache.keys.first);
+  }
+  return pages;
+}
+
 /// 依可用區域大小把章節排成多頁。
 /// 每一段用 TextPainter 量出換行位置，一行一行塞進頁面，頁面塞滿就換頁；
 /// 畫面上用同樣的字型與行高顯示，所以換行位置一致。
@@ -162,14 +188,20 @@ List<TextPage> paginate(String title, String content, Size size, ReaderStyle sty
       tp.dispose();
       return;
     }
-    // 每一行的起始字元位置（若含首行縮排 WidgetSpan，原始偏移多 1）
+    // 每一行的起始字元位置（若含首行縮排 WidgetSpan，原始偏移多 1）；
+    // 用到才算：整段放得下時只需要第一行，省掉逐行查詢
     final starts = <int>[];
     var top = 0.0;
-    for (final l in lines) {
-      final pos = tp.getPositionForOffset(Offset(0, top + l.height / 2)).offset;
-      starts.add(tp.getLineBoundary(TextPosition(offset: pos)).start);
-      top += l.height;
+    int startOf(int k) {
+      while (starts.length <= k) {
+        final l = lines[starts.length];
+        final pos = tp.getPositionForOffset(Offset(0, top + l.height / 2)).offset;
+        starts.add(tp.getLineBoundary(TextPosition(offset: pos)).start);
+        top += l.height;
+      }
+      return starts[k];
     }
+
     int toTextIdx(int raw) => (indent ? raw - 1 : raw).clamp(0, text.length);
 
     double measure(String frag, {required bool withIndent, required bool withBadge}) {
@@ -210,10 +242,13 @@ List<TextPage> paginate(String title, String content, Size size, ReaderStyle sty
       while (true) {
         final endLine = i + take - 1;
         complete = endLine == lines.length - 1;
-        lineStart = toTextIdx(starts[i]);
-        to = complete ? text.length : toTextIdx(starts[endLine + 1]);
+        lineStart = toTextIdx(startOf(i));
+        to = complete ? text.length : toTextIdx(startOf(endLine + 1));
         frag = lineStart <= to ? text.substring(lineStart, to).trimRight() : '';
-        h = measure(frag, withIndent: fragIndent, withBadge: complete);
+        // 整段一次放得下（最常見）：跟上面排過的完全一樣，直接用整段高度，省掉第二次排版
+        h = (i == 0 && complete && lineStart == 0 && frag.length == text.length)
+            ? tp.height
+            : measure(frag, withIndent: fragIndent, withBadge: complete);
         if (used + h <= size.height + 0.5 || take == 1) break;
         take--;
       }
@@ -477,9 +512,10 @@ class PageView2 extends StatelessWidget {
   final TextPage page;
   final ReaderStyle style;
 
-  /// 朗讀中的範圍（正文位置 start, end），畫上底色
+  /// 朗讀中的範圍（正文位置 start, end），畫上高亮（文字變色或底色塊）
   final (int, int)? highlight;
   final Color? highlightColor;
+  final bool highlightTextOnly;
 
   /// 插圖位址 → 圖片
   final ImageProvider? Function(String src)? image;
@@ -494,6 +530,7 @@ class PageView2 extends StatelessWidget {
     required this.style,
     this.highlight,
     this.highlightColor,
+    this.highlightTextOnly = false,
     this.image,
     this.onCommentTap,
     this.onCommentPointerDown,
@@ -542,7 +579,13 @@ class PageView2 extends StatelessWidget {
   }
 
   InlineSpan _itemSpan(PageItem item) {
-    final base = highlightSpan(item.text, item.offset, highlight, highlightColor);
+    final base = highlightSpan(
+      item.text,
+      item.offset,
+      highlight,
+      highlightColor,
+      textOnly: highlightTextOnly,
+    );
     final cmt = item.comment;
     if (!item.indent && cmt == null) return base;
     return TextSpan(children: [
@@ -568,15 +611,18 @@ class PageView2 extends StatelessWidget {
   }
 }
 
-/// 把 [text]（正文位置從 [offset] 開始）裡落在 [hl] 範圍的字加上底色；不影響排版
-TextSpan highlightSpan(String text, int offset, (int, int)? hl, Color? color) {
+/// 把 [text]（正文位置從 [offset] 開始）裡落在 [hl] 範圍的字加上高亮（文字變色或底色塊）；不影響排版
+TextSpan highlightSpan(String text, int offset, (int, int)? hl, Color? color, {bool textOnly = false}) {
   if (hl == null || offset < 0 || color == null) return TextSpan(text: text);
   final a = (hl.$1 - offset).clamp(0, text.length);
   final b = (hl.$2 - offset).clamp(0, text.length);
   if (a >= b) return TextSpan(text: text);
   return TextSpan(children: [
     if (a > 0) TextSpan(text: text.substring(0, a)),
-    TextSpan(text: text.substring(a, b), style: TextStyle(backgroundColor: color)),
+    TextSpan(
+      text: text.substring(a, b),
+      style: textOnly ? TextStyle(color: color) : TextStyle(backgroundColor: color),
+    ),
     if (b < text.length) TextSpan(text: text.substring(b)),
   ]);
 }

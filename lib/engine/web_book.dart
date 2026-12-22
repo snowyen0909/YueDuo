@@ -1,10 +1,13 @@
 import 'dart:convert';
 
+import 'package:crypto/crypto.dart' show md5;
+
 import '../models/book.dart';
 import '../models/book_source.dart';
 import 'analyze_rule.dart';
 import 'analyze_url.dart';
 import 'js_engine.dart';
+import 'kv_store.dart';
 
 /// 對應 Legado 的 WebBook：搜尋 → 詳情 → 目錄 → 正文。
 ///
@@ -69,11 +72,24 @@ class WebBook {
   // ───────────────────────── 發現 ─────────────────────────
 
   /// 解析 exploreUrl：`分類::網址` 以換行或 && 分隔、JSON 陣列、或 JS 產生上述內容。
-  Future<List<ExploreKind>> exploreKinds() async {
+  /// 發現分類。JS 產生的分類和 Legado 一樣會快取起來，下次直接用，
+  /// 只有 [refresh]（下拉重整、書源呼叫 refreshExplore）或書源改過時才重跑腳本。
+  Future<List<ExploreKind>> exploreKinds({bool refresh = false}) async {
     var raw = source.exploreUrl.trim();
     if (raw.isEmpty) return [];
     final pieces = AnalyzeRule.splitJs(raw);
-    if (pieces != null) {
+    final cacheKey = 'exploreKinds_${source.url}';
+    final hash = md5.convert(utf8.encode(raw)).toString();
+    String? cached;
+    if (pieces != null && !refresh) {
+      try {
+        final m = jsonDecode(KvStore.instance.get(cacheKey) ?? '');
+        if (m is Map && m['h'] == hash && m['v'] is String && (m['v'] as String).isNotEmpty) cached = m['v'] as String;
+      } catch (_) {}
+    }
+    if (cached != null) {
+      raw = cached;
+    } else if (pieces != null) {
       // 讓 UI 先完成換頁或按鈕動畫繪製，再於 JS 引擎執行較重的發現腳本
       await Future<void>.delayed(Duration.zero);
       final v = await JsEngine.run(() {
@@ -86,6 +102,7 @@ class WebBook {
         return cur;
       });
       raw = v is String ? v.trim() : jsonEncode(v);
+      if (raw.isNotEmpty) KvStore.instance.put(cacheKey, jsonEncode({'h': hash, 'v': raw}));
     }
     final out = <ExploreKind>[];
     if (raw.startsWith('[')) {
@@ -142,15 +159,15 @@ class WebBook {
       final last = pick('lastChapter');
       final cover = ar.getString(r['coverUrl'] ?? '', isUrl: true);
       final toc = ar.getString(r['tocUrl'] ?? '', isUrl: true);
-      // 全部成功後才寫回，避免重跑時寫一半
-      if (name.isNotEmpty) book.name = name;
-      if (author.isNotEmpty) book.author = author;
-      if (intro.isNotEmpty) book.intro = intro;
-      if (kind.isNotEmpty) book.kind = kind.replaceAll('\n', ',');
+      // 全部成功後才寫回，避免重跑時寫一半；使用者手動編輯鎖定的欄位不覆蓋
+      if (name.isNotEmpty && !book.isCustom('name')) book.name = name;
+      if (author.isNotEmpty && !book.isCustom('author')) book.author = author;
+      if (intro.isNotEmpty && !book.isCustom('intro')) book.intro = intro;
+      if (kind.isNotEmpty && !book.isCustom('kind')) book.kind = kind.replaceAll('\n', ',');
       if (last.isNotEmpty) book.lastChapter = last;
-      if (cover.isNotEmpty) book.coverUrl = cover;
+      if (cover.isNotEmpty && !book.isCustom('coverUrl')) book.coverUrl = cover;
       book.tocUrl = toc.isNotEmpty ? toc : res.url;
-      book.type = source.type;
+      if (!book.isCustom('type')) book.type = source.type;
     });
     return res;
   }

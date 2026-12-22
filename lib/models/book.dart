@@ -16,6 +16,9 @@ class Book {
   int totalChapters;
   int lastReadTime;
   String group; // 書架資料夾，空字串 = 不在資料夾裡
+  /// 使用者手動編輯並鎖定的欄位（如 'name'、'author'、'coverUrl'、'intro'、'kind'、'type'），
+  /// 重新整理詳情或換源時不會被書源資訊覆蓋。
+  Set<String> customFields;
 
   Book({
     required this.name,
@@ -35,7 +38,10 @@ class Book {
     this.totalChapters = 0,
     this.lastReadTime = 0,
     this.group = '',
-  });
+    Set<String>? customFields,
+  }) : customFields = customFields ?? <String>{};
+
+  bool isCustom(String field) => customFields.contains(field);
 
   /// 用書名+作者辨識同一本書（換源、WebDAV 進度同步用）
   String get identity => '$name|$author';
@@ -58,6 +64,7 @@ class Book {
         'totalChapters': totalChapters,
         'lastReadTime': lastReadTime,
         'group': group,
+        if (customFields.isNotEmpty) 'customFields': customFields.toList(),
       };
 
   factory Book.fromJson(Map<String, dynamic> j) => Book(
@@ -78,6 +85,7 @@ class Book {
         totalChapters: (j['totalChapters'] as num?)?.toInt() ?? 0,
         lastReadTime: (j['lastReadTime'] as num?)?.toInt() ?? 0,
         group: j['group'] ?? '',
+        customFields: (j['customFields'] as List?)?.map((e) => '$e').toSet(),
       );
 
   Book copy() => Book.fromJson(toJson());

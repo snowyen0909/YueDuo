@@ -4,11 +4,16 @@ import '../aidoku/runtime.dart' show AidokuChallenge;
 import 'aidoku_verify.dart';
 import 'download_sheet.dart';
 import '../models/book.dart';
+import '../services/backup.dart';
 import '../services/book_cache.dart';
+import '../services/book_export.dart';
+import '../services/notifier.dart';
+import '../services/web_reader.dart';
 import '../services/chapter_patches.dart';
 import '../store.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+import 'book_edit_sheet.dart';
 import 'change_source_sheet.dart';
 import 'chapter_patch_sheet.dart';
 import 'reader_launcher.dart';
@@ -86,6 +91,18 @@ class _BookDetailPageState extends State<BookDetailPage> {
     }
   }
 
+  Future<void> _editBook() async {
+    final res = await showBookEditSheet(context, book);
+    if (res == null || !mounted) return;
+    setState(() {});
+    if (res == BookEditResult.reset) {
+      toast(context, '已還原預設資訊，重新整理中…');
+      _load();
+    } else {
+      toast(context, '已儲存書籍資訊');
+    }
+  }
+
   Future<void> _openChapterPatches() async {
     final chapters = _chapters;
     if (chapters == null) return;
@@ -134,6 +151,136 @@ class _BookDetailPageState extends State<BookDetailPage> {
   }
 
   String _key(BookChapter c) => md5Key(c.url);
+
+  /// 一鍵快取全書（跳過已快取的章節）
+  void _downloadAll() {
+    final chapters = _chapters;
+    if (chapters == null || chapters.isEmpty) return;
+    final source = AppStore.instance.sourceOf(book.origin);
+    if (source == null && !isWebBook(book) && !book.origin.startsWith('aidoku:')) {
+      toast(context, '這本書沒有可用的書源，無法下載');
+      return;
+    }
+    if (!AppStore.instance.inShelf(book)) AppStore.instance.addToShelf(book);
+    Notifier.instance.askPermission();
+    CacheDownloader.instance.download(book, source, chapters).then((_) async {
+      _cached = await BookCache.cachedKeys(book);
+      if (mounted) setState(() {});
+    });
+  }
+
+  /// 把已快取的章節匯出成 TXT／EPUB
+  Future<void> _export(String ext) async {
+    final chapters = _chapters;
+    if (chapters == null || chapters.isEmpty) return;
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => const Center(child: CircularProgressIndicator()),
+    );
+    final (list, missing) = await BookExport.collect(book, chapters);
+    if (!mounted) return;
+    Navigator.pop(context);
+    if (list.isEmpty) {
+      toast(context, '還沒有快取的章節，先快取再匯出');
+      return;
+    }
+    if (missing > 0) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (c) => AlertDialog(
+          content: Text('有 $missing 章還沒快取，只匯出已快取的 ${list.length} 章？'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('取消')),
+            FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('匯出')),
+          ],
+        ),
+      );
+      if (ok != true || !mounted) return;
+    }
+    final bytes = ext == 'epub' ? BookExport.epub(book, list) : BookExport.txt(book, list);
+    final saved = await Backup.saveBytes(BookExport.fileName(book, ext), bytes,
+        title: '匯出 ${ext.toUpperCase()}', allowedExtensions: [ext]);
+    if (saved && mounted) toast(context, '已匯出');
+  }
+
+  Widget _offlineCard(ColorScheme cs, int cached, int total) {
+    final canCache = book.origin != 'local';
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
+      child: Card(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            if (canCache)
+              ValueListenableBuilder(
+                valueListenable: CacheDownloader.instance.progress,
+                builder: (_, p, __) {
+                  final v = p[book.bookUrl];
+                  final status = v != null
+                      ? '正在快取 ${v.$1}/${v.$2} 章'
+                      : total == 0
+                          ? '目錄載入中…'
+                          : cached == 0
+                              ? '未快取'
+                              : cached >= total
+                                  ? '已快取全部 $total 章'
+                                  : '已快取 $cached/$total 章';
+                  return Row(children: [
+                    Icon(Icons.download_for_offline_outlined, color: cs.primary),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        const Text('離線快取', style: TextStyle(fontWeight: FontWeight.w700)),
+                        const SizedBox(height: 2),
+                        Text(status, style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant)),
+                        if (v != null) ...[
+                          const SizedBox(height: 6),
+                          LinearProgressIndicator(value: v.$2 == 0 ? null : v.$1 / v.$2, minHeight: 3),
+                        ],
+                      ]),
+                    ),
+                    if (v != null)
+                      TextButton(onPressed: () => CacheDownloader.instance.cancel(book), child: const Text('取消'))
+                    else ...[
+                      TextButton(
+                        onPressed: total == 0 || cached >= total ? null : _downloadAll,
+                        child: const Text('快取全書'),
+                      ),
+                      IconButton(tooltip: '更多', icon: const Icon(Icons.more_horiz), onPressed: _cacheMenu),
+                    ],
+                  ]);
+                },
+              ),
+            if (book.type == 0) ...[
+              if (canCache) const SizedBox(height: 10),
+              Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: Row(children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: total == 0 ? null : () => _export('epub'),
+                      icon: const Icon(Icons.menu_book_outlined, size: 18),
+                      label: const Text('匯出 EPUB'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: total == 0 ? null : () => _export('txt'),
+                      icon: const Icon(Icons.description_outlined, size: 18),
+                      label: const Text('匯出 TXT'),
+                    ),
+                  ),
+                ]),
+              ),
+            ],
+          ]),
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -254,7 +401,10 @@ class _BookDetailPageState extends State<BookDetailPage> {
           pinned: true,
           backgroundColor: cs.surfaceContainerHigh,
           title: Text(book.name, style: t.titleMedium),
-          actions: [IconButton(tooltip: '重新整理', icon: const Icon(Icons.refresh), onPressed: _load)],
+          actions: [
+            IconButton(tooltip: '編輯書籍', icon: const Icon(Icons.edit_outlined), onPressed: _editBook),
+            IconButton(tooltip: '重新整理', icon: const Icon(Icons.refresh), onPressed: _load),
+          ],
         ),
         SliverToBoxAdapter(
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -263,7 +413,10 @@ class _BookDetailPageState extends State<BookDetailPage> {
               color: cs.surfaceContainerHigh,
               padding: const EdgeInsets.fromLTRB(20, 4, 20, 22),
               child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-                BookCover(book: book, width: 112, radius: 8),
+                GestureDetector(
+                  onTap: _editBook,
+                  child: BookCover(book: book, width: 112, radius: 8),
+                ),
                 const SizedBox(width: 18),
                 Expanded(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -301,6 +454,7 @@ class _BookDetailPageState extends State<BookDetailPage> {
                 ),
               ),
             ),
+            if (book.origin != 'local' || book.type == 0) _offlineCard(cs, cached, chapters?.length ?? 0),
             if (book.intro.isNotEmpty)
               InkWell(
                 onTap: () => setState(() => _introOpen = !_introOpen),

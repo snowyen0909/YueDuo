@@ -10,7 +10,6 @@ import '../services/cover_cache.dart';
 import '../services/custom_fonts.dart';
 import '../services/manga_translator.dart';
 import 'manga_translate_settings_page.dart';
-import '../tts/offline_voices.dart';
 import 'downloads_page.dart';
 import 'stats_page.dart';
 import 'txt_toc_rules_page.dart';
@@ -26,6 +25,7 @@ import 'browser_page.dart';
 import '../services/webdav.dart';
 import '../services/debug_log.dart';
 import '../store.dart';
+import '../tts/voice_labels.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'cookie_page.dart';
@@ -219,13 +219,7 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
-  String _voiceName() {
-    final id = store.getS('ttsVoice');
-    if (id.startsWith('edge:')) return id.substring(5);
-    if (id.startsWith('azure:')) return id.substring(6);
-    final v = id.isEmpty ? null : OfflineVoiceManager.instance.byId(id);
-    return v == null ? '系統語音' : v.name;
-  }
+  String _voiceName() => voiceDisplayName(store.getS('ttsVoice'));
 
   String _fontSummary() {
     final cur = store.getS('readerFont');
@@ -502,6 +496,13 @@ class _SettingsPageState extends State<SettingsPage> {
               subtitle: Text(tr('書架最上方的大卡片')),
               value: store.getB('showContinueCard'),
               onChanged: (v) => store.set('showContinueCard', v),
+            ),
+            SwitchListTile(
+              secondary: const Icon(Icons.auto_stories_outlined),
+              title: Text(tr('開書動畫')),
+              subtitle: Text(tr('從書架打開時，封面像書一樣翻開')),
+              value: store.getB('bookOpenAnim'),
+              onChanged: (v) => store.set('bookOpenAnim', v),
             ),
           ]),
           const SectionTitle('閱讀紀錄與書架'),
@@ -845,6 +846,7 @@ Future<void> showCredits(BuildContext context) => showDialog<void>(
               '・Aminark/legado-ios\n  https://github.com/Aminark/legado-ios\n'
               '・Aidoku/Aidoku（MIT）\n  https://github.com/Aidoku/Aidoku\n'
               '・Kyosee/VeneraX\n  https://github.com/Kyosee/VeneraX\n'
+              '・CHANG-JUI-LIN/Yuedu-reader（MPL-2.0）\n  https://github.com/CHANG-JUI-LIN/Yuedu-reader\n'
               '・autobcb/read\n  https://github.com/autobcb/read\n'
               '・autobcb/qysg\n  https://github.com/autobcb/qysg\n\n'
               '第三方開源元件：\n'
