@@ -400,7 +400,7 @@ class _ListenPageState extends State<ListenPage> {
   }
 }
 
-/// 迷你播放器：封面、圓形進度＋播放／暫停、關閉。點一下打開聽書面板或全螢幕頁。
+/// 迷你播放器：封面、圓形進度＋播放／暫停、關閉。點一下直接打開全螢幕聽書頁。
 class MiniPlayer extends StatelessWidget {
   final bool fromReader;
   const MiniPlayer({super.key, this.fromReader = false});
@@ -431,7 +431,7 @@ class MiniPlayer extends StatelessWidget {
                 shadowColor: Colors.black26,
                 child: InkWell(
                   borderRadius: BorderRadius.circular(26),
-                  onTap: () => fromReader ? showReaderListenSheet(context) : openListenPage(context),
+                  onTap: () => openListenPage(context, fromReader: fromReader),
                   child: Row(mainAxisSize: MainAxisSize.min, children: [
                     const SizedBox(width: 64),
                     SizedBox(
@@ -466,7 +466,7 @@ class MiniPlayer extends StatelessWidget {
               left: 8,
               bottom: 6,
               child: GestureDetector(
-                onTap: () => fromReader ? showReaderListenSheet(context) : openListenPage(context),
+                onTap: () => openListenPage(context, fromReader: fromReader),
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(6),
                   child: BookCover(book: b, width: 46),

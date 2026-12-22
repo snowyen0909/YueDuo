@@ -30,7 +30,6 @@ import '../../ui/volume_keys.dart';
 import '../../store.dart';
 import '../../tts/read_aloud.dart';
 import '../listen_page.dart';
-import '../reader_listen_sheet.dart';
 import '../../ui/theme.dart';
 import '../palette_editor_page.dart' show showColorPicker, hexOf;
 import '../../ui/widgets.dart';
@@ -2324,7 +2323,7 @@ class _ReaderPageState extends State<ReaderPage> {
   Future<void> _toggleTts() async {
     setState(() => _menu = false);
     if (_speaking) {
-      await showReaderListenSheet(context);
+      openListenPage(context, fromReader: true);
     } else {
       await _startTts();
     }

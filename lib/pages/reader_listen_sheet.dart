@@ -184,8 +184,11 @@ class _ReaderListenSheet extends StatelessWidget {
         }) =>
             Expanded(
               child: Material(
-                color: active ? cs.primaryContainer.withValues(alpha: 0.72) : tileBg,
-                borderRadius: BorderRadius.circular(14),
+                color: active ? cs.primary.withValues(alpha: 0.13) : tileBg,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  side: active ? BorderSide(color: cs.primary.withValues(alpha: 0.32)) : BorderSide.none,
+                ),
                 child: InkWell(
                   borderRadius: BorderRadius.circular(14),
                   onTap: onTap,
@@ -199,7 +202,11 @@ class _ReaderListenSheet extends StatelessWidget {
                           Text(title,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                              style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w600,
+                                color: active ? cs.primary : cs.onSurface,
+                              )),
                           const SizedBox(height: 1),
                           Text(subtitle,
                               maxLines: 1,
