@@ -118,6 +118,12 @@ final class ReaderController: UIViewController, UIPageViewControllerDataSource, 
       if rebuild { build() } else { show(model.current) }
     }
     model.onJump = { [weak self] in self?.show($0) }
+    #if DEBUG
+      NotificationCenter.default.addObserver(forName: Smoke.turn, object: nil, queue: .main) { [weak self] n in
+        let f = n.object as? Bool ?? true
+        Task { @MainActor in self?.turn(f) }
+      }
+    #endif
   }
 
   override func viewDidLayoutSubviews() {

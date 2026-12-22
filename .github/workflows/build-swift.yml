@@ -64,3 +64,31 @@ jobs:
           name: yueduo-swift-ipa
           path: swift/yueduo-swift.ipa
           retention-days: 14
+
+  smoke:
+    name: 模擬器實跑
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select latest Xcode
+        run: sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | grep -v -i beta | sort -V | tail -1)"
+      - name: Build for simulator
+        working-directory: swift
+        run: |
+          which xcodegen || brew install xcodegen
+          mkdir -p Assets.xcassets
+          cp -R ../ios_assets/AppIcon.appiconset Assets.xcassets/
+          echo '{"info":{"author":"xcode","version":1}}' > Assets.xcassets/Contents.json
+          xcodegen generate
+          xcodebuild -project YueduoSwift.xcodeproj -scheme YueduoSwift -configuration Debug -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO build > /tmp/sim.log 2>&1 \
+            || (grep -E "error:|Undefined|fatal" /tmp/sim.log | sort -u | head -60; tail -15 /tmp/sim.log; exit 1)
+      - name: Run
+        run: swift/Tests/smoke/run.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smoke-shots
+          path: swift/shots
+          retention-days: 5

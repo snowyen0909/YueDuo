@@ -3,3 +3,7 @@
 Info.plist
 Assets.xcassets/
 Package.resolved
+shots/
+build*/
+Payload/
+*.ipa

@@ -8,6 +8,15 @@ struct YueduoSwiftApp: App {
 
   var body: some Scene {
     WindowGroup {
+      #if DEBUG
+        if let m = Smoke.mode { SmokeView(mode: m).environmentObject(app) } else { tabs }
+      #else
+        tabs
+      #endif
+    }
+  }
+
+  private var tabs: some View {
       TabView(selection: $app.tab) {
         ShelfView().tabItem { Label("書架", systemImage: "books.vertical") }.tag(0)
         ExploreView().tabItem { Label("發現", systemImage: "safari") }.tag(1)
@@ -16,16 +25,6 @@ struct YueduoSwiftApp: App {
         PerfView().tabItem { Label("效能", systemImage: "gauge.with.needle") }.tag(4)
       }
       .environmentObject(app)
-      .sheet(item: $app.browser) { BrowserView(request: $0) }
-      .background { Color.clear.sheet(item: $app.captcha) { CaptchaView(request: $0) } }
-      .overlay(alignment: .bottom) {
-        if let t = app.toast {
-          Text(t).font(.callout).padding(.horizontal, 16).padding(.vertical, 10)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
-            .padding(.horizontal, 24).padding(.bottom, 80).transition(.opacity).allowsHitTesting(false)
-        }
-      }
-      .animation(.easeOut(duration: 0.2), value: app.toast)
     }
   }
 }

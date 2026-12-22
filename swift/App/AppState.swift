@@ -8,15 +8,11 @@ final class AppState: ObservableObject {
 
   @Published var sources: [BookSource] = []
   @Published var books: [Book] = []
-  @Published var toast: String?
-  @Published var browser: BrowserRequest?
-  @Published var captcha: CaptchaRequest?
   @Published var tab = 0
   @Published var searchKey = ""
   @Published var exploreRefresh = 0
 
   private let shelfIds = Locked<Set<String>>([])
-  private var toastTask: Task<Void, Never>?
 
   private init() {
     if let t = try? String(contentsOf: Self.sourcesURL, encoding: .utf8) { sources = BookSource.parseList(t) }
@@ -33,15 +29,20 @@ final class AppState: ObservableObject {
       }
     }
     host.inShelf = { u in ids.with { $0.contains(u) } }
-    host.openBrowser = { u, t, h in Task { @MainActor in AppState.shared.browser = BrowserRequest(url: u, title: t, html: h, done: nil) } }
+    host.openBrowser = { u, t, h in Task { @MainActor in Overlay.present(BrowserView(request: BrowserRequest(url: u, title: t, html: h, done: nil))) } }
     host.browserAwait = { u, t, h in
       await withCheckedContinuation { c in
-        Task { @MainActor in AppState.shared.browser = BrowserRequest(url: u, title: t, html: h) { c.resume(returning: $0) } }
+        Task { @MainActor in
+          let r = BrowserRequest(url: u, title: t, html: h) { c.resume(returning: $0) }
+          if !Overlay.present(BrowserView(request: r)) { r.finish(nil) }
+        }
       }
     }
     host.verificationCode = { u in
       await withCheckedContinuation { c in
-        Task { @MainActor in AppState.shared.captcha = CaptchaRequest(image: u) { c.resume(returning: $0) } }
+        Task { @MainActor in
+          if !Overlay.present(CaptchaView(request: CaptchaRequest(image: u) { c.resume(returning: $0) })) { c.resume(returning: nil) }
+        }
       }
     }
     host.webView = { u, h, js, rx in await HiddenWebView.load(u, headers: h, js: js, sourceRegex: rx) }
@@ -50,14 +51,7 @@ final class AppState: ObservableObject {
   private static var sourcesURL: URL { Paths.root.appendingPathComponent("sources.json") }
   private static var booksURL: URL { Paths.root.appendingPathComponent("books.json") }
 
-  func show(_ m: String) {
-    toast = m
-    toastTask?.cancel()
-    toastTask = Task {
-      try? await Task.sleep(nanoseconds: 2_500_000_000)
-      if !Task.isCancelled { toast = nil }
-    }
-  }
+  func show(_ m: String) { Overlay.toast(m) }
 
   func source(_ url: String) -> BookSource? { sources.first { $0.url == url } }
 
@@ -147,6 +141,55 @@ final class AppState: ObservableObject {
       addBook(b)
       show("已匯入「\(b.name)」")
     } catch { show("匯入失敗：\(error.localizedDescription)") }
+  }
+}
+
+/// 書源腳本隨時可能跳提示或網頁（包括閱讀頁開著時），一律疊在最上層
+@MainActor
+enum Overlay {
+  private static var window: UIWindow? {
+    let ws = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
+    return ws.first(where: \.isKeyWindow) ?? ws.first
+  }
+  static var top: UIViewController? {
+    var t = window?.rootViewController
+    while let p = t?.presentedViewController, !p.isBeingDismissed { t = p }
+    return t
+  }
+
+  @discardableResult
+  static func present<V: View>(_ v: V) -> Bool {
+    guard let top else { return false }
+    top.present(UIHostingController(rootView: v), animated: true)
+    return true
+  }
+
+  private final class Pill: UILabel {
+    override func drawText(in r: CGRect) { super.drawText(in: r.insetBy(dx: 16, dy: 10)) }
+    override func sizeThatFits(_ s: CGSize) -> CGSize {
+      let f = super.sizeThatFits(CGSize(width: s.width - 32, height: s.height))
+      return CGSize(width: f.width + 32, height: f.height + 20)
+    }
+  }
+  private weak static var pill: UIView?
+
+  static func toast(_ m: String) {
+    guard let w = window else { return }
+    pill?.removeFromSuperview()
+    let l = Pill()
+    l.text = m.trimmed
+    l.numberOfLines = 8
+    l.textAlignment = .center
+    l.font = .preferredFont(forTextStyle: .callout)
+    l.textColor = .white
+    l.backgroundColor = UIColor(white: 0.12, alpha: 0.92)
+    l.layer.cornerRadius = 14
+    l.clipsToBounds = true
+    let s = l.sizeThatFits(CGSize(width: w.bounds.width - 48, height: 400))
+    l.frame = CGRect(x: (w.bounds.width - s.width) / 2, y: w.bounds.height - w.safeAreaInsets.bottom - 70 - s.height, width: s.width, height: s.height)
+    w.addSubview(l)
+    pill = l
+    UIView.animate(withDuration: 0.3, delay: 2.5, options: [.allowUserInteraction]) { l.alpha = 0 } completion: { _ in l.removeFromSuperview() }
   }
 }
 

@@ -13,6 +13,7 @@ struct ExploreView: View {
   @State private var ended = false
   @State private var error: String?
   @State private var showLogin = false
+  @State private var loadedFor: String?
 
   private var list: [BookSource] { app.sources.filter { !$0.exploreUrl.trimmed.isEmpty } }
   private var source: BookSource? { list.first { $0.url == sourceUrl } ?? list.first }
@@ -44,7 +45,7 @@ struct ExploreView: View {
           } label: { Image(systemName: "chevron.up.chevron.down") }
         }
       }
-      .task(id: source?.url) { await loadKinds(refresh: false) }
+      .task(id: source?.url) { if loadedFor != source?.url || kinds.isEmpty { await loadKinds(refresh: false) } }
       .onChange(of: app.exploreRefresh) { _ in Task { await loadKinds(refresh: true) } }
       .sheet(isPresented: $showLogin) { if let source { LoginView(source: source) } }
     }
@@ -90,6 +91,7 @@ struct ExploreView: View {
   private func loadKinds(refresh: Bool) async {
     guard let s = source else { return }
     let old = selected?.title
+    loadedFor = s.url
     loadingKinds = true
     error = nil
     if !refresh {
@@ -214,8 +216,6 @@ struct LoginView: View {
       .toolbar { Button("關閉") { dismiss() } }
       .onAppear { form = saved() }
       .sheet(item: $web) { BrowserView(request: $0) }
-      // 書源腳本從這頁叫出的網頁，要疊在這頁上面
-      .sheet(item: $app.browser) { BrowserView(request: $0) }
     }
   }
 
