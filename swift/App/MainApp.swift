@@ -25,7 +25,6 @@ struct YueduoSwiftApp: App {
         PerfView().tabItem { Label("效能", systemImage: "gauge.with.needle") }.tag(4)
       }
       .environmentObject(app)
-    }
   }
 }
 
