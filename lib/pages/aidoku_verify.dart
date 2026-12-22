@@ -45,15 +45,15 @@ void installChallengeSolver() {
 
 String _hostOf(String url) => Uri.tryParse(url)?.host ?? url;
 
-Future<bool> _solve(String url, String ua, {required bool interactive, required bool force}) {
+Future<bool> _solve(String url, String ua, {required bool interactive, required bool force, bool login = false}) {
   final host = _hostOf(url);
   final running = _inflight[host];
   if (running != null) return Platform.isAndroid ? Future.value(false) : running;
-  final f = _run(url, ua, interactive: interactive, force: force).whenComplete(() => _inflight.remove(host));
+  final f = _run(url, ua, interactive: interactive, force: force, login: login).whenComplete(() => _inflight.remove(host));
   return _inflight[host] = f;
 }
 
-Future<bool> _run(String url, String ua, {required bool interactive, required bool force}) async {
+Future<bool> _run(String url, String ua, {required bool interactive, required bool force, bool login = false}) async {
   if (!BrowserPage.supported) return false;
   final host = _hostOf(url);
   if (Platform.isAndroid) {
@@ -67,7 +67,10 @@ Future<bool> _run(String url, String ua, {required bool interactive, required bo
         url: url,
         title: '真人驗證',
         manualVerification: true,
-        hint: '請在網頁完成驗證，再按「返回重試」。若網站不支援內建瀏覽器，可按左上角關閉。',
+        returnToLogin: login,
+        hint: login
+            ? '請完成真人驗證。看到網站登入頁時，不用再填帳密，按「返回閱多」回到原本的登入視窗。'
+            : '請在網頁完成驗證，再按「返回重試」。若網站不支援內建瀏覽器，可按左上角關閉。',
       )));
       return result == 'retry';
     });
@@ -148,13 +151,13 @@ Future<void> _saveCookies(String url) async {
 }
 
 /// 「驗證」按鈕：一定跳出網頁（不管剛剛是不是關掉過）
-Future<bool> solveChallenge(BuildContext context, AidokuChallenge c) async {
+Future<bool> solveChallenge(BuildContext context, AidokuChallenge c, {bool login = false}) async {
   if (!BrowserPage.supported) {
     toast(context, '這個平台沒有內建瀏覽器，無法驗證');
     return false;
   }
-  final ok = await _solve(c.url, c.userAgent, interactive: true, force: true);
-  if (context.mounted) toast(context, ok ? '已返回，請以網站回應為準' : '未完成驗證');
+  final ok = await _solve(c.url, c.userAgent, interactive: true, force: true, login: login);
+  if (context.mounted && !login) toast(context, ok ? '已返回，請以網站回應為準' : '未完成驗證');
   return ok;
 }
 

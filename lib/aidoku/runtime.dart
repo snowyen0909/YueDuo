@@ -185,6 +185,11 @@ class AidokuRuntime {
   /// 這次呼叫遇到的真人驗證（網址, UA）
   (String, String)? _challenge;
 
+  // 輕小說文庫 v1 的登入函式先載入網站及登入頁，再送表單。
+  // 前兩步若遭拒絕，套件仍會嘗試送出帳密，故須在此中止該次登入。
+  bool _wenkuLogin = false;
+  AidokuError? _loginFailure;
+
   /// get_home 執行中時，接收 send_partial_result
   void Function(Uint8List)? _partial;
 
@@ -381,14 +386,21 @@ class AidokuRuntime {
         final k = _putEncoded((w) => w.string(key));
         final u = _putEncoded((w) => w.string(username));
         final p = _putEncoded((w) => w.string(password));
+        _wenkuLogin = sourceId == 'zh.wenku8';
+        _loginFailure = null;
         try {
           return PostcardReader(await _callResult('handle_basic_login', [k, u, p])).boolean();
+        } on AidokuError {
+          if (_loginFailure != null) throw _loginFailure!;
+          rethrow;
         } finally {
+          _wenkuLogin = false;
+          _loginFailure = null;
           _remove(k);
           _remove(u);
           _remove(p);
         }
-      });
+      }, empty: (ok) => !ok);
 
   /// 網頁登入（把瀏覽器的 Cookie 交給書源判斷），回傳是否成功
   Future<bool> webLogin(String key, Map<String, String> cookies) => _serial(() async {
@@ -884,6 +896,10 @@ class AidokuRuntime {
   static Future<bool> Function(String url, String userAgent)? challengeSolver;
 
   Future<void> _send(_NetReq r, {bool retried = false}) async {
+    if (_wenkuLogin && (_challenge != null || _loginFailure != null)) {
+      r.failed = true;
+      return;
+    }
     await _waitRate();
     final url = r.url!;
     try {
@@ -919,6 +935,24 @@ class AidokuRuntime {
       final u = Uri.tryParse(url);
       log?.call('[$sourceId] ${r.method} ${u?.host}${u?.path} → ${resp.statusCode}（${body.length} B）');
       CookieStore.instance.saveResponse(url, resp.headers['set-cookie']);
+      if (_wenkuLogin) {
+        final code = resp.statusCode;
+        final head = utf8.decode(Uint8List.sublistView(body, 0, math.min(20000, body.length)), allowMalformed: true);
+        final denied = head.contains('Sorry, you have been blocked') || head.contains('cf-error-details') ||
+            (head.contains('Attention Required! | Cloudflare') && r.respHeaders['cf-mitigated'] != 'challenge');
+        if (!denied && (isChallengeResponse(code, r.respHeaders, body) ||
+            head.contains('<title>Just a moment') || head.contains('__cf_chl_'))) {
+          _challenge = (url, defaultUA);
+        } else if (code == 429) {
+          _loginFailure = AidokuError('網站暫時限制登入次數（HTTP 429），請稍後再試。');
+        } else if (code == 403) {
+          _loginFailure = AidokuError('網站拒絕存取登入頁（HTTP 403），無法確認帳密。請稍後再試或聯絡網站管理員。');
+        } else if (code < 200 || code >= 300) {
+          _loginFailure = AidokuError('網站未能完成登入（HTTP $code），請稍後再試。');
+        }
+        if (_challenge != null || _loginFailure != null) r.failed = true;
+        return;
+      }
       if (isChallengeResponse(resp.statusCode, r.respHeaders, body)) {
         final ua0 = rq.headers.entries.firstWhere((e) => e.key.toLowerCase() == 'user-agent', orElse: () => const MapEntry('', '')).value;
         final ua = ua0.isEmpty ? defaultUA : ua0;
@@ -945,7 +979,11 @@ class AidokuRuntime {
         _challenge ??= (url, ua);
       }
     } catch (e) {
-      log?.call('[$sourceId] 網路錯誤 $url：$e');
+      if (_wenkuLogin) {
+        _loginFailure = AidokuError('無法連線到輕小說文庫，請確認網路後再試。');
+      } else {
+        log?.call('[$sourceId] 網路錯誤 $url：$e');
+      }
       r.failed = true;
     }
   }

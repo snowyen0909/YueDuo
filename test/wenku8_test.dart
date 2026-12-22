@@ -63,7 +63,49 @@ void main() {
     html = '<div id="content">春天到了。<br>微风吹来。</div>';
     final pages = await rt.pageList(book, book.chapters!.last);
     expect(pages.single.text, contains('微风吹来'));
+    final sent = <Map<String, String>>[];
+    var accepted = true;
+    var status = 200;
+    var requests = 0;
+    var submissions = 0;
+    AnalyzeUrl.client = MockClient((request) async {
+      requests++;
+      if (request.method == 'POST') submissions++;
+      if (status != 200) return http.Response('<title>Attention Required! | Cloudflare</title>', status);
+      if (blocked) return http.Response('<title>Just a moment...</title>', 403, headers: {'cf-mitigated': 'challenge'});
+      if (request.method != 'POST') return http.Response('OK', 200);
+      sent.add(Uri.splitQueryString(request.body));
+      return http.Response.bytes(gbk.encode(accepted ? '登录成功' : '登录失败'), 200,
+          headers: {'content-type': 'text/html; charset=gbk'});
+    });
+    const item = {'key': 'login', 'method': 'basic', 'notification': 'login'};
+    expect(rt.has('handle_basic_login'), isTrue);
+    final ok = await mgr.basicLogin(source, 'login', 'reader42', 'mock+value&42', notification: 'login');
+    expect(sent.single['username'], 'reader42');
+    expect(sent.single['password'], 'mock+value&42');
+    expect(ok, isTrue);
+    expect(rt.settings.get('login.password'), isNull);
+    expect(await mgr.loginState(source, item), 'reader42');
+    await mgr.logout(source, item);
+    expect(await mgr.loginState(source, item), isNull);
+    accepted = false;
+    expect(await mgr.basicLogin(source, 'login', 'reader42', 'wrong'), isFalse);
+    expect(await mgr.loginState(source, item), isNull);
+    final before = submissions;
+    for (final code in [403, 429, 503]) {
+      requests = 0;
+      status = code;
+      await expectLater(mgr.basicLogin(source, 'login', 'reader42', 'mock'),
+          throwsA(isA<AidokuError>().having((e) => e.message, 'status', contains('$code'))));
+      expect(requests, 1);
+      expect(submissions, before);
+      expect(await mgr.loginState(source, item), isNull);
+    }
+    status = 200;
     blocked = true;
+    await expectLater(mgr.basicLogin(source, 'login', 'reader42', 'mock'), throwsA(isA<AidokuChallenge>()));
+    expect(await mgr.loginState(source, item), isNull);
+    expect(submissions, before);
     await expectLater(rt.mangaList(listing, 1), throwsA(isA<AidokuChallenge>()));
   }, skip: !aix.existsSync() ? '可設定 WENKU8_AIX 為本機書源檔案' : false);
 }

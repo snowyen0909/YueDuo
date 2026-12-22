@@ -778,10 +778,15 @@ class AidokuManager extends ChangeNotifier {
 
   Future<bool> basicLogin(InstalledAidoku s, String key, String username, String password, {String? notification}) async {
     final rt = await runtime(s.id);
+    if (username.trim().isEmpty || password.isEmpty) throw AidokuError('請輸入帳號和密碼');
+    if (s.id == 'zh.wenku8' && !rt.has('handle_basic_login')) {
+      throw AidokuError('目前安裝的輕小說文庫不支援帳號登入，請更新書源。');
+    }
     final ok = rt.has('handle_basic_login') ? await rt.basicLogin(key, username, password) : true;
     if (ok) {
       rt.settings.set('$key.username', username);
-      rt.settings.set('$key.password', password);
+      // 輕小說文庫只在送出表單時需要密碼，不寫入一般偏好設定與備份。
+      rt.settings.set('$key.password', s.id == 'zh.wenku8' ? null : password);
       if (notification != null && notification.isNotEmpty) await rt.notify(notification);
     }
     return ok;

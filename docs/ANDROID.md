@@ -2,6 +2,13 @@
 
 Android 套件名為 `com.snowyen0909.yueduo`，最低 Android 8.0（API 26）。Android 與 iOS 共用 Dart 程式、備份格式及 WebDAV 路徑。請保留 `android/` 內的 Kotlin 程式與 Gradle 設定。
 
+## v1.1.3（92）輕小說文庫登入
+
+1. 在 Aidoku 的「輕小說文庫」開啟書源設定並登入。需要驗證時，登入視窗會保留輸入並顯示「真人驗證」按鈕。
+2. 完成網站的驗證後，若看到網站自己的登入頁，按「返回閱多」。在原來的視窗按「登入」。返回本身不會自動送出表單，也不表示網站已接受登入。
+3. 網站直接拒絕存取或限制請求時，登入視窗會顯示 HTTP 狀態。若在載入登入表單前就被拒絕，這次不再提交帳密。只有書源確認成功才會顯示登入成功。輕小說文庫 v1 成功登入後不再把密碼寫入偏好設定。
+4. 使用 `flutter test test/aidoku_login_dialog_test.dart test/wenku8_test.dart` 檢查視窗、驗證返回與來源回應。測試以模擬資料進行，無需真實帳號。安裝包以 `--build-number=92 --dart-define=BUILD_NUMBER=92` 建置。
+
 ## v1.1.3（91）測試重點
 
 - 搜尋時選「小說」會包含啟用的 Aidoku 文字來源。「輕小說文庫」對應 zh.wenku8。也可在指定書源清單直接選它。

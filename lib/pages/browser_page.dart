@@ -145,6 +145,7 @@ class BrowserPage extends StatefulWidget {
 
   /// 由使用者明確返回並重試，是否已通過由網站決定。
   final bool manualVerification;
+  final bool returnToLogin;
 
   /// 關閉時讀回這些 localStorage 值，放在 [lastLocalStorage]
   final List<String> localStorageKeys;
@@ -165,6 +166,7 @@ class BrowserPage extends StatefulWidget {
     this.userAgent,
     this.closeWhenPassed = false,
     this.manualVerification = false,
+    this.returnToLogin = false,
     this.localStorageKeys = const [],
     this.hint,
     this.callbackScheme,
@@ -278,7 +280,7 @@ class _BrowserPageState extends State<BrowserPage> {
               Text(Uri.tryParse(_current)?.host ?? '', style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant)),
           ]),
           actions: [
-            if (widget.manualVerification)
+            if (widget.manualVerification && !widget.returnToLogin)
               TextButton(
                 onPressed: _loaded && !_closing && _verificationError == null ? _returnToSource : null,
                 child: const Text('返回重試'),
@@ -306,6 +308,18 @@ class _BrowserPageState extends State<BrowserPage> {
                 const SizedBox(width: 10),
                 Expanded(child: Text(_verificationError ?? widget.hint!, style: TextStyle(fontSize: 13, color: cs.onSecondaryContainer))),
               ]),
+            ),
+          if (widget.returnToLogin)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+              child: SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(
+                  onPressed: _loaded && !_closing && _verificationError == null ? _returnToSource : null,
+                  icon: const Icon(Icons.arrow_back),
+                  label: const Text('返回閱多'),
+                ),
+              ),
             ),
           Expanded(
             child: !BrowserPage.supported

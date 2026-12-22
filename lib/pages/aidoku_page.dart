@@ -705,54 +705,20 @@ class _AidokuSettingsPageState extends State<AidokuSettingsPage> {
   }
 
   Future<void> _basicLogin(Map it, String key, String title) async {
-    final user = TextEditingController(), pass = TextEditingController();
-    final email = it['useEmail'] == true;
-    final r = await showDialog<bool>(
+    final ok = await showDialog<bool>(
       context: context,
-      builder: (d) => AlertDialog(
-        title: Text(title),
-        content: Column(mainAxisSize: MainAxisSize.min, children: [
-          TextField(
-            controller: user,
-            autofocus: true,
-            keyboardType: email ? TextInputType.emailAddress : TextInputType.text,
-            autofillHints: [email ? AutofillHints.email : AutofillHints.username],
-            decoration: InputDecoration(labelText: email ? '電子郵件' : '帳號'),
-          ),
-          const SizedBox(height: 8),
-          TextField(
-            controller: pass,
-            obscureText: true,
-            autofillHints: const [AutofillHints.password],
-            decoration: const InputDecoration(labelText: '密碼'),
-          ),
-          const SizedBox(height: 8),
-          Text('帳號只存在這台裝置。', style: TextStyle(fontSize: 12, color: Theme.of(d).colorScheme.onSurfaceVariant)),
-        ]),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('取消')),
-          FilledButton(onPressed: () => Navigator.pop(d, true), child: const Text('登入')),
-        ],
+      barrierDismissible: false,
+      builder: (_) => AidokuLoginDialog(
+        title: title,
+        sourceName: widget.source.name,
+        email: it['useEmail'] == true,
+        submit: (user, password) => AidokuManager.instance.basicLogin(
+          widget.source, key, user, password, notification: '${it['notification'] ?? ''}',
+        ),
+        verify: (ctx, challenge) => solveChallenge(ctx, challenge, login: true),
       ),
     );
-    if (r != true || user.text.trim().isEmpty || !mounted) return;
-    Future<bool> login() => AidokuManager.instance
-        .basicLogin(widget.source, key, user.text.trim(), pass.text, notification: '${it['notification'] ?? ''}');
-    try {
-      bool ok;
-      try {
-        ok = await login();
-      } on AidokuChallenge catch (e) {
-        // 登入頁被機器人驗證擋下：先開瀏覽器過驗證，再用同一組帳密重試
-        if (!mounted) return;
-        toast(context, '登入前要先通過網站的真人驗證');
-        if (!await solveChallenge(context, e) || !mounted) return;
-        ok = await login();
-      }
-      if (mounted) toast(context, ok ? '登入成功' : '登入失敗：帳號或密碼不對');
-    } catch (e) {
-      if (mounted) toast(context, '登入失敗：${friendlyError(e)}');
-    }
+    if (mounted && ok == true) toast(context, '登入成功');
   }
 
   /// 不管書源有沒有寫「驗證」選項，都可以手動開瀏覽器過網站的真人驗證
@@ -831,4 +797,156 @@ class _AidokuSettingsPageState extends State<AidokuSettingsPage> {
   }
 
   Widget? _sub(Map it) => (it['subtitle'] ?? '').toString().isEmpty ? null : Text('${it['subtitle']}');
+}
+
+/// 網站驗證是另一個頁面。原本的帳密只留在此視窗，返回後由使用者決定是否送出。
+class AidokuLoginDialog extends StatefulWidget {
+  const AidokuLoginDialog({
+    super.key,
+    required this.title,
+    required this.sourceName,
+    required this.email,
+    required this.submit,
+    required this.verify,
+  });
+
+  final String title;
+  final String sourceName;
+  final bool email;
+  final Future<bool> Function(String username, String password) submit;
+  final Future<bool> Function(BuildContext context, AidokuChallenge challenge) verify;
+
+  @override
+  State<AidokuLoginDialog> createState() => _AidokuLoginDialogState();
+}
+
+class _AidokuLoginDialogState extends State<AidokuLoginDialog> {
+  final _user = TextEditingController();
+  final _password = TextEditingController();
+  bool _busy = false;
+  bool _visible = false;
+  bool _returned = false;
+  String? _error;
+  String? _notice;
+  AidokuChallenge? _challenge;
+
+  @override
+  void dispose() {
+    _user.dispose();
+    _password.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (_busy) return;
+    if (_user.text.trim().isEmpty || _password.text.isEmpty) {
+      setState(() => _error = '請輸入帳號和密碼');
+      return;
+    }
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _busy = true;
+      _visible = false;
+      _error = null;
+      _notice = null;
+      _challenge = null;
+    });
+    try {
+      final ok = await widget.submit(_user.text.trim(), _password.text);
+      if (!mounted) return;
+      if (ok) {
+        Navigator.pop(context, true);
+        return;
+      }
+      _error = '書源未確認登入成功，請檢查帳密或稍後再試。';
+    } on AidokuChallenge catch (e) {
+      _challenge = e;
+      _error = _returned
+          ? '網站仍要求驗證，這次沒有登入。若持續出現，請稍後再試。'
+          : Platform.isAndroid
+              ? '網站需要真人驗證。看到網站登入頁時按「返回閱多」。'
+              : '請先完成網站要求的真人驗證。';
+    } catch (e) {
+      _error = friendlyError(e);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _verify() async {
+    final challenge = _challenge;
+    if (_busy || challenge == null) return;
+    setState(() => _busy = true);
+    try {
+      final returned = await widget.verify(context, challenge);
+      if (!mounted || !returned) return;
+      _challenge = null;
+      _error = null;
+      _returned = true;
+      _notice = '已返回閱多，請按「登入」送出。';
+    } catch (_) {
+      _error = '無法開啟驗證頁，請稍後再試。';
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return AlertDialog(
+      title: Text('${widget.sourceName} · ${widget.title}'),
+      scrollable: true,
+      content: AutofillGroup(
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          TextField(
+            controller: _user,
+            enabled: !_busy,
+            autofocus: true,
+            autocorrect: false,
+            keyboardType: widget.email ? TextInputType.emailAddress : TextInputType.text,
+            textInputAction: TextInputAction.next,
+            autofillHints: [widget.email ? AutofillHints.email : AutofillHints.username],
+            decoration: InputDecoration(labelText: widget.email ? '電子郵件' : '帳號'),
+          ),
+          const SizedBox(height: 8),
+          TextField(
+            controller: _password,
+            enabled: !_busy,
+            obscureText: !_visible,
+            autocorrect: false,
+            enableSuggestions: false,
+            autofillHints: const [AutofillHints.password],
+            decoration: InputDecoration(
+              labelText: '密碼',
+              suffixIcon: IconButton(
+                tooltip: _visible ? '隱藏密碼' : '顯示密碼',
+                onPressed: _busy ? null : () => setState(() => _visible = !_visible),
+                icon: Icon(_visible ? Icons.visibility_off_outlined : Icons.visibility_outlined),
+              ),
+            ),
+            onSubmitted: (_) {
+              if (_challenge == null) _submit();
+            },
+          ),
+          const SizedBox(height: 12),
+          if (_busy)
+            const LinearProgressIndicator()
+          else if (_error != null)
+            Text(_error!, style: TextStyle(color: cs.error))
+          else if (_notice != null)
+            Text(_notice!, style: TextStyle(color: cs.primary))
+          else
+            Text('請使用此書源的網站帳號。', style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant)),
+        ]),
+      ),
+      actions: [
+        TextButton(onPressed: _busy ? null : () => Navigator.pop(context), child: const Text('取消')),
+        if (_challenge != null)
+          FilledButton(onPressed: _busy ? null : _verify, child: const Text('真人驗證'))
+        else
+          FilledButton(onPressed: _busy ? null : _submit, child: Text(_busy ? '登入中…' : '登入')),
+      ],
+    );
+  }
 }
