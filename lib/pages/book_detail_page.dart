@@ -13,6 +13,7 @@ import '../services/chapter_patches.dart';
 import '../store.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+import 'book_edit_sheet.dart';
 import 'change_source_sheet.dart';
 import 'chapter_patch_sheet.dart';
 import 'reader_launcher.dart';
@@ -87,6 +88,18 @@ class _BookDetailPageState extends State<BookDetailPage> {
     final merged = await ChapterPatchStore.instance.mergeToc(book, chapters);
     if (mounted) {
       setState(() => _chapters = merged);
+    }
+  }
+
+  Future<void> _editBook() async {
+    final res = await showBookEditSheet(context, book);
+    if (res == null || !mounted) return;
+    setState(() {});
+    if (res == BookEditResult.reset) {
+      toast(context, '已還原預設資訊，重新整理中…');
+      _load();
+    } else {
+      toast(context, '已儲存書籍資訊');
     }
   }
 
@@ -388,7 +401,10 @@ class _BookDetailPageState extends State<BookDetailPage> {
           pinned: true,
           backgroundColor: cs.surfaceContainerHigh,
           title: Text(book.name, style: t.titleMedium),
-          actions: [IconButton(tooltip: '重新整理', icon: const Icon(Icons.refresh), onPressed: _load)],
+          actions: [
+            IconButton(tooltip: '編輯書籍', icon: const Icon(Icons.edit_outlined), onPressed: _editBook),
+            IconButton(tooltip: '重新整理', icon: const Icon(Icons.refresh), onPressed: _load),
+          ],
         ),
         SliverToBoxAdapter(
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -397,7 +413,10 @@ class _BookDetailPageState extends State<BookDetailPage> {
               color: cs.surfaceContainerHigh,
               padding: const EdgeInsets.fromLTRB(20, 4, 20, 22),
               child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-                BookCover(book: book, width: 112, radius: 8),
+                GestureDetector(
+                  onTap: _editBook,
+                  child: BookCover(book: book, width: 112, radius: 8),
+                ),
                 const SizedBox(width: 18),
                 Expanded(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

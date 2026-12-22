@@ -339,6 +339,26 @@ class AppStore extends ChangeNotifier {
     }
   }
 
+  /// 更新書架內對應書籍的編輯資訊（若在書架上則立即存檔並通知書架更新）
+  Future<void> updateBook(Book b) async {
+    final i = shelf.indexWhere((e) => e.bookUrl == b.bookUrl);
+    if (i >= 0) {
+      final target = shelf[i];
+      if (!identical(target, b)) {
+        target
+          ..name = b.name
+          ..author = b.author
+          ..coverUrl = b.coverUrl
+          ..intro = b.intro
+          ..kind = b.kind
+          ..type = b.type
+          ..group = b.group
+          ..customFields = Set<String>.from(b.customFields);
+      }
+      await saveShelf();
+    }
+  }
+
   Timer? _syncTimer;
 
   /// 記錄閱讀進度（存在本機，並在停止翻頁 5 秒後同步到 WebDAV）。

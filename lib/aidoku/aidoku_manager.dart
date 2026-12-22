@@ -554,14 +554,14 @@ class AidokuManager extends ChangeNotifier {
           originName: s.name,
           type: s.novel ? 0 : 2,
         );
-    if (m.title.isNotEmpty) b.name = m.title;
+    if (m.title.isNotEmpty && !b.isCustom('name')) b.name = m.title;
     final authors = <String>{...?m.authors, ...?m.artists}.where((e) => e.trim().isNotEmpty).toList();
-    if (authors.isNotEmpty) b.author = authors.join('、');
-    if ((m.cover ?? '').isNotEmpty) b.coverUrl = m.cover!;
-    if ((m.description ?? '').isNotEmpty) b.intro = m.description!.trim();
+    if (authors.isNotEmpty && !b.isCustom('author')) b.author = authors.join('、');
+    if ((m.cover ?? '').isNotEmpty && !b.isCustom('coverUrl')) b.coverUrl = m.cover!;
+    if ((m.description ?? '').isNotEmpty && !b.isCustom('intro')) b.intro = m.description!.trim();
     final status = switch (m.status) { 1 => '連載中', 2 => '已完結', 3 => '已停止', 4 => '休刊中', _ => '' };
     final tags = [if (status.isNotEmpty) status, ...?m.tags];
-    if (tags.isNotEmpty) b.kind = tags.join(',');
+    if (tags.isNotEmpty && !b.isCustom('kind')) b.kind = tags.join(',');
     b.tocUrl = jsonEncode(m.toJson());
     return b;
   }

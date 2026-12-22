@@ -48,6 +48,74 @@ class BookCache {
     return r == null ? null : '$r/${md5Key(b.bookUrl)}/$name';
   }
 
+  /// 儲存使用者自訂的書籍封面到本機持久區（不受「清除離線快取」影響），回傳 `localfile:...`
+  static Future<String> saveCustomCover(Book b, Uint8List bytes, {String ext = 'jpg'}) async {
+    final r = await localRoot();
+    final dir = Directory('${r.path}/${md5Key(b.bookUrl)}');
+    await dir.create(recursive: true);
+    // 清掉該書先前的自訂封面檔，避免殘留垃圾檔案
+    try {
+      await for (final entity in dir.list()) {
+        if (entity is File && entity.uri.pathSegments.last.startsWith('custom_cover_')) {
+          await entity.delete();
+        }
+      }
+    } catch (_) {}
+    final safeExt = ext.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
+    final name = 'custom_cover_${DateTime.now().millisecondsSinceEpoch}.${safeExt.isEmpty ? 'jpg' : safeExt}';
+    await File('${dir.path}/$name').writeAsBytes(bytes, flush: true);
+    return 'localfile:$name';
+  }
+
+  /// 換源時把舊書的自訂本機封面複製到新書資料夾
+  static Future<void> migrateCustomCover(Book oldBook, Book newBook) async {
+    if (!oldBook.coverUrl.startsWith('localfile:custom_cover_')) return;
+    try {
+      final r = await localRoot();
+      final name = oldBook.coverUrl.substring(10);
+      final src = File('${r.path}/${md5Key(oldBook.bookUrl)}/$name');
+      if (!await src.exists()) return;
+      final dstDir = Directory('${r.path}/${md5Key(newBook.bookUrl)}');
+      await dstDir.create(recursive: true);
+      await src.copy('${dstDir.path}/$name');
+    } catch (_) {}
+  }
+
+  /// 匯出所有書籍的自訂本機封面（供完整備份 ZIP 打包）
+  static Future<Map<String, Uint8List>> exportCustomCovers() async {
+    final out = <String, Uint8List>{};
+    try {
+      final r = await localRoot();
+      if (!await r.exists()) return out;
+      await for (final dir in r.list()) {
+        if (dir is! Directory) continue;
+        final hash = dir.uri.pathSegments.where((s) => s.isNotEmpty).last;
+        await for (final f in dir.list()) {
+          if (f is! File) continue;
+          final name = f.uri.pathSegments.last;
+          if (!name.startsWith('custom_cover_')) continue;
+          out['custom_covers/$hash/$name'] = await f.readAsBytes();
+        }
+      }
+    } catch (_) {}
+    return out;
+  }
+
+  /// 還原完整備份 ZIP 內的自訂本機封面
+  static Future<void> importCustomCovers(Map<String, Uint8List> files) async {
+    if (files.isEmpty) return;
+    final r = await localRoot();
+    for (final e in files.entries) {
+      final parts = e.key.replaceAll('\\', '/').split('/');
+      if (parts.length != 3 || parts[0] != 'custom_covers') continue;
+      final hash = parts[1], name = parts[2];
+      if (hash.isEmpty || !name.startsWith('custom_cover_') || hash.contains('..') || name.contains('..')) continue;
+      final dir = Directory('${r.path}/$hash');
+      await dir.create(recursive: true);
+      await File('${dir.path}/$name').writeAsBytes(e.value, flush: true);
+    }
+  }
+
   static Future<Directory> dirOf(Book b) => _dir(b);
 
   static Future<Directory> _dir(Book b) async {

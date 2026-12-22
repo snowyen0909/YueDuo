@@ -16,6 +16,7 @@ import '../models/book_source.dart';
 import '../models/rss_source.dart';
 import '../store.dart';
 import 'bookmarks.dart';
+import 'book_cache.dart';
 import 'chapter_patches.dart';
 import 'reading_stats.dart';
 import 'replace_rules.dart';
@@ -57,16 +58,20 @@ class Backup {
 
   static Future<String> encode() async => jsonEncode(await data());
 
-  /// 產生完整備份 ZIP（內含 backup.json 與所有已替換／已插入章節文字檔）
+  /// 產生完整備份 ZIP（內含 backup.json、自訂章節與自訂本機封面）
   static Future<Uint8List> encodeZipBytes() async {
     final payload = await data();
     Map<String, Uint8List> patches = const {};
+    Map<String, Uint8List> covers = const {};
     try {
       patches = await ChapterPatchStore.instance.exportAllFiles();
     } catch (_) {}
+    try {
+      covers = await BookCache.exportCustomCovers();
+    } catch (_) {}
     return compute(_encodeBackupZip, <String, dynamic>{
       'payload': payload,
-      'patches': patches,
+      'patches': {...patches, ...covers},
     });
   }
 
@@ -83,6 +88,7 @@ class Backup {
     final archive = ZipDecoder().decodeBytes(bytes);
     ArchiveFile? jsonEntry;
     final patchFiles = <String, Uint8List>{};
+    final coverFiles = <String, Uint8List>{};
     for (final f in archive.files) {
       if (!f.isFile) continue;
       final name = f.name.replaceAll('\\', '/');
@@ -91,6 +97,9 @@ class Backup {
       } else if (name.startsWith('chapter_patches/')) {
         final raw = f.content is Uint8List ? f.content as Uint8List : Uint8List.fromList(f.content as List<int>);
         patchFiles[name] = raw;
+      } else if (name.startsWith('custom_covers/')) {
+        final raw = f.content is Uint8List ? f.content as Uint8List : Uint8List.fromList(f.content as List<int>);
+        coverFiles[name] = raw;
       }
     }
     if (jsonEntry == null) {
@@ -103,6 +112,11 @@ class Backup {
     if (patchFiles.isNotEmpty) {
       try {
         await ChapterPatchStore.instance.importAllFiles(patchFiles);
+      } catch (_) {}
+    }
+    if (coverFiles.isNotEmpty) {
+      try {
+        await BookCache.importCustomCovers(coverFiles);
       } catch (_) {}
     }
     return res;

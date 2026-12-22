@@ -260,9 +260,24 @@ Future<(Book, List<BookChapter>)> switchSource(Book old, Book picked) async {
   final neu = picked.copy()
     ..durChapterIndex = old.durChapterIndex
     ..durChapterTitle = old.durChapterTitle
-    ..lastReadTime = old.lastReadTime;
-  if (neu.coverUrl.isEmpty) neu.coverUrl = old.coverUrl;
-  if (neu.intro.isEmpty) neu.intro = old.intro;
+    ..lastReadTime = old.lastReadTime
+    ..group = old.group
+    ..customFields = Set<String>.from(old.customFields);
+  if (old.isCustom('name')) neu.name = old.name;
+  if (old.isCustom('author')) neu.author = old.author;
+  if (old.isCustom('kind')) neu.kind = old.kind;
+  if (old.isCustom('type')) neu.type = old.type;
+  if (old.isCustom('coverUrl')) {
+    await BookCache.migrateCustomCover(old, neu);
+    neu.coverUrl = old.coverUrl;
+  } else if (neu.coverUrl.isEmpty) {
+    neu.coverUrl = old.coverUrl;
+  }
+  if (old.isCustom('intro')) {
+    neu.intro = old.intro;
+  } else if (neu.intro.isEmpty) {
+    neu.intro = old.intro;
+  }
   await ChapterPatchStore.instance.migrateBook(old, neu);
   final (toc, _) = await loadToc(neu);
   if (toc.isEmpty) throw Exception('新書源的目錄是空的');

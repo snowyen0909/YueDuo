@@ -159,15 +159,15 @@ class WebBook {
       final last = pick('lastChapter');
       final cover = ar.getString(r['coverUrl'] ?? '', isUrl: true);
       final toc = ar.getString(r['tocUrl'] ?? '', isUrl: true);
-      // 全部成功後才寫回，避免重跑時寫一半
-      if (name.isNotEmpty) book.name = name;
-      if (author.isNotEmpty) book.author = author;
-      if (intro.isNotEmpty) book.intro = intro;
-      if (kind.isNotEmpty) book.kind = kind.replaceAll('\n', ',');
+      // 全部成功後才寫回，避免重跑時寫一半；使用者手動編輯鎖定的欄位不覆蓋
+      if (name.isNotEmpty && !book.isCustom('name')) book.name = name;
+      if (author.isNotEmpty && !book.isCustom('author')) book.author = author;
+      if (intro.isNotEmpty && !book.isCustom('intro')) book.intro = intro;
+      if (kind.isNotEmpty && !book.isCustom('kind')) book.kind = kind.replaceAll('\n', ',');
       if (last.isNotEmpty) book.lastChapter = last;
-      if (cover.isNotEmpty) book.coverUrl = cover;
+      if (cover.isNotEmpty && !book.isCustom('coverUrl')) book.coverUrl = cover;
       book.tocUrl = toc.isNotEmpty ? toc : res.url;
-      book.type = source.type;
+      if (!book.isCustom('type')) book.type = source.type;
     });
     return res;
   }
