@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:legado_flutter/engine/analyze_url.dart';
 import 'package:legado_flutter/pages/reader/paginator.dart';
+import 'package:legado_flutter/pages/reader_listen_sheet.dart';
 import 'package:legado_flutter/pages/voice_clone_page.dart';
 import 'package:legado_flutter/store.dart';
 import 'package:legado_flutter/tts/azure_tts.dart';
@@ -270,6 +271,31 @@ void main() {
       expect(find.text('不連網，錄音只留在這台裝置'), findsOneWidget);
       expect(find.text('匯入一段錄音'), findsOneWidget);
       expect(find.textContaining('今天早上下了一場小雨'), findsOneWidget);
+    });
+
+    testWidgets('showReaderListenSheet 顯示精簡聽書面板且支援全螢幕模式切換', (tester) async {
+      await tester.pumpWidget(MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: Center(
+              child: ElevatedButton(
+                onPressed: () => showReaderListenSheet(context, inListenPage: true),
+                child: const Text('開啟聽書'),
+              ),
+            ),
+          ),
+        ),
+      ));
+      await tester.tap(find.text('開啟聽書'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('聽書'), findsOneWidget);
+      expect(find.text('換聲音'), findsOneWidget);
+      expect(find.text('朗讀高亮'), findsOneWidget);
+      expect(find.text('人物聲音'), findsOneWidget);
+      expect(find.text('逐句模式'), findsOneWidget);
+      expect(find.text('看原文'), findsOneWidget);
+      expect(find.text('背景混音'), findsOneWidget);
     });
   });
 }

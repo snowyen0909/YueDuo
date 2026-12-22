@@ -5,24 +5,24 @@ import 'package:flutter/material.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:path_provider/path_provider.dart';
 
-import '../store.dart';
 import '../services/debug_log.dart';
+import '../store.dart';
 import '../tts/azure_tts.dart';
-import '../tts/edge_tts.dart';
-import '../tts/offline_voices.dart';
 import '../tts/cloud_tts.dart';
+import '../tts/edge_tts.dart';
 import '../tts/http_tts.dart';
+import '../tts/offline_voices.dart';
 import '../tts/read_aloud.dart';
 import '../tts/voice_clone.dart';
 import '../tts/voice_labels.dart';
+import '../ui/theme.dart';
+import '../ui/widgets.dart';
 import 'reader_listen_sheet.dart';
 import 'tts_sources_page.dart';
 import 'voice_clone_page.dart';
 import 'voice_picker_sheet.dart';
-import '../ui/theme.dart';
-import '../ui/widgets.dart';
 
-/// 朗讀聲音：系統語音或匯入的離線神經語音
+/// 朗讀設定頁：精簡分組（目前聲音 → 聲音來源 → 語速 → 播放與外觀 → 說書與發音）
 class TtsVoicesPage extends StatefulWidget {
   const TtsVoicesPage({super.key});
 
@@ -33,16 +33,20 @@ class TtsVoicesPage extends StatefulWidget {
 class _TtsVoicesPageState extends State<TtsVoicesPage> {
   final mgr = OfflineVoiceManager.instance;
   final store = AppStore.instance;
+  final clones = LocalVoiceCloneManager.instance;
   final _downloading = <String, double>{};
   bool _importing = false;
   String? _previewing;
   final _player = AudioPlayer();
 
+  List<AzureVoice> _azureVoices = builtinAzureVoices;
+  List<AzureVoice> _edgeVoices = EdgeTts.builtinVoices;
+
   @override
   void initState() {
     super.initState();
     mgr.load();
-    LocalVoiceCloneManager.instance.load();
+    clones.load();
   }
 
   @override
@@ -73,7 +77,13 @@ class _TtsVoicesPageState extends State<TtsVoicesPage> {
       final v = await mgr.download(rv, progress: (p) {
         if (mounted) setState(() => _downloading[rv.id] = p);
       });
-      await store.set('ttsVoice', v.id);
+      if (rv.id.startsWith('kokoro') && v.numSpeakers > 0) {
+        await store.set('ttsVoice', '${v.id}#${kokoroFeaturedVoices.first.sid}');
+        await store.set('ttsSpeaker', kokoroFeaturedVoices.first.sid);
+      } else {
+        await store.set('ttsVoice', v.id);
+      }
+      await ReadAloud.instance.refreshEngine();
       if (mounted) toast(context, '已安裝「${v.name}」');
     } catch (e) {
       if (mounted) toast(context, '下載失敗：${friendlyError(e)}');
@@ -82,7 +92,7 @@ class _TtsVoicesPageState extends State<TtsVoicesPage> {
     }
   }
 
-  Future<void> _preview(OfflineVoice v, int sid) async {
+  Future<void> _previewOffline(OfflineVoice v, int sid) async {
     setState(() => _previewing = v.id);
     try {
       final (samples, rate) = await mgr.synthesize(v, '天色漸暗，街燈一盞一盞亮起來。他翻開書，紙頁發出細微的聲響。', sid: sid);
@@ -96,9 +106,6 @@ class _TtsVoicesPageState extends State<TtsVoicesPage> {
       if (mounted) setState(() => _previewing = null);
     }
   }
-
-  List<AzureVoice> _azureVoices = builtinAzureVoices;
-  List<AzureVoice> _edgeVoices = EdgeTts.builtinVoices;
 
   String _voiceName(String shortName, List<AzureVoice> list) {
     for (final v in list) {
@@ -225,7 +232,11 @@ class _TtsVoicesPageState extends State<TtsVoicesPage> {
                 RadioListTile<String>(
                   value: '$prefix${v.shortName}',
                   groupValue: store.getS('ttsVoice'),
-                  onChanged: (x) => store.set('ttsVoice', x),
+                  onChanged: (x) async {
+                    if (x == null) return;
+                    await store.set('ttsVoice', x);
+                    await ReadAloud.instance.refreshEngine();
+                  },
                   title: Text('${v.localName}　${v.gender == 'Female' ? '女聲' : '男聲'}'),
                   subtitle: Text(v.styles.isEmpty ? v.shortName : '${v.shortName}・${v.styles.length} 種情緒風格',
                       style: const TextStyle(fontSize: 12)),
@@ -256,231 +267,437 @@ class _TtsVoicesPageState extends State<TtsVoicesPage> {
     await _showVoicePicker(voices: _azureVoices, prefix: 'azure:', onPreview: _previewAzure);
   }
 
+  /// 本機聲音複刻管理面板（錄音複刻、引擎下載、管理已複刻列表）
+  Future<void> _showLocalCloneSheet() => showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        showDragHandle: true,
+        builder: (c) => FractionallySizedBox(
+          heightFactor: 0.72,
+          child: ListenableBuilder(
+            listenable: Listenable.merge([store, clones]),
+            builder: (c, _) {
+              final cs = Theme.of(c).colorScheme;
+              final cur = store.getS('ttsVoice');
+              return ListView(padding: const EdgeInsets.fromLTRB(0, 0, 0, 28), children: [
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(20, 0, 20, 10),
+                  child: Text('本機聲音複刻', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
+                ),
+                GroupCard(children: [
+                  ListTile(
+                    leading: CircleAvatar(
+                      radius: 18,
+                      backgroundColor: cs.primaryContainer,
+                      child: Icon(Icons.add, color: cs.onPrimaryContainer),
+                    ),
+                    title: Text('複刻一個聲音', style: TextStyle(fontWeight: FontWeight.w700, color: cs.primary)),
+                    subtitle: const Text('錄 10 秒自己的聲音或匯入錄音・不連網不花錢'),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () async {
+                      final created = await openVoiceClonePage(c);
+                      if (created != null) {
+                        await store.set('ttsVoice', created.voiceId);
+                        await ReadAloud.instance.refreshEngine();
+                      }
+                    },
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.memory_outlined),
+                    title: const Text('離線複刻引擎（ZipVoice 中英）'),
+                    subtitle: clones.downloadProgress != null
+                        ? Padding(
+                            padding: const EdgeInsets.only(top: 6),
+                            child: LinearProgressIndicator(value: clones.downloadProgress),
+                          )
+                        : Text(clones.isEngineReady ? '已就緒（離線可用）' : '一鍵下載・約 ${LocalVoiceCloneManager.modelMb} MB'),
+                    trailing: clones.isEngineReady
+                        ? Icon(Icons.check_circle, color: cs.primary)
+                        : (clones.downloadProgress != null
+                            ? Text('${(clones.downloadProgress! * 100).round()}%')
+                            : FilledButton.tonal(
+                                onPressed: () async {
+                                  try {
+                                    await clones.downloadEngine();
+                                    if (c.mounted) toast(c, '離線複刻引擎已下載完成');
+                                  } catch (e) {
+                                    if (c.mounted) toast(c, '下載失敗：${friendlyError(e)}');
+                                  }
+                                },
+                                child: const Text('下載'),
+                              )),
+                  ),
+                ]),
+                if (clones.clones.isNotEmpty) ...[
+                  const SectionTitle('我的複刻聲音'),
+                  GroupCard(children: [
+                    for (final item in clones.clones)
+                      RadioListTile<String>(
+                        value: item.voiceId,
+                        groupValue: cur,
+                        onChanged: (_) async {
+                          await store.set('ttsVoice', item.voiceId);
+                          await ReadAloud.instance.refreshEngine();
+                        },
+                        title: Text(item.name, style: const TextStyle(fontWeight: FontWeight.w600)),
+                        subtitle: Text('${(item.durationMs / 1000).toStringAsFixed(1)} 秒樣本 · 僅留在本裝置'),
+                        secondary: Row(mainAxisSize: MainAxisSize.min, children: [
+                          IconButton(
+                            tooltip: '試聽',
+                            icon: const Icon(Icons.play_arrow_rounded),
+                            onPressed: () => previewVoice(c, item.voiceId),
+                          ),
+                          IconButton(
+                            tooltip: '刪除',
+                            icon: const Icon(Icons.delete_outline, size: 20),
+                            onPressed: () async {
+                              await clones.removeClone(item.id);
+                              if (cur == item.voiceId) await store.set('ttsVoice', '');
+                            },
+                          ),
+                        ]),
+                      ),
+                  ]),
+                ],
+              ]);
+            },
+          ),
+        ),
+      );
+
+  /// 新增聲音來源／進階模型管理（Azure、OpenAI、MiMo、Legado httpTTS、更多離線模型與自訂匯入）
+  Future<void> _openMoreSources() => Navigator.push<void>(
+        context,
+        MaterialPageRoute(
+          builder: (_) => StatefulBuilder(
+            builder: (c, setInner) => Scaffold(
+              appBar: AppBar(
+                title: const Text('新增聲音來源'),
+                actions: [
+                  IconButton(
+                    tooltip: '匯入 Sherpa-ONNX 模型',
+                    icon: const Icon(Icons.file_open_outlined),
+                    onPressed: _importing
+                        ? null
+                        : () async {
+                            await _import();
+                            setInner(() {});
+                          },
+                  ),
+                ],
+              ),
+              body: ListenableBuilder(
+                listenable: Listenable.merge([mgr, store]),
+                builder: (c, _) {
+                  final cs = Theme.of(c).colorScheme;
+                  final cur = store.getS('ttsVoice');
+                  final installedIds = mgr.voices.map((v) => v.id).toSet();
+                  final otherInstalled = mgr.voices.where((v) => v.kind != 'zipvoice').toList();
+                  return ListView(padding: const EdgeInsets.fromLTRB(0, 8, 0, 40), children: [
+                    if (_importing)
+                      const Padding(
+                        padding: EdgeInsets.all(16),
+                        child: Row(children: [
+                          SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2.5)),
+                          SizedBox(width: 12),
+                          Text('解壓縮並載入模型中…'),
+                        ]),
+                      ),
+                    const SectionTitle('雲端與第三方朗讀'),
+                    GroupCard(children: [
+                      ListTile(
+                        leading: _sourceIcon(Icons.key_outlined, cs),
+                        title: Text(AzureTts.configured ? '微軟 Azure（${AzureTts.region}）' : '微軟 Azure 神經語音'),
+                        subtitle: Text(AzureTts.configured ? '已設定金鑰・點此更改或清除' : '需自備 Azure 金鑰（免費層每月 50 萬字）'),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () async {
+                          await _editAzure();
+                          setInner(() {});
+                        },
+                      ),
+                      if (AzureTts.configured)
+                        ListTile(
+                          leading: _sourceIcon(Icons.record_voice_over_outlined, cs),
+                          title: const Text('選擇 Azure 聲音'),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: _pickAzureVoice,
+                        ),
+                      ListTile(
+                        leading: _sourceIcon(Icons.cloud_outlined, cs),
+                        title: const Text('OpenAI 相容／雲端聲音克隆'),
+                        subtitle: const Text('OpenAI、CosyVoice、GPT-SoVITS、SiliconFlow'),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => Navigator.push(
+                            c, MaterialPageRoute(builder: (_) => const CloudTtsPage(service: CloudTtsService.openai))),
+                      ),
+                      ListTile(
+                        leading: _sourceIcon(Icons.auto_awesome_outlined, cs),
+                        title: const Text('小米 MiMo 語音'),
+                        subtitle: const Text('支援自然語言表演指示'),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => Navigator.push(
+                            c, MaterialPageRoute(builder: (_) => const CloudTtsPage(service: CloudTtsService.mimo))),
+                      ),
+                      ListTile(
+                        leading: _sourceIcon(Icons.settings_voice_outlined, cs),
+                        title: const Text('Legado 朗讀引擎（httpTTS）'),
+                        subtitle: Text('已匯入 ${HttpTtsStore.instance.sources.length} 個'),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => Navigator.push(c, MaterialPageRoute(builder: (_) => const HttpTtsPage())),
+                      ),
+                    ]),
+                    const SectionTitle('下載更多離線模型'),
+                    GroupCard(children: [
+                      for (final rv in recommendedVoices)
+                        ListTile(
+                          title: Text(rv.name),
+                          subtitle: Text('${rv.desc}・約 ${rv.mb} MB'),
+                          trailing: installedIds.contains(rv.id)
+                              ? Icon(Icons.check_circle, color: cs.primary)
+                              : _downloading.containsKey(rv.id)
+                                  ? SizedBox(
+                                      width: 40,
+                                      height: 40,
+                                      child: Stack(alignment: Alignment.center, children: [
+                                        CircularProgressIndicator(
+                                            value: _downloading[rv.id] == 0 ? null : _downloading[rv.id], strokeWidth: 2.8),
+                                        Text('${((_downloading[rv.id] ?? 0) * 100).round()}', style: const TextStyle(fontSize: 10.5)),
+                                      ]),
+                                    )
+                                  : FilledButton.tonal(
+                                      onPressed: () async {
+                                        await _download(rv);
+                                        setInner(() {});
+                                      },
+                                      child: const Text('下載'),
+                                    ),
+                        ),
+                      ListTile(
+                        leading: const Icon(Icons.file_open_outlined),
+                        title: const Text('匯入本機 Sherpa-ONNX 模型'),
+                        subtitle: const Text('支援 .tar.bz2 / .zip 模型壓縮檔'),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: _importing
+                            ? null
+                            : () async {
+                                await _import();
+                                setInner(() {});
+                              },
+                      ),
+                    ]),
+                    if (otherInstalled.isNotEmpty) ...[
+                      const SectionTitle('已安裝的離線模型'),
+                      GroupCard(children: [
+                        for (final v in otherInstalled)
+                          _voiceTile(v, cur == v.id || cur.startsWith('${v.id}#'), cs, onRefresh: () => setInner(() {})),
+                      ]),
+                    ],
+                  ]);
+                },
+              ),
+            ),
+          ),
+        ),
+      );
+
+  Widget _sourceIcon(IconData icon, ColorScheme cs, {Color? color}) => Container(
+        width: 36,
+        height: 36,
+        decoration: BoxDecoration(
+          color: cs.surfaceContainerHighest.withValues(alpha: 0.7),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Icon(icon, size: 20, color: color ?? cs.onSurface),
+      );
+
+  String _activeVoiceTitle(String current) {
+    if (current.startsWith('edge:')) return 'Edge ${_voiceName(current.substring(5), _edgeVoices)}';
+    if (current.startsWith('azure:')) return '微軟 ${_voiceName(current.substring(6), _azureVoices)}';
+    return voiceDisplayName(current);
+  }
+
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    final kokoroRv = recommendedVoices.firstWhere((r) => r.id.startsWith('kokoro'));
+
     return Scaffold(
       appBar: AppBar(
-        title: const Text('朗讀聲音'),
+        title: const Text('朗讀'),
         actions: [
           IconButton(
             tooltip: '朗讀紀錄',
             icon: const Icon(Icons.receipt_long_outlined),
             onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const DebugLogPage())),
           ),
-          IconButton(tooltip: '匯入語音模型', icon: const Icon(Icons.file_open_outlined), onPressed: _importing ? null : _import),
         ],
       ),
       body: ListenableBuilder(
-        listenable: Listenable.merge([mgr, store, LocalVoiceCloneManager.instance]),
+        listenable: Listenable.merge([mgr, store, clones]),
         builder: (context, _) {
           final current = store.getS('ttsVoice');
-          final installedIds = mgr.voices.map((v) => v.id).toSet();
-          final clones = LocalVoiceCloneManager.instance;
+          final kokoro = clones.kokoroVoice;
+          final kokoroProg = _downloading[kokoroRv.id];
+          final speedMult = (store.getD('ttsRate') / 0.5).clamp(0.8, 3.0);
+
           return ListView(padding: const EdgeInsets.fromLTRB(0, 8, 0, 40), children: [
-            if (_importing)
-              const Padding(
-                padding: EdgeInsets.all(16),
+            // ── 目前使用的聲音（點一下開聲音挑選面板，右側可試聽） ──
+            GroupCard(children: [
+              InkWell(
+                onTap: () => showVoicePickerSheet(context),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
+                  child: Row(children: [
+                    _sourceIcon(Icons.graphic_eq, cs, color: cs.primary),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Text(
+                          _activeVoiceTitle(current),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          voiceOriginSubtitle(current),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 12.5, color: cs.onSurfaceVariant),
+                        ),
+                      ]),
+                    ),
+                    IconButton(
+                      tooltip: '試聽',
+                      icon: const Icon(Icons.play_arrow_rounded),
+                      onPressed: () => previewVoice(context, current),
+                    ),
+                    Text('換聲音', style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant)),
+                    Icon(Icons.chevron_right, size: 18, color: cs.onSurfaceVariant),
+                  ]),
+                ),
+              ),
+            ]),
+
+            // ── 聲音來源（對齊語閱單一精簡卡片） ──
+            const SectionTitle('聲音來源'),
+            GroupCard(children: [
+              ListTile(
+                leading: _sourceIcon(Icons.graphic_eq, cs),
+                title: Row(children: [
+                  const Flexible(child: Text('離線自然語音（Kokoro）', maxLines: 1, overflow: TextOverflow.ellipsis)),
+                  const SizedBox(width: 6),
+                  const Tag('本機離線'),
+                ]),
+                subtitle: kokoroProg != null
+                    ? Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: LinearProgressIndicator(value: kokoroProg == 0 ? null : kokoroProg),
+                      )
+                    : Text(kokoro != null ? '已安裝・${kokoroFeaturedVoices.length} 個精選自然音色' : '一鍵下載（${kokoroRv.mb} MB）・斷網暢聽'),
+                trailing: kokoroProg != null
+                    ? Text('${(kokoroProg * 100).round()}%', style: const TextStyle(fontSize: 12.5))
+                    : (kokoro == null
+                        ? FilledButton.tonal(
+                            style: FilledButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                              padding: const EdgeInsets.symmetric(horizontal: 12),
+                            ),
+                            onPressed: () => _download(kokoroRv),
+                            child: const Text('下載'),
+                          )
+                        : const Icon(Icons.chevron_right)),
+                onTap: () => kokoro != null ? showVoicePickerSheet(context) : _download(kokoroRv),
+              ),
+              ListTile(
+                leading: _sourceIcon(Icons.mic_none_rounded, cs),
+                title: Row(children: [
+                  const Flexible(child: Text('本機聲音複刻', maxLines: 1, overflow: TextOverflow.ellipsis)),
+                  const SizedBox(width: 6),
+                  const Tag('不連網'),
+                ]),
+                subtitle: Text(
+                  clones.clones.isNotEmpty
+                      ? '已複刻 ${clones.clones.length} 個聲音・${clones.isEngineReady ? '離線可用' : '需下載引擎'}'
+                      : '錄 10 秒自己的聲音・不連網、不花錢',
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: _showLocalCloneSheet,
+              ),
+              ListTile(
+                leading: _sourceIcon(Icons.public_rounded, cs),
+                title: Row(children: [
+                  const Flexible(child: Text('微軟 Edge 語音（免金鑰）', maxLines: 1, overflow: TextOverflow.ellipsis)),
+                  const SizedBox(width: 6),
+                  const Tag('免金鑰'),
+                ]),
+                subtitle: const Text('選擇 Edge 聲音'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: _pickEdgeVoice,
+              ),
+              ListTile(
+                leading: _sourceIcon(Icons.phone_iphone_outlined, cs),
+                title: Row(children: [
+                  const Flexible(child: Text('這台裝置・系統語音', maxLines: 1, overflow: TextOverflow.ellipsis)),
+                  const SizedBox(width: 6),
+                  const Tag('本機離線'),
+                ]),
+                subtitle: const Text('免下載，直接調用系統語音'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SystemVoicesPage())),
+              ),
+              ListTile(
+                leading: _sourceIcon(Icons.add, cs),
+                title: const Text('新增聲音來源'),
+                subtitle: const Text('Azure、OpenAI、小米 MiMo、Legado、自訂模型'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: _openMoreSources,
+              ),
+            ]),
+
+            // ── 語速（與閱讀頁聽書面板同步） ──
+            const SectionTitle('語速'),
+            GroupCard(children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
                 child: Row(children: [
-                  SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2.5)),
-                  SizedBox(width: 12),
-                  Text('解壓縮並載入模型中…大檔案需要一點時間'),
+                  Text('慢', style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant)),
+                  Expanded(
+                    child: Slider(
+                      value: speedMult,
+                      min: 0.8,
+                      max: 3.0,
+                      divisions: 22,
+                      onChanged: (v) => store.set('ttsRate', (v * 0.5).clamp(0.2, 1.5)),
+                      onChangeEnd: (_) => ReadAloud.instance.applyRate(),
+                    ),
+                  ),
+                  Text('快', style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant)),
+                  const SizedBox(width: 10),
+                  SizedBox(
+                    width: 42,
+                    child: Text(
+                      '${speedMult.toStringAsFixed(1)}×',
+                      textAlign: TextAlign.right,
+                      style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700),
+                    ),
+                  ),
                 ]),
               ),
-            const SectionTitle('播放模式'),
+            ]),
+
+            // ── 播放與高亮 ──
+            const SectionTitle('播放與高亮'),
             GroupCard(children: [
               SwitchListTile(
                 title: const Text('與背景音樂同時播放'),
-                subtitle: const Text('可邊放音樂邊聽書'),
+                subtitle: const Text('開啟後聽歌切歌不會打斷聽書朗讀'),
                 value: store.getB('ttsMixWithOthers'),
                 onChanged: (v) async {
                   await store.set('ttsMixWithOthers', v);
                   await ReadAloud.instance.applyAudioMix();
                 },
               ),
-            ]),
-            const SectionTitle('使用中的聲音'),
-            GroupCard(children: [
-              RadioListTile<String>(
-                value: '',
-                groupValue: current,
-                onChanged: (v) => store.set('ttsVoice', ''),
-                title: const Text('系統語音'),
-                subtitle: const Text('iPhone 內建聲音'),
-              ),
-              if (current.startsWith('edge:'))
-                RadioListTile<String>(
-                  value: current,
-                  groupValue: current,
-                  onChanged: (_) {},
-                  title: Text('Edge ${_voiceName(current.substring(5), _edgeVoices)}'),
-                  subtitle: const Text('微軟 Edge 線上神經語音（免金鑰）'),
-                  secondary: IconButton(
-                    icon: const Icon(Icons.play_arrow),
-                    onPressed: () => _previewEdge(current.substring(5)),
-                  ),
-                ),
-              if (current.startsWith('azure:'))
-                RadioListTile<String>(
-                  value: current,
-                  groupValue: current,
-                  onChanged: (_) {},
-                  title: Text('微軟 ${_voiceName(current.substring(6), _azureVoices)}'),
-                  subtitle: const Text('Azure 線上神經語音'),
-                  secondary: IconButton(
-                    icon: const Icon(Icons.play_arrow),
-                    onPressed: () => _previewAzure(current.substring(6)),
-                  ),
-                ),
-              if (RegExp(r'^(clone|sys|http|openai|mimo):').hasMatch(current))
-                RadioListTile<String>(
-                  value: current,
-                  groupValue: current,
-                  onChanged: (_) {},
-                  title: Text(voiceDisplayName(current)),
-                  subtitle: Text(voiceOriginSubtitle(current)),
-                  secondary: IconButton(icon: const Icon(Icons.play_arrow), onPressed: () => previewVoice(context, current)),
-                ),
-              for (final v in mgr.voices)
-                if (v.kind != 'zipvoice') _voiceTile(v, current == v.id || current.startsWith('${v.id}#'), cs),
-            ]),
-            const SectionTitle('微軟 Edge 語音（免金鑰）'),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
-              child: Text(
-                '免費、免金鑰，需要網路。',
-                style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant, height: 1.5),
-              ),
-            ),
-            GroupCard(children: [
-              ListTile(
-                leading: const Icon(Icons.record_voice_over_outlined),
-                title: const Text('選擇 Edge 聲音'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: _pickEdgeVoice,
-              ),
-            ]),
-            const SectionTitle('微軟神經語音（官方 Azure）'),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
-              child: Text(
-                '需要自己的 Azure 金鑰（免費方案每月 50 萬字）。',
-                style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant, height: 1.5),
-              ),
-            ),
-            GroupCard(children: [
-              ListTile(
-                leading: const Icon(Icons.key_outlined),
-                title: Text(AzureTts.configured ? 'Azure 金鑰已設定（${AzureTts.region}）' : '設定 Azure 金鑰'),
-                subtitle: AzureTts.configured ? null : const Text('沒有金鑰？點這裡看申請步驟'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: _editAzure,
-              ),
-              if (AzureTts.configured)
-                ListTile(
-                  leading: const Icon(Icons.record_voice_over_outlined),
-                  title: const Text('選擇微軟聲音'),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: _pickAzureVoice,
-                ),
-            ]),
-            const SectionTitle('離線神經語音'),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
-              child: Text(
-                '不用網路。下載推薦模型，或從右上角匯入 Sherpa-ONNX 模型。',
-                style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant, height: 1.5),
-              ),
-            ),
-            GroupCard(children: [
-              for (final rv in recommendedVoices)
-                ListTile(
-                  title: Text(rv.name),
-                  subtitle: Text('${rv.desc}・約 ${rv.mb} MB'),
-                  trailing: installedIds.contains(rv.id)
-                      ? Icon(Icons.check_circle, color: cs.primary)
-                      : _downloading.containsKey(rv.id)
-                          ? SizedBox(
-                              width: 44,
-                              height: 44,
-                              child: Stack(alignment: Alignment.center, children: [
-                                CircularProgressIndicator(value: _downloading[rv.id] == 0 ? null : _downloading[rv.id], strokeWidth: 3),
-                                Text('${((_downloading[rv.id] ?? 0) * 100).round()}', style: const TextStyle(fontSize: 11)),
-                              ]),
-                            )
-                          : FilledButton.tonal(onPressed: () => _download(rv), child: const Text('下載')),
-                ),
-            ]),
-            const SectionTitle('本機聲音複刻（不連網・不花錢）'),
-            GroupCard(children: [
-              ListTile(
-                leading: CircleAvatar(
-                  radius: 18,
-                  backgroundColor: cs.primaryContainer,
-                  child: Icon(Icons.add, color: cs.onPrimaryContainer),
-                ),
-                title: Text('複刻一個聲音', style: TextStyle(fontWeight: FontWeight.w700, color: cs.primary)),
-                subtitle: const Text('錄 10 秒自己的聲音或匯入錄音，完全離線使用'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () async {
-                  final created = await openVoiceClonePage(context);
-                  if (created != null) {
-                    await store.set('ttsVoice', created.voiceId);
-                    await ReadAloud.instance.refreshEngine();
-                  }
-                },
-              ),
-              ListTile(
-                leading: const Icon(Icons.memory_outlined),
-                title: const Text('離線複刻引擎（ZipVoice 中英）'),
-                subtitle: clones.downloadProgress != null
-                    ? LinearProgressIndicator(value: clones.downloadProgress)
-                    : Text(clones.isEngineReady ? '已就緒（離線可用）' : '一鍵下載・約 ${LocalVoiceCloneManager.modelMb} MB'),
-                trailing: clones.isEngineReady
-                    ? Icon(Icons.check_circle, color: cs.primary)
-                    : (clones.downloadProgress != null
-                        ? Text('${(clones.downloadProgress! * 100).round()}%')
-                        : FilledButton.tonal(
-                            onPressed: () async {
-                              try {
-                                await clones.downloadEngine();
-                                if (context.mounted) toast(context, '離線聲音複刻引擎已下載完成');
-                              } catch (e) {
-                                if (context.mounted) toast(context, '下載失敗：${friendlyError(e)}');
-                              }
-                            },
-                            child: const Text('下載'),
-                          )),
-              ),
-              for (final c in clones.clones)
-                RadioListTile<String>(
-                  value: c.voiceId,
-                  groupValue: current,
-                  onChanged: (_) async {
-                    await store.set('ttsVoice', c.voiceId);
-                    await ReadAloud.instance.refreshEngine();
-                  },
-                  title: Text(c.name),
-                  subtitle: Text('${(c.durationMs / 1000).toStringAsFixed(1)} 秒樣本 · 僅留在本裝置'),
-                  secondary: Row(mainAxisSize: MainAxisSize.min, children: [
-                    IconButton(
-                      tooltip: '試聽',
-                      icon: const Icon(Icons.play_arrow),
-                      onPressed: () => previewVoice(context, c.voiceId),
-                    ),
-                    IconButton(
-                      tooltip: '刪除',
-                      icon: const Icon(Icons.delete_outline, size: 20),
-                      onPressed: () async {
-                        await clones.removeClone(c.id);
-                        if (current == c.voiceId) await store.set('ttsVoice', '');
-                      },
-                    ),
-                  ]),
-                ),
-            ]),
-            const SectionTitle('朗讀高亮與外觀'),
-            GroupCard(children: [
               ListTile(
                 leading: const Icon(Icons.edit_outlined),
                 title: const Text('朗讀高亮'),
@@ -492,58 +709,14 @@ class _TtsVoicesPageState extends State<TtsVoicesPage> {
                 ]),
                 onTap: () => showTtsHighlightSheet(context),
               ),
-              ListTile(
-                leading: const Icon(Icons.graphic_eq),
-                title: const Text('開啟聲音挑選面板'),
-                subtitle: const Text('一次瀏覽離線、複刻與雲端音色'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => showVoicePickerSheet(context),
-              ),
             ]),
-            const SectionTitle('更多聲音'),
-            GroupCard(children: [
-              ListTile(
-                leading: const Icon(Icons.phone_iphone_outlined),
-                title: const Text('這台裝置・系統語音'),
-                subtitle: const Text('免下載，直接調用系統離線語音'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SystemVoicesPage())),
-              ),
-              ListTile(
-                leading: const Icon(Icons.settings_voice_outlined),
-                title: const Text('朗讀引擎'),
-                subtitle: Text('Legado 格式・已匯入 ${HttpTtsStore.instance.sources.length} 個'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const HttpTtsPage())),
-              ),
-              ListTile(
-                leading: const Icon(Icons.cloud_outlined),
-                title: const Text('OpenAI 相容／聲音克隆'),
-                subtitle: const Text('支援 OpenAI、CosyVoice、GPT-SoVITS、SiliconFlow 等'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => Navigator.push(
-                    context, MaterialPageRoute(builder: (_) => const CloudTtsPage(service: CloudTtsService.openai))),
-              ),
-              ListTile(
-                leading: const Icon(Icons.cloud_outlined),
-                title: const Text('小米 MiMo 語音'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => Navigator.push(
-                    context, MaterialPageRoute(builder: (_) => const CloudTtsPage(service: CloudTtsService.mimo))),
-              ),
-              ListTile(
-                leading: const Icon(Icons.spellcheck),
-                title: const Text('讀音替換'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const PronunciationPage())),
-              ),
-            ]),
-            const SectionTitle('說書演繹'),
+
+            // ── 說書與發音 ──
+            const SectionTitle('說書與發音'),
             GroupCard(children: [
               SwitchListTile(
-                secondary: const Icon(Icons.theater_comedy_outlined),
                 title: const Text('多角色朗讀'),
-                subtitle: const Text('依角色與 AI 導演切換聲音'),
+                subtitle: const Text('依角色與 AI 導演自動分配聲音'),
                 value: store.getB('ttsRoleMode'),
                 onChanged: (v) async {
                   await store.set('ttsRoleMode', v);
@@ -551,14 +724,18 @@ class _TtsVoicesPageState extends State<TtsVoicesPage> {
                 },
               ),
               SwitchListTile(
-                secondary: const Icon(Icons.mood_outlined),
                 title: const Text('情緒演繹'),
-                subtitle: const Text('依台詞語氣調整風格、表演指示與語調'),
+                subtitle: const Text('依台詞語氣調整風格與語調'),
                 value: store.getB('ttsEmotionMode'),
                 onChanged: (v) async {
                   await store.set('ttsEmotionMode', v);
                   await ReadAloud.instance.refreshEngine();
                 },
+              ),
+              ListTile(
+                title: const Text('讀音替換'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const PronunciationPage())),
               ),
             ]),
           ]);
@@ -567,23 +744,28 @@ class _TtsVoicesPageState extends State<TtsVoicesPage> {
     );
   }
 
-  Widget _voiceTile(OfflineVoice v, bool selected, ColorScheme cs) {
+  Widget _voiceTile(OfflineVoice v, bool selected, ColorScheme cs, {VoidCallback? onRefresh}) {
     final sid = (store.get<int?>('ttsSpeaker') ?? 0).clamp(0, v.numSpeakers - 1);
     return Column(children: [
       RadioListTile<String>(
         value: v.id,
         groupValue: selected ? v.id : store.getS('ttsVoice'),
-        onChanged: (_) {
-          store.set('ttsVoice', v.id);
-          if ((store.get<int?>('ttsSpeaker') ?? 0) >= v.numSpeakers) store.set('ttsSpeaker', 0);
+        onChanged: (_) async {
+          await store.set('ttsVoice', v.id);
+          if ((store.get<int?>('ttsSpeaker') ?? 0) >= v.numSpeakers) await store.set('ttsSpeaker', 0);
+          await ReadAloud.instance.refreshEngine();
+          onRefresh?.call();
         },
         title: Text(v.name),
         subtitle: Text('${v.kindLabel}・${v.numSpeakers} 種聲音${v.sampleRate > 0 ? '・${v.sampleRate ~/ 1000} kHz' : ''}'),
         secondary: PopupMenuButton<String>(
           onSelected: (a) async {
             if (a == 'remove') {
-              if (store.getS('ttsVoice') == v.id) await store.set('ttsVoice', '');
+              if (store.getS('ttsVoice') == v.id || store.getS('ttsVoice').startsWith('${v.id}#')) {
+                await store.set('ttsVoice', '');
+              }
               await mgr.remove(v);
+              onRefresh?.call();
             } else if (a == 'rename') {
               final c = TextEditingController(text: v.name);
               final name = await showDialog<String>(
@@ -597,7 +779,10 @@ class _TtsVoicesPageState extends State<TtsVoicesPage> {
                   ],
                 ),
               );
-              if (name != null && name.isNotEmpty) mgr.rename(v, name);
+              if (name != null && name.isNotEmpty) {
+                mgr.rename(v, name);
+                onRefresh?.call();
+              }
             }
           },
           itemBuilder: (_) => const [
@@ -624,7 +809,7 @@ class _TtsVoicesPageState extends State<TtsVoicesPage> {
             ],
             const Spacer(),
             FilledButton.tonalIcon(
-              onPressed: _previewing != null ? null : () => _preview(v, sid),
+              onPressed: _previewing != null ? null : () => _previewOffline(v, sid),
               icon: _previewing == v.id
                   ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
                   : const Icon(Icons.play_arrow),

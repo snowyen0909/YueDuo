@@ -1,6 +1,6 @@
 // 閱讀頁內「聽書」底部面板與「朗讀高亮」設定（對齊語閱截圖設計）：
 // 頂部聲音卡（試聽／換聲音）、速度 0.8~3.0x（不變調＋本章約剩分鐘）、音量＋跟隨系統、
-// 朗讀高亮（文字變色／底色塊＋自訂顏色）、功能格（人物聲音／逐句模式／只聽／背景混音）。
+// 朗讀高亮（文字變色／底色塊＋自訂顏色）、2×2 功能格（人物聲音／逐句模式／只聽或看原文／背景混音）。
 
 import 'package:flutter/material.dart';
 
@@ -93,17 +93,24 @@ Future<void> showTtsHighlightSheet(BuildContext context) => showModalBottomSheet
       ),
     );
 
-/// 閱讀頁底部「聽書」控制面板（圖 5 風格）
-Future<void> showReaderListenSheet(BuildContext context) => showModalBottomSheet<void>(
+/// 閱讀頁與全螢幕聽書頁共用的「聽書」底部面板
+Future<void> showReaderListenSheet(
+  BuildContext context, {
+  bool inListenPage = false,
+  VoidCallback? onOpenText,
+}) =>
+    showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
       backgroundColor: Colors.transparent,
-      builder: (_) => const _ReaderListenSheet(),
+      builder: (_) => _ReaderListenSheet(inListenPage: inListenPage, onOpenText: onOpenText),
     );
 
 class _ReaderListenSheet extends StatelessWidget {
-  const _ReaderListenSheet();
+  final bool inListenPage;
+  final VoidCallback? onOpenText;
+  const _ReaderListenSheet({this.inListenPage = false, this.onOpenText});
 
   Future<void> _sleepSheet(BuildContext context) async {
     final aloud = ReadAloud.instance;
@@ -151,6 +158,7 @@ class _ReaderListenSheet extends StatelessWidget {
     final aloud = ReadAloud.instance;
     final cs = Theme.of(context).colorScheme;
     final tileBg = cs.surfaceContainerLow;
+    final maxH = MediaQuery.of(context).size.height * 0.86;
 
     return ListenableBuilder(
       listenable: Listenable.merge([store, aloud]),
@@ -165,6 +173,7 @@ class _ReaderListenSheet extends StatelessWidget {
         final sentenceMode = store.getB('ttsSentenceMode');
         final mix = store.getB('ttsMixWithOthers');
         final remain = aloud.remainingMinutes;
+        final sleepOn = aloud.sleepAt != null || aloud.sleepAtChapterEnd;
 
         Widget gridCard({
           required IconData icon,
@@ -174,275 +183,347 @@ class _ReaderListenSheet extends StatelessWidget {
           required VoidCallback onTap,
         }) =>
             Expanded(
-              child: InkWell(
+              child: Material(
+                color: active ? cs.primaryContainer.withValues(alpha: 0.72) : tileBg,
                 borderRadius: BorderRadius.circular(14),
-                onTap: onTap,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                  decoration: BoxDecoration(
-                    color: active ? cs.primaryContainer.withValues(alpha: 0.7) : tileBg,
-                    borderRadius: BorderRadius.circular(14),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(14),
+                  onTap: onTap,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
+                    child: Row(children: [
+                      Icon(icon, size: 21, color: active ? cs.primary : cs.onSurface),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          Text(title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                          const SizedBox(height: 1),
+                          Text(subtitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant)),
+                        ]),
+                      ),
+                    ]),
                   ),
-                  child: Row(children: [
-                    Icon(icon, size: 22, color: active ? cs.primary : cs.onSurface),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        Text(title, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
-                        const SizedBox(height: 1),
-                        Text(subtitle,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant)),
-                      ]),
-                    ),
-                  ]),
                 ),
               ),
             );
 
-        return Container(
-          decoration: BoxDecoration(
-            color: cs.surface,
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-          ),
-          child: SafeArea(
-            top: false,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(20, 10, 20, 20),
-              child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                Center(
-                  child: Container(
-                    width: 36,
-                    height: 4,
-                    margin: const EdgeInsets.only(bottom: 10),
-                    decoration: BoxDecoration(
-                      color: cs.outlineVariant,
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
-                ),
-                // 頂部標題「聽書」＋播放控制＋定時鈕
-                Row(children: [
-                  const Text('聽書', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
-                  const Spacer(),
-                  if (aloud.active) ...[
-                    IconButton(
-                      tooltip: aloud.paused ? '繼續' : '暫停',
-                      icon: Icon(aloud.paused ? Icons.play_arrow_rounded : Icons.pause_rounded),
-                      onPressed: aloud.toggle,
-                    ),
-                    IconButton(
-                      tooltip: '停止朗讀',
-                      icon: const Icon(Icons.stop_circle_outlined),
-                      onPressed: () async {
-                        await aloud.stop();
-                        if (context.mounted) Navigator.pop(context);
-                      },
-                    ),
-                  ],
-                  IconButton.filledTonal(
-                    tooltip: '定時關閉',
-                    icon: Icon(
-                      Icons.timer_outlined,
-                      color: (aloud.sleepAt != null || aloud.sleepAtChapterEnd) ? cs.primary : null,
-                    ),
-                    onPressed: () => _sleepSheet(context),
-                  ),
-                ]),
-                const SizedBox(height: 12),
-                // 聲音卡（圖 5 頂部卡）
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                  decoration: BoxDecoration(color: tileBg, borderRadius: BorderRadius.circular(16)),
-                  child: Row(children: [
-                    Container(
-                      width: 40,
-                      height: 40,
+        return ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: maxH),
+          child: Container(
+            decoration: BoxDecoration(
+              color: cs.surface,
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+            ),
+            child: SafeArea(
+              top: false,
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(20, 10, 20, 18),
+                child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  Center(
+                    child: Container(
+                      width: 36,
+                      height: 4,
+                      margin: const EdgeInsets.only(bottom: 10),
                       decoration: BoxDecoration(
-                        color: cs.surface,
-                        borderRadius: BorderRadius.circular(10),
+                        color: cs.outlineVariant,
+                        borderRadius: BorderRadius.circular(2),
                       ),
-                      child: Icon(Icons.graphic_eq, color: cs.primary),
                     ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        Text(voiceDisplayName(voiceId),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
-                        const SizedBox(height: 2),
-                        Text(voiceOriginSubtitle(voiceId), style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant)),
-                      ]),
-                    ),
-                    FilledButton.tonalIcon(
-                      style: FilledButton.styleFrom(
+                  ),
+                  // 頂部標題「聽書」＋精簡控制鈕＋定時圓鈕
+                  Row(children: [
+                    const Text('聽書', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
+                    const Spacer(),
+                    if (aloud.active && !inListenPage) ...[
+                      IconButton(
                         visualDensity: VisualDensity.compact,
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                        tooltip: aloud.paused ? '繼續' : '暫停',
+                        icon: Icon(aloud.paused ? Icons.play_arrow_rounded : Icons.pause_rounded),
+                        onPressed: aloud.toggle,
                       ),
-                      icon: const Icon(Icons.play_arrow_rounded, size: 17),
-                      label: const Text('試聽', style: TextStyle(fontSize: 13)),
-                      onPressed: () => previewVoice(context, voiceId),
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        tooltip: '停止朗讀',
+                        icon: const Icon(Icons.stop_circle_outlined),
+                        onPressed: () async {
+                          await aloud.stop();
+                          if (context.mounted) Navigator.pop(context);
+                        },
+                      ),
+                      const SizedBox(width: 4),
+                    ],
+                    Material(
+                      color: sleepOn ? cs.primaryContainer : tileBg,
+                      shape: const CircleBorder(),
+                      child: InkWell(
+                        customBorder: const CircleBorder(),
+                        onTap: () => _sleepSheet(context),
+                        child: Padding(
+                          padding: const EdgeInsets.all(8),
+                          child: Icon(
+                            Icons.timer_outlined,
+                            size: 20,
+                            color: sleepOn ? cs.primary : cs.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
                     ),
-                    const SizedBox(width: 6),
-                    InkWell(
-                      borderRadius: BorderRadius.circular(8),
+                  ]),
+                  const SizedBox(height: 12),
+                  // 聲音卡（整張可點換聲音，右側精巧試聽膠囊不壓縮聲名）
+                  Material(
+                    color: tileBg,
+                    borderRadius: BorderRadius.circular(16),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(16),
                       onTap: () => showVoicePickerSheet(context),
                       child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
-                        child: Row(mainAxisSize: MainAxisSize.min, children: [
-                          Text('換聲音', style: TextStyle(fontSize: 13.5, color: cs.onSurfaceVariant)),
-                          Icon(Icons.chevron_right, size: 18, color: cs.onSurfaceVariant),
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+                        child: Row(children: [
+                          Container(
+                            width: 38,
+                            height: 38,
+                            decoration: BoxDecoration(
+                              color: cs.surface,
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Icon(Icons.graphic_eq, size: 20, color: cs.primary),
+                          ),
+                          const SizedBox(width: 11),
+                          Expanded(
+                            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                              Text(voiceDisplayName(voiceId),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+                              const SizedBox(height: 2),
+                              Text(voiceOriginSubtitle(voiceId),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant)),
+                            ]),
+                          ),
+                          const SizedBox(width: 8),
+                          Material(
+                            color: cs.surface,
+                            borderRadius: BorderRadius.circular(16),
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(16),
+                              onTap: () => previewVoice(context, voiceId),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                                  Icon(Icons.play_arrow_rounded, size: 16, color: cs.onSurface),
+                                  const SizedBox(width: 2),
+                                  const Text('試聽', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+                                ]),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Text('換聲音', style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant)),
+                          Icon(Icons.chevron_right, size: 17, color: cs.onSurfaceVariant),
                         ]),
                       ),
                     ),
+                  ),
+                  const SizedBox(height: 16),
+                  // 速度 0.8x ~ 3.0x ＋ 不變調 ＋ 本章約剩 X 分鐘
+                  Row(children: [
+                    const Text('速度', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                    const SizedBox(width: 8),
+                    Text('${speedMult.toStringAsFixed(1)}×',
+                        style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+                    const SizedBox(width: 8),
+                    const Tag('不變調'),
+                    const Spacer(),
+                    if (remain > 0)
+                      Text('本章約剩 $remain 分鐘', style: TextStyle(fontSize: 12.5, color: cs.onSurfaceVariant)),
                   ]),
-                ),
-                const SizedBox(height: 18),
-                // 速度 0.8x ~ 3.0x ＋ 不變調 ＋ 本章約剩 X 分鐘
-                Row(children: [
-                  const Text('速度', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
-                  const SizedBox(width: 8),
-                  Text('${speedMult.toStringAsFixed(1)}×',
-                      style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
-                  const SizedBox(width: 8),
-                  const Tag('不變調'),
-                  const Spacer(),
-                  if (remain > 0)
-                    Text('本章約剩 $remain 分鐘', style: TextStyle(fontSize: 12.5, color: cs.onSurfaceVariant)),
-                ]),
-                Slider(
-                  value: speedMult,
-                  min: 0.8,
-                  max: 3.0,
-                  divisions: 22,
-                  onChanged: (v) => store.set('ttsRate', (v * 0.5).clamp(0.2, 1.5)),
-                  onChangeEnd: (_) => aloud.applyRate(),
-                ),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      for (final x in [0.8, 1.0, 1.5, 2.0, 2.5, 3.0])
-                        GestureDetector(
-                          onTap: () async {
-                            await store.set('ttsRate', (x * 0.5).clamp(0.2, 1.5));
-                            await aloud.applyRate();
-                          },
-                          child: Text(
-                            '$x',
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              fontWeight: (speedMult - x).abs() < 0.06 ? FontWeight.w700 : FontWeight.w400,
-                              color: (speedMult - x).abs() < 0.06 ? cs.onSurface : cs.onSurfaceVariant,
+                  SliderTheme(
+                    data: SliderTheme.of(context).copyWith(
+                      trackHeight: 4,
+                      thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 9),
+                      overlayShape: const RoundSliderOverlayShape(overlayRadius: 16),
+                    ),
+                    child: Slider(
+                      value: speedMult,
+                      min: 0.8,
+                      max: 3.0,
+                      divisions: 22,
+                      onChanged: (v) => store.set('ttsRate', (v * 0.5).clamp(0.2, 1.5)),
+                      onChangeEnd: (_) => aloud.applyRate(),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        for (final x in [0.8, 1.0, 1.5, 2.0, 2.5, 3.0])
+                          GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () async {
+                              await store.set('ttsRate', (x * 0.5).clamp(0.2, 1.5));
+                              await aloud.applyRate();
+                            },
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                              child: Text(
+                                '$x',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: (speedMult - x).abs() < 0.06 ? FontWeight.w700 : FontWeight.w400,
+                                  color: (speedMult - x).abs() < 0.06 ? cs.onSurface : cs.onSurfaceVariant,
+                                ),
+                              ),
                             ),
                           ),
-                        ),
-                    ],
+                      ],
+                    ),
                   ),
-                ),
-                const SizedBox(height: 14),
-                // 音量＋跟隨系統
-                Row(children: [
-                  const Text('音量', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
-                  const Spacer(),
-                  Text('跟隨系統', style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant)),
-                  const SizedBox(width: 6),
-                  Switch.adaptive(
-                    value: followSysVol,
-                    onChanged: (v) async {
-                      await store.set('ttsVolumeFollowSystem', v);
-                      if (v) {
-                        await store.set('ttsVolume', 1.0);
-                        await aloud.applyRate();
-                      }
-                    },
-                  ),
-                ]),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
-                  decoration: BoxDecoration(color: tileBg, borderRadius: BorderRadius.circular(14)),
-                  child: Row(children: [
-                    Icon(vol <= 0.01 ? Icons.volume_off_outlined : Icons.volume_up_outlined,
-                        size: 20, color: cs.onSurfaceVariant),
-                    Expanded(
-                      child: Slider(
-                        value: followSysVol ? 1.0 : vol.clamp(0.0, 1.0),
-                        min: 0,
-                        max: 1,
-                        onChanged: followSysVol ? null : (v) => store.set('ttsVolume', v),
-                        onChangeEnd: followSysVol ? null : (_) => aloud.applyRate(),
+                  const SizedBox(height: 12),
+                  // 音量＋跟隨系統（精巧膠囊條）
+                  Row(children: [
+                    const Text('音量', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                    const Spacer(),
+                    Text('跟隨系統', style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant)),
+                    const SizedBox(width: 6),
+                    Transform.scale(
+                      scale: 0.86,
+                      alignment: Alignment.centerRight,
+                      child: Switch.adaptive(
+                        value: followSysVol,
+                        onChanged: (v) async {
+                          await store.set('ttsVolumeFollowSystem', v);
+                          if (v) {
+                            await store.set('ttsVolume', 1.0);
+                            await aloud.applyRate();
+                          }
+                        },
                       ),
                     ),
                   ]),
-                ),
-                const SizedBox(height: 10),
-                // 朗讀高亮列
-                ListTile(
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 4),
-                  leading: const Icon(Icons.edit_outlined, size: 20),
-                  title: const Text('朗讀高亮', style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600)),
-                  trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-                    CircleAvatar(radius: 5, backgroundColor: ttsHighlightDotColor(cs)),
-                    const SizedBox(width: 6),
-                    Text(ttsHighlightSummary(), style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant)),
-                    Icon(Icons.chevron_right, size: 18, color: cs.onSurfaceVariant),
+                  const SizedBox(height: 4),
+                  Container(
+                    height: 42,
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    decoration: BoxDecoration(color: tileBg, borderRadius: BorderRadius.circular(21)),
+                    child: Row(children: [
+                      Icon(
+                        followSysVol
+                            ? Icons.volume_mute_outlined
+                            : (vol <= 0.01 ? Icons.volume_off_outlined : Icons.volume_up_outlined),
+                        size: 19,
+                        color: cs.onSurfaceVariant,
+                      ),
+                      Expanded(
+                        child: SliderTheme(
+                          data: SliderTheme.of(context).copyWith(
+                            trackHeight: 4,
+                            thumbShape: RoundSliderThumbShape(enabledThumbRadius: followSysVol ? 0 : 8),
+                            overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
+                          ),
+                          child: Slider(
+                            value: followSysVol ? 1.0 : vol.clamp(0.0, 1.0),
+                            min: 0,
+                            max: 1,
+                            onChanged: followSysVol ? null : (v) => store.set('ttsVolume', v),
+                            onChangeEnd: followSysVol ? null : (_) => aloud.applyRate(),
+                          ),
+                        ),
+                      ),
+                    ]),
+                  ),
+                  const SizedBox(height: 10),
+                  // 朗讀高亮列（精簡單行）
+                  InkWell(
+                    borderRadius: BorderRadius.circular(12),
+                    onTap: () => showTtsHighlightSheet(context),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 10),
+                      child: Row(children: [
+                        Icon(Icons.edit_outlined, size: 19, color: cs.onSurface),
+                        const SizedBox(width: 10),
+                        const Text('朗讀高亮', style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600)),
+                        const Spacer(),
+                        CircleAvatar(radius: 5, backgroundColor: ttsHighlightDotColor(cs)),
+                        const SizedBox(width: 6),
+                        Text(ttsHighlightSummary(), style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant)),
+                        const SizedBox(width: 2),
+                        Icon(Icons.chevron_right, size: 18, color: cs.onSurfaceVariant),
+                      ]),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  // 2×2 兩欄功能格
+                  Row(children: [
+                    gridCard(
+                      icon: Icons.people_outline,
+                      title: '人物聲音',
+                      subtitle: !roleOn ? '全部跟隨旁白' : (roleCount > 0 ? '已配 $roleCount 位角色' : '已開啟多角色'),
+                      active: roleOn,
+                      onTap: () async {
+                        if (!roleOn) {
+                          await store.set('ttsRoleMode', true);
+                          await aloud.refreshEngine();
+                        }
+                        if (context.mounted) {
+                          Navigator.push(context, MaterialPageRoute(builder: (_) => const RoleCastPage()));
+                        }
+                      },
+                    ),
+                    const SizedBox(width: 10),
+                    gridCard(
+                      icon: Icons.arrow_downward_rounded,
+                      title: '逐句模式',
+                      subtitle: sentenceMode ? '每句唸完暫停' : '關',
+                      active: sentenceMode,
+                      onTap: () => store.set('ttsSentenceMode', !sentenceMode),
+                    ),
                   ]),
-                  onTap: () => showTtsHighlightSheet(context),
-                ),
-                const SizedBox(height: 6),
-                // 兩欄功能格（對齊圖 5）
-                Row(children: [
-                  gridCard(
-                    icon: Icons.people_outline,
-                    title: '人物聲音',
-                    subtitle: !roleOn ? '全部跟隨旁白' : (roleCount > 0 ? '已配 $roleCount 位角色' : '已開啟多角色'),
-                    active: roleOn,
-                    onTap: () async {
-                      if (!roleOn) {
-                        await store.set('ttsRoleMode', true);
-                        await aloud.refreshEngine();
-                      }
-                      if (context.mounted) {
-                        Navigator.push(context, MaterialPageRoute(builder: (_) => const RoleCastPage()));
-                      }
-                    },
-                  ),
-                  const SizedBox(width: 10),
-                  gridCard(
-                    icon: Icons.arrow_downward_rounded,
-                    title: '逐句模式',
-                    subtitle: sentenceMode ? '每句唸完暫停' : '關',
-                    active: sentenceMode,
-                    onTap: () => store.set('ttsSentenceMode', !sentenceMode),
-                  ),
+                  const SizedBox(height: 10),
+                  Row(children: [
+                    if (inListenPage)
+                      gridCard(
+                        icon: Icons.article_outlined,
+                        title: '看原文',
+                        subtitle: '返回閱讀頁',
+                        onTap: () {
+                          Navigator.pop(context);
+                          onOpenText?.call();
+                        },
+                      )
+                    else
+                      gridCard(
+                        icon: Icons.visibility_off_outlined,
+                        title: '只聽',
+                        subtitle: '隱藏原文',
+                        onTap: () {
+                          Navigator.pop(context);
+                          openListenPage(context, fromReader: true);
+                        },
+                      ),
+                    const SizedBox(width: 10),
+                    gridCard(
+                      icon: mix ? Icons.music_note : Icons.music_off_outlined,
+                      title: '背景混音',
+                      subtitle: mix ? '與音樂同播中' : '關',
+                      active: mix,
+                      onTap: () async {
+                        await store.set('ttsMixWithOthers', !mix);
+                        await aloud.applyAudioMix();
+                      },
+                    ),
+                  ]),
                 ]),
-                const SizedBox(height: 10),
-                Row(children: [
-                  gridCard(
-                    icon: Icons.visibility_off_outlined,
-                    title: '只聽',
-                    subtitle: '隱藏原文',
-                    onTap: () {
-                      Navigator.pop(context);
-                      openListenPage(context, fromReader: true);
-                    },
-                  ),
-                  const SizedBox(width: 10),
-                  gridCard(
-                    icon: mix ? Icons.music_note : Icons.music_off_outlined,
-                    title: '背景混音',
-                    subtitle: mix ? '與音樂同播中' : '關',
-                    active: mix,
-                    onTap: () async {
-                      await store.set('ttsMixWithOthers', !mix);
-                      await aloud.applyAudioMix();
-                    },
-                  ),
-                ]),
-              ]),
+              ),
             ),
           ),
         );
