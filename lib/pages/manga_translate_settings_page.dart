@@ -49,7 +49,7 @@ class _MangaTranslateSettingsPageState extends State<MangaTranslateSettingsPage>
   String _ocrLabel(String v) => switch (v) {
         'manga_ocr' => '日漫離線 OCR',
         'vlm' => 'VLM 看圖直譯',
-        _ => 'iOS Vision 離線 OCR',
+        _ => '${MangaTranslateConfig.nativeOcrName} 離線 OCR',
       };
 
   String _serviceSummary() {
@@ -186,8 +186,8 @@ class _MangaTranslateSettingsPageState extends State<MangaTranslateSettingsPage>
                     onTap: () => _pickOption(
                       title: '辨識方式',
                       current: ocr,
-                      items: const [
-                        ('vision', 'iOS Vision 離線 OCR'),
+                      items: [
+                        ('vision', _ocrLabel('vision')),
                         ('manga_ocr', '日漫離線 OCR'),
                         ('vlm', 'VLM 看圖直譯'),
                       ],

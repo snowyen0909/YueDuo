@@ -1,4 +1,4 @@
-// PDF 漫畫模式支援：透過 iOS 原生 PDFKit 逐頁渲染成圖片，讓 PDF 可直接使用漫畫閱讀器
+// 透過 iOS PDFKit 或 Android PdfRenderer 逐頁渲染成圖片，讓 PDF 可直接使用漫畫閱讀器
 //（上下捲動／滑動／3D 仿真翻頁／iPad 雙頁並排／漫畫即時翻譯）。
 
 import 'dart:ui' as ui;
@@ -26,7 +26,7 @@ class PdfModeStore {
   }
 }
 
-/// 呼叫原生 PDFKit 取得頁數與渲染單頁影像
+/// 呼叫平台原生 PDF 引擎取得頁數與渲染單頁影像
 class PdfRenderService {
   static const _channel = MethodChannel('yueduo/pdf_render');
 

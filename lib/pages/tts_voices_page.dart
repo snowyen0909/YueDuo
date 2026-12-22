@@ -296,7 +296,7 @@ class _TtsVoicesPageState extends State<TtsVoicesPage> {
                 groupValue: current,
                 onChanged: (v) => store.set('ttsVoice', ''),
                 title: const Text('系統語音'),
-                subtitle: const Text('iPhone 內建聲音'),
+                subtitle: const Text('裝置內建聲音'),
               ),
               if (current.startsWith('edge:'))
                 RadioListTile<String>(

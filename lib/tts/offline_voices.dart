@@ -10,6 +10,7 @@ import 'dart:isolate';
 
 import 'package:archive/archive_io.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:sherpa_onnx/sherpa_onnx.dart' as sherpa;
@@ -82,7 +83,7 @@ OfflineVoice detectVoice(String root, {String? id, String? name}) {
       .whereType<File>()
       .where((f) => f.uri.pathSegments.last == 'tokens.txt')
       .toList()
-    ..sort((a, b) => a.path.split('/').length - b.path.split('/').length);
+    ..sort((a, b) => a.uri.pathSegments.length - b.uri.pathSegments.length);
   if (candidates.isEmpty) throw Exception('找不到 tokens.txt，這不是 Sherpa-ONNX 的語音模型');
   final dir = candidates.first.parent;
   final all = dir.listSync().whereType<File>().toList();
@@ -135,8 +136,9 @@ OfflineVoice detectVoice(String root, {String? id, String? name}) {
   if (fsts.isNotEmpty) files['ruleFsts'] = fsts.join(',');
   if (fars.isNotEmpty) files['ruleFars'] = fars.join(',');
   // 存相對路徑，App 更新後資料夾位置變了也能用
-  final rel = files.map((k, v) => MapEntry(k, v.split(',').map((p) => p.substring(root.length + 1)).join(',')));
-  final base = root.split('/').last;
+  final rel = files.map((k, v) => MapEntry(k, v.split(',')
+      .map((p) => p.substring(root.length + 1).replaceAll(Platform.pathSeparator, '/')).join(',')));
+  final base = Directory(root).uri.pathSegments.lastWhere((part) => part.isNotEmpty);
   return OfflineVoice(id: id ?? base, name: name ?? dir.uri.pathSegments.where((s) => s.isNotEmpty).last, kind: kind, dir: root, files: rel);
 }
 
@@ -185,6 +187,13 @@ class SherpaWorker {
       }();
 
   Future<Map> _call(Map msg) async {
+    if (Platform.isAndroid) {
+      // 原生序列佇列使用靜態連結的 Sherpa，與漫畫 OCR 的 ONNX Runtime 隔離。
+      const channel = MethodChannel('yueduo/offline_tts');
+      final result = await channel.invokeMapMethod<String, dynamic>(msg['op'] as String, msg);
+      if (result == null) throw Exception('無法取得離線語音結果');
+      return result;
+    }
     await _start();
     final id = _next++;
     final c = Completer<Map>();
@@ -208,7 +217,8 @@ class SherpaWorker {
   /// 合成，回傳 (樣本, 取樣率)
   Future<(Float32List, int)> generate(String text, {int sid = 0, double speed = 1.0}) async {
     final r = await _call({'op': 'gen', 'text': text, 'sid': sid, 'speed': speed});
-    final samples = (r['samples'] as TransferableTypedData).materialize().asFloat32List();
+    final data = r['samples'];
+    final samples = data is Float32List ? data : (data as TransferableTypedData).materialize().asFloat32List();
     return (samples, r['sampleRate'] as int);
   }
 

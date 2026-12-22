@@ -1,0 +1,44 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+      - name: Install Android SDK components
+        run: sdkmanager "platforms;android-37.0" "platforms;android-36" "platforms;android-35" "platforms;android-34" "build-tools;37.0.0" "build-tools;36.0.0" "ndk;28.2.13676358"
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.3'
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - name: Test reader and imports
+        run: |
+          flutter test --reporter=expanded test/widget_test.dart test/reader_test.dart \
+            test/local_book_test.dart test/ebook_formats_test.dart test/aidoku_deeplink_test.dart \
+            test/audio_proxy_test.dart test/manga_translator_test.dart test/beta8_features_test.dart \
+            test/offline_tts_test.dart test/replace_rules_test.dart test/android_controls_test.dart
+      - name: Build ARM64 test APK
+        run: flutter build apk --release --split-per-abi --target-platform android-arm64 --dart-define=BUILD_NUMBER=${{ github.run_number }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: yueduo-android-arm64
+          path: build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+          if-no-files-found: error
+          retention-days: 14

@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -145,7 +147,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 () => Navigator.push(context, MaterialPageRoute(builder: (_) => const NavTabsPage()))),
           ]),
           _group([
-            _row(Icons.cloud_outlined, '備份與 iCloud 同步', store.getB('autoBackup') ? '自動備份' : '', () => _sub('備份與同步', _backup)),
+            _row(Icons.cloud_outlined, Platform.isIOS ? '備份與 iCloud 同步' : '備份與同步', store.getB('autoBackup') ? '自動備份' : '', () => _sub('備份與同步', _backup)),
             _row(Icons.info_outline, '關於・日誌', 'v$appVersion', () => _sub('關於・日誌', _about)),
           ]),
           if (_hidden.isNotEmpty) ...[
@@ -522,17 +524,17 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   List<Widget> _backup(BuildContext context) => [
-          const SectionTitle('iCloud 雲碟／檔案'),
+          SectionTitle(Platform.isIOS ? 'iCloud 雲碟／檔案' : '備份檔案'),
           GroupCard(children: [
             ListTile(
               leading: const Icon(Icons.cloud_upload_outlined),
-              title: Text(tr('完整備份到 iCloud 雲碟')),
+              title: Text(tr(Platform.isIOS ? '完整備份到 iCloud 雲碟' : '匯出完整備份')),
               subtitle: Text(tr('ZIP 壓縮封裝：含書源、書架、登入資訊、Cookie、設定與已替換章節，請勿公開分享')),
               onTap: _busy ? null : () => _fileJob(() async => await Backup.saveToFiles() ? '已儲存備份' : null),
             ),
             ListTile(
               leading: const Icon(Icons.cloud_download_outlined),
-              title: Text(tr('從 iCloud 雲碟還原')),
+              title: Text(tr(Platform.isIOS ? '從 iCloud 雲碟還原' : '從檔案還原')),
               subtitle: Text(tr('選擇 .zip 或舊版 .json 備份檔，與目前資料合併')),
               onTap: _busy
                   ? null
@@ -544,13 +546,26 @@ class _SettingsPageState extends State<SettingsPage> {
             SwitchListTile(
               secondary: const Icon(Icons.save_outlined),
               title: Text(tr('自動備份')),
-              subtitle: Text(tr('完整備份至 檔案 App →「我的 iPhone」→「$appName」')),
+              subtitle: Text(tr(Platform.isIOS
+                  ? '完整備份至 檔案 App →「我的 iPhone」→「$appName」'
+                  : '儲存在 App 內，解除安裝前請先匯出備份')),
               value: store.getB('autoBackup'),
               onChanged: (v) async {
                 await store.set('autoBackup', v);
                 if (v) await Backup.writeAuto();
               },
             ),
+            if (Platform.isAndroid)
+              ListTile(
+                leading: const Icon(Icons.restore),
+                title: Text(tr('還原上次自動備份')),
+                onTap: _busy ? null : () => _fileJob(() async {
+                  final file = await Backup.autoFile();
+                  if (!await file.exists()) return '尚無自動備份';
+                  final (s, b) = await Backup.restoreBytes(await file.readAsBytes());
+                  return '還原 $s 個書源、$b 本書';
+                }),
+              ),
           ]),
           const SectionTitle('WebDAV 同步'),
           GroupCard(children: [

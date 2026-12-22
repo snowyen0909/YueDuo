@@ -60,12 +60,14 @@ void main() {
     expect(find.text('外觀與配色'), findsOneWidget);
     expect(find.text('字體設定'), findsOneWidget);
     expect(find.text('介面語言'), findsOneWidget);
-    // 捲動一下避開底部浮動導覽列再點「備份與 iCloud 同步」
+    // 捲動一下避開底部浮動導覽列再點備份
     await tester.drag(find.byType(ListView).first, const Offset(0, -320));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('備份與 iCloud 同步'));
+    await tester.tap(find.text('備份與同步'));
     await tester.pumpAndSettle();
     expect(find.text('WebDAV 同步'), findsOneWidget);
+    expect(find.text('匯出完整備份'), findsOneWidget);
+    expect(find.text('從檔案還原'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

@@ -5,9 +5,11 @@
 // 關掉後交回給下面那頁（例如從小說閱讀器切到漫畫、或漫畫換成小說時不會互相關掉）。
 
 import 'dart:async';
+import 'dart:io';
 
 import 'package:volume_controller/volume_controller.dart';
 
+import '../services/android_controls.dart';
 import '../services/debug_log.dart';
 import '../store.dart';
 
@@ -32,6 +34,11 @@ class VolumeKeyPager {
   Future<void> start() {
     if (!enabled || _active.contains(this)) return Future.value();
     _active.add(this);
+    if (Platform.isAndroid) {
+      return AndroidControls.volumeKeys((dir) {
+        if (_active.isNotEmpty && enabled) _active.last.onTurn(dir);
+      });
+    }
     return _busy = _busy.then((_) async {
         if (_sub != null || _active.isEmpty) return;
         final vc = VolumeController.instance;
@@ -65,6 +72,7 @@ class VolumeKeyPager {
   Future<void> stop({bool restore = true}) {
     // 不是開著的（或還有別頁在用）就馬上回傳，不要等系統音量
     if (!_active.remove(this) || _active.isNotEmpty) return Future.value();
+    if (Platform.isAndroid) return AndroidControls.volumeKeys(null);
     return _busy = _busy.then((_) async {
         if (_active.isNotEmpty) return;
         final s = _sub;

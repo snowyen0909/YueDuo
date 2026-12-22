@@ -7,9 +7,9 @@ pubspec.lock
 *.iml
 .idea/
 .vscode/
-# 平台資料夾由 flutter create 產生，不必提交（要客製時再提交）
+# Android 包含原生功能，其他平台由 flutter create 產生
 ios/
-android/
+/outputs/
 windows/
 macos/
 linux/

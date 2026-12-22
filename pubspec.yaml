@@ -50,6 +50,12 @@ dev_dependencies:
   plugin_platform_interface: ^2.1.8
   video_player_platform_interface: ^6.9.0
 
+# 本機翻譯只載入 GGUF，省去 Android 不使用的 LiteRT-LM 函式庫。
+hooks:
+  user_defines:
+    llamadart:
+      llamadart_native_runtimes: [llama_cpp]
+
 flutter:
   uses-material-design: true
   shaders:

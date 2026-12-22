@@ -23,6 +23,7 @@ class Notifier {
     try {
       await _plugin.initialize(
         settings: const InitializationSettings(
+          android: AndroidInitializationSettings('ic_notification'),
           iOS: DarwinInitializationSettings(
             requestAlertPermission: false,
             requestBadgePermission: false,
@@ -41,6 +42,9 @@ class Notifier {
     if (_asked) return;
     _asked = true;
     try {
+      await _plugin
+          .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
+          ?.requestNotificationsPermission();
       await _plugin
           .resolvePlatformSpecificImplementation<IOSFlutterLocalNotificationsPlugin>()
           ?.requestPermissions(alert: true, sound: true);
@@ -63,6 +67,7 @@ class Notifier {
         title: title,
         body: body,
         notificationDetails: const NotificationDetails(
+          android: AndroidNotificationDetails('downloads', '下載通知'),
           iOS: DarwinNotificationDetails(presentAlert: true, presentSound: true, presentBanner: true, presentList: true),
         ),
       );

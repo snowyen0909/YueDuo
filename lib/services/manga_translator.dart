@@ -303,7 +303,9 @@ abstract final class TranslationProviderStore {
 class MangaTranslateConfig {
   static AppStore get _s => AppStore.instance;
 
-  /// 辨識模式：'vision'（iOS 系統 Vision 離線 OCR，免下載）、'manga_ocr'（日漫離線 ONNX 模型包）、'vlm'（視覺模型看圖直譯）
+  static String get nativeOcrName => Platform.isAndroid ? 'ML Kit' : 'iOS Vision';
+
+  /// 沿用備份中的 vision 值，Android 改用內建 ML Kit。
   static String get ocrEngine {
     final v = _s.getS('mangaOcrEngine');
     if (v == 'vlm' || v == 'manga_ocr') return v;
@@ -397,7 +399,7 @@ class MangaTranslateConfig {
 
   static String summaryLabel() {
     if (ocrEngine == 'vlm') return 'VLM 看圖';
-    final o = ocrEngine == 'manga_ocr' ? '日漫離線 OCR' : 'iOS Vision OCR';
+    final o = ocrEngine == 'manga_ocr' ? '日漫離線 OCR' : '$nativeOcrName OCR';
     final t = switch (translatorEngine) {
       'local_llm' => '本機模型',
       'llm' => TranslationProviderStore.active.kind == 'openai' ? TranslationProviderStore.active.name : '自訂 AI',
@@ -1161,7 +1163,7 @@ class MangaTranslationService extends ChangeNotifier {
           ),
       ];
     } on MissingPluginException {
-      throw Exception('此裝置不支援 iOS 系統離線 OCR，請在「漫畫翻譯設定」改用視覺模型（VLM）');
+      throw Exception('此裝置不支援內建離線 OCR，請在「漫畫翻譯設定」改用視覺模型（VLM）');
     }
   }
 

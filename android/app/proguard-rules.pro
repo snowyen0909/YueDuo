@@ -1,0 +1,3 @@
+-keep class ai.onnxruntime.** { *; }
+-keep class com.k2fsa.sherpa.onnx.** { *; }
+-keep class com.dexterous.flutterlocalnotifications.** { *; }

@@ -2,11 +2,13 @@
 // 閱讀頁只負責顯示高亮與跟著翻頁。
 
 import 'dart:async';
+import 'dart:io';
 
 import 'package:audio_session/audio_session.dart';
 import 'package:flutter/foundation.dart';
 
 import '../models/book.dart';
+import '../services/android_controls.dart';
 import '../services/chapter_loader.dart';
 import '../services/debug_log.dart';
 import '../services/para_comments.dart';
@@ -104,6 +106,7 @@ class ReadAloud extends ChangeNotifier {
   Future<void> pause() async {
     if (!active || paused) return;
     paused = true;
+    await AndroidControls.playback(this, null);
     await _tts?.stop();
     await _keeper?.stop();
     ReadingStats.instance.setPlaying(false);
@@ -133,6 +136,7 @@ class ReadAloud extends ChangeNotifier {
     _prefetchedChapter = null;
     loading = false;
     cancelSleep(notify: false);
+    await AndroidControls.playback(this, null);
     await _tts?.stop();
     await _keeper?.stop();
     ReadingStats.instance.setPlaying(false);
@@ -246,6 +250,9 @@ class ReadAloud extends ChangeNotifier {
   }
 
   Future<void> _activate() async {
+    if (Platform.isAndroid && active && !paused) {
+      await AndroidControls.playback(this, pause);
+    }
     try {
       final s = await AudioSession.instance;
       final mix = AppStore.instance.getB('ttsMixWithOthers');
@@ -270,6 +277,7 @@ class ReadAloud extends ChangeNotifier {
     } catch (e) {
       DebugLog.add('session', '啟用失敗：$e');
     }
+    if (Platform.isAndroid) return;
     // 換了建立方式（測試會替換）就重建
     if (_keeper == null || _keeperFactory != BackgroundAudioKeeper.create) {
       _keeper?.dispose();

@@ -869,7 +869,7 @@ class _MangaPageState extends State<MangaPage> with WidgetsBindingObserver {
                       icon: const Icon(Icons.picture_as_pdf_outlined),
                       onPressed: () async {
                         await PdfModeStore.setMangaMode(book.bookUrl, false);
-                        book.durChapterPos = 0;
+                        if (!Platform.isAndroid) book.durChapterPos = 0;
                         if (!context.mounted) return;
                         Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => PdfPage(book: book)));
                       },

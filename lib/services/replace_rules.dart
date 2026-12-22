@@ -9,6 +9,13 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/book.dart';
 
 class ReplaceRule {
+  // 匯入多條沒有 id 的規則時，系統時鐘可能連續回傳同一個值。
+  static int _lastId = 0;
+  static int _nextId() {
+    final now = DateTime.now().microsecondsSinceEpoch;
+    return _lastId = now > _lastId ? now : _lastId + 1;
+  }
+
   int id;
   String name;
   String group;
@@ -35,7 +42,7 @@ class ReplaceRule {
     this.isEnabled = true,
     this.isRegex = false,
     this.order = 0,
-  }) : id = id ?? DateTime.now().microsecondsSinceEpoch;
+  }) : id = id ?? _nextId();
 
   factory ReplaceRule.fromJson(Map<String, dynamic> m) {
     bool b(Object? v, bool d) => v == null ? d : (v == true || v == 1 || v == 'true');

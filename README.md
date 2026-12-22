@@ -4,7 +4,7 @@
 
 ## 關於（About）
 
-**閱多（YueDuo）** 是一款以 Flutter 打造、面向 iOS 的開源多媒體閱讀器。相容 **Legado（開源閱讀）** 的書源、訂閱源、淨化規則與 TXT 目錄規則 JSON 格式，同時內建自研 WASM 直譯器，相容 **Aidoku** 新版 `.aix` 漫畫／小說書源；一站整合小說、漫畫（含即時翻譯與 PDF 漫畫模式）、有聲書、影視、RSS 訂閱與網頁閱讀模式。
+**閱多（YueDuo）** 是一款以 Flutter 打造、支援 iOS 與 Android 的開源多媒體閱讀器。相容 **Legado（開源閱讀）** 的書源、訂閱源、淨化規則與 TXT 目錄規則 JSON 格式，同時內建自研 WASM 直譯器，相容 **Aidoku** 新版 `.aix` 漫畫／小說書源。整合小說、漫畫（含即時翻譯與 PDF 漫畫模式）、有聲書、影視、RSS 訂閱與網頁閱讀模式。
 
 ---
 
@@ -27,17 +27,23 @@
 
 > 免費 Apple ID 簽署的 App 每 **7 天**需重新簽一次（覆蓋安裝資料會保留）；付費開發者帳號（US\$99/年）可簽一年。
 
-### 三、本地開發與測試（Windows／Android）
+### 三、Android 測試版
 
-1. 安裝 [Flutter SDK](https://docs.flutter.dev/get-started/install/windows) 與 Visual Studio（勾選「使用 C++ 的桌面開發」）。
-2. 在專案目錄執行：
+1. 適用於 Android 8.0 以上的 ARM64 裝置。在 GitHub Actions → **Build Android APK** 選擇成功的執行紀錄，下載 `yueduo-android-arm64`，解壓縮後開啟 `app-arm64-v8a-release.apk`。
+2. 測試版使用建置環境的除錯簽章。不同次 CI 建置的簽章可能不同，若無法覆蓋安裝，請先匯出備份並保留本機書籍原檔，再解除安裝。
+3. 從 iOS 搬移資料時，在「我的 → 備份與 iCloud 同步」匯出 ZIP，傳到 Android 後選「我的 → 備份與同步 → 從檔案還原」。本機書籍原檔與模型需另行匯入。備份含登入資訊與金鑰，請妥善保管。
+
+### 四、本地開發與測試
+
+Android 使用 Flutter 3.50.3、JDK 21 和 Android SDK。請保留已提交的 `android/` 原生程式碼。詳細設定與實機檢查項目見 [Android 開發說明](docs/ANDROID.md)。
 
    ```bash
-   flutter create --platforms=windows,android --project-name legado_flutter .
    flutter pub get
-   flutter test
-   flutter run -d windows
+   flutter test test/android_controls_test.dart test/widget_test.dart
+   flutter build apk --release --split-per-abi --target-platform android-arm64
    ```
+
+Windows 桌面版另需安裝 Visual Studio 的「使用 C++ 的桌面開發」，執行 `flutter create --platforms=windows --project-name legado_flutter .` 後用 `flutter run -d windows` 啟動。
 
 ---
 
@@ -58,17 +64,17 @@
 - **本機書籍**：TXT（相容 Legado TXT 目錄規則、自動偵測編碼與拆章）、EPUB、MOBI／AZW／AZW3（無 DRM）、UMD、PDF（支援文字模式與 **PDF 漫畫模式** 切換）。
 
 ### 小說朗讀（TTS）
-- **多種語音**：iPhone 系統語音、離線神經語音（Sherpa-ONNX）、微軟 Azure（自備金鑰）、微軟 Edge（免金鑰，非官方介面）。
+- **多種語音**：裝置系統語音、離線神經語音（Sherpa-ONNX）、微軟 Azure（自備金鑰）、微軟 Edge（免金鑰，非官方介面）。
 - **流暢聽書**：句子高亮跟隨翻頁、雙播放器預先載入下一句與下一章前兩句減少延遲、背景與鎖屏保活、定時關閉、語速／音量／音調調整。
 - **背景音樂混音**：可於朗讀頁或「朗讀聲音」開啟「與背景音樂同時播放」，邊放音樂邊聽書。
 
 ### 漫畫閱讀與即時翻譯（Legado 漫畫源＋Aidoku 新版 `.aix`＋PDF 漫畫模式）
 - **閱讀模式**：上下捲動、左右滑動、仿真翻頁（支援左→右與日漫右→左、iPad 橫放雙頁並排、音量鍵翻頁、點擊翻閱區），切換模式與重新開啟皆自動記住**第幾話第幾頁**，並支援單本漫畫一鍵固定專屬翻頁模式與方向。
 - **漫畫即時翻譯**：
-  - **文字辨識**：預設使用 **iOS 原生 Vision 離線 OCR**（免下載、快速穩定），亦支援自選下載本機日漫離線 ONNX OCR 模型包，或使用雲端 VLM 看圖直譯。
+  - **文字辨識**：預設使用 iOS Vision 或 Android ML Kit 離線 OCR，亦支援自選下載本機日漫離線 ONNX OCR 模型包，或使用雲端 VLM 看圖直譯。
   - **翻譯服務**：內建免費 Google 翻譯批次端點、可自選下載本機離線 GGUF 翻譯小模型，並支援管理多組 OpenAI 相容 AI 服務（一鍵切換、自動拉取模型清單 `/models`）。
   - **在地化品質**：內建漫畫在地化系統提示詞（支援自訂編輯）、單本專有名詞表（自動收錄 `names`）與跨頁上下文記憶，翻譯結果以輕量氣泡覆蓋呈現，可一鍵切換原文／譯文並預翻譯整話。
-- **PDF 漫畫模式**：本機 PDF 支援原生 `PDFKit` 逐頁渲染，直接沿用漫畫翻頁、縮放、頁碼記憶與即時翻譯。
+- **PDF 漫畫模式**：本機 PDF 使用 iOS `PDFKit` 或 Android `PdfRenderer` 逐頁渲染，直接沿用漫畫翻頁、縮放、頁碼記憶與即時翻譯。
 - **快捷操作與 Aidoku 相容**：閱讀頁上方直接支援加入／移出書架、離線下載、換源（支援 Legado 與 Aidoku 書源互通換源，換源清單顯示封面、書名與所屬書源）；支援新版 `.aix` 書源與清單（自動過濾不支援的 0.6 以前舊版書源）、帳號／OAuth／網頁登入、Cloudflare 真人驗證與打亂切片圖片重組。
 
 ### 有聲書與影視

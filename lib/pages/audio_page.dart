@@ -13,6 +13,7 @@ import '../engine/cookie_store.dart';
 import '../engine/js_engine.dart';
 import '../engine/web_book.dart';
 import '../models/book.dart';
+import '../services/android_controls.dart';
 import '../services/audio_proxy.dart';
 import '../services/book_cache.dart';
 import '../services/debug_log.dart';
@@ -101,6 +102,13 @@ class _AudioPageState extends State<AudioPage> with WidgetsBindingObserver {
   late int _ci = widget.index;
   String? _error;
   bool _loading = false;
+  bool _pauseRequested = false;
+
+  Future<void> _pauseFromNotification() async {
+    _pauseRequested = true;
+    await AndroidControls.playback(this, null);
+    await _player.pause();
+  }
   double _speed = 1.0;
   bool _readyForSave = false;
   int _lastSavedSec = -1;
@@ -166,6 +174,13 @@ class _AudioPageState extends State<AudioPage> with WidgetsBindingObserver {
       if (!playing) _saveProgress();
     }));
     _subs.add(_player.playerStateStream.listen((s) {
+      final finished = s.processingState == ProcessingState.completed;
+      // 換章載入時保留前景服務，避免鎖屏後無法重新啟動。
+      if (s.playing && !finished) {
+        AndroidControls.playback(this, _pauseFromNotification);
+      } else if (!_loading && (!finished || _ci + 1 >= _chapters.length)) {
+        AndroidControls.playback(this, null);
+      }
       if (s.processingState == ProcessingState.completed && _ci + 1 < _chapters.length) {
         ReadingStats.instance.chapter();
         _play(_ci + 1);
@@ -181,6 +196,7 @@ class _AudioPageState extends State<AudioPage> with WidgetsBindingObserver {
       }
     }));
     _subs.add(_player.playbackEventStream.listen((_) {}, onError: (Object e) {
+      AndroidControls.playback(this, null);
       _log('播放中錯誤：$e');
       if (mounted) setState(() => _error = friendlyAudioError(e));
     }));
@@ -209,6 +225,7 @@ class _AudioPageState extends State<AudioPage> with WidgetsBindingObserver {
     _proxy?.close().ignore();
     _proxy = null;
     _ipv4Client?.close();
+    AndroidControls.playback(this, null);
     _player.dispose();
     super.dispose();
   }
@@ -225,6 +242,7 @@ class _AudioPageState extends State<AudioPage> with WidgetsBindingObserver {
   http.Client get _v4Client => _ipv4Client ??= createIpv4Client();
 
   Future<void> _play(int i, {bool resume = false}) async {
+    _pauseRequested = false;
     if (!resume) _saveProgress();
     final resumeMs = resume ? book.durChapterPos : 0;
     _readyForSave = false;
@@ -399,13 +417,14 @@ class _AudioPageState extends State<AudioPage> with WidgetsBindingObserver {
       _readyForSave = true;
       _lastSavedSec = targetMs ~/ 1000;
       _saveProgress(posMs: targetMs);
-      _player.play();
+      if (!_pauseRequested) _player.play();
       // iOS AVPlayer 對沒有 Content-Length 的串流會回報總長 00:00 且無法拖曳進度條：
       // 代理本身已持續寫入快取，等下載完無縫切換本機檔即可顯示真實時長（不重複下載）
       if (!usedFile && session != null) {
         _upgradeStreamDuration(session, i);
       }
     } catch (e) {
+      if (mounted && _ci == i) AndroidControls.playback(this, null);
       _log('錯誤：$e');
       _error = friendlyAudioError(e);
     }

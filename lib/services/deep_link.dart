@@ -51,8 +51,12 @@ class DeepLinks {
         _last = s;
         _lastAt = DateTime.now();
         DebugLog.add('連結', s);
-        final ctx = nav.currentContext;
-        if (ctx != null && ctx.mounted) handle(ctx, uri);
+        // 冷啟動時 app_links 可能比 Navigator 更早送出第一個連結。
+        if (nav.currentContext == null) {
+          WidgetsBinding.instance.addPostFrameCallback((_) => handleFromWeb(s));
+        } else {
+          handleFromWeb(s);
+        }
       }, onError: (_) {});
     } catch (e) {
       DebugLog.add('連結', '無法監聽：$e');

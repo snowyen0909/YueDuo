@@ -864,10 +864,11 @@ class _ListItem extends StatelessWidget {
 /// 從檔案 App 選 TXT / EPUB 匯入書架
 Future<void> importLocalBooks(BuildContext context) async {
   final res = await FilePicker.pickFiles(
-    type: FileType.custom,
-    allowedExtensions: localBookExtensions,
+    // Android 文件提供者可能沒有 AZW3、UMD 等格式的 MIME 對應。
+    type: Platform.isAndroid ? FileType.any : FileType.custom,
+    allowedExtensions: Platform.isAndroid ? null : localBookExtensions,
     allowMultiple: true,
-    withData: true,
+    withData: !Platform.isAndroid,
   );
   if (res == null || res.files.isEmpty || !context.mounted) return;
   showDialog(
@@ -878,6 +879,9 @@ Future<void> importLocalBooks(BuildContext context) async {
   final ok = <String>[], failed = <String>[];
   for (final f in res.files) {
     try {
+      if (!localBookExtensions.contains(f.extension?.toLowerCase())) {
+        throw Exception('不支援此書籍格式');
+      }
       final bytes = f.bytes ?? (f.path != null ? await File(f.path!).readAsBytes() : null);
       if (bytes == null) throw Exception('讀不到檔案');
       final book = await LocalBook.import(f.name, bytes);

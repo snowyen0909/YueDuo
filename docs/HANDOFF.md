@@ -1,4 +1,4 @@
-# 交接文件：閱多（YueDuo）iOS 移植專案
+# 交接文件：閱多（YueDuo）iOS 與 Android
 
 > 給接手這個專案的人或 AI（Claude、Gemini Antigravity…）。先讀完「一、二、三」再動手。
 > 最後更新：2026-12-21，正式版本 **v1.1.2（build 81）**。
@@ -6,6 +6,8 @@
 ---
 
 ## 一、專案現況總覽
+
+- Android 測試版使用 `com.snowyen0909.yueduo`，詳見 [Android 開發與驗收](ANDROID.md)。`android/` 包含 PDF、ML Kit、音量鍵與前景播放服務，請保留。Android 工作流程只輸出 ARM64 測試 APK，正式版簽章需另外設定。
 
 - **正式名稱**：**閱多（YueDuo）**（iOS 桌面名稱 `閱多`，URL Scheme 支援 `yueduo://`、`yuedu://`、`legado://`、`aidoku://`）。
 - **相容識別（切勿改動，確保覆蓋安裝資料不遺失）**：

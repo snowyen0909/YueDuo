@@ -69,6 +69,7 @@ class SystemSpeaker extends ReaderSpeaker {
 
   @override
   Future<void> applyAudioSession() async {
+    if (!Platform.isIOS) return;
     try {
       final mix = AppStore.instance.getB('ttsMixWithOthers');
       await _tts.setIosAudioCategory(
@@ -89,10 +90,15 @@ class SystemSpeaker extends ReaderSpeaker {
     if (_ready) return;
     _ready = true;
     try {
-      await _tts.setSharedInstance(true);
-      // flutter_tts 預設每唸完一句就把音訊工作階段關掉；在背景時一關掉 iOS 就會暫停 App，之後也開不回來
-      await _tts.autoStopSharedSession(false);
-      await applyAudioSession();
+      if (Platform.isIOS) {
+        await _tts.setSharedInstance(true);
+        // 避免 iOS 在句子之間關掉音訊工作階段。
+        await _tts.autoStopSharedSession(false);
+        await applyAudioSession();
+      } else if (Platform.isAndroid) {
+        // QUEUE_ADD 讓 prepare 預排的下一句不會打斷當前句。
+        await _tts.setQueueMode(1);
+      }
       await _tts.setLanguage('zh-TW');
       await _tts.setSpeechRate(AppStore.instance.getD('ttsRate'));
       await _tts.setPitch(AppStore.instance.getD('ttsPitch'));
