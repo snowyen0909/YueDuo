@@ -1,0 +1,66 @@
+name: Build Swift 試驗版
+
+# Swift 試驗版：只在 swift-prototype 分支跑，不影響 main 的正式版
+on:
+  push:
+    branches: [swift-prototype]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  core:
+    name: 核心測試
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select latest Xcode
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | grep -v -i beta | sort -V | tail -1)"
+          swift --version
+      - name: swift test
+        working-directory: swift
+        run: |
+          set -o pipefail
+          swift test 2>&1 | tee /tmp/test.log | grep -E "error:|warning: unre|Test Case.*(passed|failed)|Executed|LAYOUT_MS|Compiling|fatal" || (tail -60 /tmp/test.log; exit 1)
+
+  app:
+    name: 打包 IPA
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select latest Xcode
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | grep -v -i beta | sort -V | tail -1)"
+          xcodebuild -version
+      - name: Generate project
+        working-directory: swift
+        run: |
+          which xcodegen || brew install xcodegen
+          mkdir -p Assets.xcassets
+          cp -R ../ios_assets/AppIcon.appiconset Assets.xcassets/
+          echo '{"info":{"author":"xcode","version":1}}' > Assets.xcassets/Contents.json
+          xcodegen generate
+      - name: Build
+        working-directory: swift
+        run: |
+          set -o pipefail
+          xcodebuild -project YueduoSwift.xcodeproj -scheme YueduoSwift -configuration Release -sdk iphoneos \
+            -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            CURRENT_PROJECT_VERSION=${{ github.run_number }} build > /tmp/build.log 2>&1 \
+            || (grep -E "error:|Undefined|fatal" /tmp/build.log | sort -u | head -60; tail -15 /tmp/build.log; exit 1)
+      - name: Package IPA
+        working-directory: swift
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/YueduoSwift.app Payload/
+          zip -qr yueduo-swift.ipa Payload
+          ls -la yueduo-swift.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: yueduo-swift-ipa
+          path: swift/yueduo-swift.ipa
+          retention-days: 14
