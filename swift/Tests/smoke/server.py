@@ -53,6 +53,33 @@ BACKUP = zipped({'backup.json': json.dumps({
 }, ensure_ascii=False)})
 
 
+# 漫畫：每頁不同底色，頁碼用左上角的方塊數表示；第 3 頁是長條圖
+def page(ch, i):
+    w, h = (400, 5000) if i == 3 else (400, 600)
+    n = ch * 10 + i
+    def f(x, y):
+        if y < 60 and x // 20 < 2 * n and x // 20 % 2 == 0 and 20 < y < 45: return (255, 255, 255)
+        return (60 + ch * 60 % 180, (i * 45) % 220, y * 255 // h)
+    return png(w, h, f)
+
+
+PAGES = {(c, i): page(c, i) for c in (0, 1, 2) for i in range(1, 6)}
+MANGA = [{
+    'bookSourceUrl': H + '/m', 'bookSourceName': '漫畫測試源', 'bookSourceType': 2, 'enabled': True, 'searchUrl': '/ml?k={{key}}',
+    'ruleSearch': {'bookList': '$[*]', 'name': '$.name', 'bookUrl': '/mt'}, 'ruleBookInfo': {},
+    'ruleToc': {'chapterList': '$[*]', 'chapterName': '$.t', 'chapterUrl': '$.u'}, 'ruleContent': {'content': 'class.p@html'},
+}]
+AIX = open(__import__('os').path.join(__import__('os').path.dirname(__file__), '../../../test/fixtures/aidoku/zh.baozimanhua-v7.aix'), 'rb').read()
+BAO = {
+    '/search': ''.join('<div class="comics-card"><a class="comics-card__poster" href="/comic/m%d"><amp-img src="%s/p/0/%d.png"></amp-img></a>'
+                       '<a class="comics-card__info" href="/comic/m%d"><div class="comics-card__title"><h3>漫畫 %d 號</h3></div></a></div>' % (i, H, i, i, i) for i in range(1, 6)),
+    '/comic': '<html><head><meta name="og:novel:book_name" content="測試漫畫"><meta name="og:novel:status" content="連載中"></head><body><div><div class="section-title">章節目錄</div>'
+              '<div class="pure-g" id="chapter-items">' + ''.join('<div><a class="comics-chapters__item" href="/user/page_direct?comic_id=m1&section_slot=0&chapter_slot=%d"><span>第%d話</span></a></div>' % (i, i + 1) for i in range(3))
+              + '</div></div></body></html>',
+    '/user/page_direct': ''.join('<amp-img class="comic-contain__item" data-src="%s/p/0/%d.png"></amp-img>' % (H, i) for i in range(1, 6)),
+}
+
+
 class S(BaseHTTPRequestHandler):
     def log_message(self, *a): print('REQ', self.path, flush=True)
 
@@ -60,7 +87,14 @@ class S(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         q = parse_qs(u.query)
         if u.path != '/source.json': time.sleep(0.3)
-        raw = {'/backup.zip': BACKUP, '/插圖測試.epub': EPUB}.get(unquote(u.path))
+        raw = {'/backup.zip': BACKUP, '/插圖測試.epub': EPUB, '/bao.aix': AIX}.get(unquote(u.path))
+        html = BAO.get('/comic' if u.path.startswith('/comic/') else u.path)
+        if u.path.startswith('/p/'):
+            _, _, c, i = u.path.split('/')
+            raw = PAGES[(int(c), int(i.split('.')[0]))]
+        elif html: raw = html.encode()
+        elif u.path == '/mc':
+            raw = ('<div class="p">' + ''.join('<img data-src="/p/%s/%d.png">' % (q['c'][0], i) for i in range(1, 6)) + '</div>').encode()
         if u.path == '/source.json': r = SOURCE
         elif raw: r = None
         elif u.path == '/kinds':
@@ -70,6 +104,10 @@ class S(BaseHTTPRequestHandler):
         elif u.path == '/list':
             p = int(q.get('page', ['1'])[0])
             r = {'data': [{'id': p * 100 + i, 'name': '測試小說 %d' % (p * 100 + i), 'author': '測試作者', 'intro': '這是自動產生的簡介，用來看清單排版。' * 2} for i in range(12)]}
+        elif u.path == '/manga.json': r = MANGA
+        elif u.path == '/ml': r = [{'name': '測試漫畫'}]
+        elif u.path == '/mt': r = [{'t': '第%d話' % (i + 1), 'u': '/mc?c=%d' % i} for i in range(3)]
+        elif u.path == '/api/bzmhq/amp_comic_list': r = {'items': [{'comic_id': 'a%d' % i, 'topic_img': 'a.jpg', 'name': '熱門漫畫 %d' % i} for i in range(12)], 'next': 'more'}
         elif u.path == '/toc': r = [{'t': '第%d章 測試章節' % i, 'i': i} for i in range(1, 60)]
         elif u.path == '/c':
             i = int(q['i'][0])
@@ -77,7 +115,7 @@ class S(BaseHTTPRequestHandler):
         else: r = {}
         b = raw or json.dumps(r, ensure_ascii=False).encode()
         self.send_response(200)
-        self.send_header('Content-Type', 'application/json; charset=utf-8')
+        self.send_header('Content-Type', 'text/html; charset=utf-8' if html or u.path == '/mc' else 'application/json; charset=utf-8')
         self.send_header('Content-Length', str(len(b)))
         self.end_headers()
         self.wfile.write(b)

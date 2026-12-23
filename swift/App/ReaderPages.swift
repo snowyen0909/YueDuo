@@ -264,7 +264,12 @@ struct ReaderScreen: View {
     .persistentSystemOverlays(model.menu ? .automatic : .hidden)
     .preferredColorScheme(model.theme.dark ? .dark : .light)
     .onDisappear { model.close() }
-    .sheet(isPresented: $toc) { TocView(model: model) }
+    .sheet(isPresented: $toc) {
+      ChapterList(chapters: model.chapters, current: model.current.chapter) {
+        model.jump($0)
+        model.menu = false
+      }
+    }
   }
 
   private var top: some View {
@@ -307,30 +312,5 @@ struct ReaderScreen: View {
     .font(.callout)
     .padding(18)
     .background(.regularMaterial, ignoresSafeAreaEdges: .bottom)
-  }
-}
-
-struct TocView: View {
-  @ObservedObject var model: ReaderModel
-  @Environment(\.dismiss) private var dismiss
-
-  var body: some View {
-    NavigationStack {
-      ScrollViewReader { p in
-        List(model.chapters, id: \.index) { c in
-          Button {
-            model.jump(c.index)
-            model.menu = false
-            dismiss()
-          } label: {
-            Text(c.title).lineLimit(1).foregroundStyle(c.index == model.current.chapter ? Color.accentColor : Color.primary)
-          }.id(c.index)
-        }
-        .listStyle(.plain)
-        .onAppear { p.scrollTo(model.current.chapter, anchor: .center) }
-      }
-      .navigationTitle("目錄").navigationBarTitleDisplayMode(.inline)
-      .toolbar { Button("關閉") { dismiss() } }
-    }
   }
 }

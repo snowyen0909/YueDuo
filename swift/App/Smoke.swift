@@ -28,10 +28,16 @@
           ExploreView()
         } else if mode == "shelf" || mode == "list" {
           ShelfView()
+        } else if mode == "sources" {
+          SourcesView()
+        } else if mode == "aidoku" {
+          ExploreView()
+        } else if mode == "aidokuset", let s = app.aidoku.first {
+          NavigationStack { AidokuSettingsView(source: s) }
         } else if mode == "backup" {
           BackupView()
         } else if let target {
-          ReaderScreen(target: target)
+          BookScreen(target: target)
         } else if let detail {
           NavigationStack { DetailView(book: detail) }
         } else {
@@ -67,6 +73,43 @@
             Smoke.note("EXPORT \(try Backup.read(d).json["bookmarks"] != nil)")
           }
           await sleep(3)
+          Smoke.report()
+          return Smoke.note("DONE \(mode)")
+        }
+        if mode.hasPrefix("aidoku") || mode == "sources" {
+          let s = try Aidoku.install(try Data(contentsOf: try await file("bao.aix")))
+          AidokuSettings(s.id).set("url", "http://127.0.0.1:8765")
+          app.aidoku = Aidoku.installed
+          UserDefaults.standard.set(s.origin, forKey: "exploreSource")
+          if mode == "aidokuread" {
+            let (l, _) = try await Aidoku.search(s, "漫畫")
+            Smoke.note("AIDOKU 搜尋 \(l.map(\.name))")
+            app.addBook(l[0])
+            Backup.set("mangaMode", "ltr")
+            target = ReaderTarget(book: l[0])
+            await sleep(5)
+            NotificationCenter.default.post(name: Smoke.turn, object: true)
+            await sleep(2)
+            Smoke.note("AIDOKU 章 \(app.books[0].durChapterIndex) 頁 \(app.books[0].durChapterPos) 共 \(app.books[0].totalChapters)")
+          } else { await sleep(6) }
+          Smoke.report()
+          return Smoke.note("DONE \(mode)")
+        }
+        if mode.hasPrefix("manga") {
+          app.importSources(String(decoding: try await HTTP.data("http://127.0.0.1:8765/manga.json").0, as: UTF8.self))
+          guard let s = app.sources.first(where: { $0.type == 2 }), let b = try await WebBook(s, on: .reader).search("漫").first else { return Smoke.note("FAIL 漫畫源") }
+          app.books = []
+          app.addBook(b)
+          Backup.set("mangaMode", mode == "manga" ? "scroll" : "curl_rtl")
+          target = ReaderTarget(book: b)
+          await sleep(4)
+          for i in 0..<12 {
+            NotificationCenter.default.post(name: Smoke.turn, object: true)
+            await sleep(1.1)
+            let k = app.books[0]
+            Smoke.note("MANGA \(i) 話 \(k.durChapterIndex) 頁 \(k.durChapterPos)")
+          }
+          if app.books[0].durChapterIndex == 0 { Smoke.note("FAIL 漫畫沒有接到下一話") }
           Smoke.report()
           return Smoke.note("DONE \(mode)")
         }

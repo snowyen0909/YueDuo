@@ -160,7 +160,7 @@ struct BookGrid: View {
         }
       }
     }
-    .fullScreenCover(item: $reading) { ReaderScreen(target: $0) }
+    .fullScreenCover(item: $reading) { BookScreen(target: $0) }
     .alert("新資料夾", isPresented: Binding(get: { newFolderFor != nil }, set: { if !$0 { newFolderFor = nil } })) {
       TextField("名稱", text: $folderName)
       Button("建立") { if let b = newFolderFor, !folderName.trimmed.isEmpty { app.move([b.id], to: folderName.trimmed) } }
@@ -176,7 +176,7 @@ struct BookGrid: View {
   }
 
   private func open(_ b: Book) {
-    if b.origin.hasPrefix("aidoku:") || b.shelfKind == .pdf || (b.isLocal && !b.bookUrl.lowercased().hasSuffix(".epub")) {
+    if b.type == 1 || b.type == 4 || b.shelfKind == .pdf || (b.isLocal && !b.bookUrl.lowercased().hasSuffix(".epub")) {
       return app.show("這種內容試驗版還不能開")
     }
     if ChapterStore.missingFile(b) {

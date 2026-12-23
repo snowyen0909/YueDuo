@@ -16,10 +16,32 @@ struct ExploreView: View {
   @State private var loadedFor: String?
 
   private var list: [BookSource] { app.sources.filter { !$0.exploreUrl.trimmed.isEmpty } }
-  private var source: BookSource? { list.first { $0.url == sourceUrl } ?? list.first }
+  private var aidoku: AidokuSource? {
+    let l = app.aidoku.filter(\.enabled)
+    return l.first { $0.origin == sourceUrl } ?? (list.isEmpty ? l.first : nil)
+  }
+  private var source: BookSource? { aidoku == nil ? list.first { $0.url == sourceUrl } ?? list.first : nil }
 
   var body: some View {
     NavigationStack {
+      Group { if let aidoku { AidokuExplore(source: aidoku).id(aidoku.id) } else { legado } }
+      .navigationTitle(aidoku?.name ?? source?.name ?? "發現").navigationBarTitleDisplayMode(.inline)
+      .navigationDestination(for: Book.self) { DetailView(book: $0) }
+      .navigationDestination(for: AidokuPlace.self) { AidokuPlaceView(place: $0) }
+      .toolbar {
+        ToolbarItem(placement: .navigationBarTrailing) {
+          Menu {
+            Picker("書源", selection: Binding(get: { aidoku?.origin ?? source?.url ?? "" }, set: { sourceUrl = $0 })) {
+              ForEach(app.aidoku.filter(\.enabled)) { Text($0.name).tag($0.origin) }
+              ForEach(list) { Text($0.name).tag($0.url) }
+            }
+          } label: { Image(systemName: "chevron.up.chevron.down") }
+        }
+      }
+    }
+  }
+
+  private var legado: some View {
       List {
         if loadingKinds { HStack { ProgressView(); Text("載入分類…").foregroundStyle(.secondary) }.listRowSeparator(.hidden) }
         if !kinds.isEmpty { kindGrid.listRowSeparator(.hidden) }
@@ -33,22 +55,14 @@ struct ExploreView: View {
       }
       .listStyle(.plain)
       .refreshable { await loadKinds(refresh: true) }
-      .navigationTitle(source?.name ?? "發現").navigationBarTitleDisplayMode(.inline)
-      .navigationDestination(for: Book.self) { DetailView(book: $0) }
       .toolbar {
         ToolbarItem(placement: .navigationBarLeading) {
           if source?.loginUrl.isEmpty == false { Button { showLogin = true } label: { Image(systemName: "person.crop.circle") } }
-        }
-        ToolbarItem(placement: .navigationBarTrailing) {
-          Menu {
-            Picker("書源", selection: Binding(get: { source?.url ?? "" }, set: { sourceUrl = $0 })) { ForEach(list) { Text($0.name).tag($0.url) } }
-          } label: { Image(systemName: "chevron.up.chevron.down") }
         }
       }
       .task(id: source?.url) { if loadedFor != source?.url || kinds.isEmpty { await loadKinds(refresh: false) } }
       .onChange(of: app.exploreRefresh) { _ in Task { await loadKinds(refresh: true) } }
       .sheet(isPresented: $showLogin) { if let source { LoginView(source: source) } }
-    }
   }
 
   private var kindGrid: some View {
@@ -252,10 +266,36 @@ struct SourcesView: View {
   @State private var asking = false
   @State private var url = ""
   @State private var login: BookSource?
+  @State private var setting: AidokuSource?
 
   var body: some View {
     NavigationStack {
       List {
+        ForEach(Aidoku.repos, id: \.self) { u in
+          NavigationLink { AidokuRepoView(url: u) } label: {
+            VStack(alignment: .leading) {
+              Text("Aidoku 清單").lineLimit(1)
+              Text(u).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+          }
+        }
+        .onDelete { i in
+          Aidoku.repos.remove(atOffsets: i)
+          app.objectWillChange.send()
+        }
+        ForEach(app.aidoku) { s in
+          HStack(spacing: 12) {
+            if let i = UIImage(contentsOfFile: s.icon.path) { Image(uiImage: i).resizable().frame(width: 34, height: 34).clipShape(RoundedRectangle(cornerRadius: 8)) }
+            VStack(alignment: .leading) {
+              Text(s.name).lineLimit(1)
+              Text("Aidoku・v\(s.version)").font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button("設定") { setting = s }.buttonStyle(.bordered).font(.caption)
+            Toggle("", isOn: Binding(get: { s.enabled }, set: { v in app.setAidoku(s) { $0.enabled = v } })).labelsHidden()
+          }
+        }
+        .onDelete { i in for s in i.map({ app.aidoku[$0] }) { app.removeAidoku(s) } }
         ForEach(app.sources) { s in
           HStack {
             VStack(alignment: .leading) {
@@ -277,7 +317,7 @@ struct SourcesView: View {
           app.saveSources()
         }
       }
-      .overlay { if app.sources.isEmpty { Text("右上角匯入書源").foregroundStyle(.secondary) } }
+      .overlay { if app.sources.isEmpty, app.aidoku.isEmpty, Aidoku.repos.isEmpty { Text("右上角匯入書源").foregroundStyle(.secondary) } }
       .navigationTitle("書源")
       .toolbar {
         Menu {
@@ -290,19 +330,20 @@ struct SourcesView: View {
         guard case .success(let u) = r else { return }
         let ok = u.startAccessingSecurityScopedResource()
         defer { if ok { u.stopAccessingSecurityScopedResource() } }
-        if let d = try? Data(contentsOf: u) { app.importSources(String(decoding: d, as: UTF8.self)) } else { app.show("讀不到檔案") }
+        if let d = try? Data(contentsOf: u) { Task { await app.importAny(d) } } else { app.show("讀不到檔案") }
       }
       .alert("從網址匯入", isPresented: $asking) {
         TextField("https://…", text: $url)
         Button("匯入") {
           let u = url.trimmed
           Task {
-            do { app.importSources(Charset.decode(try await HTTP.data(u, headers: ["User-Agent": HTTP.userAgent]).0, nil)) } catch { app.show(error.localizedDescription) }
+            do { await app.importAny(try await HTTP.data(u, headers: ["User-Agent": HTTP.userAgent], timeout: 60).0, from: u) } catch { app.show(error.localizedDescription) }
           }
         }
         Button("取消", role: .cancel) {}
       }
       .sheet(item: $login) { LoginView(source: $0) }
+      .sheet(item: $setting) { s in NavigationStack { AidokuSettingsView(source: s) } }
     }
   }
 }

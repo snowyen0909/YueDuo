@@ -80,31 +80,31 @@ struct DetailView: View {
     }
     .navigationTitle(book.name).navigationBarTitleDisplayMode(.inline)
     .task { if chapters.isEmpty { await load() } }
-    .fullScreenCover(item: $reading) { ReaderScreen(target: $0) }
+    .fullScreenCover(item: $reading) { BookScreen(target: $0) }
   }
 
   private var inShelf: Bool { app.books.contains { $0.id == book.id } }
   private var current: Book { app.books.first { $0.id == book.id } ?? book }
 
   private func load() async {
-    guard let s = app.source(book.origin) else {
-      error = "找不到書源"
-      loading = false
-      return
-    }
     loading = true
     error = nil
     do {
-      let web = WebBook(s, on: .reader)
       let t0 = Date()
-      let (b, res) = try await web.info(book)
-      Perf.add("載入詳情", t0)
-      book = b
-      let t1 = Date()
-      let c = try await web.toc(b, preloaded: res)
-      Perf.add("載入目錄", t1)
+      if let s = app.source(book.origin) {
+        let web = WebBook(s, on: .reader)
+        let (b, res) = try await web.info(book)
+        Perf.add("載入詳情", t0)
+        book = b
+        let t1 = Date()
+        chapters = try await web.toc(b, preloaded: res)
+        Perf.add("載入目錄", t1)
+      } else {
+        (book, chapters) = try await BookLoader.update(book, nil, on: .reader)
+        Perf.add("載入詳情", t0)
+      }
+      let c = chapters
       if c.isEmpty { throw AppError("目錄是空的") }
-      chapters = c
       book.totalChapters = c.count
       let bk = book
       await Task.detached { ChapterStore.saveToc(bk, c) }.value
@@ -149,6 +149,7 @@ struct SearchView: View {
         Menu {
           Picker("書源", selection: $only) {
             Text("全部書源").tag("")
+            ForEach(app.aidoku) { Text($0.name).tag($0.origin) }
             ForEach(app.sources.filter { !$0.searchUrl.isEmpty }) { Text($0.name).tag($0.url) }
           }
         } label: { Image(systemName: only.isEmpty ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill") }
@@ -167,7 +168,16 @@ struct SearchView: View {
     let k = key.trimmed
     if k.isEmpty { return }
     task?.cancel()
-    let list = app.sources.filter { !$0.searchUrl.isEmpty && (only.isEmpty ? $0.enabled : $0.url == only) }
+    typealias Job = (name: String, run: () async throws -> [Book])
+    let all = only.isEmpty
+    let list: [Job] =
+      app.aidoku.filter { all ? $0.enabled : $0.origin == only }.map { s in
+        // 一次搜很多書源時，不要一直跳驗證網頁
+        (s.name, { try await AidokuRuntime.$quiet.withValue(all) { try await Aidoku.search(s, k).0 } })
+      }
+      + app.sources.filter { !$0.searchUrl.isEmpty && (all ? $0.enabled : $0.url == only) }.enumerated().map { i, s in
+        (s.name, { try await WebBook(s, on: ScriptWorker.search[i % ScriptWorker.search.count]).search(k) })
+      }
     if list.isEmpty { return app.show("先到「書源」匯入書源") }
     results = []
     failures = []
@@ -179,10 +189,10 @@ struct SearchView: View {
         var next = 0
         func add() {
           guard next < list.count else { return }
-          let s = list[next], w = ScriptWorker.search[next % ScriptWorker.search.count]
+          let s = list[next]
           next += 1
           g.addTask {
-            do { return (s.name, .success(try await WebBook(s, on: w).search(k))) } catch { return (s.name, .failure(error)) }
+            do { return (s.name, .success(try await s.run())) } catch { return (s.name, .failure(error)) }
           }
         }
         for _ in 0..<8 { add() }

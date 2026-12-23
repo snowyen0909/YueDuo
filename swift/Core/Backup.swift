@@ -3,7 +3,7 @@ import ZIPFoundation
 
 /// 與 Flutter 版相同的完整備份（.zip 內含 backup.json；也讀舊版 .json）。
 ///
-/// 試驗版還用不到的部分（設定、書籤、Aidoku、統計、替換章節…）原樣留在 base，匯出時一起寫回去。
+/// 試驗版還用不到的部分（設定、書籤、統計、替換章節…）原樣留在 base，匯出時一起寫回去。
 enum Backup {
   struct Content: @unchecked Sendable {
     var json: [String: Any]
@@ -64,6 +64,16 @@ enum Backup {
     withBase { b in if let d = try? JSONSerialization.data(withJSONObject: b) { try? d.write(to: baseURL, options: .atomic) } }
   }
 
+  /// 0.2.0 還不能用 Aidoku，當時還原的備份把書源留在 base，這裡補裝。回傳裝了幾個
+  static func installPendingAidoku() -> Int {
+    guard let a = withBase({ $0["aidoku"] as? [String: Any] }) else { return 0 }
+    let n = Aidoku.restore(a)
+    withBase { $0["aidoku"] = nil }
+    saveBase()
+    return n
+  }
+
+  static func value(_ k: String) -> Any? { withBase { ($0["settings"] as? [String: Any])?[k] } }
   static func setting(_ k: String) -> String { withBase { JSON.text(($0["settings"] as? [String: Any])?[k]) } }
   static func set(_ k: String, _ v: Any) {
     withBase { b in
@@ -82,10 +92,11 @@ enum Backup {
   // MARK: 還原與匯出
 
   /// 書源變數、登入資訊、Cookie、淨化規則與原樣保留的部分。書源和書架由 App 合併。
-  static func apply(_ c: Content) {
+  @discardableResult
+  static func apply(_ c: Content) -> Int {
     withBase { b in
       let old = b["settings"] as? [String: Any] ?? [:]
-      for (k, v) in c.json where k != "sources" { b[k] = v }
+      for (k, v) in c.json where k != "sources" && k != "aidoku" { b[k] = v }
       var s = c.json["settings"] as? [String: Any] ?? [:]
       // 備份裡沒有 WebDAV 帳號時，不要蓋掉這裡已經填好的
       for k in ["webdavUrl", "webdavUser", "webdavPass"] where JSON.text(s[k]).isEmpty { s[k] = old[k] }
@@ -100,6 +111,7 @@ enum Backup {
       try? d.write(to: u, options: .atomic)
     }
     ReplaceRules.reload()
+    return (c.json["aidoku"] as? [String: Any]).map(Aidoku.restore) ?? 0
   }
 
   static func merge(_ mine: [BookSource], _ theirs: [BookSource]) -> [BookSource] {
@@ -142,6 +154,7 @@ enum Backup {
     for k in ["data", "expire"] { kv[k] = (kv[k] as? [String: Any] ?? [:]).merging(mine[k] as? [String: Any] ?? [:]) { $1 } }
     c.json["kv"] = kv
     c.json["cookies"] = CookieStore.shared.export()
+    c.json["aidoku"] = Aidoku.backup()
     if c.json["settings"] == nil { c.json["settings"] = [String: Any]() }
     let root = filesDir.standardizedFileURL.path + "/"
     if let e = FileManager.default.enumerator(at: filesDir, includingPropertiesForKeys: [.isRegularFileKey]) {

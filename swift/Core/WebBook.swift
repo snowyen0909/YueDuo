@@ -208,7 +208,7 @@ struct WebBook: Sendable {
         let t = a.getString(cr)
         if t.isEmpty, let e = c.lastError { throw AppError(e) }
         let nr = r["nextContentUrl"] ?? ""
-        return (t.contains("<") ? HTMLText.format(t) : HTMLText.lines(t), nr.isEmpty ? "" : a.getString(nr, isUrl: true))
+        return (t.contains("<") ? HTMLText.format(t, images: res.url) : HTMLText.lines(t), nr.isEmpty ? "" : a.getString(nr, isUrl: true))
       }
       parts.append(t)
       if n.isEmpty || seen.contains(n) || n == nextUrl { break }
@@ -224,6 +224,51 @@ struct WebBook: Sendable {
       }
     }
     return out
+  }
+
+  /// 漫畫的一話：正文裡的 <img>，或一行一個網址
+  func images(_ ch: BookChapter, book: Book, nextUrl: String?) async throws -> [ImageRef] {
+    let r = source.rule("ruleContent")
+    let cr = r["content"] ?? "", nr = r["nextContentUrl"] ?? "", sr = (r["sourceRegex"] ?? "").trimmed
+    let isJs = RulePiece.split(cr) != nil
+    var base = source.headers
+    if ch.url.hasPrefix("http") { base["Referer"] = base["Referer"] ?? AnalyzedURL.splitOptions(ch.url)?.0 ?? ch.url }
+    let headers = base
+    var out: [ImageRef] = []
+    var seen: Set<String> = []
+    var url = ch.url
+    for _ in 0..<50 {
+      seen.insert(url)
+      let res = try await fetch(url, throwOnError: !isJs, sourceRegex: sr.isEmpty ? nil : sr)
+      let (l, n): ([ImageRef], String) = try await worker.run { w in
+        let a = rule(w, res, book, ch)
+        a.nextChapterUrl = nextUrl
+        let c = w.context(source)
+        c.lastError = nil
+        let t = a.getString(cr)
+        if t.isEmpty, let e = c.lastError { throw AppError(e) }
+        return (Self.images(t, res.url, headers), nr.isEmpty ? "" : a.getString(nr, isUrl: true))
+      }
+      out += l
+      if n.isEmpty || seen.contains(n) || n == nextUrl { break }
+      url = n
+    }
+    return out
+  }
+
+  static func images(_ t: String, _ base: String, _ headers: [String: String]) -> [ImageRef] {
+    let l: [String]
+    if t.contains("<img") {
+      l = HTMLText.images(t).map(\.1)
+    } else {
+      l = t.components(separatedBy: "\n").flatMap { x in x.matches(",\\s*\\{") ? [x] : x.components(separatedBy: ",") }
+    }
+    return l.map(\.trimmed).filter { !$0.isEmpty && !$0.hasPrefix("data:") }.map { s in
+      let (u, o) = AnalyzedURL.splitOptions(s) ?? (s, "")
+      let h = (JSON.lenient(o) as? [String: Any])?["headers"]
+      let m = (h as? [String: Any]) ?? (h as? String).flatMap { JSON.lenient($0) as? [String: Any] } ?? [:]
+      return ImageRef(url: URLText.absolute(base, u), headers: headers.merging(m.mapValues { JSON.text($0) }) { $1 })
+    }.filter { $0.url.hasPrefix("http") }
   }
 
   static func clean(_ s: String) -> String { s.replacing("\\s+") { _ in " " }.trimmed }

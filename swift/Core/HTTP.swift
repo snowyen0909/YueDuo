@@ -18,6 +18,8 @@ struct HostHooks: @unchecked Sendable {
   var refreshExplore: (_ source: String) -> Void = { _ in }
   var searchBook: (_ key: String) -> Void = { _ in }
   var inShelf: (_ bookUrl: String) -> Bool = { _ in false }
+  /// 開網頁讓使用者自己通過真人驗證；通過回傳 true
+  var solveChallenge: (_ url: String, _ userAgent: String) async -> Bool = { _, _ in false }
 }
 var host = HostHooks()
 
@@ -48,7 +50,7 @@ enum HTTP {
   }
   private static let noRedirect = NoRedirect()
 
-  static func data(_ url: String, method: String = "GET", body: String? = nil, bytes: Data? = nil, headers: [String: String] = [:]) async throws
+  static func data(_ url: String, method: String = "GET", body: String? = nil, bytes: Data? = nil, headers: [String: String] = [:], timeout: Double = 20) async throws
     -> (Data, Int, [String: String], String)
   {
     guard var u = URL(string: url) else { throw AppError("網址格式不對：\(url.prefix(120))") }
@@ -58,6 +60,7 @@ enum HTTP {
     for _ in 0..<10 {
       var r = URLRequest(url: u)
       r.httpMethod = m
+      r.timeoutInterval = timeout
       for (k, v) in headers where k.lowercased() != "cookie" { r.setValue(v, forHTTPHeaderField: k) }
       let cookie = CookieStore.merge(CookieStore.shared.get(u.absoluteString), explicit)
       if !cookie.isEmpty { r.setValue(cookie, forHTTPHeaderField: "Cookie") }

@@ -86,6 +86,8 @@ final class KvStore: @unchecked Sendable {
 
   private func save() { file.save { [state] in state.with { ["data": $0.data, "expire": $0.expire] } } }
 
+  func all(_ prefix: String) -> [String: String] { state.with { $0.data.filter { $0.key.hasPrefix(prefix) } } }
+
   func put(_ k: String, _ v: String?, seconds: Int = 0) {
     state.with { s in
       s.data[k] = v

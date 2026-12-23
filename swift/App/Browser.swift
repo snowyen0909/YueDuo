@@ -6,6 +6,12 @@ final class BrowserRequest: Identifiable {
   let url: String, title: String, html: String?
   private var done: ((String?) -> Void)?
   var waits: Bool { done != nil }
+  var userAgent = HTTP.userAgent
+  /// 真人驗證：過了就自動關
+  var challenge = false
+  /// 按完成時要讀的 localStorage
+  var localKeys: [String] = []
+  var local: [String: String] = [:]
   init(url: String, title: String, html: String?, done: ((String?) -> Void)?) {
     self.url = url
     self.title = title
@@ -16,6 +22,42 @@ final class BrowserRequest: Identifiable {
   func finish(_ s: String?) {
     done?(s)
     done = nil
+  }
+}
+
+extension BrowserRequest {
+  /// 網頁登入；回傳 localStorage，取消回傳 nil
+  @MainActor
+  static func login(_ url: String, _ title: String, _ keys: [String]) async -> [String: String]? {
+    var req: BrowserRequest?
+    let r = await withCheckedContinuation { c in
+      let r = BrowserRequest(url: url, title: title, html: nil) { c.resume(returning: $0) }
+      r.localKeys = keys
+      req = r
+      if !Overlay.present(BrowserView(request: r)) { r.finish(nil) }
+    }
+    return r == nil ? nil : req?.local ?? [:]
+  }
+}
+
+/// 同一個網站同時只開一個驗證頁，其他請求等它的結果
+@MainActor
+enum ChallengeGate {
+  private static var open: [String: Task<Bool, Never>] = [:]
+  static func solve(_ url: String, _ ua: String) async -> Bool {
+    let k = CookieStore.domain(url)
+    if let t = open[k] { return await t.value }
+    let t = Task { @MainActor () -> Bool in
+      await withCheckedContinuation { c in
+        let r = BrowserRequest(url: url, title: "請完成網站的驗證", html: nil) { c.resume(returning: $0 != nil) }
+        r.userAgent = ua
+        r.challenge = true
+        if !Overlay.present(BrowserView(request: r)) { r.finish(nil) }
+      }
+    }
+    open[k] = t
+    defer { open[k] = nil }
+    return await t.value
   }
 }
 
@@ -46,20 +88,37 @@ struct BrowserView: View {
         .toolbar {
           ToolbarItem(placement: .cancellationAction) { Button("關閉") { dismiss() } }
           ToolbarItem(placement: .confirmationAction) {
-            Button("完成") {
-              Task {
-                await WebCookies.save(holder.web, [request.url])
-                let h = try? await holder.web.evaluateJavaScript("document.documentElement.outerHTML")
-                request.finish(h as? String ?? "")
-                dismiss()
-              }
-            }
+            Button("完成") { Task { await done() } }
           }
         }
     }
     .onAppear { holder.open(request) }
     .onDisappear { request.finish(nil) }
+    .task {
+      while request.challenge, !Task.isCancelled {
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        if (try? await holder.web.evaluateJavaScript(Self.check)) as? String == "10" { return await done() }
+      }
+    }
   }
+
+  private func done() async {
+    await WebCookies.save(holder.web, [request.url])
+    for k in request.localKeys {
+      if let v = try? await holder.web.evaluateJavaScript("localStorage.getItem(\(JSON.literal(k)))") as? String { request.local[k] = v }
+    }
+    let h = try? await holder.web.evaluateJavaScript("document.documentElement.outerHTML")
+    request.finish(h as? String ?? "")
+    dismiss()
+  }
+
+  /// 第一位：載入完成；第二位：還是驗證頁
+  private static let check = """
+    (function(){var t=document.title||'';
+    var c=location.protocol=='about:'||!!document.querySelector('#challenge-error-title,#challenge-error-text,#challenge-stage,#challenge-running,#cf-challenge-running,form#challenge-form,#turnstile-wrapper')
+    ||/Just a moment|Attention Required|請稍候|请稍候|DDoS-Guard|Checking your browser/i.test(t);
+    return (document.readyState=='complete'?'1':'0')+(c?'1':'0');})()
+    """
 }
 
 @MainActor
@@ -73,7 +132,7 @@ final class WebHolder: NSObject, ObservableObject, WKNavigationDelegate, WKUIDel
     opened = true
     web.navigationDelegate = self
     web.uiDelegate = self
-    web.customUserAgent = HTTP.userAgent
+    web.customUserAgent = r.userAgent
     if let h = r.html {
       web.loadHTMLString(h, baseURL: nil)
     } else if let u = URL(string: URLText.encodeFull(r.url)) {

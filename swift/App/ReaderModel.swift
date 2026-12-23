@@ -86,12 +86,10 @@ final class ReaderModel: ObservableObject {
   private func start() async {
     let b = book
     var list = await Task.detached(priority: .userInitiated) { ChapterStore.loadToc(b) }.value
-    if list == nil, let source {
+    if list == nil, !b.isLocal {
       do {
-        let web = WebBook(source, on: .reader)
-        let (i, res) = try await web.info(b)
+        let (i, l) = try await BookLoader.update(b, source, on: .reader)
         book.tocUrl = i.tocUrl
-        let l = try await web.toc(i, preloaded: res)
         await Task.detached { ChapterStore.saveToc(b, l) }.value
         list = l
       } catch { fatal = error.localizedDescription }
@@ -135,14 +133,16 @@ final class ReaderModel: ObservableObject {
       do {
         let blocks = try await ChapterStore.shared.content(b, src, list, i, on: preload ? .preload : .reader)
         let epub = b.isLocal ? try await ChapterStore.shared.epub(b) : nil
+        let pics = epub == nil ? await Self.download(blocks, b) : [:]
+        let find: @Sendable (String) -> Data? = { epub?.data($0) ?? pics[$0] }
         let l = await Task.detached(priority: preload ? .utility : .userInitiated) {
           let title = ReplaceRules.title(b, list[i].title)
           let (body, skipped) = Self.withoutTitle(ReplaceRules.content(b, blocks), title)
-          return Typesetter.layout(title: title, blocks: body, style: s, extBase: skipped) { epub?.data($0) }
+          return Typesetter.layout(title: title, blocks: body, style: s, extBase: skipped, imageData: find)
         }.value
         guard g == generation else { return }
         layouts[i] = l
-        await decodeImages(l, epub)
+        await decodeImages(l, find)
       } catch {
         guard g == generation else { return }
         errors[i] = error.localizedDescription
@@ -158,11 +158,25 @@ final class ReaderModel: ObservableObject {
     return (b, 0)
   }
 
-  private func decodeImages(_ l: ChapterLayout, _ epub: EPUBFile?) async {
-    guard let epub else { return }
+  /// 網路小說的插圖：一起下載，抓不到的就略過
+  nonisolated private static func download(_ l: [Block], _ b: Book) async -> [String: Data] {
+    await withTaskGroup(of: (String, Data?).self) { g in
+      for case .image(let n) in Set(l) {
+        guard var r = ImageRef(line: n) else { continue }
+        if r.headers.isEmpty, let u = Aidoku.source(b.origin)?.urls.first ?? (b.origin.hasPrefix("http") ? b.origin : nil) { r.headers = ["Referer": u] }
+        let ref = r
+        g.addTask { (n, try? await Pictures.shared.data(ref, b)) }
+      }
+      var out: [String: Data] = [:]
+      for await (n, d) in g { out[n] = d }
+      return out
+    }
+  }
+
+  private func decodeImages(_ l: ChapterLayout, _ find: @escaping @Sendable (String) -> Data?) async {
     for n in Set(l.pages.flatMap { $0.images.map(\.1) }) where images[n] == nil {
       images[n] = await Task.detached {
-        epub.data(n).flatMap { d -> CGImage? in
+        find(n).flatMap { d -> CGImage? in
           let o: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 2200, kCGImageSourceShouldCacheImmediately: true,
             kCGImageSourceCreateThumbnailWithTransform: true,

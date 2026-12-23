@@ -439,11 +439,40 @@ enum HTMLText {
   }
 
   /// 正文 HTML → 一行一段的文字
-  static func format(_ html: String) -> String {
+  static func format(_ html: String) -> String { format(html, images: nil) }
+
+  /// [images] 給了這頁的網址時，插圖留成獨立一行的 <img src="…">
+  static func format(_ html: String, images base: String?) -> String {
+    var html = html
+    var pics: [String] = []
+    if let base, html.contains("<img") {
+      for (tag, src) in Self.images(html) {
+        // 段評圖示之類的（data: 圖、帶點擊動作或當文字排的小圖）不是插圖
+        let skip = !src.contains("/") || src.hasPrefix("data:") || src.matches("[\"'](js|click)[\"']\\s*:|[\"']style[\"']\\s*:\\s*[\"']text", .caseInsensitive)
+        if !skip { pics.append(URLText.absolute(base, AnalyzedURL.splitOptions(src)?.0 ?? src)) }
+        html = html.replacingOccurrences(of: tag, with: skip ? "" : "\n\u{E002}\(pics.count - 1)\u{E003}\n")
+      }
+    }
     let s = html.removing("<(script|style)[\\s\\S]*?</\\1>", .caseInsensitive)
       .replacing("<br\\s*/?>|</?(p|div|h\\d|li|tr|section|article|blockquote)(\\s[^>]*)?>", .caseInsensitive) { _ in "\n" }
       .removing("<!--[\\s\\S]*?-->").removing("<[^>]+>")
-    return lines((try? Entities.unescape(s)) ?? s)
+    let t = lines((try? Entities.unescape(s)) ?? s)
+    return pics.isEmpty ? t : t.replacing("\u{E002}(\\d+)\u{E003}") { Int($0[1] ?? "").map { "<img src=\"\(pics[$0])\">" } ?? "" }
+  }
+
+  /// 所有 <img> 標籤和圖片網址（延遲載入的屬性優先；網址可能帶 `,{"headers":…}`）
+  static func images(_ html: String) -> [(String, String)] {
+    var out: [(String, String)] = []
+    _ = html.replacing("<img(?:[^>\"']|\"[^>]*?\\}\\s*\"|\"[^\"]*\"|'[^>]*?\\}\\s*'|'[^']*')*>", .caseInsensitive) { g in
+      let tag = g[0] ?? ""
+      func attr(_ n: String) -> String? {
+        tag.groups("\\s(?:\(n))\\s*=\\s*(?:\"([^\"]*?,\\s*\\{[\\s\\S]*?\\})\\s*\"\\s*(?=[/>\\s])|'([^']*?,\\s*\\{[\\s\\S]*?\\})\\s*'\\s*(?=[/>\\s])|\"([^\"]*)\"|'([^']*)')", .caseInsensitive)?
+          .dropFirst().compactMap { $0 }.first { !$0.isEmpty }
+      }
+      if let s = attr("data-original|data-src|data-lazy") ?? attr("src"), !s.hasPrefix("data:image/gif") { out.append((tag, s.replacingOccurrences(of: "&amp;", with: "&"))) }
+      return ""
+    }
+    return out
   }
 
   /// 去頭尾空白（含全形）、空行；縮排由排版處理

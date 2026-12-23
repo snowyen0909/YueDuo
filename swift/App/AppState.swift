@@ -8,6 +8,7 @@ final class AppState: ObservableObject {
 
   @Published var sources: [BookSource] = []
   @Published var books: [Book] = []
+  @Published var aidoku: [AidokuSource] = Aidoku.installed
   @Published var tab = 0
   @Published var searchKey = ""
   @Published var exploreRefresh = 0
@@ -49,7 +50,13 @@ final class AppState: ObservableObject {
         }
       }
     }
+    host.solveChallenge = { u, ua in await ChallengeGate.solve(u, ua) }
     host.webView = { u, h, js, rx in await HiddenWebView.load(u, headers: h, js: js, sourceRegex: rx) }
+    Task.detached(priority: .utility) {
+      let n = Backup.installPendingAidoku()
+      if n > 0 { await MainActor.run { AppState.shared.aidoku = Aidoku.installed } }
+      Pictures.trim()
+    }
   }
 
   private static var sourcesURL: URL { Paths.root.appendingPathComponent("sources.json") }
@@ -60,6 +67,32 @@ final class AppState: ObservableObject {
   func source(_ url: String) -> BookSource? { sources.first { $0.url == url } }
 
   // MARK: 書源
+
+  /// 書源 JSON、Aidoku 書源檔、Aidoku 清單都認得
+  func importAny(_ d: Data, from url: String? = nil) async {
+    if d.starts(with: [0x50, 0x4B]) {
+      do {
+        let s = try await Task.detached { try Aidoku.install(d) }.value
+        aidoku = Aidoku.installed
+        show("已安裝「\(s.name)」")
+      } catch { show(error.localizedDescription) }
+    } else if let url, Aidoku.parseRepo(d, url) != nil {
+      if !Aidoku.repos.contains(url) { Aidoku.repos.append(url) }
+      objectWillChange.send()
+      show("已加入 Aidoku 清單")
+    } else {
+      importSources(Charset.decode(d, nil))
+    }
+  }
+
+  func setAidoku(_ s: AidokuSource, _ f: (inout AidokuSource) -> Void) {
+    Aidoku.set(s.id, f)
+    aidoku = Aidoku.installed
+  }
+  func removeAidoku(_ s: AidokuSource) {
+    Aidoku.uninstall(s)
+    aidoku = Aidoku.installed
+  }
 
   func importSources(_ text: String) {
     let l = BookSource.parseList(text)
@@ -100,6 +133,14 @@ final class AppState: ObservableObject {
   func updateBook(_ b: Book) {
     guard let i = books.firstIndex(where: { $0.id == b.id }) else { return }
     books[i] = b
+    saveBooks()
+  }
+
+  /// 讀了才知道是小說
+  func updateType(_ b: Book) {
+    aidoku = Aidoku.installed
+    guard let i = books.firstIndex(where: { $0.id == b.id }) else { return }
+    books[i].type = b.type
     saveBooks()
   }
 
@@ -153,7 +194,7 @@ final class AppState: ObservableObject {
     if checking { return }
     checking = true
     defer { checking = false }
-    let list = books.filter { !$0.isLocal }.compactMap { b in source(b.origin).map { (b, $0) } }
+    let list = books.filter { !$0.isLocal && (source($0.origin) != nil || Aidoku.source($0.origin) != nil) }.map { ($0, source($0.origin)) }
     await withTaskGroup(of: (Book, [BookChapter])?.self) { g in
       var next = 0
       func add() {
@@ -161,7 +202,7 @@ final class AppState: ObservableObject {
         let (b, s) = list[next], w = ScriptWorker.search[next % ScriptWorker.search.count]
         next += 1
         g.addTask {
-          guard let (i, res) = try? await WebBook(s, on: w).info(b), let c = try? await WebBook(s, on: w).toc(i, preloaded: res), !c.isEmpty else { return nil }
+          guard let (i, c) = try? await AidokuRuntime.$quiet.withValue(true, operation: { try await BookLoader.update(b, s, on: w) }), !c.isEmpty else { return nil }
           ChapterStore.saveToc(b, c)
           return (i, c)
         }
@@ -184,17 +225,17 @@ final class AppState: ObservableObject {
   // MARK: 備份
 
   func restore(_ d: Data) async throws -> String {
-    let c = try await Task.detached(priority: .userInitiated) { () throws -> Backup.Content in
+    let (c, n) = try await Task.detached(priority: .userInitiated) { () throws -> (Backup.Content, Int) in
       let c = try Backup.read(d)
-      Backup.apply(c)
-      return c
+      return (c, Backup.apply(c))
     }.value
+    aidoku = Aidoku.installed
     sources = Backup.merge(sources, c.sources)
     books = Backup.merge(books, c.books)
     saveSources()
     saveBooks()
     let local = c.books.filter(\.isLocal).count
-    return "已還原 \(c.sources.count) 個書源、\(c.books.count) 本書" + (local > 0 ? "\n其中 \(local) 本是本機書，要重新匯入檔案" : "")
+    return "已還原 \(c.sources.count) 個書源、\(c.books.count) 本書" + (n > 0 ? "、\(n) 個 Aidoku 書源" : "") + (local > 0 ? "\n其中 \(local) 本是本機書，要重新匯入檔案" : "")
   }
 
   func backupData() async throws -> Data {
@@ -334,6 +375,8 @@ enum CoverLoader {
     if book.coverUrl == "cover:local" || book.coverUrl.hasPrefix("localfile:") {
       let f = Backup.customCover(book) ?? ChapterStore.bookDir(book).appendingPathComponent("cover")
       data = await Task.detached { try? Data(contentsOf: f) }.value
+    } else if Aidoku.isAidoku(book.origin) {
+      data = await Aidoku.cover(book)
     } else if !book.coverUrl.isEmpty {
       // 封面網址可能帶 `,{"headers":…}`
       let (u, _) = AnalyzedURL.splitOptions(book.coverUrl) ?? (book.coverUrl, "")

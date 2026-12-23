@@ -10,9 +10,11 @@ let package = Package(
     .package(url: "https://github.com/scinfu/SwiftSoup.git", from: "2.7.0"),
     .package(url: "https://github.com/weichsel/ZIPFoundation.git", from: "0.9.19"),
     .package(url: "https://github.com/tid-kijyun/Kanna.git", from: "5.2.7"),
+    // 0.3 起要 iOS 18，停在 0.2.x
+    .package(url: "https://github.com/swiftwasm/WasmKit.git", .upToNextMinor(from: "0.2.2")),
   ],
   targets: [
-    .target(name: "YueduoCore", dependencies: ["SwiftSoup", "ZIPFoundation", "Kanna"], path: "Core"),
+    .target(name: "YueduoCore", dependencies: ["SwiftSoup", "ZIPFoundation", "Kanna", "WasmKit"], path: "Core"),
     .testTarget(name: "CoreTests", dependencies: ["YueduoCore", "ZIPFoundation"], path: "Tests/CoreTests"),
   ]
 )

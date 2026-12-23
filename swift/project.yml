@@ -14,6 +14,11 @@ packages:
   Kanna:
     url: https://github.com/tid-kijyun/Kanna.git
     from: 5.2.7
+  # 0.3 起要 iOS 18，停在 0.2.x
+  WasmKit:
+    url: https://github.com/swiftwasm/WasmKit.git
+    minVersion: 0.2.2
+    maxVersion: 0.3.0
 targets:
   YueduoSwift:
     type: application
@@ -26,11 +31,13 @@ targets:
       - package: SwiftSoup
       - package: ZIPFoundation
       - package: Kanna
+      - package: WasmKit
+        product: WasmKit
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.yueduo.swiftprototype
         PRODUCT_NAME: YueduoSwift
-        MARKETING_VERSION: "0.2.0"
+        MARKETING_VERSION: "0.3.0"
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
