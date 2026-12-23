@@ -425,7 +425,8 @@ final class CurlPager: UIViewController, ReaderPager, UIPageViewControllerDataSo
   func show(_ r: PageRef) {
     if two != (model.spread == 2) { build() }
     animating = false
-    pager.setViewControllers(papers(r), direction: .forward, animated: false)
+    // 沒有動畫時系統只收正面
+    pager.setViewControllers(two ? papers(r) : [papers(r)[0]], direction: .forward, animated: false)
   }
   func ready(_ i: Int) {
     // 換掉目前頁，順便讓系統忘掉之前快取的「沒有下一頁」

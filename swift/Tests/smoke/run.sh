@@ -65,6 +65,6 @@ rm -rf shots/ui.xcresult; cp /tmp/ui-* shots/ 2>/dev/null
 xcrun simctl ui "$UDID" appearance dark; run shelf; sleep 11; shot P-dark
 DATA=$(xcrun simctl get_app_container "$UDID" $ID data)
 cp "$DATA/Documents/smoke.txt" shots/ ; cat shots/uifail.txt >> shots/smoke.txt 2>/dev/null; cat shots/smoke.txt
-ls -la ~/Library/Logs/DiagnosticReports/ 2>/dev/null | grep -i yueduo && cp ~/Library/Logs/DiagnosticReports/Yueduo* shots/
+ls -la ~/Library/Logs/DiagnosticReports/ 2>/dev/null | grep -i yueduo && cp ~/Library/Logs/DiagnosticReports/Yueduo* shots/ && echo "FAIL 閃退" >> shots/smoke.txt
 kill $SERVER
-! grep FAIL shots/smoke.txt && [ $(grep -c DONE shots/smoke.txt) -ge 38 ]
+! grep FAIL shots/smoke.txt && [ $(grep -c DONE shots/smoke.txt) -ge 39 ]

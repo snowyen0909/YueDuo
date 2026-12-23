@@ -228,7 +228,10 @@ final class AnalyzeRule {
   private func elementsSingle(_ rule: String) -> [Any] {
     switch mode(rule) {
     case .css: return node.map { Self.select($0, rule.dropPrefix(5).trimmed) } ?? []
-    case .json: return JSONPath.read(root, rule)
+    case .json:
+      let r = JSONPath.read(root, rule)
+      // 整份就是清單時，`$` 指的是裡面每一項
+      return r.count == 1 ? r[0] as? [Any] ?? r : r
     case .xpath: return xpath(rule).map { $0.html }
     case .def:
       guard let n = node else { return [] }

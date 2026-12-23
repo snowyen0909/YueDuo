@@ -772,7 +772,8 @@ final class MangaPager: UIViewController, MangaBody, UIPageViewControllerDataSou
 
   func show(_ r: PageRef) {
     animating = false
-    pager.setViewControllers(screen(base(r)), direction: .forward, animated: false)
+    // 沒有動畫時系統只收正面
+    pager.setViewControllers(book ? screen(base(r)) : [screen(base(r))[0]], direction: .forward, animated: false)
   }
   func ready(_ i: Int) {
     let c = model.current, v = visible?.ref, n = model.pages[i]?.count ?? 0
