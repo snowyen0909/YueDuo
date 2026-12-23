@@ -44,7 +44,7 @@
           ShelfView()
         } else if mode == "sources" {
           SourcesView()
-        } else if mode == "aidoku" || mode == "aidokuhome" {
+        } else if mode == "aidoku" || (mode == "aidokuhome" && target == nil) {
           ExploreView()
         } else if mode == "aidokuset", let s = app.aidoku.first {
           NavigationStack { AidokuSettingsView(source: s) }
