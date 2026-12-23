@@ -148,6 +148,12 @@ enum MangaTrans {
   private static func hangul(_ s: String) -> Bool { s.matches("[\\uac00-\\ud7af]") }
 
   /// 零散的行併成同一個對話框：直排右到左、橫排上到下
+  static func merge(_ raw: [MangaBox], source: String = "auto", aspect: Double) -> [MangaBox] {
+    // 距離門檻是照一般頁面定的，條漫先換算成一般頁面的高度
+    let k = max(aspect / 1.5, 1)
+    func scale(_ l: [MangaBox], _ k: Double) -> [MangaBox] { l.map { MangaBox(text: $0.text, x: $0.x, y: $0.y * k, w: $0.w, h: $0.h * k, vertical: $0.vertical) } }
+    return k == 1 ? merge(raw, source: source) : scale(merge(scale(raw, k), source: source), 1 / k)
+  }
   static func merge(_ raw: [MangaBox], source: String = "auto") -> [MangaBox] {
     let b = raw.filter { !$0.text.trimmed.isEmpty && $0.w > 0.005 && $0.h > 0.005 }
     if b.isEmpty { return [] }
@@ -247,6 +253,31 @@ enum MangaTrans {
 
   // MARK: 辨識
 
+  /// 一次辨識一頁，不佔住其他背景工作
+  private static let eyes = DispatchQueue(label: "manga.vision", qos: .userInitiated)
+  static func see(_ i: CGImage, _ lang: String) async throws -> [MangaBox] { try await withCheckedThrowingContinuation { c in eyes.async { c.resume(with: Result { try tall(i, lang) }) } } }
+
+  /// 條漫太長會被縮到看不清，切成幾段分別辨識；重疊處重複的丟掉
+  private static func tall(_ i: CGImage, _ lang: String) throws -> [MangaBox] {
+    if i.height <= i.width * 5 / 2 { return try vision(i, lang) }
+    let part = i.width * 3 / 2, step = part - i.width / 5, all = Double(i.height)
+    var out: [MangaBox] = [], y = 0
+    while true {
+      let h = min(part, i.height - y)
+      if let c = i.cropping(to: CGRect(x: 0, y: y, width: i.width, height: h)) {
+        for var b in try vision(c, lang) {
+          // 切在邊上的字留給完整的那一段
+          if y > 0, b.y < 0.005 { continue }
+          if y + h < i.height, b.bottom > 0.995 { continue }
+          b.y = (Double(y) + b.y * Double(h)) / all
+          b.h = b.h * Double(h) / all
+          if !out.contains(where: { $0.x < b.cx && b.cx < $0.right && $0.y < b.cy && b.cy < $0.bottom }) { out.append(b) }
+        }
+      }
+      if y + h >= i.height { return out }
+      y += step
+    }
+  }
   static func vision(_ i: CGImage, _ lang: String) throws -> [MangaBox] {
     let r = VNRecognizeTextRequest()
     r.recognitionLevel = .accurate
@@ -475,7 +506,7 @@ final class MangaTranslator {
         return region(o, b.text)
       }, [])
     }
-    let boxes = MangaTrans.ocr == "manga_ocr" ? try await localOCR(px) : MangaTrans.merge(try MangaTrans.vision(i, src), source: src)
+    let boxes = MangaTrans.ocr == "manga_ocr" ? try await localOCR(px) : MangaTrans.merge(try await MangaTrans.see(i, src), source: src, aspect: Double(i.height) / Double(max(i.width, 1)))
     if boxes.isEmpty { return ([], []) }
     let l = boxes.map(\.text)
     var out: [String]

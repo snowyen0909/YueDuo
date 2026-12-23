@@ -226,6 +226,7 @@
           guard let s = app.sources.first(where: { $0.type == 2 }), let b = try await WebBook(s, on: .reader).search("漫").first else { return Smoke.note("FAIL 漫畫源") }
           for n in 1...4 where mode == "mangatr" || n == 1 { try i.pngData()!.write(to: Pictures.cacheDir.appendingPathComponent("http://127.0.0.1:8765/p/0/\(n).png|".md5)) }
           app.addBook(b)
+          MangaTrans.setActive(MangaTrans.google)
           Backup.set("mangaMode", mode == "mangatr" ? "ltr" : "curl_rtl")
           target = ReaderTarget(book: b)
           if mode == "mangapad" {

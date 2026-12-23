@@ -719,6 +719,10 @@ final class CoreTests: XCTestCase {
     XCTAssertTrue(v[0].vertical)
     let h = MangaTrans.merge([b("WORLD", 0.1, 0.13, 0.2, 0.02), b("HELLO", 0.1, 0.1, 0.2, 0.02)])
     XCTAssertEqual(h.map(\.text), ["HELLO WORLD"])
+    // 條漫：高度是寬的 15 倍，上下兩個對話框不能黏在一起
+    let t = MangaTrans.merge([b("上面", 0.3, 0.100, 0.2, 0.003), b("下面", 0.3, 0.115, 0.2, 0.003)], aspect: 15)
+    XCTAssertEqual(t.map(\.text), ["上面", "下面"])
+    XCTAssertEqual(t[0].y, 0.1, accuracy: 0.0001)
     XCTAssertEqual(MangaTrans.googleReply("[\"甲\",\"乙\"]", 2), ["甲", "乙"])
     XCTAssertEqual(MangaTrans.googleReply("[[\"甲\",\"ja\"]]", 1), ["甲"])
     XCTAssertNil(MangaTrans.googleReply("[\"甲\"]", 2))

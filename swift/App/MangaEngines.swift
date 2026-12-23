@@ -149,6 +149,9 @@ final class LocalLLM: @unchecked Sendable {
       var cp = llama_context_default_params()
       cp.n_ctx = 2048
       cp.n_batch = 2048
+      // 留兩個核心給畫面
+      cp.n_threads = Int32(max(ProcessInfo.processInfo.processorCount - 2, 1))
+      cp.n_threads_batch = cp.n_threads
       guard let c = llama_init_from_model(m, cp) else {
         llama_model_free(m)
         throw AppError("記憶體不足，換小一點的模型試試")
