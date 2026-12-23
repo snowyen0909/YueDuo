@@ -101,6 +101,32 @@
           Smoke.report()
           return Smoke.note("DONE \(mode)")
         }
+        if mode == "local" {
+          let dir = FileManager.default.temporaryDirectory
+          let txt = dir.appendingPathComponent("《本機測試》作者：某人.txt"), pdf = dir.appendingPathComponent("測試文件.pdf")
+          let body = (1...3).map { n in "第\(n)章 測試\n" + (1...12).map { "　　第\(n)章第\($0)段，本機檔案的文字，縮排要照原樣。\n" }.joined() }.joined()
+          try body.write(to: txt, atomically: true, encoding: .utf8)
+          let page = CGRect(x: 0, y: 0, width: 400, height: 560)
+          try UIGraphicsPDFRenderer(bounds: page).pdfData { c in
+            for i in 1...3 {
+              c.beginPage()
+              ("PDF 第 \(i) 頁" as NSString).draw(at: CGPoint(x: 60, y: 80), withAttributes: [.font: UIFont.boldSystemFont(ofSize: 40)])
+            }
+          }.write(to: pdf)
+          await app.importBooks([txt, pdf])
+          guard let a = app.books.first(where: { $0.name == "本機測試" }), let b = app.books.first(where: { LocalBook.isPDF($0) }) else { return Smoke.note("FAIL 匯入本機書") }
+          Smoke.note("LOCAL \(a.author) \(a.totalChapters) 章")
+          Prefs.shared.set("pageMode", "slide")
+          target = ReaderTarget(book: a)
+          await sleep(6)
+          PDFScreen.setManga(b, false)
+          target = nil
+          await sleep(0.5)
+          target = ReaderTarget(book: b)
+          await sleep(6)
+          Smoke.report()
+          return Smoke.note("DONE local")
+        }
         if mode == "aidokuhome" {
           app.tab = 1
           let site = JSON.parse(String(decoding: try await HTTP.data("http://127.0.0.1:8765/site.json").0, as: UTF8.self)) as? [String: [String: Any]] ?? [:]

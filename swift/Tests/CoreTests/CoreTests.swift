@@ -430,16 +430,23 @@ final class CoreTests: XCTestCase {
       packed.append(UInt8(s.count))
       packed += s
     }
-    func be(_ v: Int, _ n: Int) -> [UInt8] { (0..<n).reversed().map { UInt8(v >> ($0 * 8) & 255) } }
-    let title = Array("小書".utf8)
-    var r0 = be(2, 2) + be(0, 2) + be(html.count, 4) + be(1, 2) + be(4096, 2) + be(0, 4) + Array("MOBI".utf8) + be(232, 4) + be(2, 4) + be(65001, 4) + be(0, 4) + be(6, 4)
+    func be(_ v: Int, _ n: Int) -> [UInt8] {
+      var o: [UInt8] = []
+      for k in (0..<n).reversed() { o.append(UInt8((v >> (k * 8)) & 255)) }
+      return o
+    }
+    func join(_ l: [[UInt8]]) -> [UInt8] { l.reduce(into: []) { $0 += $1 } }
+    let title = Array("小書".utf8), magic = Array("MOBI".utf8)
+    var r0: [UInt8] = join([be(2, 2), be(0, 2), be(html.count, 4), be(1, 2), be(4096, 2), be(0, 4)])
+    r0 += join([magic, be(232, 4), be(2, 4), be(65001, 4), be(0, 4), be(6, 4)])
     r0 += [UInt8](repeating: 0, count: 300 - r0.count)
     r0.replaceSubrange(84..<92, with: be(280, 4) + be(title.count, 4))
     r0.replaceSubrange(108..<112, with: be(0xFFFF_FFFF, 4))
     r0.replaceSubrange(280..<(280 + title.count), with: title)
-    var f = [UInt8](repeating: 0, count: 76) + be(2, 2)
+    var f: [UInt8] = [UInt8](repeating: 0, count: 76)
+    f += be(2, 2)
     let start = 78 + 16
-    f += be(start, 4) + be(0, 4) + be(start + r0.count, 4) + be(0, 4) + r0 + packed
+    f += join([be(start, 4), be(0, 4), be(start + r0.count, 4), be(0, 4), r0, packed])
     let b = try LocalBook.import(Data(f), "x.mobi")
     XCTAssertEqual(b.name, "小書")
     let toc = try XCTUnwrap(ChapterStore.loadToc(b))
