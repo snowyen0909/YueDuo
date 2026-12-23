@@ -443,6 +443,7 @@
           Smoke.report()
           return Smoke.note("DONE \(mode)")
         }
+        if mode == "curltap" { return Prefs.shared.merge(["pageMode": "curl"]) }
         if mode == "curlback" {
           Prefs.shared.merge(["pageMode": "curl", "readerFollowApp": false, "readerNightMode": true])
           await sleep(2)

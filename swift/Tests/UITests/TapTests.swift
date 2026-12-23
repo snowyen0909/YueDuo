@@ -80,6 +80,22 @@ final class TapTests: XCTestCase {
     XCTAssertTrue(row.isHittable, "要滑回我的")
   }
 
+  /// 用手指拖著翻：仿真翻頁往後兩頁、往前一頁
+  func testCurlDrag() {
+    open("curltap")
+    sleep(9)
+    func drag(_ a: Double, _ b: Double) {
+      app.coordinate(withNormalizedOffset: CGVector(dx: a, dy: 0.6)).press(forDuration: 0.02, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: b, dy: 0.6)))
+      sleep(2)
+    }
+    snap("0")
+    for (i, d) in [(0.9, 0.1), (0.9, 0.1), (0.2, 0.95)].enumerated() {
+      drag(d.0, d.1)
+      XCTAssertEqual(app.state, .runningForeground, "翻頁閃退")
+      snap("\(i + 1)")
+    }
+  }
+
   /// iPad 橫放：仿真雙頁，從右到左
   func testPadSpread() throws {
     try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .pad)

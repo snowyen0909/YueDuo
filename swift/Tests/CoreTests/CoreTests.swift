@@ -772,7 +772,7 @@ final class CoreTests: XCTestCase {
     let s = BookSource([
       "bookSourceUrl": "聚合類型", "bookSourceName": "聚合", "searchUrl": "https://t.test/s",
       "ruleSearch": ["bookList": "$.data", "name": "$.n", "bookUrl": "<js>`data:;base64,${java.base64Encode(JSON.stringify({tab:result.tab}))},{\"type\":\"d\"}`</js>"],
-      "ruleBookInfo": ["tocUrl": "https://t.test/toc"],
+      "ruleBookInfo": ["tocUrl": "<js>'https://t.test/toc'</js>"],
       "ruleToc": ["chapterList": "<js>const t=JSON.parse(java.hexDecodeToString(book.bookUrl.indexOf('data:')===0?'7b7d':'7b7d'));book.type=java.getAppVariant?(2*2):8;result</js>$", "chapterName": "$.t", "chapterUrl": "$.u"],
     ])
     Stub.handler = { r in
