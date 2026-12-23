@@ -95,14 +95,15 @@ enum ReplaceRules {
   private static func active(_ b: Book) -> [ReplaceRule] { all.filter { $0.enabled && $0.applies(b) } }
   static func title(_ b: Book, _ t: String) -> String { active(b).filter(\.title).reduce(t) { $1.apply($0) } }
 
-  static func content(_ b: Book, _ blocks: [Block]) -> [Block] {
+  static func content(_ b: Book, _ blocks: [Block], raw: Bool = false) -> [Block] {
     let rs = active(b).filter(\.content)
     if rs.isEmpty { return blocks }
     var out: [Block] = []
     var run: [String] = []
     func flush() {
       if run.isEmpty { return }
-      out += ChapterStore.blocks(HTMLText.lines(rs.reduce(run.joined(separator: "\n")) { $1.apply($0) }))
+      let t = rs.reduce(run.joined(separator: "\n")) { $1.apply($0) }
+      out += ChapterStore.blocks(raw ? t : HTMLText.lines(t), raw: raw)
       run = []
     }
     for x in blocks {

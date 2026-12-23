@@ -110,7 +110,7 @@ struct Book: Identifiable, Hashable, Sendable {
     case 1: return .audio
     case 2: return .manga
     case 4: return .video
-    default: return isLocal && bookUrl.lowercased().hasSuffix(".pdf") ? .pdf : .novel
+    default: return LocalBook.isPDF(self) ? .pdf : .novel
     }
   }
 }

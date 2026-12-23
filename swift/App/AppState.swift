@@ -175,7 +175,7 @@ final class AppState: ObservableObject {
     books.removeAll { $0.id == b.id }
     saveBooks()
     let dir = ChapterStore.bookDir(b)
-    let epub = b.isLocal ? ChapterStore.epubURL(b) : nil
+    let epub = LocalBook.isEPUB(b) ? ChapterStore.epubURL(b) : nil
     DispatchQueue.global(qos: .utility).async {
       try? FileManager.default.removeItem(at: dir)
       if let epub { try? FileManager.default.removeItem(at: epub) }
@@ -326,9 +326,38 @@ final class AppState: ObservableObject {
     }
   }
 
+  /// 匯入各種本機書；一次好幾本時最後一起報結果
+  func importBooks(_ l: [URL]) async {
+    var ok: [String] = [], bad: [String] = []
+    for u in l {
+      if u.pathExtension.lowercased() == "epub" {
+        if let b = await importEPUB(u, quiet: l.count > 1) { ok.append(b.name) } else { bad.append(u.lastPathComponent) }
+        continue
+      }
+      do {
+        let t0 = Date()
+        var b = try await Task.detached(priority: .userInitiated) { try LocalBook.import(try Data(contentsOf: u), u.lastPathComponent) }.value
+        Perf.add("匯入本機書", t0)
+        await ChapterStore.shared.dropMemory()
+        if let old = books.first(where: { $0.bookUrl == b.bookUrl }) {
+          b.durChapterIndex = min(old.durChapterIndex, max(b.totalChapters - 1, 0))
+          b.durChapterTitle = old.durChapterTitle
+          b.durChapterPos = old.durChapterPos
+          b.group = old.group
+          books.removeAll { $0.id == old.id }
+        }
+        b.lastReadTime = Date().timeIntervalSince1970 * 1000
+        books.insert(b, at: 0)
+        saveBooks()
+        ok.append("\(b.name)（\(b.totalChapters) 章）")
+      } catch { bad.append("\(u.lastPathComponent)：\(error.localizedDescription)") }
+    }
+    if l.count > 1 || l.first?.pathExtension.lowercased() != "epub" { show([ok.isEmpty ? "" : "已匯入 " + ok.joined(separator: "、"), bad.isEmpty ? "" : "失敗 " + bad.joined(separator: "、")].filter { !$0.isEmpty }.joined(separator: "\n")) }
+  }
+
   /// 匯入 EPUB。書架上已有同一本但檔案不在（從備份還原的）就接回去，保留進度。
   @discardableResult
-  func importEPUB(_ url: URL) async -> Book? {
+  func importEPUB(_ url: URL, quiet: Bool = false) async -> Book? {
     let lost = books.filter(ChapterStore.missingFile)
     do {
       let (b, linked) = try await Task.detached(priority: .userInitiated) { () throws -> (Book, Bool) in
@@ -347,6 +376,7 @@ final class AppState: ObservableObject {
         b.name = i.title.isEmpty ? url.deletingPathExtension().lastPathComponent : i.title
         b.author = i.author
         b.intro = i.intro
+        b.type = i.comic ? 2 : 0
         // 編號算法與 Flutter 版相同：同一個檔案在兩邊是同一本書
         b.bookUrl = "local://" + "\(file)|\(size)|\(b.name)".md5 + "/" + file
         var linked = false
@@ -372,10 +402,10 @@ final class AppState: ObservableObject {
         return (b, linked)
       }.value
       if books.contains(where: { $0.id == b.id }) { updateBook(b) } else { addBook(b) }
-      show(linked ? "已接回「\(b.name)」" : "已匯入「\(b.name)」")
+      if !quiet { show(linked ? "已接回「\(b.name)」" : "已匯入「\(b.name)」") }
       return b
     } catch {
-      show("匯入失敗：\(error.localizedDescription)")
+      if !quiet { show("匯入失敗：\(error.localizedDescription)") }
       return nil
     }
   }

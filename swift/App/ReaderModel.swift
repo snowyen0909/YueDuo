@@ -98,8 +98,10 @@ final class ReaderModel: ObservableObject {
   private var watch: AnyCancellable?
   private var moved = false
   private var closed = false
-  /// 原文自己帶縮排的（本機 TXT）：照原樣，只有打開段首縮排才補
-  private var rawIndent: Bool { false }
+  /// 本機檔的原文自己帶縮排：照原樣，只有打開段首縮排才補
+  private var raw: Bool { book.isLocal && !LocalBook.isEPUB(book) }
+  /// 對照書源原版（不用匯入的替換章節）
+  @Published private(set) var original = false
   private var images: [String: CGImage] = [:]
   private var convert = ""
   /// App 現在是不是夜間
@@ -148,7 +150,7 @@ final class ReaderModel: ObservableObject {
         let (i, l) = try await BookLoader.update(b, source, on: .reader)
         book.tocUrl = i.tocUrl
         await Task.detached { ChapterStore.saveToc(b, l) }.value
-        list = l
+        list = ChapterPatches.toc(b, l)
       } catch { fatal = error.localizedDescription }
     }
     guard let list, !list.isEmpty else {
@@ -181,7 +183,7 @@ final class ReaderModel: ObservableObject {
     n.fontSize = p.num("fontSize")
     n.lineHeight = p.num("lineHeight")
     n.paraSpacing = p.num("paraSpacing")
-    n.indent = !rawIndent || paraIndent(book)
+    n.indent = !raw || paraIndent(book)
     n.font = CustomFonts.psName(p.string("readerFont")) ?? CustomFonts.psName(p.string("appFont"))
     n.scroll = mode == .scroll
     return n
@@ -257,18 +259,19 @@ final class ReaderModel: ObservableObject {
       failure = nil
       if waitingSince == nil { waitingSince = Date() }
     }
-    let g = generation, s = style, b = book, list = chapters, src = source, cv = convert
+    let g = generation, s = style, b = book, list = chapters, src = source, cv = convert, raw = raw, orig = original && i == current.chapter
     Task {
       do {
-        let blocks = try await ChapterStore.shared.content(b, src, list, i, on: preload ? .preload : .reader)
-        let epub = b.isLocal ? try await ChapterStore.shared.epub(b) : nil
-        let pics = epub == nil ? await Self.download(blocks, b) : [:]
-        let find: @Sendable (String) -> Data? = { epub?.data($0) ?? pics[$0] }
+        let blocks = try await ChapterStore.shared.content(b, src, list, i, on: preload ? .preload : .reader, original: orig)
+        let epub = LocalBook.isEPUB(b) ? try await ChapterStore.shared.epub(b) : nil
+        let pics = epub == nil && !b.isLocal ? await Self.download(blocks, b) : [:]
+        let dir = ChapterStore.bookDir(b)
+        let find: @Sendable (String) -> Data? = { epub?.data($0) ?? pics[$0] ?? ($0.hasPrefix("localfile:") ? try? Data(contentsOf: dir.appendingPathComponent($0.dropPrefix(10))) : nil) }
         let l = await Task.detached(priority: preload ? .utility : .userInitiated) {
           let title = ReplaceRules.title(b, list[i].title)
-          let (body, skipped) = Self.withoutTitle(ReplaceRules.content(b, blocks), title)
+          let (body, skipped) = Self.withoutTitle(ReplaceRules.content(b, blocks, raw: raw), title, raw)
           let text = cv.isEmpty ? body : body.map { x in if case .text(let t) = x { return .text(ChineseConvert.shared.convert(t, cv)) } else { return x } }
-          return Typesetter.layout(title: ChineseConvert.shared.convert(title, cv), blocks: text, style: s, extBase: skipped, imageData: find)
+          return Typesetter.layout(title: ChineseConvert.shared.convert(title, cv), blocks: text, style: s, extBase: skipped, raw: raw, imageData: find)
         }.value
         guard g == generation else { return }
         layouts[i] = l
@@ -284,8 +287,8 @@ final class ReaderModel: ObservableObject {
   }
 
   /// 正文第一段就是章節標題時不重複顯示
-  nonisolated private static func withoutTitle(_ b: [Block], _ t: String) -> ([Block], Int) {
-    if case .text(let f)? = b.first, f.removing("\\s") == t.removing("\\s") { return (Array(b.dropFirst()), f.utf16.count + 3) }
+  nonisolated private static func withoutTitle(_ b: [Block], _ t: String, _ raw: Bool) -> ([Block], Int) {
+    if case .text(let f)? = b.first, !t.isEmpty, f.removing("\\s") == t.removing("\\s") { return (Array(b.dropFirst()), f.utf16.count + (raw ? 1 : 3)) }
     return (b, 0)
   }
 
@@ -404,6 +407,10 @@ final class ReaderModel: ObservableObject {
   func commit(_ r: PageRef, scroll: Int? = nil) {
     let changed = r.chapter != current.chapter
     moved = true
+    if changed, original {
+      original = false
+      layouts[current.chapter] = nil
+    }
     if changed {
       if r.chapter == current.chapter + 1 { ReadingStats.shared.chapter() }
     } else if r != current, mode != .scroll { ReadingStats.shared.page() }
@@ -427,6 +434,10 @@ final class ReaderModel: ObservableObject {
       if chapter == current.chapter + 1 { ReadingStats.shared.chapter() }
     }
     failure = nil
+    if chapter != current.chapter, original {
+      original = false
+      layouts[current.chapter] = nil
+    }
     if let l = layouts[chapter] {
       let at = last ? max(l.length - 1, 0) : l.pos(ofExt: ext)
       current = PageRef(chapter: chapter, page: screen(l.page(at: at)))
@@ -520,6 +531,46 @@ final class ReaderModel: ObservableObject {
         open(n.durChapterIndex, ext: n.durChapterPos)
         AppState.shared.show("已換到「\(n.originName)」")
       } catch { AppState.shared.show("換源失敗：\(error.localizedDescription)") }
+    }
+  }
+
+  // MARK: 替換章節
+
+  func patched(_ i: Int) -> Bool { chapters.indices.contains(i) && ChapterPatches.replacement(book, chapters[i]) != nil }
+  func toggleOriginal() {
+    original.toggle()
+    drop()
+    pendingPos = 0
+    load(current.chapter)
+    onStyle?(false)
+    AppState.shared.show(original ? "已切回書源原版" : "已切回未刪減替換版")
+  }
+  /// 目錄變了（插入章節、重新拆章）：盡量回到同一章
+  func retoc(_ l: [BookChapter]) {
+    guard !l.isEmpty else { return }
+    let c = chapters.indices.contains(current.chapter) ? chapters[current.chapter] : nil
+    let i = l.firstIndex { $0.url == c?.url } ?? l.firstIndex { $0.title == c?.title } ?? min(current.chapter, l.count - 1)
+    chapters = l
+    book.totalChapters = l.count
+    original = false
+    drop()
+    open(i)
+  }
+  func resplit() {
+    TxtRulePicker.show { [self] r in
+      var b = book
+      Task {
+        do {
+          let toc = try await Task.detached { () throws -> ([BookChapter], Book) in
+            let l = try LocalBook.resplit(&b, r)
+            return (l, b)
+          }.value
+          await ChapterStore.shared.dropMemory()
+          book.lastChapter = toc.1.lastChapter
+          AppState.shared.show("已重新拆成 \(toc.0.count) 章")
+          retoc(toc.0)
+        } catch { AppState.shared.show("重新拆章失敗：\(error.localizedDescription)") }
+      }
     }
   }
 

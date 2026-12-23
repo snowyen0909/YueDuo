@@ -82,6 +82,11 @@ struct ReaderScreen: View {
         Text(model.book.name).fs(14, .bold).lineLimit(1)
         Text((model.chapters.indices.contains(i) ? model.title(i) + " · " : "") + model.book.originName).fs(12).fg(cs.soft).lineLimit(1)
       }.frame(maxWidth: .infinity, alignment: .leading)
+      if seek == nil, model.patched(i) {
+        Button { model.toggleOriginal() } label: {
+          Text(tr(model.original ? "原版" : "未刪減")).fs(11.5, .semibold).fg(model.original ? cs.soft : cs.accent).padding(.horizontal, 8).frame(height: 28).background((model.original ? cs.deep : cs.tint).color, in: RoundedRectangle(cornerRadius: 8))
+        }.buttonStyle(.plain).padding(.trailing, 2)
+      }
       ForEach(Self.buttons.filter { on.contains($0.key) }, id: \.key) { button($0.key) }
     }
     .padding(.horizontal, 6).frame(height: 60)
@@ -163,7 +168,10 @@ struct ReaderScreen: View {
   private func toc() {
     let m = model
     Sheet.show(0.75) {
-      TocSheet(book: m.book, chapters: m.chapters, current: m.current.chapter, title: { m.title($0) }) { c, p in
+      TocSheet(book: m.book, chapters: m.chapters, current: m.current.chapter, title: { m.title($0) }, extra: {
+        Button { Nav.close { PatchSheet.open(m) } } label: { IconLabel("auto_fix_high_outlined", "替換章節") }.buttonStyle(FilledStyle(kind: .text, height: 40))
+        if LocalBook.isTXT(m.book) { Button { Nav.close { m.resplit() } } label: { IconLabel("format_list_numbered", "目錄規則") }.buttonStyle(FilledStyle(kind: .text, height: 40)) }
+      }) { c, p in
         m.menu = false
         m.open(c, ext: p ?? 0)
       }
@@ -421,11 +429,23 @@ private struct MoreSheet: View {
         let m = model
         Nav.close { Nav.push { ReplaceRulesView().onDisappear { m.reloadChapter(forget: false) } } }
       }
+      let n2 = ChapterPatches.of(model.book).count
+      Row(icon: "auto_fix_high_outlined", title: "替換章節（匯入未刪減）", subtitle: n2 == 0 ? "支援單檔、多檔、ZIP 匯入或貼上正文" : "已套用 \(n2) 章", trailing: { Icon("chevron_right") }) {
+        let m = model
+        Nav.close { PatchSheet.open(m) }
+      }
       Row(icon: "palette_outlined", title: "自訂背景與文字顏色", trailing: { Icon("chevron_right") }) {
         let d = model.dark
         Nav.close { ReaderColors.show(d) }
       }
     }
+  }
+}
+
+extension PatchSheet {
+  @MainActor static func open(_ m: ReaderModel) {
+    let b = m.book
+    show(b, m.chapters, current: m.current.chapter) { m.retoc(ChapterPatches.toc(b, m.chapters)) }
   }
 }
 

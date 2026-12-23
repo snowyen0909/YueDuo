@@ -181,7 +181,7 @@ struct DetailView: View {
       k.totalChapters = c.count
       k.lastChapter = c.last?.title ?? ""
       book = k
-      chapters = c
+      chapters = ChapterPatches.toc(k, c)
       await Task.detached { ChapterStore.saveToc(k, c) }.value
       if let old = app.books.first(where: { $0.id == k.id }) {
         k.durChapterIndex = old.durChapterIndex

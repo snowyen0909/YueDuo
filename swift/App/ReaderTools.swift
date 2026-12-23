@@ -214,13 +214,14 @@ extension WebCookies {
 
 // MARK: - 目錄與書籤
 
-struct TocSheet: View {
+struct TocSheet<X: View>: View {
   @EnvironmentObject private var app: AppState
   @Environment(\.cs) private var cs
   let book: Book
   let chapters: [BookChapter]
   let current: Int
   let title: (Int) -> String
+  @ViewBuilder let extra: () -> X
   /// 章、位置（書籤才有）
   let pick: (Int, Int?) -> Void
   @State private var tab = 0
@@ -228,6 +229,10 @@ struct TocSheet: View {
   var body: some View {
     let marks = Bookmarks.shared.of(book.bookUrl)
     VStack(spacing: 0) {
+      HStack(spacing: 0) {
+        Spacer()
+        extra()
+      }.padding(.trailing, 6)
       HStack(spacing: 0) {
         head("目錄（\(chapters.count)）", 0)
         head("書籤（\(marks.count)）", 1)
@@ -239,7 +244,10 @@ struct TocSheet: View {
             LazyVStack(spacing: 0) {
               ForEach(chapters.indices, id: \.self) { i in
                 Button { Nav.close { pick(i, nil) } } label: {
-                  Text(title(i)).fs(14, i == current ? .bold : .regular).fg(i == current ? cs.accent : cs.ink).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).frame(height: 48).contentShape(Rectangle())
+                  HStack(spacing: 8) {
+                    Text(title(i)).fs(14, i == current ? .bold : .regular).fg(i == current ? cs.accent : cs.ink).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                    if ChapterPatches.inserted(chapters[i]) { Tag("已插入") } else if ChapterPatches.replacement(book, chapters[i]) != nil { Tag("已替換", cs.tint) }
+                  }.padding(.horizontal, 16).frame(height: 48).contentShape(Rectangle())
                 }.buttonStyle(Press()).id(i)
               }
             }

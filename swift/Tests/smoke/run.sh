@@ -30,7 +30,7 @@ run aidoku; sleep 9; shot F-aidoku
 run aidokuset; sleep 9; shot G-aidoku-settings
 run sources; sleep 9; shot H-sources
 run aidokuread; sleep 14; shot I-aidoku-read
-run aidokuhome; sleep 9; shot J-aidoku-home; sleep 9; shot K-aidoku-novel; sleep 5
+run aidokuhome; sleep 9; shot J-aidoku-home; sleep 26; shot K-aidoku-novel; sleep 5
 run me; sleep 9; shot L-me
 run select; sleep 9; shot M-select
 run stats; sleep 8; shot N-stats

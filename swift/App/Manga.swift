@@ -11,12 +11,16 @@ func closeReader(_ b: Book) {
 struct BookScreen: View {
   let target: ReaderTarget
   @State private var novel: Bool
+  /// PDF 用文件模式
+  @State private var pdf: Bool
   init(target: ReaderTarget) {
     self.target = target
-    _novel = State(initialValue: target.book.type != 2)
+    let p = LocalBook.isPDF(target.book)
+    _pdf = State(initialValue: p && !PDFScreen.isManga(target.book))
+    _novel = State(initialValue: !p && target.book.type != 2)
   }
   var body: some View {
-    if novel { ReaderScreen(target: target) } else {
+    if pdf { PDFScreen(book: target.book) { pdf = false } } else if novel { ReaderScreen(target: target) } else {
       MangaScreen(target: target) { b in
         var n = b
         n.type = 0
@@ -39,7 +43,7 @@ enum PictureCache {
   /// 解過一次就記得比例，捲動時不用再等
   static var aspects: [String: CGFloat] = [:]
 
-  static func key(_ r: ImageRef, _ b: Book) -> String { r.url.hasPrefix("bookfile:") ? b.id + r.url : r.url + (r.process ?? "") }
+  static func key(_ r: ImageRef, _ b: Book) -> String { !r.url.hasPrefix("http") ? b.id + r.url : r.url + (r.process ?? "") }
   static func cached(_ r: ImageRef, _ b: Book) -> Picture? { cache.object(forKey: key(r, b) as NSString) }
 
   static func load(_ r: ImageRef, _ b: Book) async throws -> Picture {

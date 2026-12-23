@@ -213,10 +213,12 @@ struct ShelfView: View {
   }
 }
 
+private let bookTypes: [UTType] = [.epub, .plainText, .pdf] + ["mobi", "azw", "azw3", "prc", "umd"].compactMap { UTType(filenameExtension: $0) }
+
 /// 從「檔案」選書匯入
 @MainActor
 func importLocalBooks() {
-  Files.pick([.epub], multiple: true) { l in Task { for u in l { await AppState.shared.importEPUB(u) } } }
+  Files.pick(bookTypes, multiple: true) { l in Task { await AppState.shared.importBooks(l) } }
 }
 
 func readPercent(_ b: Book) -> Double { b.totalChapters > 0 ? min(Double(b.durChapterIndex + 1) / Double(b.totalChapters), 1) : 0 }
@@ -226,10 +228,10 @@ private func percentText(_ p: Double) -> String { p > 0 && p < 0.1 ? String(form
 @MainActor
 func openBook(_ b: Book) {
   if ShelfDrag.shared.justEnded { return }
-  if b.type == 1 || b.type == 4 || b.shelfKind == .pdf || (b.isLocal && !b.bookUrl.lowercased().hasSuffix(".epub")) { return Overlay.toast("這種內容試驗版還不能開") }
+  if b.type == 1 || b.type == 4 { return Overlay.toast("這種內容試驗版還不能開") }
   if ChapterStore.missingFile(b) {
-    Overlay.toast("重新選這本書的 EPUB，會接回原本的進度")
-    return Files.pick([.epub]) { l in if let u = l.first { Task { await AppState.shared.importEPUB(u) } } }
+    Overlay.toast(tr("重新選這本書的檔案，會接回原本的進度"))
+    return Files.pick(bookTypes) { l in Task { await AppState.shared.importBooks(l) } }
   }
   read(ReaderTarget(book: b))
 }

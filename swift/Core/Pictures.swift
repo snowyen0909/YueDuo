@@ -18,7 +18,7 @@ struct ImageRef: Hashable, Sendable {
 
   init?(line: String) {
     let p = line.trimmed.components(separatedBy: "\t")
-    guard ["http", "bookfile:", "file:"].contains(where: p[0].hasPrefix) else { return nil }
+    guard ["http", "bookfile:", "epubfile:", "pdfpage:", "file:"].contains(where: p[0].hasPrefix) else { return nil }
     url = p[0]
     if p.count > 1 { headers = (JSON.parse(p[1]) as? [String: Any])?.mapValues { JSON.text($0) } ?? [:] }
     if p.count > 2, p[2].hasPrefix("P:") { process = p[2].dropPrefix(2) }
@@ -56,6 +56,17 @@ actor Pictures {
 
   func data(_ r: ImageRef, _ book: Book) async throws -> Data {
     if r.url.hasPrefix("bookfile:") { return try Data(contentsOf: ChapterStore.bookDir(book).appendingPathComponent(r.url.dropPrefix(9))) }
+    if r.url.hasPrefix("epubfile:") {
+      guard let d = try await ChapterStore.shared.epub(book).data(r.url.dropPrefix(9)) else { throw AppError("書裡找不到這張圖") }
+      return d
+    }
+    if r.url.hasPrefix("pdfpage:") {
+      let u = LocalBook.pdfURL(book), n = Int(r.url.dropPrefix(8)) ?? 0
+      return try await Task.detached(priority: .userInitiated) {
+        guard let d = PDFPages.render(u, n, 1600) else { throw AppError("PDF 第 \(n + 1) 頁畫不出來") }
+        return d
+      }.value
+    }
     let key = "\(r.url)|\(r.process ?? "")".md5
     if let t = running[key] { return try await t.value }
     let t = Task.detached(priority: .userInitiated) { () throws -> Data in

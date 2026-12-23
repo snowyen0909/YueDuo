@@ -51,6 +51,7 @@ final class EPUBFile: @unchecked Sendable {
   struct Info {
     var title = "", author = "", intro = ""
     var cover: Data?
+    var comic = false
     var chapters: [BookChapter] = []
   }
 
@@ -97,13 +98,20 @@ final class EPUBFile: @unchecked Sendable {
 
     var spine = Self.tags(opf, "itemref").compactMap { byId[at($0, "idref")] }.filter(isHTML)
     if spine.isEmpty { spine = items.filter(isHTML) }
+    var pics = 0, words = 0
     for i in spine {
-      let (blocks, heading) = content(i.path)
+      let (blocks, heading) = one(i.path)
       if blocks.isEmpty { continue }
+      for b in blocks { if case .text(let t) = b { words += t.count } else { pics += 1 } }
+      if titles[i.path] == nil, heading == nil, let last = info.chapters.indices.last {
+        info.chapters[last].url += Self.join + i.path
+        continue
+      }
       let t = titles[i.path] ?? heading ?? (blocks.contains { if case .text = $0 { return true } else { return false } } ? "第 \(info.chapters.count + 1) 節" : "插圖")
       info.chapters.append(BookChapter(title: t, url: i.path, index: info.chapters.count))
     }
     if info.chapters.isEmpty { throw AppError("EPUB 裡沒有可讀的內容") }
+    info.comic = pics >= 5 && words < pics * 30
     return info
   }
 
@@ -111,7 +119,13 @@ final class EPUBFile: @unchecked Sendable {
     "p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "li", "tr", "section", "article", "blockquote", "ul", "ol", "table", "figure", "body", "hr", "dt", "dd",
   ]
 
+  /// 一章由好幾個檔案接成時，路徑中間的分隔
+  static let join = "\u{1F}"
   func content(_ path: String) -> ([Block], String?) {
+    let l = path.components(separatedBy: Self.join).map(one)
+    return (l.flatMap(\.0), l.first?.1)
+  }
+  private func one(_ path: String) -> ([Block], String?) {
     guard let h = text(path), let doc = try? SwiftSoup.parse(h) else { return ([], nil) }
     let d = Self.dir(path)
     var out: [Block] = []
@@ -147,6 +161,7 @@ final class EPUBFile: @unchecked Sendable {
       }
     }
     if let b = doc.body() { walk(b) }
+    if heading == nil, let t = (try? doc.title())?.trimmed, !t.isEmpty { heading = WebBook.clean(t) }
     return (out, heading)
   }
 }

@@ -54,7 +54,7 @@ final class Downloader: @unchecked Sendable {
     if progress[b.id] != nil { return nil }
     let end = min(count.map { from + $0 } ?? chapters.count, chapters.count)
     let have = ChapterStore.cached(b)
-    let todo = (from..<max(end, from)).filter { !have.contains(chapters[$0].url.md5) }
+    let todo = (from..<max(end, from)).filter { !ChapterPatches.inserted(chapters[$0]) && !have.contains(chapters[$0].url.md5) }
     if todo.isEmpty { return ("《\(b.name)》", "選的章節都已經下載過了") }
     let failed = Locked(0), next = Locked(0)
     set(b, Progress(done: 0, total: todo.count))
@@ -97,10 +97,10 @@ enum BookExport {
   static func collect(_ b: Book, _ chapters: [BookChapter]) async -> (items: [Item], missing: Int) {
     var out: [Item] = []
     var missing = 0
-    let epub = b.isLocal ? try? await ChapterStore.shared.epub(b) : nil
+    let epub = LocalBook.isEPUB(b) ? try? await ChapterStore.shared.epub(b) : nil
     for c in chapters {
       let blocks: [Block]?
-      if let epub { blocks = epub.content(c.url).0 } else {
+      if let t = ChapterPatches.content(b, c) { blocks = ChapterStore.blocks(HTMLText.lines(t)) } else if let epub { blocks = epub.content(c.url).0 } else {
         blocks = (try? String(contentsOf: ChapterStore.bookDir(b).appendingPathComponent(c.url.md5 + ".txt"), encoding: .utf8)).map(ChapterStore.blocks)
       }
       guard let blocks else {
@@ -190,7 +190,9 @@ enum ChangeSource {
       try? FileManager.default.createDirectory(at: d.deletingLastPathComponent(), withIntermediateDirectories: true)
       try? FileManager.default.copyItem(at: c, to: d)
     }
-    let (n, toc) = try await BookLoader.update(b, s, on: .reader)
+    ChapterPatches.move(old, b)
+    let (n, raw) = try await BookLoader.update(b, s, on: .reader)
+    let toc = ChapterPatches.toc(n, raw)
     if toc.isEmpty { throw AppError("新書源的目錄是空的") }
     b = n
     let i = match(old.durChapterTitle, old.durChapterIndex, toc)

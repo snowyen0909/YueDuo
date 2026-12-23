@@ -399,6 +399,79 @@ final class CoreTests: XCTestCase {
     XCTAssertEqual(y.pos(ofExt: flutter), y.text.range(of: "第三段").location)
   }
 
+  // MARK: 本機書
+
+  func testLocalTXT() async throws {
+    let t = "前面的簡介有一點長，長到超過三十個字，所以要自成一章，不能直接丟掉不管它。\r\n第一章 起點\r\n　　第一段。\r\n\r\n無縮排的第二段。\r\n第二章 旅程\r\n　　內容。\r\n第三章 終局\r\n　　結束。\r\n"
+    var b = try LocalBook.import(Data(t.utf8), "《測試》作者：某人.txt")
+    XCTAssertEqual(b.name, "測試")
+    XCTAssertEqual(b.author, "某人")
+    let toc = try XCTUnwrap(ChapterStore.loadToc(b))
+    XCTAssertEqual(toc.map(\.title), ["前言", "第一章 起點", "第二章 旅程", "第三章 終局"])
+    let c = try await ChapterStore.shared.content(b, nil, toc, 1, on: .reader)
+    XCTAssertEqual(c, [.text("第一段。"), .text(""), .text("無縮排的第二段。")])
+    let l = Typesetter.layout(title: "", blocks: c, style: PageStyle(width: 300, height: 400), raw: true) { _ in nil }
+    XCTAssertEqual(l.pos(ofExt: 6), l.text.range(of: "無縮排").location)
+    XCTAssertFalse(ChapterStore.missingFile(b))
+    // GBK
+    let g = try LocalBook.import("第一章 甲\n内容一\n第二章 乙\n内容二".data(using: Charset.gb18030)!, "國標.txt")
+    XCTAssertEqual(ChapterStore.loadToc(g)?.count, 2)
+    // 換規則重拆
+    let n = try LocalBook.resplit(&b, TxtTocRule(name: "只認第二章", rule: "^第二章.*$"))
+    XCTAssertEqual(n.map(\.title), ["前言", "第二章 旅程"])
+  }
+
+  /// 最小的 MOBI：PalmDOC 壓縮、兩章
+  func testMobi() async throws {
+    let html = Array("<html><body><h1>第一章</h1><p>甲乙丙</p><mbp:pagebreak/><h1>第二章</h1><p>丁戊己</p></body></html>".utf8)
+    var packed: [UInt8] = []
+    for i in stride(from: 0, to: html.count, by: 8) {
+      let s = html[i..<min(i + 8, html.count)]
+      packed.append(UInt8(s.count))
+      packed += s
+    }
+    func be(_ v: Int, _ n: Int) -> [UInt8] { (0..<n).reversed().map { UInt8(v >> ($0 * 8) & 255) } }
+    let title = Array("小書".utf8)
+    var r0 = be(2, 2) + be(0, 2) + be(html.count, 4) + be(1, 2) + be(4096, 2) + be(0, 4) + Array("MOBI".utf8) + be(232, 4) + be(2, 4) + be(65001, 4) + be(0, 4) + be(6, 4)
+    r0 += [UInt8](repeating: 0, count: 300 - r0.count)
+    r0.replaceSubrange(84..<92, with: be(280, 4) + be(title.count, 4))
+    r0.replaceSubrange(108..<112, with: be(0xFFFF_FFFF, 4))
+    r0.replaceSubrange(280..<(280 + title.count), with: title)
+    var f = [UInt8](repeating: 0, count: 76) + be(2, 2)
+    let start = 78 + 16
+    f += be(start, 4) + be(0, 4) + be(start + r0.count, 4) + be(0, 4) + r0 + packed
+    let b = try LocalBook.import(Data(f), "x.mobi")
+    XCTAssertEqual(b.name, "小書")
+    let toc = try XCTUnwrap(ChapterStore.loadToc(b))
+    XCTAssertEqual(toc.map(\.title), ["第一章", "第二章"])
+    let c = try await ChapterStore.shared.content(b, nil, toc, 1, on: .reader)
+    XCTAssertTrue(c.contains(.text("丁戊己")))
+  }
+
+  func testChapterPatches() async throws {
+    var b = Book()
+    b.bookUrl = "https://p.test/\(UUID())"
+    b.origin = "s"
+    let raw = ["第一章 甲", "第二章 乙", "第四章 丁"].enumerated().map { BookChapter(title: $1, url: "u\($0)", index: $0) }
+    let docs = [("第二章 未刪減.txt", "第二章的完整正文，字數要多一點才像真的。"), ("第三章 補回.txt", "第三章的正文。"), ("番外 小故事.txt", "番外的正文。")].flatMap { ChapterDoc.read($0.0, Data($0.1.utf8)) }
+    XCTAssertEqual(docs.map(\.num), [2, 3, nil])
+    let plan = ChapterPatches.plan(docs, raw)
+    XCTAssertEqual(plan.map(\.replaces), [true, false, false])
+    let (r, i) = try ChapterPatches.apply(b, plan, raw)
+    XCTAssertEqual([r, i], [1, 2])
+    let toc = ChapterPatches.toc(b, raw)
+    XCTAssertEqual(toc.map(\.title), ["第一章 甲", "第二章 乙", "第三章 補回", "第四章 丁", "番外 小故事"])
+    XCTAssertEqual(ChapterPatches.toc(b, toc), toc, "重複合併不會多插")
+    let c = try await ChapterStore.shared.content(b, nil, toc, 2, on: .reader)
+    XCTAssertEqual(c, [.text("第三章的正文。")])
+    // 換源後網址不同，仍用章號對上
+    XCTAssertNotNil(ChapterPatches.replacement(b, BookChapter(title: "第二章 另一站的標題", url: "zz", index: 1)))
+    XCTAssertEqual(ChapterDoc.number("第一百十三章"), 113)
+    XCTAssertEqual(ChapterDoc.range("第214-216章")?.1, 216)
+    ChapterPatches.clear(b)
+    XCTAssertEqual(ChapterPatches.toc(b, toc).count, 3)
+  }
+
   /// 行高、段距固定，字找得到、選得到
   func testLineMetrics() throws {
     let s = PageStyle(fontSize: 20, lineHeight: 1.8, paraSpacing: 0.6, width: 300, height: 600)

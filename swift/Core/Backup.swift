@@ -51,7 +51,7 @@ enum Backup {
   // MARK: 原樣保留的部分
 
   private static var baseURL: URL { Paths.root.appendingPathComponent("backup-base.json") }
-  private static var filesDir: URL { Paths.dir("backup-files") }
+  static var filesDir: URL { Paths.dir("backup-files") }
   private static let base = Locked<[String: Any]?>(nil)
 
   private static func withBase<R>(_ f: (inout [String: Any]) -> R) -> R {
@@ -130,8 +130,11 @@ enum Backup {
     for (n, d) in c.files {
       let u = filesDir.appendingPathComponent(n)
       try? FileManager.default.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true)
-      try? d.write(to: u, options: .atomic)
+      // 已匯入的替換章節合併，不蓋掉
+      let x = n.hasPrefix("chapter_patches/") && n.hasSuffix("/index.json") ? ChapterPatches.merge(try? Data(contentsOf: u), d) : d
+      try? x.write(to: u, options: .atomic)
     }
+    ChapterPatches.reload()
     ReplaceRules.reload()
     return (c.json["aidoku"] as? [String: Any]).map(Aidoku.restore) ?? 0
   }

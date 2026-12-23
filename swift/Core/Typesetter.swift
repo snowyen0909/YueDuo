@@ -127,8 +127,10 @@ final class ChapterLayout: @unchecked Sendable {
   let text: NSString
   var length: Int { text.length }
   /// 每段在排版字串裡的起點、在 Flutter 版正文裡的起點、長度
-  private let paras: [(start: Int, ext: Int, len: Int)]
-  init(pages: [LaidPage], text: NSString, paras: [(start: Int, ext: Int, len: Int)]) {
+  private let paras: [Para]
+  /// [lead]：正式版正文裡這段前面的空白字數
+  struct Para { let start: Int, ext: Int, lead: Int, len: Int }
+  init(pages: [LaidPage], text: NSString, paras: [Para]) {
     self.pages = pages
     self.text = text
     self.paras = paras
@@ -137,12 +139,12 @@ final class ChapterLayout: @unchecked Sendable {
   /// 排版位置 → Flutter 版位置
   func ext(of pos: Int) -> Int {
     guard let p = paras.last(where: { $0.start <= pos }) else { return 0 }
-    return pos == p.start ? p.ext : p.ext + 2 + min(pos - p.start, p.len)
+    return pos == p.start ? p.ext : p.ext + p.lead + min(pos - p.start, p.len)
   }
   /// Flutter 版位置 → 排版位置
   func pos(ofExt e: Int) -> Int {
     guard e > 0, let p = paras.last(where: { $0.ext <= e }) else { return 0 }
-    return p.start + min(max(e - p.ext - 2, 0), p.len)
+    return p.start + min(max(e - p.ext - p.lead, 0), p.len)
   }
   func page(at pos: Int) -> Int { max((pages.firstIndex { $0.start > pos } ?? pages.count) - 1, 0) }
   /// 這個位置所在的整段
@@ -166,8 +168,8 @@ enum Typesetter {
     CGSize(width: min(max(fs * 0.9 + CGFloat(c.shown.count) * fs * 0.44 + 14, 36), 80), height: min(max(fs * 1.05, 20), 32))
   }
 
-  /// 可以在背景執行緒呼叫
-  static func layout(title: String, blocks: [Block], style s: PageStyle, extBase: Int = 0, imageData: (String) -> Data?) -> ChapterLayout {
+  /// 可以在背景執行緒呼叫。[raw]：本機檔的原文，自帶縮排與空行
+  static func layout(title: String, blocks: [Block], style s: PageStyle, extBase: Int = 0, raw: Bool = false, imageData: (String) -> Data?) -> ChapterLayout {
     let t0 = Date()
     let str = NSMutableAttributedString()
     let ctColor = NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String)
@@ -193,7 +195,8 @@ enum Typesetter {
       return p
     }
     let bodyLine = s.fontSize * s.lineHeight
-    let bodyAttr: [NSAttributedString.Key: Any] = [.font: body, .kern: 0.4, .paragraphStyle: para(s.indent ? s.fontSize * 2 : 0, bodyLine, s.gap, .justified), ctColor: true]
+    let bodyAttr: [NSAttributedString.Key: Any] = [.font: body, .kern: 0.4, .paragraphStyle: para(s.fontSize * 2, bodyLine, s.gap, .justified), ctColor: true]
+    let flush = bodyAttr.merging([.paragraphStyle: para(0, bodyLine, s.gap, .justified)]) { $1 }
     let titleAttr: [NSAttributedString.Key: Any] = [.font: bold, .paragraphStyle: para(0, big * 1.5, s.gap * 2, .left), ctColor: true]
     // 圖和卡片那行依內容高度
     let plain: [NSAttributedString.Key: Any] = [.font: body, .paragraphStyle: para(0, 0, s.gap, .center), ctColor: true]
@@ -212,19 +215,26 @@ enum Typesetter {
     }
 
     if !title.isEmpty { str.append(NSAttributedString(string: title + "\n", attributes: titleAttr)) }
-    var paras: [(start: Int, ext: Int, len: Int)] = []
+    var paras: [ChapterLayout.Para] = []
     var ext = extBase
     for b in blocks {
       switch b {
       case .text(let t):
         let n = t.utf16.count
+        if raw, t.trimmed.isEmpty {
+          ext += n + 1
+          continue
+        }
         if let c = ParaComments.card(t) {
-          paras.append((str.length, ext, 0))
+          paras.append(.init(start: str.length, ext: ext, lead: raw ? 0 : 2, len: 0))
           attach(Attachment(.card(c), box: CGSize(width: s.width, height: c.height)), plain)
           str.append(NSAttributedString(string: "\n", attributes: plain))
         } else {
-          let (clean, cmt) = ParaComments.split(t)
-          paras.append((str.length, ext, clean.utf16.count))
+          let (whole, cmt) = ParaComments.split(t)
+          let lead = raw ? whole.prefix { " \t\u{3000}\u{A0}".contains($0) }.utf16.count : 2
+          let clean = raw ? String(whole.dropFirst(lead)) : whole
+          let bodyAttr = raw && lead == 0 && !s.indent ? flush : bodyAttr
+          paras.append(.init(start: str.length, ext: ext, lead: lead, len: clean.utf16.count))
           str.append(NSAttributedString(string: clean, attributes: bodyAttr))
           if let cmt {
             let z = badgeSize(cmt, s.fontSize)
@@ -232,8 +242,9 @@ enum Typesetter {
           }
           str.append(NSAttributedString(string: "\n", attributes: bodyAttr))
         }
-        ext += n + 3
+        ext += raw ? n + 1 : n + 3
       case .image(let name):
+        if raw { ext += name.utf16.count + 13 }  // <img src="…"> 那行
         guard let d = imageData(name), let px = imageSize(d) else { continue }
         let fit = min(s.width / px.width, s.height / px.height)
         let k = min(s.width / px.width, s.height * 0.92 / px.height, 2)

@@ -113,7 +113,9 @@
           let (l, _) = try await Aidoku.search(s, "斩神")
           app.addBook(l[0])
           target = ReaderTarget(book: l[0])
-          await sleep(8)
+          // 這個書源有自己的請求頻率上限，可能要等一下
+          for _ in 0..<40 where !Perf.entries.contains(where: { $0.name == "開書到看到字" }) { await sleep(0.6) }
+          await sleep(2)
           if !Perf.entries.contains(where: { $0.name == "開書到看到字" }) { Smoke.note("FAIL Aidoku 小說沒有顯示") }
           Smoke.report()
           return Smoke.note("DONE \(mode)")
