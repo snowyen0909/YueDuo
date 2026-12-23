@@ -16,6 +16,13 @@ xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b > /dev/null
 xcrun simctl install "$UDID" "$APP"
 shot() { xcrun simctl io "$UDID" screenshot "shots/$1.png" > /dev/null 2>&1; }
 run() { xcrun simctl terminate "$UDID" $ID 2>/dev/null; SIMCTL_CHILD_YD_SMOKE=$1 xcrun simctl launch "$UDID" $ID; }
+if [ "$1" = engines ]; then
+  run engines
+  F="$(xcrun simctl get_app_container "$UDID" $ID data)/Documents/smoke.txt"
+  for i in $(seq 1 100); do sleep 10; grep -q "DONE engines" "$F" 2>/dev/null && break; done
+  shot engines; cp "$F" shots/; cat shots/smoke.txt; cp ~/Library/Logs/DiagnosticReports/Yueduo* shots/ 2>/dev/null
+  ! grep FAIL shots/smoke.txt && grep -q "DONE engines" shots/smoke.txt; exit
+fi
 run explore; sleep 14; shot 1-explore
 run detail; sleep 12; shot 2-detail
 run reader; sleep 7; shot 3-reader-a; sleep 1.35; shot 4-reader-b; sleep 0.3; shot 5-reader-c; sleep 14; shot 6-reader-end
@@ -25,13 +32,14 @@ run list; sleep 9; shot 8-list
 run backup; sleep 9; shot 9-backup
 run epub; sleep 12; shot A-epub
 run local; sleep 6; shot S-txt; sleep 6; shot S-pdf; sleep 4
-run manga; sleep 7; shot B-manga-a; sleep 3; shot C-manga-b; sleep 14
-run mangartl; sleep 6.3; shot D-manga-rtl; sleep 2.6; shot E-manga-rtl2; sleep 14
+run manga; sleep 7; shot B-manga-a; sleep 3; shot C-manga-b; sleep 11.5; shot C-manga-menu; sleep 4
+run mangartl; sleep 6.3; shot D-manga-rtl; sleep 2.6; shot E-manga-rtl2; sleep 14; shot E-manga-menu; sleep 4
 run aidoku; sleep 9; shot F-aidoku
 run aidokuset; sleep 9; shot G-aidoku-settings
 run sources; sleep 9; shot H-sources
 run aidokuread; sleep 14; shot I-aidoku-read
 run aidokuhome; sleep 9; shot J-aidoku-home; sleep 26; shot K-aidoku-novel; sleep 5
+for m in audio video rss web webread editor transset voices2 clone; do run $m; sleep 10; shot U-$m; sleep 5; done
 run me; sleep 9; shot L-me
 run select; sleep 9; shot M-select
 run stats; sleep 8; shot N-stats
@@ -48,4 +56,4 @@ DATA=$(xcrun simctl get_app_container "$UDID" $ID data)
 cp "$DATA/Documents/smoke.txt" shots/ ; cat shots/uifail.txt >> shots/smoke.txt 2>/dev/null; cat shots/smoke.txt
 ls -la ~/Library/Logs/DiagnosticReports/ 2>/dev/null | grep -i yueduo && cp ~/Library/Logs/DiagnosticReports/Yueduo* shots/
 kill $SERVER
-! grep FAIL shots/smoke.txt && [ $(grep -c DONE shots/smoke.txt) -ge 27 ]
+! grep FAIL shots/smoke.txt && [ $(grep -c DONE shots/smoke.txt) -ge 36 ]

@@ -7,6 +7,9 @@ import UIKit
 /// 有聲書（類型 1）和影片（類型 4）共用的播放器
 @MainActor
 final class MediaModel: ObservableObject {
+  #if DEBUG
+    static weak var latest: MediaModel?
+  #endif
   @Published private(set) var book: Book
   @Published private(set) var chapters: [BookChapter] = []
   @Published private(set) var index: Int

@@ -46,6 +46,7 @@ struct VoiceRow: View {
 
 struct VoicePicker: View {
   @EnvironmentObject private var app: AppState
+  @ObservedObject private var m = OfflineVoices.shared
   @Environment(\.cs) private var cs
   @MainActor static func show() { Sheet.show(0.86) { VoicePicker() } }
 
@@ -58,6 +59,19 @@ struct VoicePicker: View {
       }.padding(EdgeInsets(top: 0, leading: 20, bottom: 6, trailing: 16))
       ScrollView {
         VStack(spacing: 0) {
+          SectionTitle("本機離線")
+          GroupCard {
+            if let k = OfflineVoice.kokoro { ForEach(KokoroVoice.all.filter { $0.id < k.speakers }) { v in VoiceRow(id: "\(k.id)#\(v.id)", title: v.name, subtitle: v.note, avatar: v.name, pick: pick) } } else { KokoroGet() }
+            ForEach(m.voices.filter { $0.kind != "zipvoice" && $0.id != OfflineVoice.kokoro?.id }) { v in VoiceRow(id: v.id, title: v.name, subtitle: "\(v.label)・\(v.speakers) 種聲音", avatar: v.name, pick: pick) }
+          }
+          SectionTitle("我的")
+          GroupCard {
+            NewClone { VoicePreview.use($0.voice) }
+            ForEach(m.clones) { c in
+              VoiceRow(id: c.voice, title: c.name, subtitle: OfflineVoice.cloner == nil ? "需先下載離線複刻引擎（155 MB）" : String(format: "%.1f 秒樣本 · 不連網", Double(c.ms) / 1000), tag: "本機複刻", avatar: c.name, pick: pick)
+                .onLongPressGesture { Dialog.confirm("刪除複刻聲音「\(c.name)」？", ok: "刪除") { m.remove(c) } }
+            }
+          }
           SectionTitle("雲端")
           GroupCard {
             ForEach(EdgeTTS.builtin, id: \.id) { v in VoiceRow(id: "edge:\(v.id)", title: EdgeTTS.styleLabel(v), subtitle: "雲端 · 免金鑰", tag: "微軟 Edge", avatar: v.name, pick: pick) }
@@ -81,6 +95,37 @@ struct VoicePicker: View {
     Nav.close()
   }
 }
+/// Kokoro 還沒裝時的那一列
+struct KokoroGet: View {
+  @Environment(\.cs) private var cs
+  @ObservedObject private var m = OfflineVoices.shared
+  var body: some View {
+    let p = m.progress[RecommendedVoice.kokoro.id]
+    HStack(spacing: 14) {
+      Icon("graphic_eq", 20).frame(width: 36, height: 36).background(cs.deep.color, in: RoundedRectangle(cornerRadius: 10))
+      VStack(alignment: .leading, spacing: 4) {
+        HStack(spacing: 6) {
+          Text(tr("離線自然語音（Kokoro）")).fs(16, .semibold).lineLimit(1)
+          Tag("本機離線")
+        }
+        if let p { ThinProgress(value: p) } else { Text(tr("一鍵下載（147 MB）・斷網暢聽")).fs(12).fg(cs.soft) }
+      }.frame(maxWidth: .infinity, alignment: .leading)
+      if let p { Text(p >= 0.99 ? tr("安裝中") : "\(Int(p * 100))%").fs(12.5) } else { Button(tr("下載")) { VoiceGet.run(.kokoro) }.buttonStyle(FilledStyle(kind: .neutral, height: 36)) }
+    }.padding(.horizontal, 16).frame(minHeight: 62)
+  }
+}
+@MainActor
+enum VoiceGet {
+  static func run(_ r: RecommendedVoice) {
+    Task {
+      do {
+        let v = try await OfflineVoices.shared.download(r)
+        VoicePreview.use(v.kind == "kokoro" ? "\(v.id)#\(KokoroVoice.all[0].id)" : v.id)
+        Overlay.toast("已安裝「\(v.name)」")
+      } catch is CancellationError {} catch { Overlay.toast("下載失敗：\(error.localizedDescription)") }
+    }
+  }
+}
 /// 系統、OpenAI、MiMo、httpTTS 的入口
 private struct VoiceSources: View {
   @EnvironmentObject private var app: AppState
@@ -98,6 +143,7 @@ private struct VoiceSources: View {
 
 struct VoicesView: View {
   @EnvironmentObject private var app: AppState
+  @ObservedObject private var m = OfflineVoices.shared
   @Environment(\.cs) private var cs
 
   var body: some View {
@@ -120,9 +166,11 @@ struct VoicesView: View {
         }.padding(.top, 8)
         SectionTitle("聲音來源")
         GroupCard {
+          if OfflineVoice.kokoro == nil { KokoroGet() } else { source("graphic_eq", "離線自然語音（Kokoro）", "已安裝・\(KokoroVoice.all.count) 個精選自然音色", tag: "本機離線") { VoicePicker.show() } }
+          source("mic_none_rounded", "本機聲音複刻", m.clones.isEmpty ? "錄 10 秒自己的聲音・不連網、不花錢" : "已複刻 \(m.clones.count) 個聲音・\(OfflineVoice.cloner != nil ? "離線可用" : "需下載引擎")", tag: "不連網") { ClonesSheet.show() }
           source("public_rounded", "微軟 Edge 語音（免金鑰）", "選擇 Edge 聲音", tag: "免金鑰") { edge() }
           source("phone_iphone_outlined", "這台裝置・系統語音", "免下載，直接調用系統語音", tag: "本機離線") { Nav.push { SystemVoicesView() } }
-          source("add", "新增聲音來源", "Azure、OpenAI、小米 MiMo、Legado") { Nav.push { MoreVoicesView() } }
+          source("add", "新增聲音來源", "Azure、OpenAI、小米 MiMo、Legado、自訂模型") { Nav.push { MoreVoicesView() } }
         }
         SectionTitle("語速")
         GroupCard {
@@ -201,10 +249,18 @@ private struct CloudVoiceList: View {
 
 struct MoreVoicesView: View {
   @EnvironmentObject private var app: AppState
+  @Environment(\.cs) private var cs
+  @ObservedObject private var m = OfflineVoices.shared
   var body: some View {
     let arrow = { Icon("chevron_right") }
-    Page("新增聲音來源") {
+    Page("新增聲音來源", actions: { IconButton("file_open_outlined", "匯入 Sherpa-ONNX 模型") { add() } }) {
       ListPage(bottom: 40) {
+        if m.importing {
+          HStack(spacing: 12) {
+            Spinner(size: 20, width: 2.5)
+            Text(tr("解壓縮並載入模型中…"))
+          }.padding(16)
+        }
         SectionTitle("雲端與第三方朗讀")
         GroupCard {
           ListRow(icon: "key_outlined", title: AzureTTS.configured ? "微軟 Azure（\(AzureTTS.region)）" : "微軟 Azure 神經語音", subtitle: AzureTTS.configured ? "已設定金鑰・點此更改或清除" : "需自備 Azure 金鑰（免費層每月 50 萬字）", trailing: arrow) { Sheet.show { AzureSheet() } }
@@ -215,7 +271,54 @@ struct MoreVoicesView: View {
           ListRow(icon: "auto_awesome_outlined", title: "小米 MiMo 語音", subtitle: "支援自然語言表演指示", trailing: arrow) { Nav.push { CloudVoicesView(service: .mimo) } }
           ListRow(icon: "settings_voice_outlined", title: "Legado 朗讀引擎（httpTTS）", subtitle: "已匯入 \(HttpTTS.sources.count) 個", trailing: arrow) { Nav.push { HttpVoicesView() } }
         }
+        SectionTitle("下載更多離線模型")
+        GroupCard {
+          ForEach(RecommendedVoice.all) { r in
+            let p = m.progress[r.id]
+            ListRow(title: r.name, subtitle: "\(r.desc)・約 \(r.mb) MB", trailing: {
+              if m.voices.contains(where: { $0.id == r.id }) { Icon("check_circle").fg(cs.accent) } else if let p { Spinner(size: 34, width: 2.8, value: p).overlay { Text("\(Int(p * 100))").fs(10.5) } } else {
+                Button(tr("下載")) { VoiceGet.run(r) }.buttonStyle(FilledStyle(kind: .neutral, height: 36))
+              }
+            })
+          }
+        }
+        let l = m.voices.filter { $0.kind != "zipvoice" }
+        if !l.isEmpty {
+          SectionTitle("已安裝的離線模型")
+          GroupCard { ForEach(l) { installed($0) } }
+        }
       }
+    }
+  }
+  private func add() {
+    Files.pick([.zip, .archive, .data]) { l in
+      guard let u = l.first else { return }
+      Task {
+        do {
+          let v = try await m.importFile(u)
+          VoicePreview.use(v.id)
+          app.show("已匯入「\(v.name)」（\(v.speakers) 種聲音）")
+        } catch { app.show("匯入失敗：\(error.localizedDescription)") }
+      }
+    }
+  }
+  @ViewBuilder private func installed(_ v: OfflineVoice) -> some View {
+    let now = OfflineVoice.parse(Voice.current), on = now?.voice.id == v.id, sid = on ? now!.sid : 0
+    HStack(spacing: 0) {
+      VoiceRow(id: on ? Voice.current : v.id, title: v.name, subtitle: "\(v.label)・\(v.speakers) 種聲音" + (v.rate > 0 ? "・\(v.rate / 1000) kHz" : ""))
+      Menu {
+        Button(tr("重新命名")) { Dialog.prompt("重新命名", v.name) { m.rename(v, $0) } }
+        Button(tr("刪除"), role: .destructive) { m.remove(v) }
+      } label: { Icon("more_vert", 20).fg(cs.soft).frame(width: 40, height: 44) }
+    }
+    if on, v.speakers > 1 {
+      HStack(spacing: 0) {
+        Text(tr("聲音編號"))
+        IconButton("remove_circle_outline", "上一個聲音") { VoicePreview.use("\(v.id)#\(sid - 1)") }.disabled(sid <= 0)
+        Text("\(sid)").fs(15, .bold).frame(width: 40)
+        IconButton("add_circle_outline", "下一個聲音") { VoicePreview.use("\(v.id)#\(sid + 1)") }.disabled(sid >= v.speakers - 1)
+        Spacer()
+      }.padding(.horizontal, 20).padding(.bottom, 8)
     }
   }
 }

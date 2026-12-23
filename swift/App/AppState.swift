@@ -37,6 +37,7 @@ final class AppState: ObservableObject {
     Bookmarks.shared.onChange = poke
     Downloader.shared.onChange = poke
     WebData.onChange = poke
+    LocalModels.connect()
     let ids = shelfIds
     host.toast = { m in Task { @MainActor in AppState.shared.show(m) } }
     host.refreshExplore = { _ in Task { @MainActor in AppState.shared.exploreRefresh += 1 } }

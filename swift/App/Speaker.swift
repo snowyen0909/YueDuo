@@ -6,11 +6,18 @@ enum Voice {
   static var current: String { Prefs.shared.string("ttsVoice") }
 
   static func isOnline(_ id: String) -> Bool { ["edge:", "azure:", "http:", "openai:", "mimo:"].contains(where: id.hasPrefix) }
-  static func isSystem(_ id: String) -> Bool { !isOnline(id) }
+  /// 離線模型或複刻的聲音
+  static func isLocal(_ id: String) -> Bool { !id.hasPrefix("sys:") && !isOnline(id) && (LocalClone.find(id) != nil || OfflineVoice.parse(id) != nil) }
+  static func isSystem(_ id: String) -> Bool { !isOnline(id) && !isLocal(id) }
 
   static func name(_ id: String) -> String {
     func find(_ l: [CloudVoiceInfo], _ s: String) -> String { l.first { $0.id == s }.map { "\($0.name)（\($0.localeLabel)）" } ?? s }
     if id.isEmpty { return "系統語音" }
+    if id.hasPrefix("clone:") { return LocalClone.find(id).map { $0.name + "（本機複刻）" } ?? "已複刻聲音" }
+    if let (v, sid, own) = OfflineVoice.parse(id) {
+      if v.kind == "kokoro", let k = KokoroVoice.all.first(where: { $0.id == sid }) { return k.name }
+      return own ? "\(v.name) #\(sid)" : v.name
+    }
     guard let i = id.firstIndex(of: ":") else { return "系統語音" }
     let kind = id[..<i], v = String(id[id.index(after: i)...])
     switch kind {
@@ -29,15 +36,17 @@ enum Voice {
     for (k, t) in [("edge:", "雲端 · 微軟 Edge"), ("azure:", "雲端 · Azure 語音"), ("openai:", "雲端 · OpenAI 相容"), ("mimo:", "雲端 · 小米 MiMo"), ("http:", "雲端 · 匯入朗讀引擎")] {
       if id.hasPrefix(k) { return t }
     }
-    return "中文 · 系統離線"
+    if id.hasPrefix("clone:") { return "本機複刻 · 不連網" }
+    return isLocal(id) ? "中文 · 本機離線" : "中文 · 系統離線"
   }
 
   /// 一次合成最多幾個字
-  static func limit(_ id: String) -> Int { id.hasPrefix("openai:") || id.hasPrefix("mimo:") ? 200 : 120 }
+  static func limit(_ id: String) -> Int { id.hasPrefix("clone:") ? 45 : id.hasPrefix("openai:") || id.hasPrefix("mimo:") ? 200 : isLocal(id) ? 60 : 120 }
   /// 自己會演情緒的，不用再調音量
   static func acts(_ id: String) -> Bool { isOnline(id) && !id.hasPrefix("edge:") }
 
   static func clip(_ id: String, _ text: String, speed: Double, pitch: Double, delivery d: Delivery?) async throws -> (Data, String) {
+    if isLocal(id) { return try await OfflineVoices.clip(id, text, speed: speed, pitch: pitch, delivery: d) }
     let i = id.firstIndex(of: ":")!, v = String(id[id.index(after: i)...])
     switch id[..<i] {
     case "edge":

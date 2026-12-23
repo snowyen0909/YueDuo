@@ -39,6 +39,7 @@ jobs:
       - name: Generate project
         working-directory: swift
         run: |
+          bash vendor.sh
           which xcodegen || brew install xcodegen
           mkdir -p Assets.xcassets
           cp -R ../ios_assets/AppIcon.appiconset Assets.xcassets/
@@ -66,9 +67,13 @@ jobs:
           retention-days: 14
 
   smoke:
-    name: 模擬器實跑
+    name: ${{ matrix.part == 'engines' && '離線模型實跑' || '模擬器實跑' }}
     runs-on: macos-15
-    timeout-minutes: 40
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [pages, engines]
     steps:
       - uses: actions/checkout@v4
       - name: Select latest Xcode
@@ -76,6 +81,7 @@ jobs:
       - name: Build for simulator
         working-directory: swift
         run: |
+          bash vendor.sh
           which xcodegen || brew install xcodegen
           mkdir -p Assets.xcassets
           cp -R ../ios_assets/AppIcon.appiconset Assets.xcassets/
@@ -86,10 +92,10 @@ jobs:
             SWIFT_OPTIMIZATION_LEVEL=-O GCC_OPTIMIZATION_LEVEL=s build-for-testing > /tmp/sim.log 2>&1 \
             || (grep -E "error:|Undefined|fatal" /tmp/sim.log | sort -u | head -60; tail -15 /tmp/sim.log; exit 1)
       - name: Run
-        run: swift/Tests/smoke/run.sh
+        run: swift/Tests/smoke/run.sh ${{ matrix.part }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: smoke-shots
+          name: smoke-${{ matrix.part }}
           path: swift/shots
           retention-days: 5

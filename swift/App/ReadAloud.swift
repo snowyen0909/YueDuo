@@ -71,7 +71,7 @@ final class ReadAloud: ObservableObject {
   }
 
   static func split(_ t: String) -> [Sentence] {
-    let on = Voice.isOnline(Voice.current)
+    let on = !Voice.isSystem(Voice.current)
     // 線上語音按整句切，系統語音到逗號就切
     let l = Sentences.ranges(t, minLen: on ? 12 : 4, comma: !on)
     return RoleCast.enabled ? DialogueScript.split(t, l) : l

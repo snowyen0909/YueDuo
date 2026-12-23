@@ -7,3 +7,4 @@ shots/
 build*/
 Payload/
 *.ipa
+Vendor/

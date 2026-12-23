@@ -69,6 +69,18 @@ MANGA = [{
     'ruleSearch': {'bookList': '$[*]', 'name': '$.name', 'bookUrl': '$.u'}, 'ruleBookInfo': {},
     'ruleToc': {'chapterList': '$[*]', 'chapterName': '$.t', 'chapterUrl': '$.u'}, 'ruleContent': {'content': 'class.p@html'},
 }]
+M = lambda t, n: {
+    'bookSourceUrl': H + '/x%d' % t, 'bookSourceName': n, 'bookSourceType': t, 'enabled': True, 'searchUrl': '/xl?t=%d&k={{key}}' % t,
+    'ruleSearch': {'bookList': '$[*]', 'name': '$.name', 'author': '$.author', 'intro': '$.intro', 'bookUrl': '$.u'}, 'ruleBookInfo': {},
+    'ruleToc': {'chapterList': '$[*]', 'chapterName': '$.t', 'chapterUrl': '$.u'}, 'ruleContent': {'content': '$.url'}}
+MEDIA = [M(1, '測試聽書'), M(4, '測試影片')]
+HERE = os.path.dirname(os.path.abspath(__file__))
+CLIP = {'/a.mp3': open(os.path.join(HERE, 'a.mp3'), 'rb').read(), '/v.mp4': open(os.path.join(HERE, 'v.mp4'), 'rb').read()}
+RSS = '<?xml version="1.0"?><rss><channel><title>測試訂閱</title>' + ''.join(
+    '<item><title>第 %d 則測試文章的標題，看看兩行的時候怎麼排</title><link>%s/w/%d.html</link><pubDate>2026-12-%02d</pubDate><description><![CDATA[<img src="%s/p/1/1.png">自動產生的摘要文字。]]></description></item>' % (i, H, i, i, H)
+    for i in range(1, 9)) + '</channel></rss>'
+WEB = lambda i: ('<html><head><meta name="viewport" content="width=device-width"><title>第%d章 測試_網頁小說_某站</title></head><body><nav>首頁 排行</nav><h1>第%d章 測試</h1>'
+                 '<div><a href="/w/%d.html">上一章</a><a href="/w/">目錄</a><a href="/w/%d.html">下一章</a></div><div id="content">%s</div></body></html>') % (i, i, i - 1, i + 1, P(i, 30))
 FIX = os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../../test/fixtures/aidoku/')
 FILE = lambda n: open(FIX + n, 'rb').read()
 BAO = {
@@ -90,10 +102,30 @@ class S(BaseHTTPRequestHandler):
         if u.path != '/source.json': time.sleep(0.3)
         raw = {'/backup.zip': BACKUP, '/插圖測試.epub': EPUB, '/bao.aix': FILE('zh.baozimanhua-v7.aix'), '/sudu.aix': FILE('zh.suduguu-v1.aix'),
                '/site.json': gzip.decompress(FILE('suduguu_site.json.gz'))}.get(unquote(u.path))
+        clip = CLIP.get(u.path)
+        if clip:
+            a, z = 0, len(clip) - 1
+            rg = self.headers.get('Range')
+            if rg:
+                x = rg.split('=')[1].split('-')
+                a, z = int(x[0]), min(int(x[1]) if x[1] else z, z)
+            self.send_response(206 if rg else 200)
+            self.send_header('Content-Type', 'audio/mpeg' if u.path == '/a.mp3' else 'video/mp4')
+            self.send_header('Accept-Ranges', 'bytes')
+            if rg: self.send_header('Content-Range', 'bytes %d-%d/%d' % (a, z, len(clip)))
+            self.send_header('Content-Length', str(z - a + 1))
+            self.end_headers()
+            self.wfile.write(clip[a:z + 1])
+            return
         html = BAO.get('/comic' if u.path.startswith('/comic/') else u.path)
         if u.path.startswith('/p/'):
             _, _, c, i = u.path.split('/')
             raw = PAGES[(int(c), int(i.split('.')[0]))]
+        elif u.path == '/feed': raw = RSS.encode()
+        elif u.path.startswith('/w/'):
+            n = u.path[3:].split('.')[0]
+            html = WEB(int(n)) if n else '<h1>網頁小說</h1><ul>' + ''.join('<li><a href="/w/%d.html">第%d章 測試</a></li>' % (i, i) for i in range(1, 30)) + '</ul>'
+            raw = html.encode()
         elif html: raw = html.encode()
         elif u.path == '/mc':
             raw = ('<div class="p">' + ''.join('<img data-src="/p/%s/%d.png">' % (q['c'][0], i) for i in range(1, 6)) + '</div>').encode()
@@ -107,6 +139,10 @@ class S(BaseHTTPRequestHandler):
             p = int(q.get('page', ['1'])[0])
             r = {'data': [{'id': p * 100 + i, 'name': '測試小說 %d' % (p * 100 + i), 'author': '測試作者', 'intro': '這是自動產生的簡介，用來看清單排版。' * 2} for i in range(12)]}
         elif u.path == '/manga.json': r = MANGA
+        elif u.path == '/media.json': r = MEDIA
+        elif u.path == '/xl': r = [{'name': '測試有聲書' if q['t'][0] == '1' else '測試影片', 'author': '某主播', 'intro': '自動產生的簡介。', 'u': '/xt?t=' + q['t'][0]}]
+        elif u.path == '/xt': r = [{'t': '第%d集' % (i + 1), 'u': '/xc?t=%s&i=%d' % (q['t'][0], i)} for i in range(12)]
+        elif u.path == '/xc': r = {'url': H + ('/a.mp3' if q['t'][0] == '1' else '/v.mp4')}
         elif u.path == '/ml': r = [{'name': '測試漫畫', 'u': '/mt'}]
         elif u.path == '/mt': r = [{'t': '第%d話' % (i + 1), 'u': '/mc?c=%d' % i} for i in range(3)]
         elif u.path == '/api/bzmhq/amp_comic_list': r = {'items': [{'comic_id': 'a%d' % i, 'topic_img': 'a.jpg', 'name': '熱門漫畫 %d' % i} for i in range(12)], 'next': 'more'}

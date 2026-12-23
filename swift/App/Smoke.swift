@@ -62,6 +62,63 @@
       return u
     }
 
+    /// 真的下載模型來跑：離線語音、聲音複刻、日漫辨識、本機翻譯
+    private func engines() async {
+      func step(_ n: String, _ f: () async throws -> String) async {
+        let t = Date()
+        do { Smoke.note("ENGINE \(n)：\(try await f())（\(Int(Date().timeIntervalSince(t))) 秒）") } catch { Smoke.note("FAIL \(n)：\(error.localizedDescription)") }
+      }
+      page = AnyView(MoreVoicesView())
+      let v = OfflineVoices.shared
+      var wav: URL?, secs = 0.0
+      let line = "今天早上下了一場小雨，我們沿著河邊慢慢走回家。"
+      await step("離線語音") {
+        let x = try await v.download(RecommendedVoice.all[0])
+        let (s, r) = try await Sherpa.shared.speak(x, line, sid: 10)
+        secs = Double(s.count) / Double(r)
+        let u = FileManager.default.temporaryDirectory.appendingPathComponent("ref.wav")
+        try WAV.make(s, r).write(to: u)
+        wav = u
+        if secs < 2 { throw AppError("聲音太短 \(secs)") }
+        return "\(x.speakers) 種聲音，\(r) Hz，唸了 \(String(format: "%.1f", secs)) 秒"
+      }
+      await step("聲音複刻") {
+        guard let wav else { throw AppError("沒有參考錄音") }
+        try await v.downloadCloner()
+        let (u, ms) = try await CloneRecorder.convert(wav), c = try v.addClone("測試", u, line, ms: ms, .female, .young)
+        let (d, _) = try await OfflineVoices.clip(c.voice, "翻開書頁，就像踏進另一個世界。", speed: 1, pitch: 1, delivery: nil)
+        let n = Double(d.count) / 48000
+        if n < 1.2 { throw AppError("聲音太短 \(n)") }
+        return "樣本 \(ms) 毫秒，合成 \(String(format: "%.1f", n)) 秒"
+      }
+      await step("日漫辨識") {
+        try await LocalModels.shared.download(.ocr)
+        let f = UIGraphicsImageRendererFormat()
+        f.scale = 1
+        let i = UIGraphicsImageRenderer(size: CGSize(width: 1000, height: 1400), format: f).image { c in
+          UIColor.white.setFill()
+          c.fill(CGRect(x: 0, y: 0, width: 1000, height: 1400))
+          let a: [NSAttributedString.Key: Any] = [.font: UIFont(name: "HiraMinProN-W6", size: 46) ?? .boldSystemFont(ofSize: 46), .foregroundColor: UIColor.black]
+          for (k, s) in ["今日はいい", "天気ですね"].enumerated() { for (n, ch) in s.enumerated() { (String(ch) as NSString).draw(at: CGPoint(x: 700 - k * 60, y: 200 + n * 54), withAttributes: a) } }
+          UIColor.black.setStroke()
+          UIBezierPath(ovalIn: CGRect(x: 560, y: 120, width: 260, height: 430)).stroke()
+        }
+        let l = try await MangaOCR.shared.run(MangaTrans.Pixels(i.cgImage!))
+        if !l.contains(where: { $0.text.contains("天気") }) { throw AppError("認出來的是 \(l.map(\.text))") }
+        return l.map(\.text).joined(separator: "／")
+      }
+      await step("本機翻譯") {
+        MangaOCR.shared.unload()
+        try await LocalModels.shared.download(LocalModel.llms[0])
+        LocalModels.shared.use(LocalModel.llms[0])
+        let l = try await LocalLLM.shared.run(["今日はいい天気ですね。"], "zh_Hant", [:])
+        if !MangaTrans.isCJK(l[0]) || l[0].contains("すね") { throw AppError("翻出來的是 \(l)") }
+        return l[0]
+      }
+      Smoke.report()
+      Smoke.note("DONE engines")
+    }
+
     private func fakeStats() {
       var days: [String: Any] = [:]
       for i in 0..<60 where i % 7 != 3 {
@@ -101,6 +158,55 @@
           Smoke.report()
           return Smoke.note("DONE \(mode)")
         }
+        if mode == "audio" || mode == "video" {
+          app.importSources(String(decoding: try await HTTP.data("http://127.0.0.1:8765/media.json").0, as: UTF8.self))
+          guard let s = app.sources.first(where: { $0.type == (mode == "audio" ? 1 : 4) }), let b = try await WebBook(s, on: .reader).search("測").first else { return Smoke.note("FAIL 影音書源") }
+          app.addBook(b)
+          target = ReaderTarget(book: b)
+          await sleep(9)
+          let m = MediaModel.latest
+          Smoke.note("MEDIA \(mode) 播放=\(m?.playing ?? false) 位置 \(m?.position ?? -1)/\(m?.duration ?? -1) 錯=\(m?.error ?? "無")")
+          if (m?.position ?? 0) < 1 { Smoke.note("FAIL \(mode) 沒有播放") }
+          await sleep(4)
+          Smoke.report()
+          return Smoke.note("DONE \(mode)")
+        }
+        if ["rss", "web", "webread", "editor", "transset", "voices2", "clone"].contains(mode) {
+          switch mode {
+          case "rss":
+            _ = RssSource.add(RssSource.parse("[{\"sourceUrl\":\"http://127.0.0.1:8765/feed\",\"sourceName\":\"測試訂閱\"},{\"sourceUrl\":\"http://127.0.0.1:8765/feed2\",\"sourceName\":\"另一個\"}]"))
+            app.tab = 2
+            page = AnyView(HomeView())
+            await sleep(5)
+            Nav.push { RssArticles(s: RssSource.all[0]) }
+          case "web":
+            app.tab = 6
+            page = AnyView(BrowserTab())
+          case "webread":
+            let d = String(decoding: try await HTTP.data("http://127.0.0.1:8765/w/3.html").0, as: UTF8.self)
+            let (b, l, i) = try await WebReader.book("http://127.0.0.1:8765/w/3.html", d)
+            Smoke.note("WEB \(b.name) \(l.count) 章 第 \(i)")
+            if l.count < 20 || i != 2 { Smoke.note("FAIL 網頁目錄") }
+            var n = b
+            n.durChapterIndex = i
+            ChapterStore.saveToc(n, l)
+            app.addBook(n)
+            target = ReaderTarget(book: n)
+          case "editor":
+            app.importSources(String(decoding: try await HTTP.data("http://127.0.0.1:8765/source.json").0, as: UTF8.self))
+            page = AnyView(SourceEditor(app.sources.first))
+          case "transset": page = AnyView(MangaTranslateView())
+          case "clone":
+            page = AnyView(VoicesView())
+            await sleep(2)
+            VoiceCloneView.show { _ in }
+          default: page = AnyView(MoreVoicesView())
+          }
+          await sleep(9)
+          Smoke.report()
+          return Smoke.note("DONE \(mode)")
+        }
+        if mode == "engines" { return await engines() }
         if mode == "local" {
           let dir = FileManager.default.temporaryDirectory
           let txt = dir.appendingPathComponent("《本機測試》作者：某人.txt"), pdf = dir.appendingPathComponent("測試文件.pdf")
@@ -184,6 +290,9 @@
             Smoke.note("MANGA \(i) 話 \(k.durChapterIndex) 頁 \(k.durChapterPos)")
           }
           if app.books[0].durChapterIndex == 0 { Smoke.note("FAIL 漫畫沒有接到下一話") }
+          if mode == "manga" { NotificationCenter.default.post(name: Smoke.menu, object: 9) }
+          NotificationCenter.default.post(name: Smoke.menu, object: 1)
+          await sleep(6)
           Smoke.report()
           return Smoke.note("DONE \(mode)")
         }

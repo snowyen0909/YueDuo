@@ -356,6 +356,11 @@ enum RoleCast {
         return Candidate(id: "http:\(s.id)", gender: g, age: a)
       }
     }
+    if narrator.hasPrefix("clone:") { return LocalClone.all.map { Candidate(id: $0.voice, gender: $0.gender, age: $0.age) } + edge }
+    if let (v, _, _) = OfflineVoice.parse(narrator), v.speakers > 1 {
+      if v.kind == "kokoro" { return KokoroVoice.all.map { Candidate(id: "\(v.id)#\($0.id)", gender: $0.gender, age: $0.age) } }
+      return (0..<min(v.speakers, 16)).map { Candidate(id: "\(v.id)#\($0)", gender: .unknown, age: .unknown) }
+    }
     return edge
   }
 

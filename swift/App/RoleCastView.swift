@@ -22,7 +22,9 @@ enum RoleVoice {
     if AzureTTS.configured { for v in AzureTTS.known { l += ["azure:\(v.id)"] + v.roles.map { "azure:\(v.id)|\($0)" } } }
     if CloudTTS.configured(.openai) { l += CloudTTS.cloned.map { "openai:\($0.id)" } + CloudTTS.openaiVoices.map { "openai:\($0.id)" } }
     if CloudTTS.configured(.mimo) { l += CloudTTS.mimoVoices.map { "mimo:\($0.id)" } }
-    return l + HttpTTS.sources.map { "http:\($0.id)" }
+    l += HttpTTS.sources.map { "http:\($0.id)" } + LocalClone.all.map(\.voice)
+    for v in OfflineVoice.all where v.kind != "zipvoice" { l += v.kind == "kokoro" ? KokoroVoice.all.map { "\(v.id)#\($0.id)" } : v.speakers > 1 ? (0..<min(v.speakers, 16)).map { "\(v.id)#\($0)" } : [v.id] }
+    return l
   }
   static func pick(_ title: String, _ current: String?, _ f: @escaping (String) -> Void) {
     let l = options

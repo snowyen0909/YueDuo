@@ -524,3 +524,52 @@ final class MangaTranslator {
     tell(nil)
   }
 }
+
+/// 本機模型共用的小工具
+enum LocalTrans {
+  /// YOLOv5 格式的輸出 → 對話框（0…1），重疊的留信心高的
+  static func boxes(_ f: [Float], cols: Int, w: Int, h: Int, conf: Float = 0.35, iou: Double = 0.35) -> [MangaBox] {
+    var l: [(Float, MangaBox)] = []
+    for o in stride(from: 0, to: f.count - cols + 1, by: cols) where f[o + 4] >= conf {
+      let c = f[o + 4] * (f[(o + 5)..<(o + cols)].max() ?? 0)
+      if c < conf { continue }
+      func n(_ v: Float, _ s: Int) -> Double { min(max(Double(v) / Double(s), 0), 1) }
+      let x0 = n(f[o] - f[o + 2] / 2, w), x1 = n(f[o] + f[o + 2] / 2, w), y0 = n(f[o + 1] - f[o + 3] / 2, h), y1 = n(f[o + 1] + f[o + 3] / 2, h)
+      if x1 - x0 < 0.012 || y1 - y0 < 0.012 { continue }
+      l.append((c, MangaBox(text: "", x: x0, y: y0, w: x1 - x0, h: y1 - y0)))
+    }
+    var keep: [MangaBox] = []
+    for (_, a) in l.sorted(by: { $0.0 > $1.0 }) {
+      let hit = keep.contains { b in
+        let i = max(0, min(a.right, b.right) - max(a.x, b.x)) * max(0, min(a.bottom, b.bottom) - max(a.y, b.y)), s = a.w * a.h, t = b.w * b.h
+        return i > 0 && (i / (s + t - i) >= iou || i / min(s, t) >= 0.78)
+      }
+      if !hit { keep.append(a) }
+    }
+    return keep
+  }
+  static func decode(_ ids: [Int], _ vocab: [String]) -> String {
+    ids.filter { $0 >= 5 && $0 < vocab.count }.map { vocab[$0] }.filter { !($0.hasPrefix("[") && $0.hasSuffix("]")) }.map { $0.hasPrefix("##") ? $0.dropPrefix(2) : $0 }.joined()
+      .removing("\\s+").replacing("\\.{2,}") { _ in "…" }.replacingOccurrences(of: "⋯", with: "…").trimmed
+  }
+  /// 去掉思考、前綴和引號
+  static func clean(_ raw: String) -> String {
+    var s = raw.removing("<think>[\\s\\S]*?</think>", .caseInsensitive).removing("<think>[\\s\\S]*$", .caseInsensitive).trimmed
+    s = s.removing("^(譯文|译文|翻譯|翻译|結果|结果|Translation)\\s*[:：]\\s*", .caseInsensitive)
+    for (a, b) in [("「", "」"), ("\"", "\""), ("“", "”")] where s.count >= 2 && s.hasPrefix(a) && s.hasSuffix(b) { return String(s.dropFirst().dropLast()).trimmed }
+    return s.trimmed
+  }
+  static func messages(_ family: String, _ text: String, _ target: String, _ g: [String: String]) -> [(role: String, text: String)] {
+    let lang = target == "zh_Hans" ? "简体中文" : "繁體中文", hint = g.isEmpty ? "" : "\n專有名詞對照：" + g.map { "\($0.key)=\($0.value)" }.joined(separator: "、")
+    switch family {
+    case "sakura":
+      let l = g.map { "\($0.key)->\($0.value)" }.joined(separator: "\n")
+      return [
+        ("system", "你是一个轻小说翻译模型，可以流畅通顺地以日本轻小说的风格将日文翻译成简体中文，并联系上下文正确使用人称代词，不擅自添加原文中没有的代词。"),
+        ("user", (l.isEmpty ? "" : "根据以下术语表（可以为空）：\n\(l)\n") + "将下面的日文文本翻译成中文：" + text),
+      ]
+    case "hymt": return [("user", "将以下漫画对白翻译为自然流畅的\(lang)，只输出译文，不要解释。\(hint)\n\(text)")]
+    default: return [("system", "你是漫畫翻譯。將輸入的漫畫對白翻成自然口語的\(lang)，只輸出譯文，不要解釋。\(hint)"), ("user", text + (family == "qwen3" ? " /no_think" : ""))]
+    }
+  }
+}
