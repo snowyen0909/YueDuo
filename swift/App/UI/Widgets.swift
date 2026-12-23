@@ -480,6 +480,8 @@ struct BookCover: View {
     let k = book.name.utf16.reduce(7) { ($0 * 31 + Int($1)) & 0x7FFF_FFFF }
     let small = width < 56, label = width * 0.26
     let chars = Array(book.name.removing("[\\s（(].*$").prefix(small ? 4 : 7))
+    // 名字長的字縮小一點，不超出封面
+    let cell = min(label * 0.72, (h * 0.84 - label * 0.5) / CGFloat(max(chars.count, 1)))
     return ZStack(alignment: .topTrailing) {
       RGB(Self.colors[k % 8]).color
       if !small {
@@ -488,7 +490,7 @@ struct BookCover: View {
         Text(book.author).fs(width * 0.085).tracking(1).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
           .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading).padding(EdgeInsets(top: 0, leading: width * 0.2, bottom: h * 0.06, trailing: width * 0.08))
       }
-      VStack(spacing: 0) { ForEach(chars.indices, id: \.self) { Text(String(chars[$0])).fs(label * 0.62, .bold).fg(RGB(0xFF2A241E)).frame(height: label * 0.72) } }
+      VStack(spacing: 0) { ForEach(chars.indices, id: \.self) { Text(String(chars[$0])).fs(cell * 0.86, .bold).fg(RGB(0xFF2A241E)).frame(height: cell) } }
         .padding(.vertical, label * 0.25).frame(width: label).background(RGB(0xFFF4EDE0).color).overlay { Rectangle().stroke(.black.opacity(0.25), lineWidth: 0.6) }
         .padding(.top, h * 0.08).padding(.trailing, width * 0.12)
     }.frame(width: width, height: h)

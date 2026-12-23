@@ -443,7 +443,7 @@ enum HTMLText {
 
   /// [images] 給了這頁的網址時，插圖留成獨立一行的 <img src="…">
   static func format(_ html: String, images base: String?) -> String {
-    var html = html
+    var html = base == nil ? html : ParaComments.preprocess(html)
     var pics: [String] = []
     if let base, html.contains("<img") {
       for (tag, src) in Self.images(html) {
@@ -460,8 +460,10 @@ enum HTMLText {
     return pics.isEmpty ? t : t.replacing("\u{E002}(\\d+)\u{E003}") { Int($0[1] ?? "").map { "<img src=\"\(pics[$0])\">" } ?? "" }
   }
 
+  static func imageTags(_ html: String) -> [(String, String)] { images(html, all: true) }
+
   /// 所有 <img> 標籤和圖片網址（延遲載入的屬性優先；網址可能帶 `,{"headers":…}`）
-  static func images(_ html: String) -> [(String, String)] {
+  static func images(_ html: String, all: Bool = false) -> [(String, String)] {
     var out: [(String, String)] = []
     _ = html.replacing("<img(?:[^>\"']|\"[^>]*?\\}\\s*\"|\"[^\"]*\"|'[^>]*?\\}\\s*'|'[^']*')*>", .caseInsensitive) { g in
       let tag = g[0] ?? ""
@@ -469,7 +471,7 @@ enum HTMLText {
         tag.groups("\\s(?:\(n))\\s*=\\s*(?:\"([^\"]*?,\\s*\\{[\\s\\S]*?\\})\\s*\"\\s*(?=[/>\\s])|'([^']*?,\\s*\\{[\\s\\S]*?\\})\\s*'\\s*(?=[/>\\s])|\"([^\"]*)\"|'([^']*)')", .caseInsensitive)?
           .dropFirst().compactMap { $0 }.first { !$0.isEmpty }
       }
-      if let s = attr("data-original|data-src|data-lazy") ?? attr("src"), !s.hasPrefix("data:image/gif") { out.append((tag, s.replacingOccurrences(of: "&amp;", with: "&"))) }
+      if all { out.append((tag, "")) } else if let s = attr("data-original|data-src|data-lazy") ?? attr("src"), !s.hasPrefix("data:image/gif") { out.append((tag, s.replacingOccurrences(of: "&amp;", with: "&"))) }
       return ""
     }
     return out

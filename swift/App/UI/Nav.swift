@@ -21,6 +21,10 @@ final class NavController: UINavigationController, UIGestureRecognizerDelegate {
     setNavigationBarHidden(true, animated: false)
     interactivePopGestureRecognizer?.delegate = self
   }
+  override func viewSafeAreaInsetsDidChange() {
+    super.viewSafeAreaInsetsDidChange()
+    if let w = view.window { SafeArea.insets = w.safeAreaInsets }
+  }
   func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool { viewControllers.count > 1 && (topViewController as? Host)?.swipeBack != false }
   override var childForStatusBarHidden: UIViewController? { topViewController }
   override var childForHomeIndicatorAutoHidden: UIViewController? { topViewController }

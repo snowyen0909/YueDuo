@@ -84,48 +84,25 @@ struct HomeView: View {
 
   var body: some View {
     let v = Tabs.visible, tab = v.contains(app.tab) ? app.tab : 0
-    #if DEBUG
-      let _ = Probe.note("home tab=\(tab)")
-    #endif
     ZStack(alignment: .bottom) {
       ForEach(opened.union([tab]).sorted(), id: \.self) { TabPage(id: $0) }
-      #if DEBUG
-        Probe(name: "直接", tab: tab)
-        ProbeTap(name: "帶動作", tab: tab) { app.tab = 0 }
-      #endif
       if tab == 0, select.active { ShelfActionBar() } else {
-        #if DEBUG
-          Probe(name: "條件內", tab: tab)
-        #endif
-        NavPill(items: v) { i in
+        PillBottom { safe in NavPill(items: v, safe: safe) { i in
           select.end()
           app.tab = i
           opened.insert(i)
-        }
+        } }
       }
     }
     .ignoresSafeArea(.keyboard, edges: .bottom)
   }
 }
 
-#if DEBUG
-  private struct Probe: View {
-    let name: String, tab: Int
-    static func note(_ s: String) { if Smoke.mode != nil { Smoke.note("NAV " + s) } }
-    var body: some View {
-      let _ = Self.note("probe \(name) \(tab)")
-      Color.clear.frame(width: 1, height: 1)
-    }
-  }
-  private struct ProbeTap: View {
-    let name: String, tab: Int
-    let tap: () -> Void
-    var body: some View {
-      let _ = Probe.note("probe \(name) \(tab)")
-      Color.clear.frame(width: 1, height: 1).accessibilityHidden(true)
-    }
-  }
-#endif
+/// 把底部安全區高度當參數傳進去
+private struct PillBottom<V: View>: View {
+  @ViewBuilder let content: (CGFloat) -> V
+  var body: some View { GeometryReader { g in content(g.safeAreaInsets.bottom).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom) }.frame(height: 90) }
+}
 
 private struct TabPage: View {
   @EnvironmentObject var app: AppState
@@ -141,13 +118,14 @@ private struct NavPill: View {
   @Environment(\.cs) private var cs
   @EnvironmentObject private var app: AppState
   let items: [Int]
+  let safe: CGFloat
   let tap: (Int) -> Void
 
   var body: some View {
     let l = Prefs.shared.string("navLabels"), mode = l.isEmpty ? "all" : l
     let tab = items.contains(app.tab) ? app.tab : 0
     #if DEBUG
-      let _ = Probe.note("pill \(tab)")
+      let _ = Smoke.mode.map { _ in Smoke.note("NAV pill \(tab)") }
     #endif
     HStack(spacing: 0) {
       ForEach(items.map { Item(id: $0, on: $0 == tab, mode: mode) }) { i in
@@ -156,7 +134,7 @@ private struct NavPill: View {
     }
     .padding(mode == "all" ? 6 : 8).frame(height: 64).frame(maxWidth: 520)
     .background { Capsule().fill(cs.navBg.color).shadow(color: .black.opacity(0.18), radius: 12, y: 8) }
-    .padding(.horizontal, mode == "all" ? 20 : 16).padding(.bottom, SafeArea.bottom > 0 ? 0 : 10)
+    .padding(.horizontal, mode == "all" ? 20 : 16).padding(.bottom, safe > 0 ? 0 : 10)
   }
   struct Item: Identifiable, Equatable {
     let id: Int
@@ -170,9 +148,6 @@ private struct NavItem: View {
   let item: NavPill.Item
   var body: some View {
     let t = Tabs.items[item.id], on = item.on
-    #if DEBUG
-      let _ = on ? Probe.note("item on \(item.id)") : ()
-    #endif
     if item.mode == "all" {
       VStack(spacing: 2) {
         Icon(on ? t.on : t.icon, 22)
@@ -192,8 +167,10 @@ private struct NavItem: View {
 
 @MainActor
 enum SafeArea {
-  static var top: CGFloat { Overlay.window?.safeAreaInsets.top ?? 0 }
-  static var bottom: CGFloat { Overlay.window?.safeAreaInsets.bottom ?? 0 }
+  /// 由 NavController 更新。不能在 body 裡直接問視窗：畫面算到一半重入，那個元件之後就不再更新
+  static var insets = UIEdgeInsets.zero
+  static var top: CGFloat { insets.top }
+  static var bottom: CGFloat { insets.bottom }
 }
 
 struct NavTabsView: View {
