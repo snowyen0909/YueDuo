@@ -859,7 +859,7 @@ struct MangaScreen: View {
         VStack(spacing: 16) {
           Text(f).multilineTextAlignment(.center)
           Button("返回") { dismiss() }.buttonStyle(.borderedProminent)
-        }.padding(32)
+        }.padding(32).frame(maxWidth: .infinity, maxHeight: .infinity).background(.black)
       }
       if !model.menu, count > 0 {
         Text("\(page + 1)/\(count)").font(.caption2.monospacedDigit()).foregroundStyle(.white)

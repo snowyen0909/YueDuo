@@ -231,7 +231,7 @@ final class CoreTests: XCTestCase {
     "cookies": ["s.com": ["a": "1"]],
     "kv": ["data": ["loginInfo_https://s": "{}", "aidoku.installed": "[1]", "old": "x"], "expire": ["old": 1000]],
     "replaceRules": [["id": 1, "pattern": "廣告(\\d)", "replacement": "[$1]", "isRegex": true, "isEnabled": true], ["id": 2, "pattern": "停用", "isEnabled": false]],
-    "bookmarks": [["id": 9]], "aidoku": ["x": 1], "readingStats": ["d": 2],
+    "bookmarks": [["id": 9]], "aidoku": ["repos": ["https://r.test/index.min.json"], "installed": [Any](), "files": [String: Any](), "settings": ["aidoku.a.k": "3"]], "readingStats": ["d": 2],
   ]
 
   func testBackupRoundTrip() throws {
@@ -244,7 +244,8 @@ final class CoreTests: XCTestCase {
     XCTAssertEqual(c.files.count, 2)
     Backup.apply(c)
     XCTAssertEqual(KvStore.shared.get("loginInfo_https://s"), "{}")
-    XCTAssertNil(KvStore.shared.get("aidoku.installed"))
+    XCTAssertTrue(Aidoku.installed.isEmpty, "書源要連同檔案一起還原，不能只有名單")
+    XCTAssertEqual(KvStore.shared.get("aidoku.a.k"), "3")
     XCTAssertNil(KvStore.shared.get("old"), "過期的不還原")
     XCTAssertEqual(CookieStore.shared.get("https://www.s.com/"), "a=1")
     XCTAssertEqual(try Data(contentsOf: XCTUnwrap(Backup.customCover(c.books[1]))), Self.png)
@@ -258,9 +259,11 @@ final class CoreTests: XCTestCase {
     XCTAssertEqual(shelf[0]["未來欄位"] as? Int, 5, "不認得的欄位要留著")
     XCTAssertEqual(shelf[0]["lastReadTime"] as? Int, 1_700_000_000_000)
     XCTAssertEqual(out.sources[0].str("bookSourceComment"), "留著")
-    for k in ["bookmarks", "aidoku", "readingStats", "replaceRules"] { XCTAssertEqual(out.json[k] as? NSObject, Self.flutterBackup[k] as? NSObject, k) }
+    for k in ["bookmarks", "readingStats", "replaceRules"] { XCTAssertEqual(out.json[k] as? NSObject, Self.flutterBackup[k] as? NSObject, k) }
     XCTAssertEqual((out.json["settings"] as? [String: Any])?["fontSize"] as? Double, 19.5)
-    XCTAssertEqual(((out.json["kv"] as? [String: Any])?["data"] as? [String: Any])?["aidoku.installed"] as? String, "[1]")
+    let a = out.json["aidoku"] as? [String: Any]
+    XCTAssertEqual(a?["repos"] as? [String], ["https://r.test/index.min.json"])
+    XCTAssertEqual((a?["settings"] as? [String: String])?["aidoku.a.k"], "3")
     XCTAssertEqual(out.files, files)
 
     XCTAssertEqual(try Backup.read(Data(JSON.string(Self.flutterBackup).utf8)).books.count, 2, "舊版 .json")

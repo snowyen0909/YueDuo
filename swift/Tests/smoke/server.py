@@ -66,7 +66,7 @@ def page(ch, i):
 PAGES = {(c, i): page(c, i) for c in (0, 1, 2) for i in range(1, 6)}
 MANGA = [{
     'bookSourceUrl': H + '/m', 'bookSourceName': '漫畫測試源', 'bookSourceType': 2, 'enabled': True, 'searchUrl': '/ml?k={{key}}',
-    'ruleSearch': {'bookList': '$[*]', 'name': '$.name', 'bookUrl': '/mt'}, 'ruleBookInfo': {},
+    'ruleSearch': {'bookList': '$[*]', 'name': '$.name', 'bookUrl': '$.u'}, 'ruleBookInfo': {},
     'ruleToc': {'chapterList': '$[*]', 'chapterName': '$.t', 'chapterUrl': '$.u'}, 'ruleContent': {'content': 'class.p@html'},
 }]
 AIX = open(__import__('os').path.join(__import__('os').path.dirname(__file__), '../../../test/fixtures/aidoku/zh.baozimanhua-v7.aix'), 'rb').read()
@@ -105,7 +105,7 @@ class S(BaseHTTPRequestHandler):
             p = int(q.get('page', ['1'])[0])
             r = {'data': [{'id': p * 100 + i, 'name': '測試小說 %d' % (p * 100 + i), 'author': '測試作者', 'intro': '這是自動產生的簡介，用來看清單排版。' * 2} for i in range(12)]}
         elif u.path == '/manga.json': r = MANGA
-        elif u.path == '/ml': r = [{'name': '測試漫畫'}]
+        elif u.path == '/ml': r = [{'name': '測試漫畫', 'u': '/mt'}]
         elif u.path == '/mt': r = [{'t': '第%d話' % (i + 1), 'u': '/mc?c=%d' % i} for i in range(3)]
         elif u.path == '/api/bzmhq/amp_comic_list': r = {'items': [{'comic_id': 'a%d' % i, 'topic_img': 'a.jpg', 'name': '熱門漫畫 %d' % i} for i in range(12)], 'next': 'more'}
         elif u.path == '/toc': r = [{'t': '第%d章 測試章節' % i, 'i': i} for i in range(1, 60)]
