@@ -60,6 +60,15 @@
       return u
     }
 
+    private func fakeStats() {
+      var days: [String: Any] = [:]
+      for i in 0..<60 where i % 7 != 3 {
+        let d: [String: Any] = ["s": 900 + i * 371 % 5000, "c": 3 + i % 9, "p": 40, "b": ["x": 1]]
+        days[ReadingStats.key(Date(timeIntervalSinceNow: -86400 * Double(i)))] = d
+      }
+      ReadingStats.shared.merge(["days": days])
+    }
+
     private func run() async {
       ReadingStats.shared.clearStats()
       do {
@@ -73,9 +82,12 @@
             Smoke.note("RELINK 同一本=\(b.id == lost.id) 章 \(b.durChapterIndex) 共 \(b.totalChapters) 書架 \(app.books.count)")
             target = ReaderTarget(book: b)
           } else if mode == "me" {
-            ReadingStats.shared.merge(["days": Dictionary(uniqueKeysWithValues: (0..<60).filter { $0 % 7 != 3 }.map { (ReadingStats.key(Date(timeIntervalSinceNow: -86400 * Double($0))), ["s": 900 + $0 * 371 % 5000, "c": 3 + $0 % 9, "p": 40, "b": ["x": 1]] as [String: Any]) })])
+            fakeStats()
             app.tab = 5
-          } else if mode == "stats" { page = AnyView(StatsView()) } else if mode == "look" { page = AnyView(PaletteEditor()) } else if mode == "backup" { page = AnyView(BackupView()) } else if mode == "select" {
+          } else if mode == "stats" {
+            fakeStats()
+            page = AnyView(StatsView())
+          } else if mode == "look" { page = AnyView(PaletteEditor()) } else if mode == "backup" { page = AnyView(BackupView()) } else if mode == "select" {
             ShelfSelect.shared.start(app.books[1])
           } else if mode == "shelf" {
             await app.checkUpdates()
