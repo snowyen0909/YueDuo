@@ -208,7 +208,9 @@ private struct TransProviderEditor: View {
   let old: AIProvider?, vlm: Bool
   @State private var a: AIProvider
   @State private var preset: String
-  @State private var hide = true, testing = false, fetching = false
+  @State private var hide = true
+  @State private var testing = false
+  @State private var fetching = false
 
   init(_ o: AIProvider?, vlm: Bool) {
     old = o
