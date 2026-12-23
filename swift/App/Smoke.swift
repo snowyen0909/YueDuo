@@ -104,7 +104,7 @@
         if mode == "local" {
           let dir = FileManager.default.temporaryDirectory
           let txt = dir.appendingPathComponent("《本機測試》作者：某人.txt"), pdf = dir.appendingPathComponent("測試文件.pdf")
-          let body = (1...3).map { n in "第\(n)章 測試\n" + (1...12).map { "　　第\(n)章第\($0)段，本機檔案的文字，縮排要照原樣。\n" }.joined() }.joined()
+          let body = (1...3).map { n in "第\(n)章 測試\n" + (1...12).map { "　　這是第\($0)段，本機檔案的文字，縮排要照原樣。\n" }.joined() }.joined()
           try body.write(to: txt, atomically: true, encoding: .utf8)
           let page = CGRect(x: 0, y: 0, width: 400, height: 560)
           try UIGraphicsPDFRenderer(bounds: page).pdfData { c in
@@ -115,6 +115,7 @@
           }.write(to: pdf)
           await app.importBooks([txt, pdf])
           guard let a = app.books.first(where: { $0.name == "本機測試" }), let b = app.books.first(where: { LocalBook.isPDF($0) }) else { return Smoke.note("FAIL 匯入本機書") }
+          if a.totalChapters != 3 { Smoke.note("FAIL TXT 拆章 \(a.totalChapters)") }
           Smoke.note("LOCAL \(a.author) \(a.totalChapters) 章")
           Prefs.shared.set("pageMode", "slide")
           target = ReaderTarget(book: a)
