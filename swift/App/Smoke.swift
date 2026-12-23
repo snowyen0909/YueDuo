@@ -206,6 +206,49 @@
           Smoke.report()
           return Smoke.note("DONE \(mode)")
         }
+        if mode == "mangatr" || mode == "mangapad" {
+          let f = UIGraphicsImageRendererFormat()
+          f.scale = 1
+          let i = UIGraphicsImageRenderer(size: CGSize(width: 800, height: 1150), format: f).image { c in
+            UIColor(white: 0.75, alpha: 1).setFill()
+            c.fill(CGRect(x: 0, y: 0, width: 800, height: 1150))
+            func bubble(_ r: CGRect) {
+              UIColor.white.setFill()
+              UIBezierPath(ovalIn: r).fill()
+            }
+            bubble(CGRect(x: 480, y: 60, width: 260, height: 420))
+            bubble(CGRect(x: 60, y: 640, width: 460, height: 220))
+            let a: [NSAttributedString.Key: Any] = [.font: UIFont(name: "HiraMinProN-W6", size: 44) ?? .boldSystemFont(ofSize: 44), .foregroundColor: UIColor.black]
+            for (k, l) in ["今日はいい", "天気ですね"].enumerated() { for (n, ch) in l.enumerated() { (String(ch) as NSString).draw(at: CGPoint(x: 620 - k * 56, y: 150 + n * 50), withAttributes: a) } }
+            ("一緒に海へ\n行きませんか？" as NSString).draw(at: CGPoint(x: 130, y: 690), withAttributes: a)
+          }
+          app.importSources(String(decoding: try await HTTP.data("http://127.0.0.1:8765/manga.json").0, as: UTF8.self))
+          guard let s = app.sources.first(where: { $0.type == 2 }), let b = try await WebBook(s, on: .reader).search("漫").first else { return Smoke.note("FAIL 漫畫源") }
+          for n in 1...4 where mode == "mangatr" || n == 1 { try i.pngData()!.write(to: Pictures.cacheDir.appendingPathComponent("http://127.0.0.1:8765/p/0/\(n).png|".md5)) }
+          app.addBook(b)
+          Backup.set("mangaMode", mode == "mangatr" ? "ltr" : "curl_rtl")
+          target = ReaderTarget(book: b)
+          if mode == "mangapad" {
+            await sleep(2)
+            Overlay.window?.windowScene?.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight))
+            await sleep(5)
+            for k in 0..<4 {
+              NotificationCenter.default.post(name: Smoke.turn, object: true)
+              await sleep(1.6)
+              Smoke.note("PAD \(k) 話 \(app.books[0].durChapterIndex) 頁 \(app.books[0].durChapterPos)")
+            }
+            if app.books[0].durChapterIndex == 0 { Smoke.note("FAIL 雙頁沒有接到下一話") }
+          } else {
+            await sleep(3)
+            NotificationCenter.default.post(name: Smoke.menu, object: 9)
+            await sleep(8)
+            let l = MangaTranslator.shared.peek(b.bookUrl, "http://127.0.0.1:8765/p/0/1.png")
+            Smoke.note("TRANS \(l?.map { "\($0.box.text)→\($0.text)" } ?? []) \(MangaTranslator.shared.error(b.bookUrl, "http://127.0.0.1:8765/p/0/1.png") ?? "")")
+          }
+          await sleep(5)
+          Smoke.report()
+          return Smoke.note("DONE \(mode)")
+        }
         if mode == "engines" { return await engines() }
         if mode == "local" {
           let dir = FileManager.default.temporaryDirectory
