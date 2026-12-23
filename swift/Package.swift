@@ -16,7 +16,7 @@ let package = Package(
     .package(url: "https://github.com/apple/swift-system.git", exact: "1.5.0"),
   ],
   targets: [
-    .target(name: "YueduoCore", dependencies: ["SwiftSoup", "ZIPFoundation", "Kanna", "WasmKit", .product(name: "SystemPackage", package: "swift-system")], path: "Core"),
+    .target(name: "YueduoCore", dependencies: ["SwiftSoup", "ZIPFoundation", "Kanna", "WasmKit", .product(name: "SystemPackage", package: "swift-system")], path: "Core", resources: [.process("Resources")]),
     .testTarget(name: "CoreTests", dependencies: ["YueduoCore", "ZIPFoundation"], path: "Tests/CoreTests"),
   ]
 )

@@ -66,6 +66,11 @@ actor ChapterStore {
     return v
   }
 
+  func dropMemory() {
+    memory = [:]
+    order = []
+  }
+
   func forget(_ book: Book, _ ch: BookChapter) {
     memory["\(book.id)|\(ch.url)"] = nil
     if !book.isLocal { try? FileManager.default.removeItem(at: Self.bookDir(book).appendingPathComponent(ch.url.md5 + ".txt")) }

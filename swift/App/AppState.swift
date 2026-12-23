@@ -10,12 +10,14 @@ final class AppState: ObservableObject {
   @Published var books: [Book] = []
   @Published var aidoku: [AidokuSource] = Aidoku.installed
   @Published var tab = 0
-  @Published var searchKey = ""
   @Published var exploreRefresh = 0
   /// 檢查更新後多了幾章
   @Published var newChapters: [String: Int] = [:]
   @Published var checking = false
   private var syncTask: Task<Void, Never>?
+  private var backupTask: Task<Void, Never>?
+  /// 在閱讀頁自己移出書架的，退出時不再問
+  var removedInReader: Set<String> = []
 
   private let shelfIds = Locked<Set<String>>([])
 
@@ -24,14 +26,21 @@ final class AppState: ObservableObject {
     if let d = try? Data(contentsOf: Self.booksURL), let l = try? JSONSerialization.jsonObject(with: d) as? [[String: Any]] { books = l.map(Book.init) }
     shelfIds.with { $0 = Set(books.map(\.bookUrl)) }
 
+    let poke: () -> Void = { DispatchQueue.main.async { AppState.shared.poke() } }
+    Prefs.shared.onChange = {
+      DispatchQueue.main.async {
+        AppState.shared.poke()
+        (UIApplication.shared.connectedScenes.first?.delegate as? SceneDelegate)?.applyTheme()
+      }
+    }
+    ReadingStats.shared.onChange = poke
+    Bookmarks.shared.onChange = poke
+    Downloader.shared.onChange = poke
     let ids = shelfIds
     host.toast = { m in Task { @MainActor in AppState.shared.show(m) } }
     host.refreshExplore = { _ in Task { @MainActor in AppState.shared.exploreRefresh += 1 } }
     host.searchBook = { k in
-      Task { @MainActor in
-        AppState.shared.searchKey = k
-        AppState.shared.tab = 2
-      }
+      Task { @MainActor in Nav.push { SearchView(initial: k) } }
     }
     host.inShelf = { u in ids.with { $0.contains(u) } }
     host.openBrowser = { u, t, h in Task { @MainActor in Overlay.present(BrowserView(request: BrowserRequest(url: u, title: t, html: h, done: nil))) } }
@@ -62,7 +71,18 @@ final class AppState: ObservableObject {
   private static var sourcesURL: URL { Paths.root.appendingPathComponent("sources.json") }
   private static var booksURL: URL { Paths.root.appendingPathComponent("books.json") }
 
-  func show(_ m: String) { Overlay.toast(m) }
+  func show(_ m: String) { Overlay.toast(tr(m)) }
+
+  /// 同一輪裡的多次通知合成一次重畫
+  private var poked = false
+  func poke() {
+    if poked { return }
+    poked = true
+    DispatchQueue.main.async {
+      self.poked = false
+      self.objectWillChange.send()
+    }
+  }
 
   func source(_ url: String) -> BookSource? { sources.first { $0.url == url } }
 
@@ -81,7 +101,7 @@ final class AppState: ObservableObject {
       objectWillChange.send()
       show("已加入 Aidoku 清單")
     } else {
-      importSources(Charset.decode(d, nil))
+      importSources(Charset.decode(d, nil), ask: true)
     }
   }
 
@@ -94,9 +114,41 @@ final class AppState: ObservableObject {
     aidoku = Aidoku.installed
   }
 
-  func importSources(_ text: String) {
+  var hiddenSources: Set<String> { Set(Prefs.shared.strings("hiddenSources")) }
+  func hide(_ u: Set<String>, _ on: Bool) { Prefs.shared.set("hiddenSources", (on ? hiddenSources.union(u) : hiddenSources.subtracting(u)).sorted()) }
+  var groups: [String] { Set(sources.flatMap { $0.group.splitting("[,;，；]").map(\.trimmed) }).filter { !$0.isEmpty }.sorted() }
+  var exploreSources: [BookSource] {
+    let h = hiddenSources
+    return sources.filter { $0.enabled && $0.enabledExplore && !$0.exploreUrl.trimmed.isEmpty && !h.contains($0.url) }
+  }
+  func editSources(_ u: Set<String>, _ f: (inout BookSource) -> Void) {
+    var l = sources
+    for i in l.indices where u.contains(l[i].url) { f(&l[i]) }
+    sources = l
+    saveSources()
+  }
+  func deleteSources(_ u: Set<String>) {
+    sources.removeAll { u.contains($0.url) }
+    saveSources()
+  }
+
+  /// 貼上的文字：書源 JSON、網址或 legado:// 連結
+  func importText(_ t: String) async {
+    var s = t.trimmed
+    if s.matches("^(legado|yuedu|yueduo|aidoku)://", .caseInsensitive), let u = URLComponents(string: s)?.queryItems?.first(where: { ["src", "url"].contains($0.name) })?.value, !u.isEmpty { s = u }
+    if s.hasPrefix("http") {
+      do {
+        let (d, c, _, _) = try await HTTP.data(s, headers: ["User-Agent": HTTP.userAgent], timeout: 60)
+        if c >= 400 { throw AppError("HTTP \(c)") }
+        await importAny(d, from: s)
+      } catch { show("匯入失敗：\(error.localizedDescription)") }
+    } else { await importAny(Data(s.utf8)) }
+  }
+
+  func importSources(_ text: String, ask: Bool = false) {
     let l = BookSource.parseList(text)
-    if l.isEmpty { return show("沒有認出書源") }
+    if l.isEmpty { return show("沒有找到書源（需要 Legado 書源 JSON）") }
+    if ask { return importPreview(l) { self.importSources(text) } }
     for s in l {
       if let i = sources.firstIndex(where: { $0.url == s.url }) { sources[i] = s } else { sources.append(s) }
     }
@@ -128,6 +180,13 @@ final class AppState: ObservableObject {
       try? FileManager.default.removeItem(at: dir)
       if let epub { try? FileManager.default.removeItem(at: epub) }
     }
+  }
+
+  func replaceBook(_ old: Book, _ n: Book) {
+    guard let i = books.firstIndex(where: { $0.id == old.id }) else { return }
+    books.removeAll { $0.id == n.id && $0.id != old.id }
+    books[min(i, books.count - 1)] = n
+    saveBooks()
   }
 
   func updateBook(_ b: Book) {
@@ -182,9 +241,9 @@ final class AppState: ObservableObject {
     saveBooks()
   }
   func renameFolder(_ f: String, to n: String) { move(Set(books.filter { $0.group == f }.map(\.id)), to: n) }
-  func moveToTop(_ b: Book) {
-    guard let i = books.firstIndex(where: { $0.id == b.id }) else { return }
-    books.insert(books.remove(at: i), at: 0)
+  func moveToTop(_ l: [Book]) {
+    let s = Set(l.map(\.id))
+    books = books.filter { s.contains($0.id) } + books.filter { !s.contains($0.id) }
     saveBooks()
   }
 
@@ -243,7 +302,23 @@ final class AppState: ObservableObject {
     return try await Task.detached(priority: .userInitiated) { try Backup.write(Backup.content(sources: s, books: b)) }.value
   }
 
+  /// 寫到「檔案」App 的閱多資料夾；短時間內的變動合成一次
+  func autoBackup(now: Bool = false) {
+    guard Prefs.shared.bool("autoBackup") else { return }
+    backupTask?.cancel()
+    backupTask = Task {
+      if !now { try? await Task.sleep(nanoseconds: 12_000_000_000) }
+      if Task.isCancelled { return }
+      let u = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("閱多自動備份.zip")
+      do {
+        let d = try await backupData()
+        await Task.detached { try? d.write(to: u, options: .atomic) }.value
+      } catch { Log.add("自動備份失敗：\(error.localizedDescription)") }
+    }
+  }
+
   private func saveBooks() {
+    autoBackup()
     let b = books
     shelfIds.with { $0 = Set(b.map(\.bookUrl)) }
     DispatchQueue.global(qos: .utility).async {
@@ -309,7 +384,7 @@ final class AppState: ObservableObject {
 /// 書源腳本隨時可能跳提示或網頁（包括閱讀頁開著時），一律疊在最上層
 @MainActor
 enum Overlay {
-  private static var window: UIWindow? {
+  static var window: UIWindow? {
     let ws = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
     return ws.first(where: \.isKeyWindow) ?? ws.first
   }
@@ -319,10 +394,13 @@ enum Overlay {
     return t
   }
 
+  /// 上面還蓋著別的畫面（不是真的離開這頁）
+  static var covered: Bool { top !== window?.rootViewController }
+
   @discardableResult
   static func present<V: View>(_ v: V) -> Bool {
     guard let top else { return false }
-    top.present(UIHostingController(rootView: v), animated: true)
+    top.present(Host { v }, animated: true)
     return true
   }
 
@@ -342,9 +420,10 @@ enum Overlay {
     l.text = m.trimmed
     l.numberOfLines = 8
     l.textAlignment = .center
-    l.font = .preferredFont(forTextStyle: .callout)
-    l.textColor = .white
-    l.backgroundColor = UIColor(white: 0.12, alpha: 0.92)
+    let cs = CS(.current, dark: w.traitCollection.userInterfaceStyle == .dark)
+    l.font = .systemFont(ofSize: 14)
+    l.textColor = cs.bg.ui
+    l.backgroundColor = cs.ink.ui
     l.layer.cornerRadius = 14
     l.clipsToBounds = true
     let s = l.sizeThatFits(CGSize(width: w.bounds.width - 48, height: 400))
@@ -371,10 +450,13 @@ enum CoverLoader {
   static func load(_ book: Book) async -> UIImage? {
     let key = book.id + book.coverUrl
     if let i = cached(key) { return i }
+    let disk = Paths.dir("covers").appendingPathComponent(book.coverUrl.md5)
     let data: Data?
     if book.coverUrl == "cover:local" || book.coverUrl.hasPrefix("localfile:") {
       let f = Backup.customCover(book) ?? ChapterStore.bookDir(book).appendingPathComponent("cover")
       data = await Task.detached { try? Data(contentsOf: f) }.value
+    } else if !book.coverUrl.isEmpty, let d = await Task.detached(operation: { try? Data(contentsOf: disk) }).value {
+      data = d
     } else if Aidoku.isAidoku(book.origin) {
       data = await Aidoku.cover(book)
     } else if !book.coverUrl.isEmpty {
@@ -385,6 +467,7 @@ enum CoverLoader {
       return nil
     }
     guard let data else { return nil }
+    if book.coverUrl.hasPrefix("http") { Task.detached(priority: .utility) { if Pictures.size(data) != nil, !FileManager.default.fileExists(atPath: disk.path) { try? data.write(to: disk) } } }
     let img = await Task.detached { () -> UIImage? in
       let o: [CFString: Any] = [
         kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 420, kCGImageSourceCreateThumbnailWithTransform: true,
@@ -395,24 +478,5 @@ enum CoverLoader {
     }.value
     if let img { cache.setObject(img, forKey: key as NSString) }
     return img
-  }
-}
-
-struct CoverView: View {
-  let book: Book
-  @State private var image: UIImage?
-
-  var body: some View {
-    RoundedRectangle(cornerRadius: 8).fill(Color(.secondarySystemFill))
-      .overlay {
-        if let i = image ?? CoverLoader.cached(book.id + book.coverUrl) {
-          Image(uiImage: i).resizable().scaledToFill()
-        } else {
-          Text(book.name).font(.caption).multilineTextAlignment(.center).padding(6).foregroundStyle(.secondary)
-        }
-      }
-      .aspectRatio(0.72, contentMode: .fit)
-      .clipShape(RoundedRectangle(cornerRadius: 8))
-      .task(id: book.id + book.coverUrl) { image = await CoverLoader.load(book) }
   }
 }

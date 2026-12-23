@@ -30,8 +30,13 @@ run aidokuset; sleep 9; shot G-aidoku-settings
 run sources; sleep 9; shot H-sources
 run aidokuread; sleep 14; shot I-aidoku-read
 run aidokuhome; sleep 9; shot J-aidoku-home; sleep 9; shot K-aidoku-novel; sleep 5
+run me; sleep 9; shot L-me
+run select; sleep 9; shot M-select
+run stats; sleep 8; shot N-stats
+run look; sleep 8; shot O-look
+xcrun simctl ui "$UDID" appearance dark; run shelf; sleep 11; shot P-dark
 DATA=$(xcrun simctl get_app_container "$UDID" $ID data)
 cp "$DATA/Documents/smoke.txt" shots/ ; cat shots/smoke.txt
 ls -la ~/Library/Logs/DiagnosticReports/ 2>/dev/null | grep -i yueduo && cp ~/Library/Logs/DiagnosticReports/Yueduo* shots/
 kill $SERVER
-! grep FAIL shots/smoke.txt && [ $(grep -c DONE shots/smoke.txt) -ge 12 ]
+! grep FAIL shots/smoke.txt && [ $(grep -c DONE shots/smoke.txt) -ge 17 ]

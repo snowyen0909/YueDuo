@@ -85,6 +85,7 @@ final class ReaderModel: ObservableObject {
 
   private func start() async {
     let b = book
+    ReadingStats.shared.start(b)
     var list = await Task.detached(priority: .userInitiated) { ChapterStore.loadToc(b) }.value
     if list == nil, !b.isLocal {
       do {
@@ -245,6 +246,7 @@ final class ReaderModel: ObservableObject {
   func commit(_ r: PageRef) {
     let changed = r.chapter != current.chapter
     moved = true
+    if changed { ReadingStats.shared.chapter() } else if r != current { ReadingStats.shared.page() }
     current = r
     if changed || layouts[r.chapter] == nil {
       pendingPos = nil
@@ -280,6 +282,7 @@ final class ReaderModel: ObservableObject {
   }
 
   func close() {
+    ReadingStats.shared.stop()
     saveTask?.cancel()
     if moved { AppState.shared.saveProgress(book) }
     UIApplication.shared.isIdleTimerDisabled = false

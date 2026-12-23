@@ -25,41 +25,33 @@ final class HitchMonitor: NSObject {
 }
 
 struct PerfView: View {
+  @Environment(\.cs) private var cs
   @State private var rows: [Perf.Row] = []
   @State private var logs: [String] = []
 
   var body: some View {
-    NavigationStack {
-      List {
-        Section("各步驟耗時（毫秒）") {
-          if rows.isEmpty { Text("還沒有紀錄，先開本書看看").foregroundStyle(.secondary) }
-          ForEach(rows) { r in
-            HStack {
-              Text(r.name)
-              Spacer()
-              VStack(alignment: .trailing) {
-                Text("一般 \(Int(r.median))・最久 \(Int(r.worst))").font(.callout.monospacedDigit())
-                Text("\(r.count) 次").font(.caption).foregroundStyle(.secondary)
-              }
+    Page("效能") {
+      ShareLink(item: report) { Icon("ios_share").fg(cs.ink).frame(width: 44, height: 44) }
+      IconButton("delete_outline", "清除") {
+        Perf.clear()
+        reload()
+      }
+    } content: {
+      if rows.isEmpty { EmptyHint(icon: "speed", title: "還沒有紀錄，先開本書看看") } else {
+        ListPage {
+          GroupCard {
+            ForEach(rows) { r in
+              ListRow(title: r.name, trailing: {
+                VStack(alignment: .trailing) {
+                  Text("一般 \(Int(r.median))・最久 \(Int(r.worst)) ms").fs(13)
+                  Text("\(r.count) 次").fs(11)
+                }
+              })
             }
-          }
+          }.padding(.top, 8)
         }
-        Section("日誌") { ForEach(Array(logs.suffix(60).reversed().enumerated()), id: \.offset) { Text($0.element).font(.caption2.monospaced()).lineLimit(6) } }
       }
-      .navigationTitle("效能")
-      .toolbar {
-        ToolbarItem(placement: .navigationBarLeading) {
-          Button("清除") {
-            Perf.clear()
-            Log.clear()
-            reload()
-          }
-        }
-        ToolbarItem(placement: .navigationBarTrailing) { ShareLink(item: report) { Image(systemName: "square.and.arrow.up") } }
-      }
-      .onAppear(perform: reload)
-      .refreshable { reload() }
-    }
+    }.onAppear(perform: reload)
   }
 
   private func reload() {

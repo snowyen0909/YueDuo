@@ -231,7 +231,7 @@ final class CoreTests: XCTestCase {
     "cookies": ["s.com": ["a": "1"]],
     "kv": ["data": ["loginInfo_https://s": "{}", "aidoku.installed": "[1]", "old": "x"], "expire": ["old": 1000]],
     "replaceRules": [["id": 1, "pattern": "廣告(\\d)", "replacement": "[$1]", "isRegex": true, "isEnabled": true], ["id": 2, "pattern": "停用", "isEnabled": false]],
-    "bookmarks": [["id": 9]], "aidoku": ["repos": ["https://r.test/index.min.json"], "installed": [Any](), "files": [String: Any](), "settings": ["aidoku.a.k": "3"]], "readingStats": ["d": 2],
+    "bookmarks": [["id": 9, "b": "u", "n": "書", "c": 2, "ct": "章", "p": 3, "t": "字", "at": 5]], "aidoku": ["repos": ["https://r.test/index.min.json"], "installed": [Any](), "files": [String: Any](), "settings": ["aidoku.a.k": "3"]], "readingStats": ["days": ["2026-01-02": ["s": 90, "c": 1, "p": 2, "b": ["u": 90]]], "names": ["u": ["書", "", "", ""]], "last": ["u": 7]],
   ]
 
   func testBackupRoundTrip() throws {
@@ -259,8 +259,10 @@ final class CoreTests: XCTestCase {
     XCTAssertEqual(shelf[0]["未來欄位"] as? Int, 5, "不認得的欄位要留著")
     XCTAssertEqual(shelf[0]["lastReadTime"] as? Int, 1_700_000_000_000)
     XCTAssertEqual(out.sources[0].str("bookSourceComment"), "留著")
-    for k in ["bookmarks", "readingStats", "replaceRules"] { XCTAssertEqual(out.json[k] as? NSObject, Self.flutterBackup[k] as? NSObject, k) }
+    for k in ["bookmarks", "replaceRules"] { XCTAssertEqual(out.json[k] as? NSObject, Self.flutterBackup[k] as? NSObject, k) }
     XCTAssertEqual((out.json["settings"] as? [String: Any])?["fontSize"] as? Double, 19.5)
+    XCTAssertEqual(ReadingStats.shared.history().first?.seconds, 90)
+    XCTAssertEqual(ReadingStats.shared.longest, 1)
     let a = out.json["aidoku"] as? [String: Any]
     XCTAssertEqual(a?["repos"] as? [String], ["https://r.test/index.min.json"])
     XCTAssertEqual((a?["settings"] as? [String: String])?["aidoku.a.k"], "3")
@@ -268,6 +270,32 @@ final class CoreTests: XCTestCase {
 
     XCTAssertEqual(try Backup.read(Data(JSON.string(Self.flutterBackup).utf8)).books.count, 2, "舊版 .json")
     XCTAssertThrowsError(try Backup.read(Data("{}".utf8)))
+  }
+
+  func testChineseConvert() {
+    let c = ChineseConvert.shared
+    XCTAssertEqual(c.convert("头发和发现，鼠标里面", "s2tw"), "頭髮和發現，滑鼠裡面")
+    XCTAssertEqual(c.convert("頭髮與資料夾", "t2s"), "头发与资料夹")
+    XCTAssertEqual(c.convert("不變😀", ""), "不變😀")
+  }
+
+  func testExportAndChangeSource() throws {
+    var b = Book(["name": "甲/乙", "author": "A", "bookUrl": "x"])
+    let l = [BookExport.Item(title: "第1章", paras: ["一 & 二"])]
+    XCTAssertEqual(BookExport.fileName(b, "epub"), "甲乙.epub")
+    XCTAssertTrue(String(decoding: BookExport.txt(b, l), as: UTF8.self).contains("第1章\n\n　　一 & 二"))
+    let u = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).epub")
+    try BookExport.epub(b, l).write(to: u)
+    let i = try EPUBFile(u).index()
+    XCTAssertEqual(i.title, "甲/乙")
+    XCTAssertEqual(i.chapters.map(\.title), ["第1章"])
+    b.type = 2
+    XCTAssertEqual(ChangeSource.score(b, Book(["name": "甲/乙（全彩）"])), 1)
+    XCTAssertEqual(ChangeSource.score(Book(["name": "斩神", "author": "三九"]), Book(["name": "斬神", "author": "三九音域"])), 2)
+    let toc = ["序", "第1章 起", "第二章 承", "第3章 轉"].enumerated().map { BookChapter(title: $1, url: "\($0)", index: $0) }
+    XCTAssertEqual(ChangeSource.match("第二章　承！", 9, toc), 2)
+    XCTAssertEqual(ChangeSource.match("第3章 別名", 0, toc), 3)
+    XCTAssertEqual(ChangeSource.match("", 9, toc), 3)
   }
 
   func testMergeKeepsNewerProgress() {

@@ -9,6 +9,8 @@ struct BookSource: Identifiable, @unchecked Sendable {
   var id: String { url }
   var url: String { str("bookSourceUrl") }
   var name: String { str("bookSourceName") }
+  var group: String { str("bookSourceGroup") }
+  var enabledExplore: Bool { (raw["enabledExplore"] as? Bool) ?? true }
   var type: Int { (raw["bookSourceType"] as? NSNumber)?.intValue ?? 0 }
   var searchUrl: String { str("searchUrl") }
   var exploreUrl: String { str("exploreUrl") }
@@ -129,6 +131,8 @@ struct ExploreKind: Identifiable, Sendable {
   var chars: [String] = []
   var defaultValue = ""
   var viewName = ""
+  /// 佔一行的比例（layout_flexBasisPercent），0 沒指定
+  var basis = 0.0
 
   var isScriptLink: Bool {
     let u = url.trimmed
@@ -156,5 +160,7 @@ struct ExploreKind: Identifiable, Sendable {
     }
     defaultValue = JSON.text(m["default"])
     viewName = JSON.text(m["viewName"]).removing("^'|'$")
+    let st = (m["style"] as? [String: Any]) ?? (m["style"] as? String).flatMap { JSON.lenient($0) as? [String: Any] }
+    basis = (st?["layout_flexBasisPercent"] as? NSNumber)?.doubleValue ?? 0
   }
 }

@@ -35,25 +35,16 @@
     @EnvironmentObject var app: AppState
     @State private var target: ReaderTarget?
     @State private var detail: Book?
+    @State private var page: AnyView?
 
     var body: some View {
       Group {
-        if mode == "explore" {
-          ExploreView()
-        } else if mode == "shelf" || mode == "list" {
-          ShelfView()
-        } else if mode == "sources" {
-          SourcesView()
-        } else if mode == "aidoku" || (mode == "aidokuhome" && target == nil) {
-          ExploreView()
-        } else if mode == "aidokuset", let s = app.aidoku.first {
-          NavigationStack { AidokuSettingsView(source: s) }
-        } else if mode == "backup" {
-          BackupView()
+        if let v = page { v } else if ["explore", "shelf", "list", "sources", "aidoku", "me", "folder", "select"].contains(mode) || (mode == "aidokuhome" && target == nil) {
+          HomeView()
         } else if let target {
           BookScreen(target: target)
         } else if let detail {
-          NavigationStack { DetailView(book: detail) }
+          DetailView(book: detail)
         } else {
           ProgressView()
         }
@@ -70,9 +61,10 @@
     }
 
     private func run() async {
+      ReadingStats.shared.clearStats()
       do {
-        if ["shelf", "list", "backup", "epub"].contains(mode) {
-          UserDefaults.standard.set(mode != "list", forKey: "shelfGrid")
+        if ["shelf", "list", "backup", "epub", "me", "look", "stats", "select"].contains(mode) {
+          Prefs.shared.set("shelfLayout", mode == "list" ? "list" : "grid")
           let m = try await app.restore(try Data(contentsOf: try await file("backup.zip")))
           Smoke.note("RESTORE \(m.replacingOccurrences(of: "\n", with: " ")) 書架 \(app.books.count) 資料夾 \(app.folders)")
           if mode == "epub" {
@@ -80,6 +72,11 @@
             guard let b = await app.importEPUB(try await file("插圖測試.epub")) else { return Smoke.note("FAIL 匯入") }
             Smoke.note("RELINK 同一本=\(b.id == lost.id) 章 \(b.durChapterIndex) 共 \(b.totalChapters) 書架 \(app.books.count)")
             target = ReaderTarget(book: b)
+          } else if mode == "me" {
+            ReadingStats.shared.merge(["days": Dictionary(uniqueKeysWithValues: (0..<60).filter { $0 % 7 != 3 }.map { (ReadingStats.key(Date(timeIntervalSinceNow: -86400 * Double($0))), ["s": 900 + $0 * 371 % 5000, "c": 3 + $0 % 9, "p": 40, "b": ["x": 1]] as [String: Any]) })])
+            app.tab = 5
+          } else if mode == "stats" { page = AnyView(StatsView()) } else if mode == "look" { page = AnyView(PaletteEditor()) } else if mode == "backup" { page = AnyView(BackupView()) } else if mode == "select" {
+            ShelfSelect.shared.start(app.books[1])
           } else if mode == "shelf" {
             await app.checkUpdates()
             Smoke.note("UPDATE \(app.newChapters.values.sorted())")
@@ -91,6 +88,7 @@
           return Smoke.note("DONE \(mode)")
         }
         if mode == "aidokuhome" {
+          app.tab = 1
           let site = JSON.parse(String(decoding: try await HTTP.data("http://127.0.0.1:8765/site.json").0, as: UTF8.self)) as? [String: [String: Any]] ?? [:]
           FakeSite.pages = site
           HTTP.session = HTTP.make(protocols: [FakeSite.self])
@@ -106,9 +104,12 @@
           return Smoke.note("DONE \(mode)")
         }
         if mode.hasPrefix("aidoku") || mode == "sources" {
+          app.tab = mode == "sources" ? 3 : 1
           let s = try Aidoku.install(try Data(contentsOf: try await file("bao.aix")))
           AidokuSettings(s.id).set("url", "http://127.0.0.1:8765")
           app.aidoku = Aidoku.installed
+          if mode == "aidokuset" { page = AnyView(AidokuSettingsView(source: s)) }
+          if mode == "sources" { app.importSources(String(decoding: try await HTTP.data("http://127.0.0.1:8765/source.json").0, as: UTF8.self)) }
           UserDefaults.standard.set(s.origin, forKey: "exploreSource")
           if mode == "aidokuread" {
             let (l, _) = try await Aidoku.search(s, "漫畫")
@@ -146,6 +147,8 @@
         app.importSources(String(decoding: d, as: UTF8.self))
         guard let s = app.sources.first else { return Smoke.note("FAIL 沒有書源") }
         if mode == "explore" {
+          UserDefaults.standard.set(s.url, forKey: "exploreSource")
+          app.tab = 1
           await sleep(6)
           return Smoke.report()
         }

@@ -3,53 +3,47 @@ import SwiftUI
 
 // MARK: - 發現
 
+/// 上方分頁：首頁／各清單／全部，右邊「設定」
 struct AidokuExplore: View {
+  @Environment(\.cs) private var cs
   let source: AidokuSource
+  /// 每加一次就打開搜尋框
+  var askSearch = 0
   @State private var tabs: [Tab] = []
   @State private var tab: Tab?
   @State private var error: String?
-  @State private var settings = false
-  @State private var filtering = false
-  @State private var key = ""
   @State private var query = ""
   @State private var filters: [String: AFilter] = [:]
   @State private var generation = 0
 
-  enum Tab: Hashable {
-    case home, listing(AListing), all
-    var name: String {
-      switch self {
-      case .home: return "首頁"
-      case .listing(let l): return l.name
-      case .all: return "全部"
-      }
+  enum Tab: Hashable { case home, listing(AListing), all }
+  private func name(_ t: Tab) -> String {
+    switch t {
+    case .home: return tr("首頁")
+    case .listing(let l): return l.name
+    case .all: return query.isEmpty ? tr("全部") : tr("搜尋「\(query)」")
     }
   }
 
   var body: some View {
     VStack(spacing: 0) {
-      ScrollView(.horizontal, showsIndicators: false) {
-        HStack(spacing: 8) {
-          ForEach(tabs, id: \.self) { t in
-            Button { tab = t } label: {
-              Text(t.name).font(.footnote.weight(tab == t ? .semibold : .regular)).padding(.horizontal, 14).padding(.vertical, 8)
-                .background(tab == t ? Color.primary : Color(.secondarySystemFill), in: Capsule())
-                .foregroundStyle(tab == t ? Color(.systemBackground) : Color.primary)
-            }.buttonStyle(.plain)
-          }
-        }.padding(.horizontal, 16).padding(.vertical, 8)
-      }
-      if tab == .all {
-        HStack {
-          TextField("在這個書源搜尋", text: $key).textFieldStyle(.roundedBorder).submitLabel(.search).onSubmit { query = key.trimmed }
-          if !Aidoku.filters(source).isEmpty {
-            Button { filtering = true } label: { Image(systemName: filters.isEmpty ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill") }
-          }
-        }.padding(.horizontal, 16).padding(.bottom, 8)
-      }
+      HStack(spacing: 0) {
+        ScrollView(.horizontal, showsIndicators: false) {
+          HStack(spacing: 18) {
+            ForEach(tabs, id: \.self) { t in
+              let on = t == tab
+              Button { tab = t } label: {
+                Text(name(t)).fs(15, on ? .bold : .regular).fg(on ? cs.ink : cs.soft).frame(height: 43).overlay(alignment: .bottom) { if on { cs.ink.color.frame(height: 2) } }
+              }.buttonStyle(.plain)
+            }
+          }.padding(.leading, 20).padding(.trailing, 8)
+        }
+        if tab == .all, !Aidoku.filters(source).isEmpty { tool("category_outlined", filters.isEmpty ? "篩選" : "篩選 \(filters.count)") { Sheet.show(0.8) { FilterSheet(list: Aidoku.filters(source), picked: $filters) } } }
+        tool("tune", "設定") { Sheet.show(0.82, onClose: { generation += 1 }) { AidokuSettingsView(source: source, sheet: true) } }.padding(.trailing, 16)
+      }.frame(height: 44).overlay(alignment: .bottom) { Line() }
       if let error { Failure(message: error) { Task { await load() } } } else {
         switch tab {
-        case nil: ProgressView().frame(maxHeight: .infinity)
+        case nil: Busy()
         case .home: AidokuHome(source: source).id(generation)
         case .listing(let l): AidokuBooks(id: "\(l.id)|\(generation)") { try await Aidoku.list(source, l, page: $0) }
         case .all:
@@ -58,12 +52,21 @@ struct AidokuExplore: View {
         }
       }
     }
-    .toolbar {
-      ToolbarItem(placement: .navigationBarLeading) { Button { settings = true } label: { Image(systemName: "gearshape") } }
-    }
     .task(id: source.id) { await load() }
-    .sheet(isPresented: $settings, onDismiss: { generation += 1 }) { NavigationStack { AidokuSettingsView(source: source) } }
-    .sheet(isPresented: $filtering) { FilterSheet(list: Aidoku.filters(source), picked: $filters) }
+    .onChange(of: askSearch) { _ in
+      Dialog.prompt("在「\(source.name)」搜尋", query, hint: "書名、作者", ok: "搜尋", allowEmpty: true) {
+        query = $0
+        tab = .all
+      }
+    }
+  }
+  private func tool(_ i: String, _ t: String, _ f: @escaping () -> Void) -> some View {
+    Button(action: f) {
+      HStack(spacing: 5) {
+        Icon(i, 16)
+        Text(tr(t)).fs(13, .semibold)
+      }.padding(.horizontal, 12).padding(.vertical, 8).background(cs.deep.color, in: RoundedRectangle(cornerRadius: 10))
+    }.buttonStyle(.plain).padding(.bottom, 6).padding(.leading, 6)
   }
 
   private func load() async {
@@ -71,11 +74,11 @@ struct AidokuExplore: View {
     tab = nil
     tabs = []
     filters = [:]
-    key = ""
     query = ""
     do {
       let rt = try await Aidoku.runtime(source.id)
-      tabs = (rt.has("get_home") ? [.home] : []) + (try await Aidoku.listings(source)).map { .listing($0) } + [.all]
+      let l = try await Aidoku.listings(source)
+      tabs = (rt.has("get_home") ? [.home] : []) + l.map { .listing($0) } + [.all]
       tab = tabs[0]
     } catch is CancellationError {} catch { self.error = error.localizedDescription }
   }
@@ -84,12 +87,7 @@ struct AidokuExplore: View {
 struct Failure: View {
   let message: String
   let retry: () -> Void
-  var body: some View {
-    VStack(spacing: 14) {
-      Text(message).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
-      Button("重試", action: retry).buttonStyle(.borderedProminent)
-    }.padding(32).frame(maxWidth: .infinity, maxHeight: .infinity)
-  }
+  var body: some View { EmptyHint(icon: "error_outline", title: "載入失敗", message: message) { Button(tr("重試"), action: retry).buttonStyle(FilledStyle()) } }
 }
 
 /// 一格一格的書，捲到底載下一頁
@@ -104,13 +102,10 @@ struct AidokuBooks: View {
 
   var body: some View {
     ScrollView {
-      LazyVGrid(columns: [GridItem(.adaptive(minimum: 100, maximum: 150), spacing: 14)], spacing: 16) {
-        ForEach(books) { b in
-          NavigationLink(value: b) { BookTile(book: b) }.buttonStyle(.plain).onAppear { if b.id == books.last?.id { Task { await next() } } }
-        }
-      }.padding(16)
-      if busy { ProgressView().padding() }
-      if let error { Failure(message: error) { Task { await next() } } } else if !busy, books.isEmpty, !more { Text("沒有結果").foregroundStyle(.secondary).padding(40) }
+      BookTiles(books: books) { b in if let i = books.lastIndex(where: { $0.id == b.id }), i >= books.count - 6 { Task { await next() } } }
+      if busy { Spinner(size: 24, width: 2).padding() }
+      if let error { Failure(message: error) { Task { await next() } } } else if !busy, books.isEmpty, !more { EmptyHint(icon: "inbox_outlined", title: "沒有結果").padding(.top, 60) }
+      Color.clear.frame(height: 90)
     }
     .task(id: id) {
       books = []
@@ -139,18 +134,9 @@ struct AidokuBooks: View {
   }
 }
 
-struct BookTile: View {
-  let book: Book
-  var body: some View {
-    VStack(alignment: .leading, spacing: 6) {
-      CoverView(book: book)
-      Text(book.name).font(.footnote).lineLimit(2, reservesSpace: true).multilineTextAlignment(.leading)
-    }
-  }
-}
-
 /// 書源自己排的首頁
 private struct AidokuHome: View {
+  @Environment(\.cs) private var cs
   let source: AidokuSource
   @State private var sections: [AHomeSection] = []
   @State private var busy = true
@@ -161,8 +147,8 @@ private struct AidokuHome: View {
       ScrollView {
         LazyVStack(alignment: .leading, spacing: 20) {
           ForEach(Array(sections.enumerated()), id: \.offset) { _, s in if !s.isEmpty { section(s) } }
-          if busy { ProgressView().frame(maxWidth: .infinity).padding() }
-        }.padding(.vertical, 10)
+          if busy { Busy() }
+        }.padding(.top, 10).padding(.bottom, 96)
       }
       .refreshable { await load() }
       .task { if sections.isEmpty { await load() } }
@@ -196,8 +182,8 @@ private struct AidokuHome: View {
 
   @ViewBuilder private func open<V: View>(_ l: ALink, @ViewBuilder _ v: () -> V) -> some View {
     switch l.target {
-    case .manga: NavigationLink(value: book(l)!, label: v).buttonStyle(.plain)
-    case .listing(let x): NavigationLink(value: AidokuPlace(source: source, listing: x), label: v).buttonStyle(.plain)
+    case .manga: Button { Nav.push { DetailView(book: book(l)!) } } label: { v() }.buttonStyle(.plain)
+    case .listing(let x): Button { Nav.push { AidokuPlaceView(place: AidokuPlace(source: source, listing: x)) } } label: { v() }.buttonStyle(.plain)
     case .url(let u): Button { host.openBrowser(u, l.title, nil) } label: { v() }.buttonStyle(.plain)
     case nil: v()
     }
@@ -207,9 +193,12 @@ private struct AidokuHome: View {
     VStack(alignment: .leading, spacing: 10) {
       if let t = s.title, !t.isEmpty {
         HStack(alignment: .firstTextBaseline) {
-          Text(t).font(.title3.bold())
+          VStack(alignment: .leading, spacing: 2) {
+            Text(t).serif(18)
+            if let b = s.subtitle, !b.isEmpty { Text(b).fs(12).fg(cs.soft) }
+          }
           Spacer()
-          if let l = s.listing { NavigationLink("更多", value: AidokuPlace(source: source, listing: l)).font(.footnote) }
+          if let l = s.listing { Button(tr("更多")) { Nav.push { AidokuPlaceView(place: AidokuPlace(source: source, listing: l)) } }.buttonStyle(FilledStyle(kind: .text, height: 30)) }
         }.padding(.horizontal, 16)
       }
       switch s.kind {
@@ -220,11 +209,11 @@ private struct AidokuHome: View {
           ForEach(Array(s.links.enumerated()), id: \.offset) { i, l in
             open(l) {
               HStack(spacing: 12) {
-                if s.ranking { Text("\(i + 1)").font(.headline.monospacedDigit()).foregroundStyle(i < 3 ? Color.accentColor : .secondary).frame(width: 26) }
-                CoverView(book: book(l) ?? cover(l)).frame(width: 44)
+                if s.ranking { Text("\(i + 1)").fs(17, .heavy).fg(i < 3 ? cs.accent : cs.soft).frame(width: 26) }
+                BookCover(book: book(l) ?? cover(l), width: 46, radius: 5)
                 VStack(alignment: .leading, spacing: 3) {
-                  Text(l.title).lineLimit(1)
-                  if let t = l.subtitle, !t.isEmpty { Text(t).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                  Text(l.title).fs(15, .semibold).lineLimit(1)
+                  if let t = l.subtitle, !t.isEmpty { Text(t).fs(12).fg(cs.soft).lineLimit(1) }
                 }
                 Spacer()
               }.padding(.horizontal, 16).padding(.vertical, 6).contentShape(Rectangle())
@@ -235,12 +224,12 @@ private struct AidokuHome: View {
         VStack(spacing: 0) {
           ForEach(Array(s.latest.enumerated()), id: \.offset) { _, x in
             let b = Aidoku.book(source, x.0)
-            NavigationLink(value: b) {
+            Button { Nav.push { DetailView(book: b) } } label: {
               HStack(spacing: 12) {
-                CoverView(book: b).frame(width: 44)
+                BookCover(book: b, width: 46, radius: 5)
                 VStack(alignment: .leading, spacing: 3) {
-                  Text(b.name).lineLimit(1)
-                  Text(x.1.displayTitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                  Text(b.name).fs(15, .semibold).lineLimit(1)
+                  Text(x.1.displayTitle).fs(12).fg(cs.soft).lineLimit(1)
                 }
                 Spacer()
               }.padding(.horizontal, 16).padding(.vertical, 6).contentShape(Rectangle())
@@ -250,7 +239,7 @@ private struct AidokuHome: View {
       case 5:
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 80), spacing: 8)], spacing: 8) {
           ForEach(s.filters, id: \.self) { f in
-            NavigationLink(value: AidokuPlace(source: source, title: f.title, filters: f.values ?? [])) { chip(f.title) }.buttonStyle(.plain)
+            Button { Nav.push { AidokuPlaceView(place: AidokuPlace(source: source, title: f.title, filters: f.values ?? [])) } } label: { chip(f.title) }.buttonStyle(.plain)
           }
         }.padding(.horizontal, 16)
       default:
@@ -262,8 +251,7 @@ private struct AidokuHome: View {
   }
 
   private func chip(_ t: String) -> some View {
-    Text(t).font(.footnote).lineLimit(1).frame(maxWidth: .infinity).padding(.vertical, 9).padding(.horizontal, 6)
-      .background(Color(.secondarySystemFill), in: RoundedRectangle(cornerRadius: 10))
+    Text(t).fs(13, .medium).lineLimit(1).frame(maxWidth: .infinity).padding(.vertical, 9).padding(.horizontal, 6).background(cs.deep.color, in: RoundedRectangle(cornerRadius: 10))
   }
   private func row(_ l: [ALink], wide: Bool) -> some View {
     ScrollView(.horizontal, showsIndicators: false) {
@@ -277,7 +265,7 @@ private struct AidokuHome: View {
       LazyHStack(alignment: .top, spacing: 12) {
         ForEach(l, id: \.self) { m in
           let b = Aidoku.book(source, m)
-          NavigationLink(value: b) { BookTile(book: b).frame(width: 150) }.buttonStyle(.plain)
+          Button { Nav.push { DetailView(book: b) } } label: { BookTile(book: b).frame(width: 150) }.buttonStyle(.plain)
         }
       }.padding(.horizontal, 16)
     }
@@ -306,22 +294,31 @@ struct AidokuPlace: Hashable {
 struct AidokuPlaceView: View {
   let place: AidokuPlace
   var body: some View {
-    AidokuBooks(id: place.title) { p in
+    Page(place.title) {
+      AidokuBooks(id: place.title) { p in
       if let l = place.listing { return try await Aidoku.list(place.source, l, page: p) }
       return try await Aidoku.search(place.source, "", page: p, filters: place.filters)
     }
-    .navigationTitle(place.title).navigationBarTitleDisplayMode(.inline)
+    }
   }
 }
 
 private struct FilterSheet: View {
   let list: [AidokuFilter]
   @Binding var picked: [String: AFilter]
-  @Environment(\.dismiss) private var dismiss
+  @Environment(\.cs) private var cs
   @State private var draft: [String: AFilter] = [:]
 
   var body: some View {
-    NavigationStack {
+    VStack(spacing: 0) {
+      HStack {
+        Button(tr("清除")) { draft = [:] }.buttonStyle(FilledStyle(kind: .text))
+        Text(tr("篩選")).fs(17, .bold).frame(maxWidth: .infinity)
+        Button(tr("完成")) {
+          picked = draft
+          Nav.close()
+        }.buttonStyle(FilledStyle(kind: .text))
+      }
       Form {
         ForEach(list) { f in
           switch f.type {
@@ -343,16 +340,7 @@ private struct FilterSheet: View {
           }
         }
       }
-      .navigationTitle("篩選").navigationBarTitleDisplayMode(.inline)
-      .toolbar {
-        ToolbarItem(placement: .cancellationAction) { Button("清除") { draft = [:] } }
-        ToolbarItem(placement: .confirmationAction) {
-          Button("完成") {
-            picked = draft
-            dismiss()
-          }
-        }
-      }
+      .scrollContentBackground(.hidden)
     }.onAppear { draft = picked }
   }
 
@@ -376,84 +364,13 @@ private struct FilterSheet: View {
   }
 }
 
-// MARK: - 書源清單
-
-struct AidokuRepoView: View {
-  let url: String
-  @EnvironmentObject var app: AppState
-  @State private var repo: AidokuRepo?
-  @State private var error: String?
-  @State private var busy: Set<String> = []
-  @State private var key = ""
-  @State private var language = ""
-
-  private var languages: [String] { Set(repo?.items.flatMap(\.languages) ?? []).sorted() }
-  private var items: [AidokuRepoItem] {
-    (repo?.items ?? []).filter { (language.isEmpty || $0.languages.contains(language)) && (key.trimmed.isEmpty || $0.name.localizedCaseInsensitiveContains(key.trimmed)) }
-  }
-
-  var body: some View {
-    Group {
-      if let error { Failure(message: error) { Task { await load() } } } else if repo == nil { ProgressView() } else {
-        List(items) { i in
-          HStack(spacing: 12) {
-            AsyncImage(url: URL(string: i.icon)) { $0.resizable() } placeholder: { Color(.secondarySystemFill) }.frame(width: 38, height: 38).clipShape(RoundedRectangle(cornerRadius: 9))
-            VStack(alignment: .leading, spacing: 2) {
-              Text(i.name).lineLimit(1)
-              Text((i.languages + ["v\(i.version)"] + (i.contentRating == 2 ? ["18+"] : [])).joined(separator: "・")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-            }
-            Spacer()
-            action(i)
-          }
-        }
-        .listStyle(.plain)
-        .searchable(text: $key, prompt: "書源名稱")
-      }
-    }
-    .navigationTitle(repo?.name ?? "書源清單").navigationBarTitleDisplayMode(.inline)
-    .toolbar {
-      Menu {
-        Picker("語言", selection: $language) {
-          Text("全部語言").tag("")
-          ForEach(languages, id: \.self) { Text(Locale.current.localizedString(forIdentifier: $0) ?? $0).tag($0) }
-        }
-      } label: { Image(systemName: language.isEmpty ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill") }
-    }
-    .task { if repo == nil { await load() } }
-  }
-
-  @ViewBuilder private func action(_ i: AidokuRepoItem) -> some View {
-    let cur = app.aidoku.first { $0.id == i.id }
-    if busy.contains(i.id) { ProgressView() } else if let cur, cur.version >= i.version {
-      Text("已安裝").font(.caption).foregroundStyle(.secondary)
-    } else {
-      Button(cur == nil ? "安裝" : "更新") {
-        busy.insert(i.id)
-        Task {
-          do { try await Aidoku.install(from: i.download) } catch { app.show(error.localizedDescription) }
-          app.aidoku = Aidoku.installed
-          busy.remove(i.id)
-        }
-      }.buttonStyle(.bordered).font(.caption)
-    }
-  }
-
-  private func load() async {
-    error = nil
-    do {
-      let r = try await Aidoku.repo(url)
-      repo = r
-      if language.isEmpty, r.items.contains(where: { $0.languages.contains("zh") }) { language = "zh" }
-    } catch { self.error = error.localizedDescription }
-  }
-}
-
 // MARK: - 書源設定
 
 struct AidokuSettingsView: View {
+  @Environment(\.cs) private var cs
   let source: AidokuSource
+  var sheet = false
   @EnvironmentObject var app: AppState
-  @Environment(\.dismiss) private var dismiss
   @State private var items: [[String: Any]] = []
   @State private var version = 0
   @State private var login: Int?
@@ -467,6 +384,15 @@ struct AidokuSettingsView: View {
   private var set: AidokuSettings { AidokuSettings(source.id) }
 
   var body: some View {
+    if sheet {
+      VStack(spacing: 0) {
+        Text(source.name).fs(17, .bold).padding(.bottom, 4)
+        form
+      }
+    } else { Page(source.name) { form } }
+  }
+
+  private var form: some View {
     Form {
       ForEach(items.indices, id: \.self) { i in row(i, items[i]).disabled(!allowed(items[i])) }
       if let u = source.urls.first, u.hasPrefix("http") {
@@ -479,8 +405,7 @@ struct AidokuSettingsView: View {
     .id(version)
     .disabled(busy)
     .overlay { if busy { ProgressView() } }
-    .navigationTitle(source.name).navigationBarTitleDisplayMode(.inline)
-    .toolbar { Button("完成") { dismiss() } }
+    .scrollContentBackground(.hidden)
     .onAppear { items = Aidoku.settings(source) }
     .alert(login.map { title(items[$0]) } ?? "登入", isPresented: shown($login), presenting: login) { i in
       TextField((items[i]["useEmail"] as? Bool) == true ? "電子郵件" : "帳號", text: $user).textInputAutocapitalization(.never).autocorrectionDisabled()

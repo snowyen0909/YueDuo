@@ -2,6 +2,12 @@ import SwiftUI
 import UIKit
 
 /// 小說和漫畫共用的入口：漫畫書源送來文字時自動換成小說閱讀器
+@MainActor
+func closeReader(_ b: Book) {
+  Nav.pop()
+  DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { askAddToShelf(b) }
+}
+
 struct BookScreen: View {
   let target: ReaderTarget
   @State private var novel: Bool
@@ -111,6 +117,7 @@ final class MangaModel: ObservableObject {
 
   private func start() async {
     let b = book
+    ReadingStats.shared.start(b)
     var list = await Task.detached(priority: .userInitiated) { ChapterStore.loadToc(b) }.value
     if list == nil {
       do {
@@ -196,6 +203,7 @@ final class MangaModel: ObservableObject {
   func commit(_ r: PageRef) {
     if r == current { return }
     moved = true
+    if r.chapter != current.chapter { ReadingStats.shared.chapter() } else { ReadingStats.shared.page() }
     current = r
     load(r.chapter)
     prefetch()
@@ -264,6 +272,7 @@ final class MangaModel: ObservableObject {
   }
 
   func close() {
+    ReadingStats.shared.stop()
     saveTask?.cancel()
     if moved { AppState.shared.saveProgress(book) }
     UIApplication.shared.isIdleTimerDisabled = false
@@ -858,8 +867,8 @@ private struct MangaPages: UIViewControllerRepresentable {
 struct MangaScreen: View {
   @StateObject private var model: MangaModel
   let toNovel: (Book) -> Void
-  @Environment(\.dismiss) private var dismiss
   @State private var toc = false
+  private func dismiss() { closeReader(model.book) }
 
   init(target: ReaderTarget, toNovel: @escaping (Book) -> Void) {
     _model = StateObject(wrappedValue: MangaModel(target))

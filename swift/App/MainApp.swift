@@ -1,214 +1,243 @@
 import SwiftUI
+import UIKit
 
 @main
-struct YueduoSwiftApp: App {
-  @StateObject private var app = AppState.shared
-  init() { HitchMonitor.shared.start() }
-
-  var body: some Scene {
-    WindowGroup {
-      #if DEBUG
-        if let m = Smoke.mode { SmokeView(mode: m).environmentObject(app) } else { tabs }
-      #else
-        tabs
-      #endif
-    }
-  }
-
-  private var tabs: some View {
-      TabView(selection: $app.tab) {
-        ShelfView().tabItem { Label("書架", systemImage: "books.vertical") }.tag(0)
-        ExploreView().tabItem { Label("發現", systemImage: "safari") }.tag(1)
-        SearchView().tabItem { Label("搜尋", systemImage: "magnifyingglass") }.tag(2)
-        SourcesView().tabItem { Label("書源", systemImage: "square.stack.3d.up") }.tag(3)
-        PerfView().tabItem { Label("效能", systemImage: "gauge.with.needle") }.tag(4)
-      }
-      .environmentObject(app)
+final class AppDelegate: UIResponder, UIApplicationDelegate {
+  func application(_ a: UIApplication, didFinishLaunchingWithOptions o: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+    HitchMonitor.shared.start()
+    CustomFonts.loadAll()
+    return true
   }
 }
 
-struct BookRow: View {
-  let book: Book
-  var body: some View {
-    HStack(alignment: .top, spacing: 12) {
-      CoverView(book: book).frame(width: 62)
-      VStack(alignment: .leading, spacing: 4) {
-        Text(book.name).font(.headline).lineLimit(1)
-        Text([book.author, book.originName].filter { !$0.isEmpty }.joined(separator: "・")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-        Text(book.intro.isEmpty ? book.kind : book.intro).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
+  var window: UIWindow?
+
+  func scene(_ scene: UIScene, willConnectTo s: UISceneSession, options: UIScene.ConnectionOptions) {
+    guard let ws = scene as? UIWindowScene else { return }
+    let w = UIWindow(windowScene: ws)
+    window = w
+    #if DEBUG
+      if let m = Smoke.mode {
+        Prefs.shared.set("disclaimerAcceptedVersion", disclaimerVersion)
+        w.rootViewController = NavController(rootViewController: Host { SmokeView(mode: m) })
+        w.makeKeyAndVisible()
+        return applyTheme()
       }
-    }
+    #endif
+    w.rootViewController = NavController(rootViewController: Host { RootView() })
+    w.makeKeyAndVisible()
+    applyTheme()
   }
+  func sceneDidBecomeActive(_ s: UIScene) { ReadingStats.shared.foreground = true }
+  func sceneDidEnterBackground(_ s: UIScene) {
+    ReadingStats.shared.tick()
+    ReadingStats.shared.foreground = false
+  }
+
+  /// 日間／夜間／跟隨系統
+  func applyTheme() { window?.overrideUserInterfaceStyle = ["light": .light, "dark": .dark][Prefs.shared.string("themeMode")] ?? .unspecified }
 }
 
-// MARK: - 詳情
+let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+let appBuild = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
 
-struct DetailView: View {
+struct RootView: View {
   @EnvironmentObject var app: AppState
-  @State var book: Book
-  @State private var chapters: [BookChapter] = []
-  @State private var error: String?
-  @State private var loading = true
-  @State private var reading: ReaderTarget?
+  var body: some View { if Prefs.shared.string("disclaimerAcceptedVersion") == disclaimerVersion { HomeView() } else { DisclaimerView(blocking: true) } }
+}
+
+// MARK: - 導覽列
+
+/// 編號固定：0 書架 1 發現 2 訂閱 3 書源 4 統計 5 我的 6 瀏覽；順序與顯示由使用者設定
+enum Tabs {
+  static let items: [(icon: String, on: String, name: String)] = [
+    ("auto_stories_outlined", "auto_stories", "書架"), ("explore_outlined", "explore", "發現"), ("rss_feed_outlined", "rss_feed", "訂閱"), ("hub_outlined", "hub", "書源"),
+    ("insights_outlined", "insights", "統計"), ("person_outline", "person", "我的"), ("travel_explore_outlined", "travel_explore", "瀏覽"),
+  ]
+  static let defaultOrder = [0, 1, 6, 3, 2, 5]
+  static func required(_ i: Int) -> Bool { i == 0 || i == 5 }
+  static var order: [Int] {
+    var out: [Int] = []
+    for i in (Prefs.shared.list("tabOrder") ?? []).compactMap({ ($0 as? NSNumber)?.intValue }) + defaultOrder where defaultOrder.contains(i) && !out.contains(i) { out.append(i) }
+    return out
+  }
+  static var hidden: Set<Int> { Set(Prefs.shared.list("hiddenTabs").map { $0.compactMap { ($0 as? NSNumber)?.intValue } } ?? [2]) }
+  static var visible: [Int] { order.filter { required($0) || !hidden.contains($0) } }
+
+  @ViewBuilder static func page(_ i: Int) -> some View {
+    switch i {
+    case 0: ShelfView()
+    case 1: ExploreView()
+    case 3: SourcesView()
+    case 5: SettingsView()
+    default: Page(items[i].name, back: false, big: true) { EmptyHint(icon: items[i].icon, title: "這一頁還在移植") }
+    }
+  }
+}
+
+struct HomeView: View {
+  @EnvironmentObject var app: AppState
+  @ObservedObject private var select = ShelfSelect.shared
+  /// 第一次打開才建立，之後留著
+  @State private var opened: Set<Int> = [0]
 
   var body: some View {
-    List {
-      Section {
-        BookRow(book: book)
-        if !book.intro.isEmpty { Text(book.intro).font(.subheadline).lineLimit(8) }
+    let v = Tabs.visible, tab = v.contains(app.tab) ? app.tab : 0
+    ZStack(alignment: .bottom) {
+      ForEach(opened.union([tab]).sorted(), id: \.self) { i in Tabs.page(i).opacity(i == tab ? 1 : 0).allowsHitTesting(i == tab).accessibilityHidden(i != tab) }
+      if tab == 0, select.active { ShelfActionBar() } else {
+        NavPill(items: v, tab: tab) { i in
+          select.end()
+          app.tab = i
+          opened.insert(i)
+        }
+      }
+    }
+    .ignoresSafeArea(.keyboard, edges: .bottom)
+  }
+}
+
+/// 浮在底部的膠囊導覽列
+private struct NavPill: View {
+  @Environment(\.cs) private var cs
+  let items: [Int], tab: Int
+  let tap: (Int) -> Void
+
+  var body: some View {
+    let l = Prefs.shared.string("navLabels"), mode = l.isEmpty ? "all" : l
+    HStack(spacing: 0) {
+      ForEach(items, id: \.self) { i in
+        Button { withAnimation(.easeOut(duration: 0.22)) { tap(i) } } label: { mode == "all" ? AnyView(full(i)) : AnyView(compact(i, mode == "selected")) }.buttonStyle(.plain).accessibilityLabel(tr(Tabs.items[i].name))
+      }
+    }
+    .padding(mode == "all" ? 6 : 8).frame(height: 64).frame(maxWidth: 520)
+    .background(cs.navBg.color, in: Capsule()).shadow(color: .black.opacity(0.18), radius: 12, y: 8)
+    .padding(.horizontal, mode == "all" ? 20 : 16).padding(.bottom, SafeArea.bottom > 0 ? 0 : 10)
+  }
+  private func full(_ i: Int) -> some View {
+    let on = i == tab, c = on ? cs.navFg : cs.navFg.alpha(0.6)
+    return VStack(spacing: 2) {
+      Icon(on ? Tabs.items[i].on : Tabs.items[i].icon, 22)
+      Text(tr(Tabs.items[i].name)).fs(11, on ? .bold : .medium).lineLimit(1)
+    }.fg(c).frame(maxWidth: .infinity, maxHeight: .infinity).background(cs.navFg.alpha(on ? 0.14 : 0).color, in: Capsule()).contentShape(Rectangle())
+  }
+  /// 淺色導覽列選中的是淡主色底，深色反白
+  private func compact(_ i: Int, _ text: Bool) -> some View {
+    let on = i == tab, light = cs.navBg.luminance > 0.5
+    let bg = light ? RGB.lerp(cs.navBg, cs.accent, 0.12) : cs.navFg, fg = light ? cs.accent : cs.navBg, idle = light ? cs.soft : cs.navFg.alpha(0.7)
+    return HStack(spacing: 6) {
+      Icon(on ? Tabs.items[i].on : Tabs.items[i].icon, 22)
+      if on, text { Text(tr(Tabs.items[i].name)).fs(14, .bold).lineLimit(1).fixedSize() }
+    }.fg(on ? fg : idle).frame(maxWidth: .infinity, maxHeight: .infinity).background((on ? bg : bg.alpha(0)).color, in: Capsule()).contentShape(Rectangle())
+  }
+}
+
+@MainActor
+enum SafeArea {
+  static var top: CGFloat { Overlay.window?.safeAreaInsets.top ?? 0 }
+  static var bottom: CGFloat { Overlay.window?.safeAreaInsets.bottom ?? 0 }
+}
+
+struct NavTabsView: View {
+  @Environment(\.cs) private var cs
+  @EnvironmentObject var app: AppState
+  var body: some View {
+    Page("調整導覽列") {
+      Button(tr("恢復預設")) {
+        for k in ["tabOrder", "navLabels"] { Prefs.shared.set(k, nil) }
+        Prefs.shared.set("hiddenTabs", [2])
+      }.buttonStyle(FilledStyle(kind: .text))
+    } content: {
+      VStack(alignment: .leading, spacing: 0) {
+        Text(tr("拖曳把手排序；關掉的分頁可從「我的」進入。")).fs(13).fg(cs.soft).padding(.horizontal, 20).padding(.vertical, 8)
+        HStack(alignment: .top, spacing: 16) {
+          Icon("space_bar").fg(cs.soft)
+          VStack(alignment: .leading, spacing: 8) {
+            Text(tr("導覽列文字")).fs(16, .semibold)
+            Segmented(items: [("selected", "選中時"), ("all", "全部"), ("none", "不顯示")], value: Binding(get: { Prefs.shared.string("navLabels").isEmpty ? "all" : Prefs.shared.string("navLabels") }, set: { Prefs.shared.set("navLabels", $0) }))
+          }
+        }.padding(18)
+        Line()
+        List {
+          ForEach(Tabs.order, id: \.self) { i in
+            let on = Tabs.required(i) || !Tabs.hidden.contains(i)
+            HStack(spacing: 16) {
+              Icon(Tabs.items[i].icon).fg(on ? cs.soft : cs.soft.alpha(0.5))
+              VStack(alignment: .leading, spacing: 2) {
+                Text(tr(Tabs.items[i].name)).fs(16, .semibold).fg(on ? cs.ink : cs.soft.alpha(0.6))
+                if Tabs.required(i) { Text(tr("一定會顯示")).fs(12).fg(cs.soft) }
+              }
+              Spacer()
+              YDSwitch(on: Binding(get: { on }, set: { v in
+                var h = Tabs.hidden
+                if v { h.remove(i) } else { h.insert(i) }
+                Prefs.shared.set("hiddenTabs", h.sorted())
+              })).disabled(Tabs.required(i))
+            }.listRowBackground(cs.bg.color).listRowSeparator(.hidden)
+          }
+          .onMove { f, t in
+            var l = Tabs.order
+            l.move(fromOffsets: f, toOffset: t)
+            Prefs.shared.set("tabOrder", l)
+          }
+        }.listStyle(.plain).scrollContentBackground(.hidden).environment(\.editMode, .constant(.active))
+      }
+    }
+  }
+}
+
+// MARK: - 免責協議
+
+let disclaimerVersion = "v1.0"
+private let disclaimerDate = "2026-12-19"
+
+struct DisclaimerView: View {
+  @Environment(\.cs) private var cs
+  let blocking: Bool
+  @State private var left = 30
+
+  var body: some View {
+    let wait = blocking && left > 0
+    VStack(spacing: 0) {
+      if blocking { Text(tr("免責協議")).fs(20, .heavy).frame(height: 56) } else {
         HStack {
-          Button(inShelf ? "移出書架" : "加入書架") { inShelf ? app.removeBook(book) : app.addBook(book) }.buttonStyle(.bordered)
+          IconButton("arrow_back_ios_new", "返回", size: 20) { Nav.pop() }
+          Text(tr("免責協議")).fs(20, .heavy)
           Spacer()
-          Button("開始閱讀") { reading = ReaderTarget(book: current) }.buttonStyle(.borderedProminent).disabled(chapters.isEmpty)
-        }
+        }.padding(.horizontal, 6).frame(height: 56)
       }
-      Section(chapters.isEmpty ? "目錄" : "目錄（\(chapters.count)）") {
-        if loading { ProgressView() }
-        if let error {
-          Text(error).font(.footnote).foregroundStyle(.red)
-          Button("重試") { Task { await load() } }
-        }
-        ForEach(chapters, id: \.index) { c in
-          Button(c.title) {
-            var b = current
-            b.durChapterIndex = c.index
-            b.durChapterPos = 0
-            reading = ReaderTarget(book: b, chosen: true)
-          }.foregroundStyle(.primary).lineLimit(1)
-        }
+      if wait { ThinProgress(value: Double(30 - left) / 30) }
+      ScrollView {
+        VStack(alignment: .leading, spacing: 0) {
+          Text(tr("協議版本：\(disclaimerVersion) · 更新日期：\(disclaimerDate)")).fs(12.5, .semibold).fg(cs.soft).padding(.horizontal, 14).padding(.vertical, 10)
+            .frame(maxWidth: .infinity, alignment: .leading).background(cs.highest.alpha(0.55).color, in: RoundedRectangle(cornerRadius: 12))
+          Text(tr("閱讀前的重要說明")).fs(20, .heavy).padding(.top, 16).padding(.bottom, 12)
+          ForEach(disclaimerBlocks.indices, id: \.self) { i in
+            let (head, t) = disclaimerBlocks[i]
+            if head { Text(tr(t)).fs(16, .bold).padding(.top, 18).padding(.bottom, 8) } else {
+              Text((try? AttributedString(markdown: tr(t).replacingOccurrences(of: "1. ", with: "1\\. ").replacingOccurrences(of: "^(\\d)\\. ", with: "$1\\\\. ", options: .regularExpression))) ?? AttributedString(t))
+                .fs(14).fg(cs.ink.alpha(0.9)).lineSpacing(6).padding(.bottom, 10)
+            }
+          }
+        }.padding(EdgeInsets(top: 16, leading: 20, bottom: 28, trailing: 20)).frame(maxWidth: 680).frame(maxWidth: .infinity)
       }
+      Line()
+      HStack(spacing: 12) {
+        if blocking {
+          Button(tr("不同意並退出")) { exit(0) }.buttonStyle(FilledStyle(kind: .outline, wide: true))
+          Button(tr(wait ? "請閱讀協議（\(left) 秒）" : "我已閱讀並同意")) { Prefs.shared.set("disclaimerAcceptedVersion", disclaimerVersion) }.buttonStyle(FilledStyle(wide: true)).disabled(wait)
+        } else {
+          Button(tr("我知道了")) { Nav.pop() }.buttonStyle(FilledStyle(wide: true))
+        }
+      }.padding(.horizontal, 16).padding(.vertical, 12).frame(maxWidth: 680)
     }
-    .navigationTitle(book.name).navigationBarTitleDisplayMode(.inline)
-    .task { if chapters.isEmpty { await load() } }
-    .fullScreenCover(item: $reading) { BookScreen(target: $0) }
-  }
-
-  private var inShelf: Bool { app.books.contains { $0.id == book.id } }
-  private var current: Book { app.books.first { $0.id == book.id } ?? book }
-
-  private func load() async {
-    loading = true
-    error = nil
-    do {
-      let t0 = Date()
-      if let s = app.source(book.origin) {
-        let web = WebBook(s, on: .reader)
-        let (b, res) = try await web.info(book)
-        Perf.add("載入詳情", t0)
-        book = b
-        let t1 = Date()
-        chapters = try await web.toc(b, preloaded: res)
-        Perf.add("載入目錄", t1)
-      } else {
-        (book, chapters) = try await BookLoader.update(book, nil, on: .reader)
-        Perf.add("載入詳情", t0)
+    .background(cs.bg.color.ignoresSafeArea())
+    .task {
+      while blocking, left > 0, !Task.isCancelled {
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        left -= 1
       }
-      let c = chapters
-      if c.isEmpty { throw AppError("目錄是空的") }
-      book.totalChapters = c.count
-      let bk = book
-      await Task.detached { ChapterStore.saveToc(bk, c) }.value
-      if var k = app.books.first(where: { $0.id == bk.id }) {
-        k.tocUrl = bk.tocUrl
-        k.totalChapters = c.count
-        app.updateBook(k)
-      }
-    } catch { self.error = error.localizedDescription }
-    loading = false
-  }
-}
-
-// MARK: - 搜尋
-
-struct SearchView: View {
-  @EnvironmentObject var app: AppState
-  @State private var key = ""
-  @State private var only = ""
-  @State private var results: [Book] = []
-  @State private var done = 0
-  @State private var total = 0
-  @State private var failures: [String] = []
-  @State private var task: Task<Void, Never>?
-
-  var body: some View {
-    NavigationStack {
-      List {
-        if total > 0, done < total { ProgressView(value: Double(done), total: Double(total)) }
-        if total > 0, done == total, results.isEmpty {
-          Text("沒有結果").foregroundStyle(.secondary)
-          ForEach(failures, id: \.self) { Text($0).font(.caption).foregroundStyle(.secondary) }
-        }
-        ForEach(results) { b in NavigationLink(value: b) { BookRow(book: b) } }
-      }
-      .listStyle(.plain)
-      .navigationTitle("搜尋")
-      .navigationDestination(for: Book.self) { DetailView(book: $0) }
-      .searchable(text: $key, placement: .navigationBarDrawer(displayMode: .always), prompt: "書名、作者")
-      .onSubmit(of: .search) { run() }
-      .toolbar {
-        Menu {
-          Picker("書源", selection: $only) {
-            Text("全部書源").tag("")
-            ForEach(app.aidoku) { Text($0.name).tag($0.origin) }
-            ForEach(app.sources.filter { !$0.searchUrl.isEmpty }) { Text($0.name).tag($0.url) }
-          }
-        } label: { Image(systemName: only.isEmpty ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill") }
-      }
-      .onChange(of: app.searchKey) { k in
-        if !k.isEmpty {
-          key = k
-          app.searchKey = ""
-          run()
-        }
-      }
-    }
-  }
-
-  private func run() {
-    let k = key.trimmed
-    if k.isEmpty { return }
-    task?.cancel()
-    typealias Job = (name: String, run: () async throws -> [Book])
-    let all = only.isEmpty
-    let list: [Job] =
-      app.aidoku.filter { all ? $0.enabled : $0.origin == only }.map { s in
-        // 一次搜很多書源時，不要一直跳驗證網頁
-        (s.name, { try await AidokuRuntime.$quiet.withValue(all) { try await Aidoku.search(s, k).0 } })
-      }
-      + app.sources.filter { !$0.searchUrl.isEmpty && (all ? $0.enabled : $0.url == only) }.enumerated().map { i, s in
-        (s.name, { try await WebBook(s, on: ScriptWorker.search[i % ScriptWorker.search.count]).search(k) })
-      }
-    if list.isEmpty { return app.show("先到「書源」匯入書源") }
-    results = []
-    failures = []
-    done = 0
-    total = list.count
-    task = Task {
-      let t0 = Date()
-      await withTaskGroup(of: (String, Result<[Book], Error>).self) { g in
-        var next = 0
-        func add() {
-          guard next < list.count else { return }
-          let s = list[next]
-          next += 1
-          g.addTask {
-            do { return (s.name, .success(try await s.run())) } catch { return (s.name, .failure(error)) }
-          }
-        }
-        for _ in 0..<8 { add() }
-        for await (n, r) in g {
-          if Task.isCancelled { return }
-          done += 1
-          switch r {
-          case .success(let b):
-            var seen = Set(results.map(\.id))
-            results += b.filter { seen.insert($0.id).inserted }
-          case .failure(let e): failures.append("\(n)：\(e.localizedDescription)")
-          }
-          add()
-        }
-      }
-      if !Task.isCancelled { Perf.add("搜尋全部書源", t0) }
     }
   }
 }

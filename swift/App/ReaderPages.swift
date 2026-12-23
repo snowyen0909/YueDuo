@@ -237,8 +237,8 @@ struct ReaderPages: UIViewControllerRepresentable {
 
 struct ReaderScreen: View {
   @StateObject private var model: ReaderModel
-  @Environment(\.dismiss) private var dismiss
   @State private var toc = false
+  private func dismiss() { closeReader(model.book) }
 
   init(target: ReaderTarget) { _model = StateObject(wrappedValue: ReaderModel(target)) }
 

@@ -1,353 +1,563 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-struct Folder: Hashable { let name: String }
+// MARK: - 多選與拖曳
+
+/// 長按書本放開就進入多選；書架和資料夾共用
+@MainActor
+final class ShelfSelect: ObservableObject {
+  static let shared = ShelfSelect()
+  @Published private(set) var ids: Set<String>?
+  var active: Bool { ids != nil }
+  var count: Int { ids?.count ?? 0 }
+  func has(_ b: Book) -> Bool { ids?.contains(b.id) ?? false }
+  func hasAll(_ l: [Book]) -> Bool { !l.isEmpty && l.allSatisfy(has) }
+  var books: [Book] { AppState.shared.books.filter(has) }
+  func start(_ b: Book) {
+    UISelectionFeedbackGenerator().selectionChanged()
+    ids = [b.id]
+  }
+  func toggle(_ b: Book) { if ids != nil { if ids!.remove(b.id) == nil { ids!.insert(b.id) } } }
+  func toggleAll(_ l: [Book]) {
+    let s = Set(l.map(\.id))
+    ids = hasAll(l) ? ids?.subtracting(s) : ids?.union(s)
+  }
+  func end() { if ids != nil { ids = nil } }
+}
+
+/// 長按拖曳：放到資料夾＝放進去、放到另一本書＝合成新資料夾、原地放開＝多選
+@MainActor
+final class ShelfDrag: ObservableObject {
+  static let shared = ShelfDrag()
+  @Published var book: Book?
+  @Published var at = CGPoint.zero
+  @Published var over: String?
+  /// 剛拖完，手指放開不算點擊
+  var justEnded = false
+  private var from = CGPoint.zero
+
+  final class Marker: UIView {}
+  private struct Weak { weak var v: Marker? }
+  private var markers: [String: Weak] = [:]
+  func register(_ id: String, _ v: Marker) { markers[id] = Weak(v: v) }
+
+  private func hit(_ p: CGPoint) -> String? {
+    markers.first { _, w in
+      guard let v = w.v, v.window != nil else { return false }
+      return v.convert(v.bounds, to: nil).contains(p)
+    }?.key
+  }
+  func began(_ p: CGPoint) {
+    guard !ShelfSelect.shared.active, let id = hit(p), let b = AppState.shared.books.first(where: { $0.id == id }) else { return }
+    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+    from = p
+    at = p
+    book = b
+  }
+  func moved(_ p: CGPoint) {
+    guard let b = book else { return }
+    at = p
+    let h = hit(p)
+    let ok = h != nil && h != b.id && (h!.hasPrefix("folder|") ? h != "folder|" + b.group : AppState.shared.books.first { $0.id == h }?.group.isEmpty == true)
+    if over != (ok ? h : nil) { over = ok ? h : nil }
+  }
+  func ended(_ p: CGPoint) {
+    guard let b = book else { return }
+    let target = over
+    book = nil
+    over = nil
+    justEnded = true
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { self.justEnded = false }
+    if let t = target {
+      if t.hasPrefix("folder|") { AppState.shared.move([b.id], to: t.dropPrefix(7)) } else { Dialog.prompt("資料夾名稱", "新資料夾") { AppState.shared.move([b.id, t], to: $0) } }
+    } else if hypot(p.x - from.x, p.y - from.y) < 24 { ShelfSelect.shared.start(b) }
+  }
+}
+
+private struct DropMark: UIViewRepresentable {
+  let id: String
+  func makeUIView(context: Context) -> ShelfDrag.Marker {
+    let v = ShelfDrag.Marker()
+    v.isUserInteractionEnabled = false
+    return v
+  }
+  func updateUIView(_ v: ShelfDrag.Marker, context: Context) { ShelfDrag.shared.register(id, v) }
+}
+
+/// 掛在捲動區上的長按手勢，不影響捲動
+private struct LongPressDrag: UIViewRepresentable {
+  final class Finder: UIView {
+    private var added = false
+    override func didMoveToWindow() {
+      super.didMoveToWindow()
+      guard window != nil, !added else { return }
+      DispatchQueue.main.async { [self] in
+        var s = superview
+        while let x = s, !(x is UIScrollView) { s = x.superview }
+        guard let s, !added else { return }
+        added = true
+        let g = UILongPressGestureRecognizer(target: self, action: #selector(press))
+        g.minimumPressDuration = 0.4
+        s.addGestureRecognizer(g)
+      }
+    }
+    @objc private func press(_ g: UILongPressGestureRecognizer) {
+      let p = g.location(in: nil)
+      switch g.state {
+      case .began: ShelfDrag.shared.began(p)
+      case .changed: ShelfDrag.shared.moved(p)
+      default: ShelfDrag.shared.ended(p)
+      }
+    }
+  }
+  func makeUIView(context: Context) -> Finder { Finder() }
+  func updateUIView(_ v: Finder, context: Context) {}
+}
+
+private struct DragLayer: View {
+  @ObservedObject private var drag = ShelfDrag.shared
+  var body: some View {
+    if let b = drag.book {
+      GeometryReader { g in
+        let o = g.frame(in: .global).origin
+        BookCover(book: b, width: 80).opacity(0.9).position(x: drag.at.x - o.x, y: drag.at.y - o.y - 20)
+      }.allowsHitTesting(false)
+    }
+  }
+}
+
+// MARK: - 書架
 
 struct ShelfView: View {
+  @Environment(\.cs) private var cs
   @EnvironmentObject var app: AppState
-  @AppStorage("shelfGrid") private var grid = true
+  @ObservedObject private var select = ShelfSelect.shared
   @State private var kind: Book.Kind?
-  @State private var importing = false
-  @State private var busy = false
-  @State private var backup = false
-  @State private var path = NavigationPath()
 
   private var kinds: [Book.Kind] {
     let have = Set(app.books.map(\.shelfKind))
     return Book.Kind.allCases.filter(have.contains)
   }
+  private var greeting: String {
+    switch Calendar.current.component(.hour, from: Date()) {
+    case ..<5: return "夜深了，再讀一章就睡"
+    case ..<11: return "早安，今天讀點什麼？"
+    case ..<14: return "午安，休息一下"
+    case ..<18: return "午後，適合讀書"
+    case ..<22: return "晚上好，翻開一本書"
+    default: return "夜深了，再讀一章就睡"
+    }
+  }
+  private var date: String {
+    let c = Calendar.current.dateComponents([.month, .day, .weekday], from: Date())
+    return "\(c.month!) 月 \(c.day!) 日　星期\(["日", "一", "二", "三", "四", "五", "六"][c.weekday! - 1])"
+  }
 
   var body: some View {
-    NavigationStack(path: $path) {
-      Group {
-        if app.books.isEmpty {
-          VStack(spacing: 14) {
-            Image(systemName: "books.vertical").font(.largeTitle).foregroundStyle(.secondary)
-            Text("書架是空的").foregroundStyle(.secondary)
-            Button("還原閱多的備份") { backup = true }.buttonStyle(.borderedProminent)
-            Button("匯入 EPUB") { importing = true }.buttonStyle(.bordered)
+    VStack(spacing: 0) {
+      if select.active { SelectHeader(scope: app.books, title: "全部書籍") }
+      ScrollView {
+        VStack(spacing: 0) {
+          if !select.active {
+            HStack(alignment: .top, spacing: 10) {
+              VStack(alignment: .leading, spacing: 6) {
+                SectionLabel(date)
+                Text(tr(greeting)).fs(24, .heavy).tracking(0.5)
+              }.frame(maxWidth: .infinity, alignment: .leading)
+              RoundButton(icon: "note_add_outlined", label: "匯入本機書籍") { importLocalBooks() }
+              RoundButton(icon: "search", label: "搜尋") { Nav.push { SearchView() } }
+            }.padding(EdgeInsets(top: 18, leading: 22, bottom: 6, trailing: 14))
           }
-        } else {
-          ScrollView {
-            if kinds.count > 1 { filter }
-            if let kind {
-              BookGrid(folders: [], books: app.books.filter { $0.shelfKind == kind }, grid: grid, path: $path)
-            } else {
-              BookGrid(folders: app.folders, books: app.books.filter(\.group.isEmpty), grid: grid, path: $path)
+          if app.books.isEmpty {
+            EmptyHint(icon: "menu_book_outlined", title: "書架還是空的", message: "匯入書源後就能搜尋找書，\n也可以匯入 TXT／EPUB。") {
+              Wrap(spacing: 10, run: 10) {
+                Button { Nav.push { SearchView() } } label: { IconLabel("search", "搜尋書籍") }.buttonStyle(FilledStyle())
+                Button { importLocalBooks() } label: { IconLabel("note_add_outlined", "匯入本機書籍") }.buttonStyle(FilledStyle(kind: .outline))
+              }
+            }.padding(.top, 90)
+          } else {
+            if Prefs.shared.bool("showContinueCard"), !select.active { ContinueCard(book: app.books[0]) }
+            if !select.active { filter }
+            if let kind, kinds.contains(kind) { BookGrid(folders: [], books: app.books.filter { $0.shelfKind == kind }) } else {
+              BookGrid(folders: app.folders, books: app.books.filter(\.group.isEmpty))
             }
           }
-          .refreshable { await app.checkUpdates() }
         }
+        .background(LongPressDrag())
+        .padding(.bottom, 96)
       }
-      .navigationTitle("書架")
-      .toolbar {
-        ToolbarItemGroup(placement: .navigationBarTrailing) {
-          if busy || app.checking { ProgressView() }
-          Menu {
-            Button { importing = true } label: { Label("匯入 EPUB", systemImage: "plus") }
-            Button { Task { await app.checkUpdates() } } label: { Label("檢查更新", systemImage: "arrow.clockwise") }
-            Button { grid.toggle() } label: { Label(grid ? "改成清單" : "改成書封", systemImage: grid ? "list.bullet" : "square.grid.2x2") }
-            Button { backup = true } label: { Label("備份與同步", systemImage: "externaldrive") }
-          } label: { Image(systemName: "ellipsis.circle") }
-        }
-      }
-      .fileImporter(isPresented: $importing, allowedContentTypes: [.epub], allowsMultipleSelection: true) { r in
-        guard case .success(let l) = r else { return }
-        busy = true
-        Task {
-          for u in l { await app.importEPUB(u) }
-          busy = false
-        }
-      }
-      .sheet(isPresented: $backup) { BackupView() }
-      .navigationDestination(for: Folder.self) { FolderView(folder: $0, grid: grid, path: $path) }
-      .navigationDestination(for: Book.self) { DetailView(book: $0) }
+      .refreshable { await app.checkUpdates() }
     }
+    .overlay { DragLayer() }
+    .background(cs.bg.color.ignoresSafeArea())
   }
 
   private var filter: some View {
-    ScrollView(.horizontal, showsIndicators: false) {
-      HStack(spacing: 8) {
-        chip("全部 \(app.books.count)", nil)
-        ForEach(kinds, id: \.self) { chip($0.rawValue, $0) }
-      }.padding(.horizontal, 16).padding(.top, 4)
-    }
+    let grid = Prefs.shared.string("shelfLayout") == "grid"
+    return HStack(spacing: 0) {
+      ScrollView(.horizontal, showsIndicators: false) {
+        HStack(spacing: 8) {
+          chip("全部 \(app.books.count)", nil)
+          if kinds.count > 1 { ForEach(kinds, id: \.self) { chip($0.rawValue, $0) } }
+        }.padding(1)
+      }
+      IconButton(grid ? "view_agenda_outlined" : "grid_view_outlined", grid ? "改成清單" : "改成書封", size: 20, color: cs.soft) { Prefs.shared.set("shelfLayout", grid ? "list" : "grid") }
+      if app.checking { Spinner(size: 18, width: 2).frame(width: 44, height: 44) } else { IconButton("sync", "檢查更新", size: 20, color: cs.soft) { Task { await app.checkUpdates() } } }
+    }.padding(EdgeInsets(top: 16, leading: 20, bottom: 12, trailing: 8))
   }
   private func chip(_ t: String, _ k: Book.Kind?) -> some View {
-    Button { kind = k } label: {
-      Text(t).font(.footnote.weight(kind == k ? .semibold : .regular)).padding(.horizontal, 14).padding(.vertical, 8)
-        .background(kind == k ? Color.primary : Color(.secondarySystemFill), in: Capsule())
-        .foregroundStyle(kind == k ? Color(.systemBackground) : Color.primary)
+    let on = kind == k
+    return Button { kind = k } label: {
+      Text(tr(t)).fs(13, on ? .bold : .medium).fg(on ? cs.bg : cs.ink).padding(.horizontal, 16).frame(height: 36).background((on ? cs.ink : cs.card).color, in: Capsule()).overlay { Capsule().stroke((on ? cs.ink : cs.line).color) }
     }.buttonStyle(.plain)
   }
 }
 
-struct FolderView: View {
-  let folder: Folder
-  let grid: Bool
-  @Binding var path: NavigationPath
-  @EnvironmentObject var app: AppState
-  @Environment(\.dismiss) private var dismiss
-  @State private var renaming = false
-  @State private var name = ""
+/// 從「檔案」選書匯入
+@MainActor
+func importLocalBooks() {
+  Files.pick([.epub], multiple: true) { l in Task { for u in l { await AppState.shared.importEPUB(u) } } }
+}
 
+func readPercent(_ b: Book) -> Double { b.totalChapters > 0 ? min(Double(b.durChapterIndex + 1) / Double(b.totalChapters), 1) : 0 }
+private func percentText(_ p: Double) -> String { p > 0 && p < 0.1 ? String(format: "%.1f%%", p * 100) : "\(Int((p * 100).rounded()))%" }
+
+/// 打開書：檔案不在的本機書先請使用者重選
+@MainActor
+func openBook(_ b: Book) {
+  if ShelfDrag.shared.justEnded { return }
+  if b.type == 1 || b.type == 4 || b.shelfKind == .pdf || (b.isLocal && !b.bookUrl.lowercased().hasSuffix(".epub")) { return Overlay.toast("這種內容試驗版還不能開") }
+  if ChapterStore.missingFile(b) {
+    Overlay.toast("重新選這本書的 EPUB，會接回原本的進度")
+    return Files.pick([.epub]) { l in if let u = l.first { Task { await AppState.shared.importEPUB(u) } } }
+  }
+  read(ReaderTarget(book: b))
+}
+@MainActor
+func read(_ t: ReaderTarget) { Nav.push(swipeBack: false) { BookScreen(target: t) } }
+
+/// 讀完不在書架上的書，退出時問要不要加入
+@MainActor
+func askAddToShelf(_ b: Book) {
+  let app = AppState.shared
+  if app.removedInReader.remove(b.id) != nil { return }
+  if b.isLocal || !Prefs.shared.bool("askAddToShelf") || app.books.contains(where: { $0.id == b.id }) { return }
+  final class Box: ObservableObject { @Published var never = false }
+  struct Never: View {
+    @ObservedObject var box: Box
+    let name: String
+    var body: some View {
+      VStack(alignment: .leading, spacing: 8) {
+        Text("《\(name)》還不在書架上。").fs(14)
+        Button { box.never.toggle() } label: {
+          HStack(spacing: 8) {
+            Icon(box.never ? "check_box_rounded" : "check_box_outline_blank_rounded", 22)
+            Text(tr("以後不要再問")).fs(14)
+          }
+        }.buttonStyle(.plain)
+      }
+    }
+  }
+  let box = Box()
+  func never() { if box.never { Prefs.shared.set("askAddToShelf", false) } }
+  Dialog.show(
+    "加入書架？",
+    actions: [
+      .init(title: "不用", run: never),
+      .init(title: "加入書架", filled: true) {
+        never()
+        var n = b
+        n.lastReadTime = Date().timeIntervalSince1970 * 1000
+        app.addBook(n)
+        Overlay.toast("已加入書架《\(b.name)》")
+      },
+    ]) { Never(box: box, name: b.name) }
+}
+
+private struct ContinueCard: View {
+  @Environment(\.cs) private var cs
+  let book: Book
   var body: some View {
-    ScrollView { BookGrid(folders: [], books: app.books.filter { $0.group == folder.name }, grid: grid, path: $path) }
-      .navigationTitle(folder.name).navigationBarTitleDisplayMode(.inline)
-      .toolbar {
-        Menu {
-          Button("重新命名") {
-            name = folder.name
-            renaming = true
-          }
-          Button("解散資料夾") {
-            app.renameFolder(folder.name, to: "")
-            dismiss()
-          }
-        } label: { Image(systemName: "ellipsis.circle") }
-      }
-      .alert("資料夾名稱", isPresented: $renaming) {
-        TextField("名稱", text: $name)
-        Button("儲存") {
-          if name.trimmed.isEmpty { return }
-          app.renameFolder(folder.name, to: name.trimmed)
-          dismiss()
-        }
-        Button("取消", role: .cancel) {}
-      }
+    let p = readPercent(book)
+    Button { openBook(book) } label: {
+      HStack(alignment: .bottom, spacing: 18) {
+        BookCover(book: book, width: 84)
+        VStack(alignment: .leading, spacing: 0) {
+          Text(tr("繼續閱讀")).fs(12, .bold).tracking(2.4).fg(legible)
+          Text(book.name).fs(21, .heavy).fg(cs.heroFg).lineLimit(2).multilineTextAlignment(.leading).padding(.top, 8)
+          Text(book.durChapterTitle.isEmpty ? (book.author.isEmpty ? tr("尚未開始") : book.author) : book.durChapterTitle).fs(13).fg(cs.heroFg.alpha(0.65)).lineLimit(1).padding(.top, 4)
+          HStack(spacing: 10) {
+            ThinProgress(value: p, track: cs.heroFg.alpha(0.15))
+            Text(percentText(p)).fs(12, .bold).fg(cs.heroFg.alpha(0.8))
+          }.padding(.top, 16)
+        }.frame(maxWidth: .infinity, alignment: .leading)
+        Icon(book.type == 1 ? "headphones" : "play_arrow_rounded", 26).foregroundStyle(.white).frame(width: 46, height: 46).background(cs.accent.color, in: Circle()).padding(.leading, -4)
+      }.padding(18).background(cs.heroBg.color, in: RoundedRectangle(cornerRadius: 26))
+    }.buttonStyle(.plain).padding(EdgeInsets(top: 14, leading: 16, bottom: 0, trailing: 16))
+  }
+  /// 主色放在深色卡片上太暗時調亮
+  private var legible: RGB {
+    let a = cs.accent.luminance, b = cs.heroBg.luminance
+    return (max(a, b) + 0.05) / (min(a, b) + 0.05) >= 3 ? cs.accent : .lerp(cs.accent, .white, 0.5)
+  }
+}
+
+private struct UpdateBadge: View {
+  @Environment(\.cs) private var cs
+  let n: Int
+  var body: some View {
+    Text("\(n)").fs(11, .heavy).foregroundStyle(.white).padding(.horizontal, 6).frame(minWidth: 22, minHeight: 22).background(CS.update.color, in: Capsule()).overlay { Capsule().stroke(cs.bg.color, lineWidth: 1.5) }
+  }
+}
+private struct SelectMark: View {
+  @Environment(\.cs) private var cs
+  let on: Bool
+  var body: some View {
+    Circle().fill(on ? cs.accent.color : .black.opacity(0.28)).frame(width: 24, height: 24).overlay { Circle().stroke(.white, lineWidth: 1.6) }.overlay { if on { Icon("check", 15).foregroundStyle(.white) } }
   }
 }
 
 /// 書架與資料夾共用的書籍排列
 struct BookGrid: View {
+  @Environment(\.cs) private var cs
+  @EnvironmentObject var app: AppState
+  @ObservedObject private var select = ShelfSelect.shared
+  @ObservedObject private var drag = ShelfDrag.shared
   let folders: [String]
   let books: [Book]
-  let grid: Bool
-  @Binding var path: NavigationPath
-  @EnvironmentObject var app: AppState
-  @State private var reading: ReaderTarget?
-  @State private var newFolderFor: Book?
-  @State private var folderName = ""
-  @State private var relink = false
-  @State private var removing: Book?
 
   var body: some View {
-    Group {
-      if grid {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 100, maximum: 150), spacing: 16)], spacing: 18) {
-          ForEach(folders, id: \.self) { f in
-            NavigationLink(value: Folder(name: f)) { folderTile(f) }.buttonStyle(.plain)
-          }
-          ForEach(books) { b in
-            Button { open(b) } label: { tile(b) }.buttonStyle(.plain).contextMenu { menu(b) }
-          }
-        }.padding(16)
-      } else {
-        LazyVStack(spacing: 0) {
-          ForEach(folders, id: \.self) { f in
-            NavigationLink(value: Folder(name: f)) {
-              HStack(spacing: 12) {
-                Image(systemName: "folder").frame(width: 48)
-                Text(f).lineLimit(1)
-                Spacer()
-                Text("\(app.books.filter { $0.group == f }.count)").foregroundStyle(.secondary)
-              }.padding(.horizontal, 16).padding(.vertical, 14).contentShape(Rectangle())
-            }.buttonStyle(.plain)
-          }
-          ForEach(books) { b in
-            Button { open(b) } label: { row(b) }.buttonStyle(.plain).contextMenu { menu(b) }
-          }
-        }
-      }
-    }
-    .fullScreenCover(item: $reading) { BookScreen(target: $0) }
-    .alert("新資料夾", isPresented: Binding(get: { newFolderFor != nil }, set: { if !$0 { newFolderFor = nil } })) {
-      TextField("名稱", text: $folderName)
-      Button("建立") { if let b = newFolderFor, !folderName.trimmed.isEmpty { app.move([b.id], to: folderName.trimmed) } }
-      Button("取消", role: .cancel) {}
-    }
-    .alert("把這本書移出書架？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { b in
-      Button("移出", role: .destructive) { app.removeBook(b) }
-      Button("取消", role: .cancel) {}
-    } message: { Text($0.name) }
-    .fileImporter(isPresented: $relink, allowedContentTypes: [.epub]) { r in
-      if case .success(let u) = r { Task { await app.importEPUB(u) } }
+    if Prefs.shared.string("shelfLayout") == "grid" {
+      LazyVGrid(columns: [GridItem(.adaptive(minimum: 100, maximum: 124), spacing: 14, alignment: .top)], spacing: 18) {
+        ForEach(folders, id: \.self) { f in folderTap(f) { folderTile(f) } }
+        ForEach(books) { b in bookTap(b) { tile(b) } }
+      }.padding(EdgeInsets(top: 4, leading: 20, bottom: 0, trailing: 20))
+    } else {
+      LazyVStack(spacing: 10) {
+        ForEach(folders, id: \.self) { f in folderTap(f) { folderRow(f) } }
+        ForEach(books) { b in bookTap(b) { row(b) } }
+      }.padding(.horizontal, 16)
     }
   }
 
-  private func open(_ b: Book) {
-    if b.type == 1 || b.type == 4 || b.shelfKind == .pdf || (b.isLocal && !b.bookUrl.lowercased().hasSuffix(".epub")) {
-      return app.show("這種內容試驗版還不能開")
-    }
-    if ChapterStore.missingFile(b) {
-      app.show("重新選這本書的 EPUB，會接回原本的進度")
-      relink = true
-      return
-    }
-    reading = ReaderTarget(book: b)
+  private func bookTap<V: View>(_ b: Book, @ViewBuilder _ v: () -> V) -> some View {
+    let on = select.has(b)
+    return Button { if select.active { select.toggle(b) } else { openBook(b) } } label: {
+      v().opacity(select.active && !on ? 0.75 : drag.book?.id == b.id ? 0.25 : 1).contentShape(Rectangle())
+    }.buttonStyle(.plain).background(DropMark(id: b.id)).scaleEffect(drag.over == b.id ? 1.06 : 1).animation(.easeOut(duration: 0.15), value: drag.over)
+      .overlay(alignment: .topTrailing) { if select.active { SelectMark(on: on).padding(6).allowsHitTesting(false) } }
+  }
+  private func folderTap<V: View>(_ f: String, @ViewBuilder _ v: () -> V) -> some View {
+    let l = app.books.filter { $0.group == f }
+    return Button {
+      if select.active { select.toggleAll(l) } else if !drag.justEnded { Nav.push { FolderView(name: f) } }
+    } label: { v().contentShape(Rectangle()) }.buttonStyle(.plain).background(DropMark(id: "folder|" + f))
+      .overlay(alignment: .topTrailing) { if select.active { SelectMark(on: select.hasAll(l)).padding(6).allowsHitTesting(false) } }
+  }
+
+  private func status(_ b: Book, _ n: Int) -> String {
+    let u = b.type == 2 ? "話" : "章"
+    if n > 0 { return "\(n) \(u)更新" }
+    if b.durChapterTitle.isEmpty { return "未開始" }
+    return b.totalChapters > 0 ? "讀到 \(b.durChapterIndex + 1) / \(b.totalChapters) \(u)" : "讀到 \(percentText(readPercent(b)))"
   }
 
   private func tile(_ b: Book) -> some View {
-    VStack(alignment: .leading, spacing: 6) {
-      CoverView(book: b).overlay(alignment: .topTrailing) { badge(b) }
-        .overlay(alignment: .bottomLeading) { if b.isLocal, ChapterStore.missingFile(b) { tag("缺檔案") } }
-      Text(b.name).font(.footnote.weight(.medium)).lineLimit(2, reservesSpace: true).multilineTextAlignment(.leading)
-      Text(progress(b)).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+    let n = app.newChapters[b.id] ?? 0
+    return VStack(alignment: .leading, spacing: 0) {
+      FitCover(book: b)
+        .overlay(alignment: .bottomTrailing) { if b.type != 0 { Icon(b.type == 1 ? "headphones" : "photo_library_outlined", 13).foregroundStyle(.white).padding(4).background(.black.opacity(0.5), in: Circle()).padding(6) } }
+        .overlay(alignment: .topTrailing) { if n > 0, !select.active { UpdateBadge(n: n).offset(x: 6, y: -6) } }
+      Text(b.name).fs(13.5, .semibold).lineLimit(1).padding(.top, 8)
+      Text(tr(status(b, n))).fs(11, n > 0 ? .bold : .regular).fg(n > 0 ? CS.update : cs.soft).lineLimit(1).padding(.top, 3)
     }
   }
-
   private func row(_ b: Book) -> some View {
-    HStack(spacing: 12) {
-      CoverView(book: b).frame(width: 48)
-      VStack(alignment: .leading, spacing: 4) {
-        Text(b.name).font(.body.weight(.medium)).lineLimit(1)
-        Text([b.author, progress(b)].filter { !$0.isEmpty }.joined(separator: "・")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-        if !b.lastChapter.isEmpty { Text("最新：\(b.lastChapter)").font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+    let n = app.newChapters[b.id] ?? 0
+    return HStack(spacing: 16) {
+      BookCover(book: b, width: 56)
+      VStack(alignment: .leading, spacing: 0) {
+        HStack {
+          Text(b.name).fs(16, .bold).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+          if n > 0, !select.active { UpdateBadge(n: n) }
+        }
+        Text(b.author).fs(12.5).fg(cs.soft).lineLimit(1).padding(.top, 3)
+        Text(b.durChapterTitle.isEmpty ? tr("尚未開始") : b.durChapterTitle).fs(12.5).lineLimit(1).padding(.top, 10)
+        ThinProgress(value: readPercent(b)).padding(.top, 6)
       }
-      Spacer()
-      badge(b)
-    }.padding(.horizontal, 16).padding(.vertical, 8).contentShape(Rectangle())
+    }.padding(14).background(cs.card.color, in: RoundedRectangle(cornerRadius: 20))
   }
-
-  private func progress(_ b: Book) -> String {
-    b.lastReadTime == 0 ? "未讀" : b.totalChapters > 0 ? "\(min(b.durChapterIndex + 1, b.totalChapters))/\(b.totalChapters) 章" : b.durChapterTitle
-  }
-
-  @ViewBuilder private func badge(_ b: Book) -> some View {
-    if let n = app.newChapters[b.id], n > 0 {
-      Text("+\(n)").font(.caption2.bold()).foregroundStyle(.white).padding(.horizontal, 6).padding(.vertical, 2).background(.red, in: Capsule()).padding(4)
-    }
-  }
-  private func tag(_ t: String) -> some View {
-    Text(t).font(.caption2).foregroundStyle(.white).padding(.horizontal, 6).padding(.vertical, 3).background(.black.opacity(0.6), in: Capsule()).padding(4)
-  }
-
   private func folderTile(_ f: String) -> some View {
-    let l = app.books.filter { $0.group == f }
-    return VStack(alignment: .leading, spacing: 6) {
-      RoundedRectangle(cornerRadius: 8).fill(Color(.secondarySystemFill)).aspectRatio(0.72, contentMode: .fit)
-        .overlay {
-          LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible())], spacing: 6) { ForEach(l.prefix(4)) { CoverView(book: $0) } }.padding(8)
+    let l = app.books.filter { $0.group == f }, over = drag.over == "folder|" + f
+    return VStack(alignment: .leading, spacing: 0) {
+      Color.clear.aspectRatio(1 / 1.38, contentMode: .fit).overlay {
+        GeometryReader { g in
+          let w = ((g.size.width - 22) / 2).rounded(.down)
+          VStack(spacing: 6) {
+            ForEach(0..<2) { r in
+              HStack(spacing: 6) { ForEach(0..<2) { c in let i = r * 2 + c; if i < l.count { BookCover(book: l[i], width: w, radius: 4) } else { Color.clear.frame(width: w, height: w * 1.38) } } }
+            }
+          }.padding(8).frame(width: g.size.width, height: g.size.height, alignment: .top)
         }
-      Text(f).font(.footnote.weight(.medium)).lineLimit(2, reservesSpace: true)
-      Text("\(l.count) 本").font(.caption2).foregroundStyle(.secondary)
-    }
-  }
-
-  @ViewBuilder private func menu(_ b: Book) -> some View {
-    if !b.isLocal { Button { path.append(b) } label: { Label("書籍詳情", systemImage: "info.circle") } }
-    Button { app.moveToTop(b) } label: { Label("移到最前面", systemImage: "arrow.up.to.line") }
-    Menu {
-      ForEach(app.folders.filter { $0 != b.group }, id: \.self) { f in Button(f) { app.move([b.id], to: f) } }
-      Button("新資料夾…") {
-        folderName = ""
-        newFolderFor = b
       }
-    } label: { Label("移到資料夾", systemImage: "folder") }
-    if !b.group.isEmpty { Button { app.move([b.id], to: "") } label: { Label("移出「\(b.group)」", systemImage: "tray.and.arrow.up") } }
-    if !b.isLocal {
-      Button {
-        Task {
-          await ChapterStore.shared.clear(b)
-          app.show("已清除下載的章節")
-        }
-      } label: { Label("清除下載的章節", systemImage: "trash.slash") }
+      .background((over ? cs.tint : cs.deep).color, in: RoundedRectangle(cornerRadius: 12)).overlay { if over { RoundedRectangle(cornerRadius: 12).stroke(cs.accent.color, lineWidth: 2) } }
+      HStack(spacing: 4) {
+        Icon("folder_outlined", 15).fg(cs.soft)
+        Text(f).fs(13.5, .bold).lineLimit(1)
+      }.padding(.top, 10)
+      Text("\(l.count) 本").fs(11).fg(cs.soft).padding(.top, 4)
     }
-    Button(role: .destructive) { removing = b } label: { Label("移出書架", systemImage: "trash") }
+  }
+  private func folderRow(_ f: String) -> some View {
+    let l = app.books.filter { $0.group == f }, top = Array(l.prefix(3))
+    return HStack(spacing: 16) {
+      ZStack(alignment: .topLeading) { ForEach(top.indices.reversed(), id: \.self) { i in BookCover(book: top[i], width: 52, radius: 4).offset(x: CGFloat(i) * 16, y: CGFloat(i) * 2) } }
+        .frame(width: 56 + 16 * CGFloat(max(top.count - 1, 0)), height: 78, alignment: .topLeading)
+      VStack(alignment: .leading, spacing: 4) {
+        Text(f).fs(16, .bold).lineLimit(1)
+        Text("\(l.count) 本書").fs(12.5).fg(cs.soft)
+      }.frame(maxWidth: .infinity, alignment: .leading)
+      Icon("chevron_right").fg(cs.soft)
+    }.padding(14).background((drag.over == "folder|" + f ? cs.tint : cs.card).color, in: RoundedRectangle(cornerRadius: 20))
   }
 }
 
-// MARK: - 備份與同步
-
-struct ZipDocument: FileDocument {
-  static var readableContentTypes: [UTType] { [.zip] }
-  let data: Data
-  init(_ d: Data) { data = d }
-  init(configuration c: ReadConfiguration) throws { data = c.file.regularFileContents ?? Data() }
-  func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper { FileWrapper(regularFileWithContents: data) }
+private struct SelectHeader: View {
+  @Environment(\.cs) private var cs
+  @ObservedObject private var select = ShelfSelect.shared
+  let scope: [Book], title: String
+  var body: some View {
+    HStack {
+      Button(tr(select.hasAll(scope) ? "取消全選" : "全選")) { select.toggleAll(scope) }.buttonStyle(FilledStyle(kind: .text))
+      VStack(spacing: 0) {
+        Text(tr(title)).fs(16, .bold).lineLimit(1)
+        Text(tr("已選擇 \(select.count) 本書")).fs(12).fg(cs.soft)
+      }.frame(maxWidth: .infinity)
+      Button(tr("完成")) { select.end() }.buttonStyle(FilledStyle(kind: .text))
+    }.frame(height: 56)
+  }
 }
 
-struct BackupView: View {
+/// 多選時取代底部導覽列
+struct ShelfActionBar: View {
+  @Environment(\.cs) private var cs
   @EnvironmentObject var app: AppState
-  @Environment(\.dismiss) private var dismiss
-  @State private var picking = false
-  @State private var saving = false
-  @State private var doc: ZipDocument?
-  @State private var busy = ""
-  @State private var message = ""
-  @State private var url = Backup.setting("webdavUrl")
-  @State private var user = Backup.setting("webdavUser")
-  @State private var pass = Backup.setting("webdavPass")
-  @State private var sync = AppState.syncOn
+  @ObservedObject private var select = ShelfSelect.shared
 
   var body: some View {
-    NavigationStack {
-      Form {
-        Section("檔案") {
-          Button("還原備份檔") { picking = true }
-          Button("匯出備份檔") {
-            work("正在產生備份…") {
-              doc = ZipDocument(try await app.backupData())
-              saving = true
-              return ""
+    HStack(spacing: 0) {
+      item("info_outline", "詳情", select.count == 1) { if let b = select.books.first { bookMenu(b) } }
+      item("drive_file_move_outline", "移到資料夾") {
+        let l = select.books
+        pickFolder(app.folders, out: l.contains { !$0.group.isEmpty } ? "移出資料夾" : nil) { f in
+          app.move(Set(l.map(\.id)), to: f)
+          select.end()
+          app.show(f.isEmpty ? "已移出資料夾" : "已移到「\(f)」")
+        }
+      }
+      item("vertical_align_top", "置頂") {
+        app.moveToTop(select.books)
+        select.end()
+      }
+      item("cleaning_services_outlined", "清快取") {
+        let l = select.books.filter { !$0.isLocal }
+        select.end()
+        Task {
+          for b in l { await ChapterStore.shared.clear(b) }
+          app.show("已清除 \(l.count) 本書的離線快取")
+        }
+      }
+      item("delete_outline", "移出書架", color: cs.error) {
+        let l = select.books
+        Dialog.confirm(l.count == 1 ? "把《\(l[0].name)》移出書架？" : "把 \(l.count) 本書移出書架？", "閱讀進度會一起刪除。", ok: "移出", danger: true) {
+          l.forEach(app.removeBook)
+          select.end()
+        }
+      }
+    }.background(cs.card.color.ignoresSafeArea(edges: .bottom)).overlay(alignment: .top) { Line() }
+  }
+  private func item(_ i: String, _ t: String, _ on: Bool = true, color: RGB? = nil, _ f: @escaping () -> Void) -> some View {
+    let ok = on && select.count > 0
+    return Button(action: f) {
+      VStack(spacing: 4) {
+        Icon(i)
+        Text(tr(t)).fs(12)
+      }.fg(ok ? color ?? cs.ink : cs.ink.alpha(0.38)).frame(maxWidth: .infinity).padding(.vertical, 8).contentShape(Rectangle())
+    }.buttonStyle(.plain).disabled(!ok)
+  }
+}
+
+@MainActor
+private func pickFolder(_ folders: [String], out: String? = nil, _ f: @escaping (String) -> Void) {
+  Sheet.pick(folders.map { ("folder_outlined", $0) } + [("create_new_folder_outlined", "新資料夾")] + (out.map { [("outbox_outlined", $0)] } ?? [])) { i in
+    if i < folders.count { f(folders[i]) } else if i == folders.count { Dialog.prompt("資料夾名稱", "新資料夾", f) } else { f("") }
+  }
+}
+
+@MainActor
+private func bookMenu(_ b: Book) {
+  let app = AppState.shared
+  Sheet.show {
+    VStack(spacing: 0) {
+      HStack(spacing: 16) {
+        BookCover(book: b, width: 36, radius: 4)
+        VStack(alignment: .leading, spacing: 3) {
+          Text(b.name).fs(16, .semibold).lineLimit(1)
+          Text("\(b.author)  ·  \(b.originName)").fs(12).lineLimit(1)
+        }
+        Spacer()
+      }.padding(.horizontal, 18).padding(.vertical, 8)
+      Line()
+      ListRow(icon: "info_outline", title: "書籍詳情") { Nav.close { ShelfSelect.shared.end(); Nav.push { DetailView(book: b) } } }
+      ListRow(icon: "drive_file_move_outline", title: "移到資料夾…") { Nav.close { pickFolder(app.folders.filter { $0 != b.group }) { app.move([b.id], to: $0) } } }
+      if !b.group.isEmpty { ListRow(icon: "outbox_outlined", title: "移出「\(b.group)」") { Nav.close { app.move([b.id], to: "") } } }
+      ListRow(icon: "vertical_align_top", title: "移到最前面") { Nav.close { app.moveToTop([b]) } }
+      if !b.isLocal { ListRow(icon: "cleaning_services_outlined", title: "清除離線快取") { Nav.close { Task { await ChapterStore.shared.clear(b); app.show("已清除《\(b.name)》的快取") } } } }
+      DangerRow(icon: "delete_outline", title: "移出書架") { Nav.close { app.removeBook(b); ShelfSelect.shared.end() } }
+    }.padding(.bottom, 8)
+  }
+}
+struct DangerRow: View {
+  @Environment(\.cs) private var cs
+  let icon: String, title: String
+  let tap: () -> Void
+  var body: some View { ListRow(icon: icon, iconColor: cs.error, title: title, titleColor: cs.error, tap: tap) }
+}
+
+struct FolderView: View {
+  @Environment(\.cs) private var cs
+  let name: String
+  @EnvironmentObject var app: AppState
+  @ObservedObject private var select = ShelfSelect.shared
+
+  var body: some View {
+    let l = app.books.filter { $0.group == name }
+    VStack(spacing: 0) {
+      if select.active { SelectHeader(scope: l, title: name) } else {
+        HStack(spacing: 0) {
+          IconButton("arrow_back_ios_new", "返回", size: 20) { Nav.pop() }
+          Text(name).fs(20, .heavy).lineLimit(1).padding(.leading, 4)
+          Spacer()
+          More {
+            Button(tr("重新命名")) {
+              Dialog.prompt("資料夾名稱", name) { n in
+                if n == name { return }
+                app.renameFolder(name, to: n)
+                Nav.pop()
+              }
+            }
+            Button(tr("解散資料夾（書回到書架）")) {
+              app.renameFolder(name, to: "")
+              Nav.pop()
             }
           }
-        }
-        Section {
-          TextField("網址", text: $url).keyboardType(.URL)
-          TextField("帳號", text: $user)
-          SecureField("密碼", text: $pass)
-          Button("儲存並測試") { work("連線中…") { try await dav().check(); return "連線成功" } }
-          Toggle("同步閱讀進度", isOn: $sync).onChange(of: sync) { Backup.set("syncProgress", $0) }
-          Button("還原正式版的雲端備份") { work("下載中…") { try await app.restore(try await dav().restore(own: false)) } }
-          Button("還原試驗版的雲端備份") { work("下載中…") { try await app.restore(try await dav().restore(own: true)) } }
-          Button("備份到雲端") { work("上傳中…") { try await dav().backup(try await app.backupData()); return "已備份到雲端" } }
-        } header: { Text("WebDAV") } footer: { Text("試驗版存成另一個檔案，不會蓋掉正式版的備份。") }
-        .textInputAutocapitalization(.never).autocorrectionDisabled()
+        }.padding(.horizontal, 6).frame(height: 56)
       }
-      .disabled(!busy.isEmpty)
-      .overlay {
-        if !busy.isEmpty { VStack(spacing: 10) { ProgressView(); Text(busy).font(.callout) }.padding(24).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16)) }
+      if l.isEmpty { EmptyHint(icon: "folder_open_outlined", title: "資料夾是空的") } else {
+        ScrollView { BookGrid(folders: [], books: l).background(LongPressDrag()).padding(.bottom, 40) }
       }
-      .navigationTitle("備份與同步").navigationBarTitleDisplayMode(.inline)
-      .toolbar { Button("完成") { dismiss() } }
-      .fileImporter(isPresented: $picking, allowedContentTypes: [.zip, .json]) { r in
-        guard case .success(let u) = r else { return }
-        work("還原中…") {
-          let ok = u.startAccessingSecurityScopedResource()
-          defer { if ok { u.stopAccessingSecurityScopedResource() } }
-          let d = try await Task.detached { try Data(contentsOf: u) }.value
-          return try await app.restore(d)
-        }
-      }
-      .fileExporter(isPresented: $saving, document: doc, contentType: .zip, defaultFilename: Backup.fileName) { r in
-        if case .success = r { app.show("已匯出備份") }
-        doc = nil
-      }
-      .alert(message, isPresented: Binding(get: { !message.isEmpty }, set: { if !$0 { message = "" } })) { Button("好") {} }
+      if select.active { ShelfActionBar() }
     }
-  }
-
-  private func dav() throws -> WebDAV {
-    Backup.set("webdavUrl", url.trimmed)
-    Backup.set("webdavUser", user.trimmed)
-    Backup.set("webdavPass", pass)
-    guard let d = WebDAV.saved else { throw AppError("網址要以 https:// 開頭") }
-    return d
-  }
-
-  private func work(_ t: String, _ f: @escaping () async throws -> String) {
-    busy = t
-    Task {
-      do {
-        message = try await f()
-        // 備份裡可能帶了 WebDAV 帳號
-        url = Backup.setting("webdavUrl")
-        user = Backup.setting("webdavUser")
-        pass = Backup.setting("webdavPass")
-        sync = AppState.syncOn
-      } catch { message = error.localizedDescription }
-      busy = ""
-    }
+    .overlay { DragLayer() }.background(cs.bg.color.ignoresSafeArea()).onDisappear { select.end() }
   }
 }

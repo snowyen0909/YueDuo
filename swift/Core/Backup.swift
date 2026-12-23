@@ -66,6 +66,17 @@ enum Backup {
 
   /// 0.2.0 還不能用 Aidoku，當時還原的備份把書源留在 base，這裡補裝。回傳裝了幾個
   static func installPendingAidoku() -> Int {
+    // 統計和書籤當時也只是原樣留著
+    let (st, bm) = withBase { ($0["readingStats"] as? [String: Any], $0["bookmarks"] as? [Any]) }
+    if let st { ReadingStats.shared.merge(st) }
+    if let bm { Bookmarks.shared.merge(bm) }
+    if st != nil || bm != nil {
+      withBase {
+        $0["readingStats"] = nil
+        $0["bookmarks"] = nil
+      }
+      saveBase()
+    }
     guard let a = withBase({ $0["aidoku"] as? [String: Any] }) else { return 0 }
     let n = Aidoku.restore(a)
     withBase { $0["aidoku"] = nil }
@@ -73,15 +84,12 @@ enum Backup {
     return n
   }
 
-  static func value(_ k: String) -> Any? { withBase { ($0["settings"] as? [String: Any])?[k] } }
-  static func setting(_ k: String) -> String { withBase { JSON.text(($0["settings"] as? [String: Any])?[k]) } }
+  /// 0.3 以前的設定放在這裡
+  static func legacySettings() -> [String: Any] { withBase { $0["settings"] as? [String: Any] ?? [:] } }
+  static func value(_ k: String) -> Any? { Prefs.shared.value(k) }
+  static func setting(_ k: String) -> String { Prefs.shared.string(k) }
   static func set(_ k: String, _ v: Any) {
-    withBase { b in
-      var s = b["settings"] as? [String: Any] ?? [:]
-      s[k] = v
-      b["settings"] = s
-    }
-    saveBase()
+    Prefs.shared.set(k, v)
   }
 
   static func customCover(_ b: Book) -> URL? {
@@ -89,20 +97,34 @@ enum Backup {
     return filesDir.appendingPathComponent("custom_covers/\(b.bookUrl.md5)/\(b.coverUrl.dropPrefix(10))")
   }
 
+  /// 自訂封面存在備份檔案區，跟著備份走
+  static func saveCover(_ b: Book, _ d: Data, ext: String) throws -> String {
+    guard Pictures.size(d) != nil else { throw AppError("不是圖片") }
+    let dir = filesDir.appendingPathComponent("custom_covers/\(b.bookUrl.md5)")
+    try? FileManager.default.removeItem(at: dir)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let e = ext.lowercased().removing("[^a-z0-9]"), n = "custom_cover_\(Int(Date().timeIntervalSince1970 * 1000)).\(e.isEmpty ? "jpg" : e)"
+    try d.write(to: dir.appendingPathComponent(n))
+    return "localfile:" + n
+  }
+
   // MARK: 還原與匯出
 
   /// 書源變數、登入資訊、Cookie、淨化規則與原樣保留的部分。書源和書架由 App 合併。
+  /// 已經有自己存放位置的部分
+  private static let own = ["sources", "aidoku", "settings", "readingStats", "bookmarks"]
+
   @discardableResult
   static func apply(_ c: Content) -> Int {
     withBase { b in
-      let old = b["settings"] as? [String: Any] ?? [:]
-      for (k, v) in c.json where k != "sources" && k != "aidoku" { b[k] = v }
-      var s = c.json["settings"] as? [String: Any] ?? [:]
-      // 備份裡沒有 WebDAV 帳號時，不要蓋掉這裡已經填好的
-      for k in ["webdavUrl", "webdavUser", "webdavPass"] where JSON.text(s[k]).isEmpty { s[k] = old[k] }
-      b["settings"] = old.merging(s) { $1 }
+      for (k, v) in c.json where !own.contains(k) { b[k] = v }
+      for k in own { b[k] = nil }
     }
     saveBase()
+    // 備份裡沒有 WebDAV 帳號時，不要蓋掉這裡已經填好的
+    Prefs.shared.merge((c.json["settings"] as? [String: Any] ?? [:]).filter { !($0.key.hasPrefix("webdav") && JSON.text($0.value).isEmpty) })
+    if let j = c.json["readingStats"] as? [String: Any] { ReadingStats.shared.merge(j) }
+    if let l = c.json["bookmarks"] as? [Any] { Bookmarks.shared.merge(l) }
     if let k = c.json["kv"] as? [String: Any] { KvStore.shared.restore(k, skip: ["aidoku.installed", "aidoku.repos"]) }
     if let k = c.json["cookies"] as? [String: Any] { CookieStore.shared.restore(k) }
     for (n, d) in c.files {
@@ -155,7 +177,9 @@ enum Backup {
     c.json["kv"] = kv
     c.json["cookies"] = CookieStore.shared.export()
     c.json["aidoku"] = Aidoku.backup()
-    if c.json["settings"] == nil { c.json["settings"] = [String: Any]() }
+    c.json["settings"] = Prefs.shared.all.filter { !($0.value is NSNull) }
+    c.json["readingStats"] = ReadingStats.shared.json
+    c.json["bookmarks"] = Bookmarks.shared.all.map(\.json)
     let root = filesDir.standardizedFileURL.path + "/"
     if let e = FileManager.default.enumerator(at: filesDir, includingPropertiesForKeys: [.isRegularFileKey]) {
       for case let u as URL in e where (try? u.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true {

@@ -129,7 +129,11 @@ actor Pictures {
   }
 
   /// 超過上限就從最久沒看的刪起
-  static func trim(limit: Int = 800 << 20) {
+  static func trim() {
+    trim(cacheDir, 800 << 20)
+    trim(Paths.dir("covers"), 200 << 20)
+  }
+  private static func trim(_ cacheDir: URL, _ limit: Int) {
     let keys: Set<URLResourceKey> = [.fileSizeKey, .contentModificationDateKey]
     let l = ((try? FileManager.default.contentsOfDirectory(at: cacheDir, includingPropertiesForKeys: Array(keys))) ?? []).compactMap { u -> (URL, Int, Date)? in
       guard let v = try? u.resourceValues(forKeys: keys) else { return nil }
