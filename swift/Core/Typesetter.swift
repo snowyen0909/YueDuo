@@ -161,10 +161,8 @@ enum Typesetter {
         guard let name = (CTRunGetAttributes(r) as NSDictionary)[imageKey.rawValue] as? String else { continue }
         var asc: CGFloat = 0
         let w = CTRunGetTypographicBounds(r, CFRange(), &asc, nil, nil)
-        if asc < 2 || CTRunGetGlyphCount(r) == 0 { continue }
         let x = CTLineGetOffsetForStringIndex(l, CTRunGetStringRange(r).location, nil)
-        // 同一張圖的換行字元會是另一個 run，只取真正有寬度的
-        if w > 2 { out.append((CGRect(x: org[i].x + x, y: org[i].y, width: CGFloat(w), height: asc), name)) }
+        out.append((CGRect(x: org[i].x + x, y: org[i].y, width: CGFloat(w), height: asc), name))
       }
     }
     return out
