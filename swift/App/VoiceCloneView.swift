@@ -41,7 +41,7 @@ struct VoiceCloneView: View {
               Text(tr("先勾上這一項才能開始錄音或匯入音訊")).fs(12.5).fg(cs.soft)
             }
             Spacer(minLength: 0)
-          }.modifier(Block())
+          }.modifier(CloneBox())
         }.buttonStyle(.plain).padding(.top, 10)
         VStack(alignment: .leading, spacing: 10) {
           HStack {
@@ -53,7 +53,7 @@ struct VoiceCloneView: View {
             }.buttonStyle(.plain).fg(cs.accent)
           }.fs(12.5)
           TextField(tr("輸入與錄音相符的文字"), text: $text, axis: .vertical).lineLimit(2...4).fs(16.5, .medium).lineSpacing(8)
-        }.modifier(Block()).padding(.top, 14)
+        }.modifier(CloneBox()).padding(.top, 14)
         mic.padding(.top, 28)
         if wav != nil { result.padding(.top, 18) }
         Line().padding(.top, 22)
@@ -111,7 +111,7 @@ struct VoiceCloneView: View {
           Button(tr("先儲存樣本")) { save() }.buttonStyle(FilledStyle())
         }
       }
-    }.modifier(Block())
+    }.modifier(CloneBox())
   }
 
   private func ask() -> Bool {
@@ -166,7 +166,7 @@ struct VoiceCloneView: View {
   }
 }
 
-private struct Block: ViewModifier {
+private struct CloneBox: ViewModifier {
   @Environment(\.cs) private var cs
   func body(content: Content) -> some View { content.padding(14).frame(maxWidth: .infinity, alignment: .leading).background(cs.card.color, in: RoundedRectangle(cornerRadius: 16)) }
 }
