@@ -101,7 +101,7 @@ enum BookExport {
     for c in chapters {
       let blocks: [Block]?
       if let t = ChapterPatches.content(b, c) { blocks = ChapterStore.blocks(HTMLText.lines(t)) } else if let epub { blocks = epub.content(c.url).0 } else {
-        blocks = (try? String(contentsOf: ChapterStore.bookDir(b).appendingPathComponent(c.url.md5 + ".txt"), encoding: .utf8)).map(ChapterStore.blocks)
+        blocks = (try? String(contentsOf: ChapterStore.bookDir(b).appendingPathComponent(c.url.md5 + ".txt"), encoding: .utf8)).map { ChapterStore.blocks($0) }
       }
       guard let blocks else {
         missing += 1
