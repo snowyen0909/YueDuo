@@ -709,4 +709,28 @@ final class CoreTests: XCTestCase {
     XCTAssertEqual(try MediaURL.resolve("<source src=\"https://a.com/x?a=1&amp;b=2\">", "").url, "https://a.com/x?a=1&b=2")
     XCTAssertThrowsError(try MediaURL.resolve("沒有", "https://a.com"))
   }
+
+  // MARK: 漫畫翻譯
+
+  func testMangaTranslate() throws {
+    func b(_ t: String, _ x: Double, _ y: Double, _ w: Double, _ h: Double) -> MangaBox { MangaBox(text: t, x: x, y: y, w: w, h: h) }
+    let v = MangaTrans.merge([b("行こう", 0.60, 0.1, 0.03, 0.12), b("さあ", 0.64, 0.1, 0.03, 0.10), b("別の泡", 0.1, 0.6, 0.03, 0.12)], source: "ja")
+    XCTAssertEqual(v.map(\.text), ["さあ行こう", "別の泡"])
+    XCTAssertTrue(v[0].vertical)
+    let h = MangaTrans.merge([b("WORLD", 0.1, 0.13, 0.2, 0.02), b("HELLO", 0.1, 0.1, 0.2, 0.02)])
+    XCTAssertEqual(h.map(\.text), ["HELLO WORLD"])
+    XCTAssertEqual(MangaTrans.googleReply("[\"甲\",\"乙\"]", 2), ["甲", "乙"])
+    XCTAssertEqual(MangaTrans.googleReply("[[\"甲\",\"ja\"]]", 1), ["甲"])
+    XCTAssertNil(MangaTrans.googleReply("[\"甲\"]", 2))
+    let r = MangaTrans.parse("<think>x</think>```json\n{\"lines\":[{\"id\":1,\"text\":\"乙\"},{\"id\":0,\"text\":\"甲\"}],\"names\":{\"太郎\":\"太郎君\",\"12\":\"x\"}}\n```", 2)
+    XCTAssertEqual(r?.texts, ["甲", "乙"])
+    XCTAssertEqual(r?.names, ["太郎": "太郎君"])
+    XCTAssertEqual(MangaTrans.parse("1. 甲\n2. 乙", 2)?.texts, ["甲", "乙"])
+    let g = MangaTrans.regions("[{\"box\":[100,200,300,250],\"text\":\"嗨\"}]")
+    XCTAssertEqual(g.first?.x, 0.2)
+    XCTAssertEqual(g.first?.vertical, true)
+    let px = MangaTrans.Pixels(data: [UInt8](repeating: 250, count: 400), width: 10, height: 10)
+    XCTAssertEqual(MangaTrans.colors(px, b("", 0.2, 0.2, 0.5, 0.5)).0, 0xFFFC_FCFC)
+    XCTAssertTrue(MangaTrans.defaultPrompt("$target").contains("「$target」"))
+  }
 }

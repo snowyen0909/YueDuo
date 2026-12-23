@@ -27,7 +27,7 @@ struct BookScreen: View {
         n.type = 0
         AppState.shared.updateType(n)
         novel = true
-      }
+      } toPDF: { pdf = true }
     }
   }
 }
@@ -66,6 +66,19 @@ enum PictureCache {
     cache.setObject(p, forKey: k as NSString, cost: p.cost)
     return p
   }
+  /// 辨識文字用的整張圖
+  static func whole(_ r: ImageRef, _ b: Book) async throws -> CGImage {
+    let p = try await load(r, b)
+    if p.slices.count == 1 { return p.slices[0] }
+    guard let c = CGContext(data: nil, width: p.width, height: p.height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { throw AppError("圖片太大") }
+    var y = p.height
+    for s in p.slices {
+      y -= s.height
+      c.draw(s, in: CGRect(x: 0, y: y, width: p.width, height: s.height))
+    }
+    guard let i = c.makeImage() else { throw AppError("圖片太大") }
+    return i
+  }
 }
 
 @MainActor
@@ -76,12 +89,14 @@ final class MangaModel: ObservableObject {
     var name: String {
       switch self {
       case .scroll: return "上下捲動"
-      case .ltr: return "左到右"
-      case .rtl: return "右到左"
-      case .curl: return "仿真（左到右）"
-      case .curl_rtl: return "仿真（右到左）"
+      case .ltr: return "滑動（左→右）"
+      case .rtl: return "滑動（右→左）"
+      case .curl: return "仿真（左→右）"
+      case .curl_rtl: return "仿真（右→左）"
       }
     }
+    static func make(_ style: String, _ rtl: Bool) -> Mode { style == "scroll" ? .scroll : style == "curl" ? (rtl ? .curl_rtl : .curl) : rtl ? .rtl : .ltr }
+    var style: String { self == .scroll ? "scroll" : curls ? "curl" : "slide" }
     var curls: Bool { self == .curl || self == .curl_rtl }
     var reversed: Bool { self == .rtl || self == .curl_rtl }
   }
@@ -94,11 +109,18 @@ final class MangaModel: ObservableObject {
   @Published var menu = false
   @Published private(set) var mode: Mode
   @Published private(set) var locked: Bool
+  /// iPad 橫放
+  @Published var wide = false
+  @Published var auto = false { didSet { if auto != oldValue { onAuto?(auto) } } }
+  @Published private(set) var busy = false
+  /// 即時翻譯；看譯文還是原文
+  @Published private(set) var translate = false
+  @Published private(set) var translated = true
 
   private(set) var pages: [Int: [ImageRef]] = [:]
   private(set) var errors: [Int: String] = [:]
   private var loading: Set<Int> = []
-  private let source: BookSource?
+  private var source: BookSource?
   private var saveTask: Task<Void, Never>?
   private var moved: Bool
   private var opened: Date?
@@ -106,6 +128,13 @@ final class MangaModel: ObservableObject {
   var onReady: ((Int) -> Void)?
   var onMode: (() -> Void)?
   var onJump: ((PageRef) -> Void)?
+  var onAuto: ((Bool) -> Void)?
+  var isPDF: Bool { LocalBook.isPDF(book) }
+  static var autoNext: Bool { Prefs.shared.string("mangaChapterMode") != "manual" }
+  static var spreadOn: Bool { Prefs.shared.value("mangaSpread") as? Bool ?? true }
+  static var speed: Double { (Prefs.shared.value("mangaAutoSpeed") as? NSNumber)?.doubleValue ?? 80 }
+  /// 一個畫面幾張圖
+  var step: Int { mode != .scroll && wide && Self.spreadOn ? 2 : 1 }
 
   init(_ t: ReaderTarget) {
     book = t.book
@@ -194,18 +223,29 @@ final class MangaModel: ObservableObject {
 
   // MARK: 翻頁
 
-  func after(_ r: PageRef) -> PageRef? {
-    guard let l = pages[r.chapter] else { return nil }
-    if r.page + 1 < l.count { return PageRef(chapter: r.chapter, page: r.page + 1) }
-    return r.chapter + 1 < chapters.count ? PageRef(chapter: r.chapter + 1, page: 0) : nil
-  }
-  func before(_ r: PageRef) -> PageRef? {
-    if r.page > 0, r.page != PageRef.last { return PageRef(chapter: r.chapter, page: r.page - 1) }
+  /// 一話排成幾格；雙頁時補成偶數
+  func slots(_ c: Int) -> Int? { pages[c].map { step == 2 ? $0.count + $0.count % 2 : $0.count } }
+  /// 手動換話或最後一話時，後面多一個結尾頁
+  private func hasEnd(_ c: Int) -> Bool { !Self.autoNext || c + 1 >= chapters.count }
+
+  /// 前後 [by] 格；[strict] 時隔壁話還沒載好就先不給翻
+  func near(_ r: PageRef, _ forward: Bool, by: Int, strict: Bool = false) -> PageRef? {
+    if forward {
+      guard let n = slots(r.chapter), r.page != PageRef.last else { return nil }
+      if r.page + by < n + (hasEnd(r.chapter) ? step : 0) { return PageRef(chapter: r.chapter, page: r.page + by) }
+      if hasEnd(r.chapter) || (strict && pages[r.chapter + 1] == nil) { return nil }
+      return PageRef(chapter: r.chapter + 1, page: 0)
+    }
+    if r.page == PageRef.last { return nil }
+    if r.page >= by { return PageRef(chapter: r.chapter, page: r.page - by) }
     guard r.chapter > 0 else { return nil }
-    return PageRef(chapter: r.chapter - 1, page: pages[r.chapter - 1].map { $0.count - 1 } ?? PageRef.last)
+    if let n = slots(r.chapter - 1) { return PageRef(chapter: r.chapter - 1, page: max(n - by, 0)) }
+    return strict ? nil : PageRef(chapter: r.chapter - 1, page: PageRef.last)
   }
 
   func commit(_ r: PageRef) {
+    var r = r
+    if let n = pages[r.chapter]?.count, r.page != PageRef.last { r.page = min(r.page, max(n - 1, 0)) }
     if r == current { return }
     moved = true
     if r.chapter != current.chapter { ReadingStats.shared.chapter() } else { ReadingStats.shared.page() }
@@ -213,6 +253,7 @@ final class MangaModel: ObservableObject {
     load(r.chapter)
     prefetch()
     save()
+    preTranslate()
   }
 
   /// 後面幾頁先抓好；快到底就先載下一話
@@ -239,17 +280,6 @@ final class MangaModel: ObservableObject {
     onJump?(r)
   }
 
-  func reloadChapter() {
-    guard chapters.indices.contains(current.chapter) else { return }
-    let i = current.chapter
-    Task {
-      await ChapterStore.shared.forget(book, chapters[i])
-      pages[i] = nil
-      onJump?(current)
-      load(i)
-    }
-  }
-
   /// 固定只套用在這本書，其他書跟著共用設定
   func set(_ m: Mode, locked l: Bool) {
     var map = Backup.value("mangaBookModes") as? [String: Any] ?? [:]
@@ -258,9 +288,89 @@ final class MangaModel: ObservableObject {
     if !l { Backup.set("mangaMode", m.rawValue) }
     locked = l
     if m != mode {
+      auto = false
       mode = m
       onMode?()
     }
+  }
+  func toggleLock() {
+    if !locked {
+      set(mode, locked: true)
+      return AppState.shared.show("已為本書固定「\(mode.name)」")
+    }
+    var map = Backup.value("mangaBookModes") as? [String: Any] ?? [:]
+    map[book.bookUrl] = nil
+    Backup.set("mangaBookModes", map)
+    set(Mode(rawValue: Backup.setting("mangaMode")) ?? .scroll, locked: false)
+    AppState.shared.show("已取消固定，改為跟隨全域翻頁模式")
+  }
+
+  func changeSource(_ p: Book) {
+    busy = true
+    Task {
+      defer { busy = false }
+      do {
+        let old = book, s = AppState.shared.source(p.origin)
+        var o = old
+        o.durChapterTitle = chapters.indices.contains(current.chapter) ? chapters[current.chapter].title : old.durChapterTitle
+        o.durChapterIndex = current.chapter
+        let (n, toc) = try await ChangeSource.move(o, to: p, s)
+        saveTask?.cancel()
+        AppState.shared.replaceBook(old, n)
+        var map = Backup.value("mangaBookModes") as? [String: Any] ?? [:]
+        if old.bookUrl != n.bookUrl, let v = map[old.bookUrl] {
+          map[n.bookUrl] = v
+          Backup.set("mangaBookModes", map)
+        }
+        book = n
+        source = s
+        chapters = toc
+        pages = [:]
+        errors = [:]
+        loading = []
+        current = PageRef(chapter: min(max(n.durChapterIndex, 0), toc.count - 1), page: n.durChapterPos)
+        load(current.chapter)
+        onJump?(current)
+        AppState.shared.show("已換到「\(n.originName)」")
+      } catch { AppState.shared.show("換源失敗：\(error.localizedDescription)") }
+    }
+  }
+
+  // MARK: 翻譯
+
+  func toggleTranslate() {
+    translate.toggle()
+    if translate {
+      translated = true
+      AppState.shared.show("已開啟即時翻譯（\(MangaTrans.summary)）")
+    } else { MangaTranslator.shared.cancel() }
+    push()
+    preTranslate()
+  }
+  func toggleShown() {
+    translated.toggle()
+    push()
+  }
+  private func push() {
+    MangaTr.on = translate
+    MangaTr.shown = translated
+    NotificationCenter.default.post(name: MangaTranslator.changed, object: nil)
+  }
+  private func preTranslate() {
+    guard translate, MangaTrans.preload, let l = pages[current.chapter], current.page != PageRef.last else { return }
+    for k in [current.page + 1, current.page + 2] where l.indices.contains(k) { MangaTr.go(l[k], book) }
+  }
+  func translateChapter() {
+    let t = MangaTranslator.shared
+    if t.progress != nil {
+      t.cancel()
+      return AppState.shared.show("已停止整話翻譯")
+    }
+    guard let l = pages[current.chapter] else { return }
+    translated = true
+    push()
+    let b = book
+    t.chapter(b.bookUrl, l.map { r in (r.url, { try await PictureCache.whole(r, b) }) })
   }
 
   private func save() {
@@ -280,11 +390,23 @@ final class MangaModel: ObservableObject {
     ReadingStats.shared.stop()
     saveTask?.cancel()
     if moved { AppState.shared.saveProgress(book) }
+    auto = false
+    MangaTr.on = false
+    MangaTranslator.shared.cancel()
+    LocalModels.shared.unload()
     UIApplication.shared.isIdleTimerDisabled = false
   }
 }
 
 // MARK: - 圖片元件
+
+/// 背景跟著日夜：白天用配色底色，夜間全黑
+enum MangaLook {
+  static let bg = UIColor { $0.userInterfaceStyle == .dark ? .black : CS(.current, dark: false).bg.ui }
+  static let fg = UIColor { $0.userInterfaceStyle == .dark ? .white : CS(.current, dark: false).ink.ui }
+  static let dim = UIColor { ($0.userInterfaceStyle == .dark ? UIColor.white : CS(.current, dark: false).ink.ui).withAlphaComponent(0.5) }
+  static let accent = UIColor { CS(.current, dark: $0.userInterfaceStyle == .dark).accent.ui }
+}
 
 /// 直接把切好的圖段貼在圖層上
 final class PictureView: UIView {
@@ -332,10 +454,28 @@ class PictureHost: UIView {
   private var task: Task<Void, Never>?
   private var action: (() -> Void)?
   var onLoad: ((Picture) -> Void)?
+  private let bubbles = BubbleView()
+  private var ref: ImageRef?, book: Book?
 
   override init(frame: CGRect) {
     super.init(frame: frame)
     addSubview(image)
+    bubbles.frame = image.bounds
+    bubbles.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    image.addSubview(bubbles)
+    bubbles.pill.addAction(UIAction { [weak self] _ in
+      guard let self, let ref, let book else { return }
+      AppState.shared.show(MangaTranslator.shared.error(book.bookUrl, ref.url) ?? "")
+      MangaTr.go(ref, book, force: true)
+    }, for: .touchUpInside)
+    addSubview(bubbles.pill)
+    NotificationCenter.default.addObserver(forName: MangaTranslator.changed, object: nil, queue: .main) { [weak self] n in
+      let u = n.object as? String
+      MainActor.assumeIsolated {
+        guard let self, u == nil || u == self.ref?.url else { return }
+        self.overlay()
+      }
+    }
     spinner.color = .gray
     retry.titleLabel?.numberOfLines = 0
     retry.titleLabel?.textAlignment = .center
@@ -352,7 +492,23 @@ class PictureHost: UIView {
   }
   required init?(coder: NSCoder) { fatalError() }
 
+  /// 譯文蓋在圖上
+  private func overlay() {
+    guard MangaTr.on, let ref, let book, image.picture != nil else { return bubbles.reset() }
+    let t = MangaTranslator.shared, l = t.peek(book.bookUrl, ref.url), e = t.error(book.bookUrl, ref.url)
+    if l == nil, e == nil, !t.busy(book.bookUrl, ref.url) { MangaTr.go(ref, book) }
+    bubbles.show(MangaTr.shown ? l ?? [] : [], l == nil ? (e == nil ? .busy : .failed) : .none)
+    setNeedsLayout()
+  }
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    let z = bubbles.pill.intrinsicContentSize
+    bubbles.pill.frame = CGRect(x: image.frame.maxX - z.width - 10, y: max(image.frame.minY, 0) + 10, width: z.width, height: z.height)
+  }
+
   func clear() {
+    ref = nil
+    bubbles.reset()
     task?.cancel()
     task = nil
     image.picture = nil
@@ -371,6 +527,8 @@ class PictureHost: UIView {
   }
 
   func show(_ r: ImageRef, _ b: Book) {
+    ref = r
+    book = b
     task?.cancel()
     if let p = PictureCache.cached(r, b) { return set(p) }
     image.picture = nil
@@ -389,28 +547,77 @@ class PictureHost: UIView {
     retry.isHidden = true
     image.picture = p
     onLoad?(p)
+    overlay()
+  }
+}
+
+/// 一話的結尾：手動換話的按鈕、載入中、已經是最後一話
+final class MangaEnd: UIView {
+  private let label = UILabel(), button = UIButton(configuration: .filled()), stack = UIStackView()
+  private var action: (() -> Void)?
+  override init(frame: CGRect) {
+    super.init(frame: frame)
+    label.font = .systemFont(ofSize: 14)
+    label.textColor = MangaLook.dim
+    label.textAlignment = .center
+    label.numberOfLines = 0
+    button.configuration?.cornerStyle = .capsule
+    button.configuration?.contentInsets = .init(top: 12, leading: 24, bottom: 12, trailing: 24)
+    button.configuration?.titleLineBreakMode = .byTruncatingTail
+    button.tintColor = MangaLook.accent
+    button.addAction(UIAction { [weak self] _ in self?.action?() }, for: .touchUpInside)
+    stack.axis = .vertical
+    stack.alignment = .center
+    stack.spacing = 12
+    stack.addArrangedSubview(label)
+    stack.addArrangedSubview(button)
+    stack.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(stack)
+    NSLayoutConstraint.activate([
+      stack.centerXAnchor.constraint(equalTo: centerXAnchor), stack.centerYAnchor.constraint(equalTo: centerYAnchor), stack.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -48),
+    ])
+  }
+  required init?(coder: NSCoder) { fatalError() }
+
+  func set(_ m: MangaModel, after c: Int) {
+    let n = c + 1
+    func put(_ t: String, _ b: String? = nil, _ f: @escaping () -> Void = {}) {
+      label.text = tr(t)
+      button.isHidden = b == nil
+      button.configuration?.title = b.map(tr)
+      action = f
+    }
+    if n >= m.chapters.count { put("已經是最後一話") } else if !MangaModel.autoNext {
+      put("本話完", "下一話：" + m.chapters[n].title) { m.jump(n) }
+    } else if let e = m.errors[n] { put(e, "重試") { m.retry(n) } } else { put("載入下一話…") }
   }
 }
 
 // MARK: - 翻頁
 
+/// 一個畫面：一張圖，或並排兩張（一起縮放）；仿真雙頁時每側一個，圖靠向書縫
 final class MangaPageController: UIViewController, UIScrollViewDelegate {
   private let model: MangaModel
+  /// 第一格
   var ref: PageRef
-  private let scroll = UIScrollView()
-  private let host = PictureHost()
+  private let two: Bool, side: CGFloat
+  private let scroll = UIScrollView(), box = UIView(), end = MangaEnd()
+  private var hosts: [PictureHost] = []
   private var size = CGSize.zero
 
-  init(_ m: MangaModel, _ r: PageRef) {
+  /// [side]：圖在格子裡靠左 0、置中 0.5、靠右 1
+  init(_ m: MangaModel, _ r: PageRef, two: Bool = false, side: CGFloat = 0.5) {
     model = m
     ref = r
+    self.two = two
+    self.side = side
     super.init(nibName: nil, bundle: nil)
   }
   required init?(coder: NSCoder) { fatalError() }
 
   override func viewDidLoad() {
     super.viewDidLoad()
-    view.backgroundColor = .black
+    view.backgroundColor = MangaLook.bg
     scroll.frame = view.bounds
     scroll.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     scroll.delegate = self
@@ -419,26 +626,45 @@ final class MangaPageController: UIViewController, UIScrollViewDelegate {
     scroll.showsHorizontalScrollIndicator = false
     scroll.contentInsetAdjustmentBehavior = .never
     view.addSubview(scroll)
-    scroll.addSubview(host)
-    host.onLoad = { [weak self] _ in
-      self?.fit()
-      self?.model.shown()
+    scroll.addSubview(box)
+    for _ in 0..<(two ? 2 : 1) {
+      let h = PictureHost()
+      h.onLoad = { [weak self] _ in
+        self?.fit()
+        self?.model.shown()
+      }
+      box.addSubview(h)
+      hosts.append(h)
     }
+    box.addSubview(end)
     refresh()
   }
 
   func refresh() {
     guard isViewLoaded else { return }
-    if ref.page == PageRef.last, let l = model.pages[ref.chapter] { ref.page = l.count - 1 }
-    if let r = model.image(ref) { host.show(r, model.book) } else if let e = model.errors[ref.chapter] {
-      host.fail(e) { [weak self] in
-        guard let self else { return }
-        host.wait()
-        model.retry(ref.chapter)
+    end.isHidden = true
+    guard let l = model.pages[ref.chapter], let n = model.slots(ref.chapter) else {
+      hosts.forEach { $0.clear() }
+      if let e = model.errors[ref.chapter] {
+        hosts[0].fail(e) { [weak self] in
+          guard let self else { return }
+          hosts[0].wait()
+          model.retry(ref.chapter)
+        }
+      } else {
+        hosts[0].wait()
+        model.load(ref.chapter)
       }
-    } else {
-      host.wait()
-      model.load(ref.chapter)
+      return
+    }
+    if ref.page == PageRef.last { ref.page = max(n - (two ? 2 : 1), 0) }
+    for (k, h) in hosts.enumerated() {
+      let p = ref.page + k
+      if l.indices.contains(p) { h.show(l[p], model.book) } else { h.clear() }
+    }
+    if ref.page >= n, ref.page % model.step == 0 {
+      end.isHidden = false
+      end.set(model, after: ref.chapter)
     }
   }
 
@@ -446,28 +672,36 @@ final class MangaPageController: UIViewController, UIScrollViewDelegate {
     super.viewDidLayoutSubviews()
     if size != view.bounds.size, scroll.zoomScale == 1 {
       size = view.bounds.size
-      host.frame = view.bounds
-      scroll.contentSize = view.bounds.size
       fit()
     }
   }
 
   private func fit() {
-    guard let p = host.image.picture, scroll.zoomScale == 1 else { return }
-    // 條漫塞進一頁會小到看不見：撐滿寬度，在頁內上下捲
-    let tall = p.aspect > max(3, view.bounds.height / max(view.bounds.width, 1) * 1.4)
-    host.frame = tall ? CGRect(x: 0, y: 0, width: view.bounds.width, height: view.bounds.width * p.aspect) : view.bounds
-    scroll.contentSize = host.bounds.size
-    let b = host.bounds
-    let k = min(b.width / CGFloat(p.width), b.height / CGFloat(p.height))
-    let s = CGSize(width: CGFloat(p.width) * k, height: CGFloat(p.height) * k)
-    host.image.frame = CGRect(x: (b.width - s.width) / 2, y: (b.height - s.height) / 2, width: s.width, height: s.height)
+    guard scroll.zoomScale == 1, view.bounds.width > 0 else { return }
+    let v = view.bounds
+    box.frame = v
+    end.frame = v
+    for (k, h) in hosts.enumerated() {
+      // 右到左時第一張在右邊
+      let w = v.width / CGFloat(hosts.count), right = two && (k == 0) == model.mode.reversed
+      h.frame = CGRect(x: right ? w : 0, y: 0, width: w, height: v.height)
+      guard let p = h.image.picture else { continue }
+      // 條漫塞進一頁會小到看不見：撐滿寬度，在頁內上下捲
+      if !two, side == 0.5, p.aspect > max(3, v.height / max(v.width, 1) * 1.4) {
+        h.frame.size.height = v.width * p.aspect
+        box.frame = h.frame
+      }
+      let b = h.bounds, f = min(b.width / CGFloat(p.width), b.height / CGFloat(p.height))
+      let s = CGSize(width: CGFloat(p.width) * f, height: CGFloat(p.height) * f)
+      h.image.frame = CGRect(x: (b.width - s.width) * (two ? (right ? 0 : 1) : side), y: (b.height - s.height) / 2, width: s.width, height: s.height)
+    }
+    scroll.contentSize = box.bounds.size
   }
 
-  func viewForZooming(in s: UIScrollView) -> UIView? { host }
+  func viewForZooming(in s: UIScrollView) -> UIView? { box }
   func zoom(_ g: UIGestureRecognizer) {
     if scroll.zoomScale > 1 { return scroll.setZoomScale(1, animated: true) }
-    let p = g.location(in: host), z = CGSize(width: view.bounds.width / 2.2, height: view.bounds.height / 2.2)
+    let p = g.location(in: box), z = CGSize(width: view.bounds.width / 2.2, height: view.bounds.height / 2.2)
     scroll.zoom(to: CGRect(x: p.x - z.width / 2, y: p.y - z.height / 2, width: z.width, height: z.height), animated: true)
   }
 }
@@ -485,18 +719,23 @@ final class MangaPager: UIViewController, MangaBody, UIPageViewControllerDataSou
   private let pager: UIPageViewController
   private var animating = false
 
+  /// 仿真雙頁：左右各一個控制器，書縫在中間
+  private let book: Bool
+
   init(_ m: MangaModel) {
     model = m
+    book = m.mode.curls && m.step == 2
     // 右到左時書背在右邊，系統的「上一頁」就是劇情的下一頁
-    let o: [UIPageViewController.OptionsKey: Any]? = m.mode == .curl_rtl ? [.spineLocation: UIPageViewController.SpineLocation.max.rawValue] : nil
-    pager = UIPageViewController(transitionStyle: m.mode.curls ? .pageCurl : .scroll, navigationOrientation: .horizontal, options: o)
+    let spine: UIPageViewController.SpineLocation = book ? .mid : m.mode == .curl_rtl ? .max : .min
+    pager = UIPageViewController(transitionStyle: m.mode.curls ? .pageCurl : .scroll, navigationOrientation: .horizontal, options: m.mode.curls ? [.spineLocation: spine.rawValue] : nil)
+    pager.isDoubleSided = book
     super.init(nibName: nil, bundle: nil)
   }
   required init?(coder: NSCoder) { fatalError() }
 
   override func viewDidLoad() {
     super.viewDidLoad()
-    view.backgroundColor = .black
+    view.backgroundColor = MangaLook.bg
     pager.dataSource = self
     pager.delegate = self
     for g in pager.gestureRecognizers where g is UITapGestureRecognizer { g.isEnabled = false }
@@ -508,23 +747,33 @@ final class MangaPager: UIViewController, MangaBody, UIPageViewControllerDataSou
     show(model.current)
   }
 
-  private var visible: MangaPageController? { pager.viewControllers?.first as? MangaPageController }
+  /// 畫面上的第一格
+  private var visible: MangaPageController? { (pager.viewControllers as? [MangaPageController])?.min { $0.ref.page < $1.ref.page } }
+  private func base(_ r: PageRef) -> PageRef { r.page == PageRef.last ? r : PageRef(chapter: r.chapter, page: r.page - r.page % model.step) }
+
+  /// 從第一格 [r] 開始的一個畫面
+  private func screen(_ r: PageRef) -> [UIViewController] {
+    if !book { return [MangaPageController(model, r, two: model.step == 2)] }
+    let a = r.page == PageRef.last ? 0 : r.page, l = [half(PageRef(chapter: r.chapter, page: a)), half(PageRef(chapter: r.chapter, page: a + 1))]
+    return model.mode.reversed ? l.reversed() : l
+  }
+  private func half(_ r: PageRef) -> MangaPageController { MangaPageController(model, r, side: (r.page % 2 == 0) == model.mode.reversed ? 0 : 1) }
 
   func show(_ r: PageRef) {
     animating = false
-    pager.setViewControllers([MangaPageController(model, r)], direction: .forward, animated: false)
+    pager.setViewControllers(screen(base(r)), direction: .forward, animated: false)
   }
   func ready(_ i: Int) {
-    if i == model.current.chapter, !animating, visible?.ref.chapter == i, visible?.ref.page == PageRef.last || model.errors[i] != nil || visible?.ref == model.current {
-      return show(model.current)
-    }
-    for c in pager.children { (c as? MangaPageController).map { if $0.ref.chapter == i { $0.refresh() } } }
-    if !model.mode.curls, !animating, abs(i - model.current.chapter) == 1, visible?.ref == model.current { show(model.current) }
+    let c = model.current, v = visible?.ref, n = model.pages[i]?.count ?? 0
+    if i == c.chapter, !animating, v?.chapter == i, (v?.page ?? 0) < n || v?.page == PageRef.last || n == 0 { return show(c) }
+    for p in pager.children { (p as? MangaPageController).map { if $0.ref.chapter == i || $0.ref.chapter == i - 1 { $0.refresh() } } }
+    // 捲動式的翻頁器會記住旁邊是什麼，重新給一次
+    if !model.mode.curls, !animating, abs(i - c.chapter) == 1, v == base(c) { show(c) }
   }
 
   private func make(_ v: UIViewController, _ forward: Bool) -> UIViewController? {
-    guard let r = (v as? MangaPageController)?.ref, let n = forward ? model.after(r) : model.before(r) else { return nil }
-    return MangaPageController(model, n)
+    guard let r = (v as? MangaPageController)?.ref, let n = model.near(r, forward, by: book ? 1 : model.step, strict: book) else { return nil }
+    return book ? half(n) : MangaPageController(model, n, two: model.step == 2)
   }
   func pageViewController(_ p: UIPageViewController, viewControllerBefore v: UIViewController) -> UIViewController? { make(v, model.mode.reversed) }
   func pageViewController(_ p: UIPageViewController, viewControllerAfter v: UIViewController) -> UIViewController? { make(v, !model.mode.reversed) }
@@ -545,9 +794,9 @@ final class MangaPager: UIViewController, MangaBody, UIPageViewControllerDataSou
   }
 
   func turn(_ forward: Bool) {
-    guard !animating, let v = visible, let c = make(v, forward) else { return }
+    guard !animating, let v = visible, let n = model.near(v.ref, forward, by: model.step, strict: book) else { return }
     animating = true
-    pager.setViewControllers([c], direction: forward != model.mode.reversed ? .forward : .reverse, animated: true) { [weak self] _ in
+    pager.setViewControllers(screen(n), direction: forward != model.mode.reversed ? .forward : .reverse, animated: true) { [weak self] _ in
       DispatchQueue.main.async {
         guard let self else { return }
         self.animating = false
@@ -555,7 +804,10 @@ final class MangaPager: UIViewController, MangaBody, UIPageViewControllerDataSou
       }
     }
   }
-  func zoom(_ g: UIGestureRecognizer) { visible?.zoom(g) }
+  func zoom(_ g: UIGestureRecognizer) {
+    let l = pager.viewControllers as? [MangaPageController] ?? []
+    (l.first { $0.view.bounds.contains(g.location(in: $0.view)) } ?? visible)?.zoom(g)
+  }
 }
 
 // MARK: - 上下捲動
@@ -592,19 +844,27 @@ private final class StripLayout: UICollectionViewLayout {
 }
 
 private final class StripCell: UICollectionViewCell {
-  let host = PictureHost()
+  let host = PictureHost(), title = UILabel()
+  static let head: CGFloat = 44
   override init(frame: CGRect) {
     super.init(frame: frame)
+    title.font = .systemFont(ofSize: 14)
+    title.textColor = MangaLook.dim
+    title.textAlignment = .center
+    contentView.addSubview(title)
     contentView.addSubview(host)
   }
   required init?(coder: NSCoder) { fatalError() }
   override func layoutSubviews() {
     super.layoutSubviews()
-    host.frame = contentView.bounds
+    let h = title.text == nil ? 0 : Self.head
+    title.frame = CGRect(x: 16, y: 0, width: max(bounds.width - 32, 0), height: h)
+    host.frame = CGRect(x: 0, y: h, width: bounds.width, height: max(bounds.height - h, 0))
     host.image.frame = host.bounds
   }
   override func prepareForReuse() {
     super.prepareForReuse()
+    title.text = nil
     host.onLoad = nil
     host.clear()
   }
@@ -616,7 +876,8 @@ final class MangaStrip: UIViewController, MangaBody, UICollectionViewDataSource,
   private let layout = StripLayout()
   private var list: UICollectionView!
   private let state = PictureHost()
-  private let footer = UIButton(type: .system)
+  private let footer = MangaEnd()
+  private var link: CADisplayLink?, last = 0.0
   private var items: [PageRef] = []
   private var width: CGFloat = 0
 
@@ -628,7 +889,7 @@ final class MangaStrip: UIViewController, MangaBody, UICollectionViewDataSource,
 
   override func viewDidLoad() {
     super.viewDidLoad()
-    view.backgroundColor = .black
+    view.backgroundColor = MangaLook.bg
     zoomer.frame = view.bounds
     zoomer.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     zoomer.maximumZoomScale = 3
@@ -639,22 +900,15 @@ final class MangaStrip: UIViewController, MangaBody, UICollectionViewDataSource,
     zoomer.contentInsetAdjustmentBehavior = .never
     view.addSubview(zoomer)
     list = UICollectionView(frame: view.bounds, collectionViewLayout: layout)
-    list.backgroundColor = .black
+    list.backgroundColor = MangaLook.bg
     list.dataSource = self
     list.delegate = self
     list.alwaysBounceVertical = true
     list.showsVerticalScrollIndicator = false
     list.contentInsetAdjustmentBehavior = .never
-    list.contentInset.bottom = 90
+    list.contentInset.bottom = 150
     list.register(StripCell.self, forCellWithReuseIdentifier: "c")
     zoomer.addSubview(list)
-    footer.titleLabel?.font = .preferredFont(forTextStyle: .footnote)
-    footer.tintColor = .lightGray
-    footer.addAction(UIAction { [weak self] _ in
-      guard let self, let l = items.last, model.errors[l.chapter + 1] != nil else { return }
-      model.retry(l.chapter + 1)
-      foot()
-    }, for: .touchUpInside)
     list.addSubview(footer)
     state.frame = view.bounds
     state.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -672,8 +926,8 @@ final class MangaStrip: UIViewController, MangaBody, UICollectionViewDataSource,
   }
 
   private func height(_ r: PageRef) -> CGFloat {
-    let a = model.image(r).flatMap { PictureCache.aspects[PictureCache.key($0, model.book)] } ?? 1.4
-    return (width * a).rounded(.up)
+    let a = model.image(r).flatMap { PictureCache.aspects[PictureCache.key($0, model.book)] } ?? 1.42
+    return (width * a).rounded(.up) + (r.page == 0 ? StripCell.head : 0)
   }
 
   func show(_ r: PageRef) {
@@ -700,12 +954,12 @@ final class MangaStrip: UIViewController, MangaBody, UICollectionViewDataSource,
     list.reloadData()
     list.layoutIfNeeded()
     if !items.isEmpty { list.contentOffset = CGPoint(x: 0, y: layout.tops[min(r.page, items.count - 1)]) }
-    if let n = model.pages[r.chapter + 1], !items.isEmpty { append(r.chapter + 1, n) }
+    if MangaModel.autoNext, let n = model.pages[r.chapter + 1], !items.isEmpty { append(r.chapter + 1, n) }
     foot()
   }
 
   func ready(_ i: Int) {
-    if items.isEmpty { if i == model.current.chapter { show(model.current) } } else if let l = items.last, i == l.chapter + 1, let n = model.pages[i] { append(i, n) }
+    if items.isEmpty { if i == model.current.chapter { show(model.current) } } else if MangaModel.autoNext, let l = items.last, i == l.chapter + 1, let n = model.pages[i] { append(i, n) }
     foot()
   }
 
@@ -726,15 +980,44 @@ final class MangaStrip: UIViewController, MangaBody, UICollectionViewDataSource,
   private func foot() {
     guard let l = items.last else { return footer.isHidden = true }
     footer.isHidden = false
-    let n = l.chapter + 1
-    footer.setTitle(n >= model.chapters.count ? "已經是最後一話" : model.errors[n] != nil ? "下一話載入失敗，點這裡重試" : "載入下一話…", for: .normal)
-    footer.frame = CGRect(x: 0, y: (layout.tops.last ?? 0) + 14, width: width, height: 44)
+    footer.set(model, after: l.chapter)
+    footer.frame = CGRect(x: 0, y: layout.tops.last ?? 0, width: width, height: 150)
+  }
+
+  // MARK: 自動捲動
+
+  private final class Tick: NSObject {
+    let f: (CADisplayLink) -> Void
+    init(_ x: @escaping (CADisplayLink) -> Void) { f = x }
+    @objc func run(_ l: CADisplayLink) { f(l) }
+  }
+  func auto(_ on: Bool) {
+    link?.invalidate()
+    link = nil
+    if !on { return }
+    last = 0
+    let l = CADisplayLink(target: Tick { [weak self] in self?.step($0) }, selector: #selector(Tick.run))
+    l.add(to: .main, forMode: .common)
+    link = l
+  }
+  private func step(_ l: CADisplayLink) {
+    let dt = last == 0 ? 0 : l.timestamp - last
+    last = l.timestamp
+    if dt <= 0 || dt > 0.5 || items.isEmpty || list.isDragging { return }
+    let end = max(list.contentSize.height + 150 - list.bounds.height, 0), y = list.contentOffset.y + MangaModel.speed * dt
+    if y >= end, !MangaModel.autoNext || (items.last?.chapter ?? 0) + 1 >= model.chapters.count { model.auto = false }
+    list.contentOffset.y = min(y, end)
+  }
+  override func viewWillDisappear(_ a: Bool) {
+    super.viewWillDisappear(a)
+    model.auto = false
   }
 
   func collectionView(_ c: UICollectionView, numberOfItemsInSection s: Int) -> Int { items.count }
   func collectionView(_ c: UICollectionView, cellForItemAt p: IndexPath) -> UICollectionViewCell {
     let cell = c.dequeueReusableCell(withReuseIdentifier: "c", for: p) as! StripCell
     let r = items[p.item]
+    if r.page == 0, model.chapters.indices.contains(r.chapter) { cell.title.text = model.chapters[r.chapter].title }
     guard let img = model.image(r) else { return cell }
     cell.host.onLoad = { [weak self] _ in
       self?.model.shown()
@@ -766,10 +1049,10 @@ final class MangaStrip: UIViewController, MangaBody, UICollectionViewDataSource,
   }
 
   func scrollViewDidScroll(_ s: UIScrollView) {
-    guard s === list, !items.isEmpty, s.isDragging || s.isDecelerating || turning else { return }
+    guard s === list, !items.isEmpty, s.isDragging || s.isDecelerating || turning || link != nil else { return }
     let i = layout.index(at: s.contentOffset.y + s.bounds.height * 0.4)
     model.commit(items[i])
-    if let l = items.last, i + 6 >= items.count { model.load(l.chapter + 1) }
+    if MangaModel.autoNext, let l = items.last, i + 6 >= items.count { model.load(l.chapter + 1) }
   }
   private var turning = false
   func scrollViewDidEndScrollingAnimation(_ s: UIScrollView) { turning = false }
@@ -785,7 +1068,7 @@ final class MangaStrip: UIViewController, MangaBody, UICollectionViewDataSource,
     if items.isEmpty { return }
     turning = true
     let y = list.contentOffset.y + (forward ? 0.85 : -0.85) * list.bounds.height
-    list.setContentOffset(CGPoint(x: 0, y: min(max(y, 0), max(list.contentSize.height + 90 - list.bounds.height, 0))), animated: true)
+    list.setContentOffset(CGPoint(x: 0, y: min(max(y, 0), max(list.contentSize.height + 150 - list.bounds.height, 0))), animated: true)
   }
   func zoom(_ g: UIGestureRecognizer) {
     if zoomer.zoomScale > 1 { return zoomer.setZoomScale(1, animated: true) }
@@ -811,7 +1094,7 @@ final class MangaController: UIViewController, UIGestureRecognizerDelegate {
 
   override func viewDidLoad() {
     super.viewDidLoad()
-    view.backgroundColor = .black
+    view.backgroundColor = MangaLook.bg
     build()
     let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
     double.addTarget(self, action: #selector(doubled))
@@ -826,12 +1109,25 @@ final class MangaController: UIViewController, UIGestureRecognizerDelegate {
     model.onReady = { [weak self] in self?.content.ready($0) }
     model.onJump = { [weak self] in self?.content.show($0) }
     model.onMode = { [weak self] in self?.build() }
+    model.onAuto = { [weak self] in (self?.content as? MangaStrip)?.auto($0) }
     #if DEBUG
       NotificationCenter.default.addObserver(forName: Smoke.turn, object: nil, queue: .main) { [weak self] n in
         let f = n.object as? Bool ?? true
         Task { @MainActor in self?.content.turn(f) }
       }
     #endif
+  }
+
+  /// 轉橫轉直：雙頁要重建
+  override func viewDidLayoutSubviews() {
+    super.viewDidLayoutSubviews()
+    let z = view.bounds.size, w = z.width >= 700 && z.width > z.height * 1.05
+    if w == model.wide { return }
+    let old = model.step
+    DispatchQueue.main.async { [self] in
+      model.wide = w
+      if model.step != old { build() }
+    }
   }
 
   private func build() {
@@ -856,6 +1152,7 @@ final class MangaController: UIViewController, UIGestureRecognizerDelegate {
     return a == "prev" ? "next" : a == "next" ? "prev" : a
   }
   @objc private func tapped(_ g: UITapGestureRecognizer) {
+    if model.auto { return model.auto = false }
     if model.menu { return model.menu = false }
     switch action(g.location(in: view)) {
     case "menu": model.menu = true
@@ -889,36 +1186,50 @@ private struct MangaPages: UIViewControllerRepresentable {
 
 struct MangaScreen: View {
   @StateObject private var model: MangaModel
-  let toNovel: (Book) -> Void
-  @State private var toc = false
+  let toNovel: (Book) -> Void, toPDF: () -> Void
   @EnvironmentObject private var app: AppState
+  @Environment(\.cs) private var cs
+  /// 拖拉桿時先顯示要去的話（PDF 是頁）
+  @State private var seek: Int?
+  @State private var tick = 0
+
+  init(target: ReaderTarget, toNovel: @escaping (Book) -> Void, toPDF: @escaping () -> Void) {
+    _model = StateObject(wrappedValue: MangaModel(target))
+    self.toNovel = toNovel
+    self.toPDF = toPDF
+  }
   /// 只有按返回才算離開；被別頁蓋住不收
-  private func dismiss() {
+  private func leave() {
     model.close()
     closeReader(model.book)
   }
 
-  init(target: ReaderTarget, toNovel: @escaping (Book) -> Void) {
-    _model = StateObject(wrappedValue: MangaModel(target))
-    self.toNovel = toNovel
-  }
-
-  private var count: Int { model.pages[model.current.chapter]?.count ?? 0 }
+  private var chapter: Int { model.current.chapter }
+  private var count: Int { model.pages[chapter]?.count ?? 0 }
   private var page: Int { min(model.current.page, max(count - 1, 0)) }
+  private func title(_ i: Int) -> String { model.chapters.indices.contains(i) ? model.chapters[i].title : "" }
 
   var body: some View {
+    let bg = cs.dark ? RGB.black : cs.bg, fg = cs.dark ? RGB.white : cs.ink
     ZStack {
       MangaPages(model: model).ignoresSafeArea()
       if let f = model.fatal {
         VStack(spacing: 16) {
-          Text(f).multilineTextAlignment(.center)
-          Button("返回") { dismiss() }.buttonStyle(.borderedProminent)
-        }.padding(32).frame(maxWidth: .infinity, maxHeight: .infinity).background(.black)
+          Text(f).fg(cs.soft).multilineTextAlignment(.center)
+          Button(tr("返回")) { leave() }.buttonStyle(FilledStyle())
+        }.padding(32).frame(maxWidth: .infinity, maxHeight: .infinity).background(bg.color)
       }
-      if !model.menu, count > 0 {
-        Text("\(page + 1)/\(count)").font(.caption2.monospacedDigit()).foregroundStyle(.white)
-          .padding(.horizontal, 8).padding(.vertical, 3).background(.black.opacity(0.45), in: Capsule())
-          .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing).padding(12).allowsHitTesting(false)
+      if model.busy { Spinner().padding(24).background(cs.card.color, in: RoundedRectangle(cornerRadius: 18)) }
+      if !model.menu {
+        HStack(alignment: .bottom) {
+          if count > 0 { Text("\(title(chapter))：\(page + 1)/\(count)").fs(13).fg(fg.alpha(0.85)).lineLimit(1).padding(.horizontal, 10).padding(.vertical, 4).background(bg.alpha(0.72).color, in: RoundedRectangle(cornerRadius: 10)).allowsHitTesting(false) }
+          Spacer(minLength: 24)
+          if model.translate {
+            Button { model.toggleShown() } label: {
+              Text(tr(model.translated ? "譯文" : "原文")).fs(11.5, .semibold).foregroundStyle(.white).padding(.horizontal, 10).padding(.vertical, 5).background((model.translated ? cs.accent : RGB.black).alpha(0.72).color, in: Capsule())
+            }.buttonStyle(.plain)
+          }
+        }.padding(.horizontal, 14).padding(.bottom, 8).frame(maxHeight: .infinity, alignment: .bottom)
       }
       if model.menu {
         VStack(spacing: 0) {
@@ -928,97 +1239,172 @@ struct MangaScreen: View {
         }.transition(.opacity)
       }
     }
-    .background(.black)
+    .background(bg.color.ignoresSafeArea())
     .animation(.easeOut(duration: 0.15), value: model.menu)
     .statusBarHidden(!model.menu)
     .persistentSystemOverlays(model.menu ? .automatic : .hidden)
-    .preferredColorScheme(.dark)
+    .onReceive(NotificationCenter.default.publisher(for: MangaTranslator.changed).receive(on: DispatchQueue.main)) { _ in if model.menu { tick += 1 } }
     .onChange(of: model.isNovel) { on in
       if on {
         model.close()
         toNovel(model.book)
       }
     }
-    .sheet(isPresented: $toc) {
-      ChapterList(chapters: model.chapters, current: model.current.chapter) {
-        model.jump($0)
-        model.menu = false
+    #if DEBUG
+      .onReceive(NotificationCenter.default.publisher(for: Smoke.menu)) { n in
+        if n.object as? Int == 9 { model.toggleTranslate() } else { model.menu = n.object as? Int != 0 }
+      }
+    #endif
+  }
+
+  // MARK: 上方
+
+  private var top: some View {
+    let b = model.book, on = app.books.contains { $0.id == b.id }
+    return HStack(spacing: 0) {
+      IconButton("arrow_back_ios_new", "返回", size: 20) { leave() }
+      Button { toc() } label: { Text(model.isPDF ? b.name : "\(b.name) · \(title(seek ?? chapter))").fs(14).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle()) }.buttonStyle(.plain)
+      if !model.isPDF {
+        small(on ? "library_add_check" : "library_add_outlined", on ? "移出書架" : "加入書架", on) { toggleShelf(b) }
+        if !b.isLocal {
+          if let p = Downloader.shared.progress[b.id] {
+            Button { download() } label: { Spinner(size: 20, width: 2.5, value: p.total == 0 ? nil : Double(p.done) / Double(p.total)).frame(width: 40, height: 44).contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityLabel("下載中 \(p.done)/\(p.total)")
+          } else { small("download_outlined", "下載章節") { download() } }
+        }
+      }
+      small("translate", model.translate ? "關閉即時翻譯" : "即時翻譯", model.translate) { model.toggleTranslate() }
+      if model.isPDF {
+        small("picture_as_pdf_outlined", "切換為文件模式") {
+          model.close()
+          PDFScreen.setManga(b, false)
+          toPDF()
+        }
+      } else if !b.isLocal {
+        small("swap_horiz", "換源") {
+          model.menu = false
+          ChangeSourceView.show(b) { model.changeSource($0) }
+        }
+      }
+    }.padding(.horizontal, 4).frame(height: 52).background(cs.card.color.ignoresSafeArea(edges: .top))
+  }
+  private func small(_ i: String, _ t: String, _ on: Bool = false, _ f: @escaping () -> Void) -> some View {
+    Button(action: f) { Icon(i).fg(on ? cs.accent : cs.ink).frame(width: 40, height: 44).contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityLabel(tr(t))
+  }
+  private func download() { downloadSheet(model.book, model.chapters, from: chapter) {} }
+  private func toc() {
+    if model.isPDF || model.chapters.isEmpty { return }
+    let m = model
+    Sheet.show(0.75) {
+      TocSheet(book: m.book, chapters: m.chapters, current: m.current.chapter, title: { m.chapters[$0].title }, extra: { EmptyView() }) { c, _ in
+        m.menu = false
+        m.jump(c)
       }
     }
   }
 
-  private var top: some View {
-    HStack(spacing: 16) {
-      Button { dismiss() } label: { Image(systemName: "chevron.left").font(.title3) }
-      VStack(alignment: .leading, spacing: 2) {
-        Text(model.book.name).font(.headline).lineLimit(1)
-        Text(model.chapters.indices.contains(model.current.chapter) ? model.chapters[model.current.chapter].title : "").font(.caption).foregroundStyle(.secondary).lineLimit(1)
-      }
-      Spacer()
-      Button { model.reloadChapter() } label: { Image(systemName: "arrow.clockwise") }
-    }
-    .padding(.horizontal, 18).padding(.vertical, 10)
-    .background(.regularMaterial, ignoresSafeAreaEdges: .top)
+  // MARK: 下方
+
+  private func pref(_ k: String, _ v: Any) {
+    Prefs.shared.set(k, v)
+    model.onMode?()
+  }
+  private func line<V: View>(_ t: String, @ViewBuilder _ v: () -> V) -> some View {
+    HStack(spacing: 10) {
+      Text(tr(t)).fs(14)
+      v()
+    }.padding(EdgeInsets(top: 8, leading: 14, bottom: 0, trailing: 8))
+  }
+  private func toggle(_ t: String, _ on: Binding<Bool>) -> some View {
+    HStack(spacing: 4) {
+      Text(tr(t)).fs(14).lineLimit(1)
+      Spacer(minLength: 0)
+      YDSwitch(on: on).scaleEffect(0.8)
+    }.padding(.leading, 10)
   }
 
   private var bottom: some View {
-    VStack(spacing: 14) {
-      HStack(spacing: 12) {
-        Button("上一話") { model.jump(model.current.chapter - 1) }.disabled(model.current.chapter == 0)
-        if count > 1 {
-          Slider(value: Binding(get: { Double(page) }, set: { v in if Int(v) != page { model.jump(model.current.chapter, page: Int(v)) } }), in: 0...Double(count - 1), step: 1)
-            .environment(\.layoutDirection, model.mode.reversed ? .rightToLeft : .leftToRight)
-        } else {
-          Spacer()
-        }
-        Button("下一話") { model.jump(model.current.chapter + 1) }.disabled(model.current.chapter + 1 >= model.chapters.count)
-      }
-      HStack {
-        Button { toc = true } label: { Label("目錄", systemImage: "list.bullet") }
-        Spacer()
-        Text("\(page + 1)/\(max(count, 1))").monospacedDigit().foregroundStyle(.secondary)
-        Spacer()
-        Menu {
-          Picker("翻頁方式", selection: Binding(get: { model.mode }, set: { model.set($0, locked: model.locked) })) { ForEach(MangaModel.Mode.allCases) { Text($0.name).tag($0) } }
-          if model.mode != .scroll {
-            Button("點擊翻閱區") {
-              model.menu = false
-              Nav.push(swipeBack: false) { TapZoneView(bg: RGB(0xFF11_1110), fg: RGB(0xFFD0_CEC8), key: TapZones.manga) }
+    let mode = model.mode
+    return VStack(spacing: 0) {
+      line("翻譯") {
+        ScrollView(.horizontal, showsIndicators: false) {
+          HStack(spacing: 8) {
+            Chip(text: model.translate ? "已開啟" : "即時翻譯", on: model.translate) { model.toggleTranslate() }
+            if model.translate {
+              Chip(text: model.translated ? "看原文" : "看譯文") { model.toggleShown() }
+              Chip(text: MangaTranslator.shared.progress.map { "\($0.done)/\($0.total)" } ?? "翻譯本話") { model.translateChapter() }.id(tick)
             }
-          }
-          Toggle("音量鍵翻頁", isOn: Binding(get: { Prefs.shared.bool("volumeKeyTurn") }, set: { Prefs.shared.set("volumeKeyTurn", $0) }))
-          Toggle("只套用在這本書", isOn: Binding(get: { model.locked }, set: { model.set(model.mode, locked: $0) }))
-        } label: { Label(model.mode.name, systemImage: "book") }
+          }.padding(1)
+        }
+        IconButton("tune", "漫畫翻譯設定", size: 20) {
+          let b = model.book
+          Nav.push { MangaTranslateView(book: b) }
+        }
       }
+      line("翻頁") {
+        Segmented(items: [("scroll", "上下捲動"), ("slide", "滑動"), ("curl", "仿真")], value: Binding(get: { mode.style }, set: { model.set(.make($0, mode.reversed), locked: model.locked) }))
+        IconButton(model.locked ? "lock" : "lock_open_outlined", model.locked ? "已固定本書翻頁模式（點一下取消）" : "固定本書翻頁模式", size: 20, color: model.locked ? cs.accent : cs.soft) { model.toggleLock() }
+      }
+      if mode != .scroll {
+        line("方向") {
+          Segmented(items: [(false, "左→右"), (true, "右→左（日漫）")], icons: ["arrow_forward", "arrow_back"], value: Binding(get: { mode.reversed }, set: { model.set(.make(mode.style, $0), locked: model.locked) })).padding(.trailing, 6)
+        }
+      }
+      HStack(spacing: 0) {
+        toggle("音量鍵翻頁", Binding(get: { Prefs.shared.bool("volumeKeyTurn") }, set: { Prefs.shared.set("volumeKeyTurn", $0) }))
+        if model.wide, mode != .scroll { toggle("橫放雙頁", Binding(get: { MangaModel.spreadOn }, set: { pref("mangaSpread", $0) })) }
+        if mode != .scroll {
+          Button {
+            model.menu = false
+            Nav.push(swipeBack: false) { TapZoneView(bg: RGB(0xFF11_1110), fg: RGB(0xFFD0_CEC8), key: TapZones.manga) }
+          } label: { IconLabel("touch_app_outlined", "點擊翻閱區") }.buttonStyle(FilledStyle(kind: .text, height: 40))
+        }
+      }.padding(EdgeInsets(top: 4, leading: 4, bottom: 0, trailing: 4))
+      line("換話") {
+        Segmented(items: [(true, "自動接續"), (false, "手動點下一話")], value: Binding(get: { MangaModel.autoNext }, set: { pref("mangaChapterMode", $0 ? "auto" : "manual") })).padding(.trailing, 6)
+      }
+      if mode == .scroll {
+        HStack(spacing: 4) {
+          Button {
+            model.auto.toggle()
+            if model.auto { model.menu = false }
+          } label: { IconLabel(model.auto ? "pause" : "play_arrow", "自動捲動") }.buttonStyle(FilledStyle(kind: .text, height: 40))
+          Icon("slow_motion_video", 18)
+          YDSlider(value: Binding(get: { min(max(MangaModel.speed, 20), 400) }, set: { Prefs.shared.set("mangaAutoSpeed", $0) }), range: 20...400)
+          Icon("speed", 18)
+        }.padding(EdgeInsets(top: 4, leading: 4, bottom: 0, trailing: 14))
+      }
+      if model.isPDF { slide(page, count, "上一頁", "下一頁") { model.jump(chapter, page: $0) } } else { slide(chapter, model.chapters.count, "上一話", "下一話") { model.jump($0) } }
     }
-    .font(.callout)
-    .padding(18)
-    .background(.regularMaterial, ignoresSafeAreaEdges: .bottom)
+    .frame(maxWidth: 620).frame(maxWidth: .infinity)
+    .background(cs.card.color.ignoresSafeArea(edges: .bottom))
+  }
+  private func slide(_ i: Int, _ n: Int, _ a: String, _ b: String, _ go: @escaping (Int) -> Void) -> some View {
+    HStack(spacing: 0) {
+      Button(tr(a)) { go(i - 1) }.buttonStyle(FilledStyle(kind: .text, height: 44)).disabled(i <= 0)
+      YDSlider(value: Binding(get: { Double(seek ?? i) }, set: { seek = Int($0) }), range: 0...Double(max(n - 1, 1)), step: 1) {
+        if let s = seek, s != i, s < n { go(s) }
+        seek = nil
+      }
+      Button(tr(b)) { go(i + 1) }.buttonStyle(FilledStyle(kind: .text, height: 44)).disabled(i + 1 >= n)
+    }.padding(.vertical, 4)
   }
 }
 
-struct ChapterList: View {
-  let chapters: [BookChapter]
-  let current: Int
-  let pick: (Int) -> Void
-  @Environment(\.dismiss) private var dismiss
-
-  var body: some View {
-    NavigationStack {
-      ScrollViewReader { p in
-        List(chapters, id: \.index) { c in
-          Button {
-            pick(c.index)
-            dismiss()
-          } label: {
-            Text(c.title).lineLimit(1).foregroundStyle(c.index == current ? Color.accentColor : Color.primary)
-          }.id(c.index)
-        }
-        .listStyle(.plain)
-        .onAppear { p.scrollTo(current, anchor: .center) }
-      }
-      .navigationTitle("目錄").navigationBarTitleDisplayMode(.inline)
-      .toolbar { Button("關閉") { dismiss() } }
-    }
+/// 閱讀頁右上角的加入／移出書架
+@MainActor
+func toggleShelf(_ b: Book) {
+  let app = AppState.shared
+  if !app.books.contains(where: { $0.id == b.id }) {
+    app.removedInReader.remove(b.id)
+    var n = b
+    n.lastReadTime = Date().timeIntervalSince1970 * 1000
+    app.addBook(n)
+    return app.show("已加入書架")
   }
+  func go() {
+    app.removedInReader.insert(b.id)
+    app.removeBook(b)
+    app.show("已移出書架")
+  }
+  b.isLocal ? Dialog.confirm("移出書架？", "會一併刪除匯入的檔案。", ok: "移出", go) : go()
 }

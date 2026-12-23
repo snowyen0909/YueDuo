@@ -120,7 +120,7 @@ struct ReaderScreen: View {
     switch k {
     case "shelf":
       let on = app.books.contains { $0.id == b.id }
-      small(on ? "library_add_check" : "library_add_outlined", on ? "移出書架" : "加入書架", on) { shelf(on) }
+      small(on ? "library_add_check" : "library_add_outlined", on ? "移出書架" : "加入書架", on) { toggleShelf(b) }
     case "bookmark": small(model.mark != nil ? "bookmark" : "bookmark_add_outlined", model.mark != nil ? "移除這頁的書籤" : "加書籤", model.mark != nil) { model.toggleMark() }
     case "download":
       if !local {
@@ -136,23 +136,6 @@ struct ReaderScreen: View {
     Button(action: f) { Icon(i).fg(on ? cs.accent : cs.ink).frame(width: 40, height: 44).contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityLabel(tr(t))
   }
   private func download() { downloadSheet(model.book, model.chapters, from: model.current.chapter) {} }
-  private func shelf(_ on: Bool) {
-    let b = model.book
-    if !on {
-      app.removedInReader.remove(b.id)
-      var n = b
-      n.lastReadTime = Date().timeIntervalSince1970 * 1000
-      app.addBook(n)
-      return app.show("已加入書架")
-    }
-    func go() {
-      app.removedInReader.insert(b.id)
-      app.removeBook(b)
-      app.show("已移出書架")
-    }
-    b.isLocal ? Dialog.confirm("移出書架？", "會一併刪除匯入的檔案。", ok: "移出", go) : go()
-  }
-
   // MARK: 下方
 
   private var bottomBar: some View {
