@@ -47,7 +47,7 @@ struct HighlightSummary: View {
   var body: some View {
     HStack(spacing: 6) {
       Circle().fill(SpeakStyle.color(cs).color).frame(width: 10, height: 10)
-      Text(tr(SpeakStyle.summary)).fs(13).fg(cs.soft)
+      Text(tr(SpeakStyle.summary)).fs(13).fg(cs.soft).lineLimit(1).fixedSize()
       Icon("chevron_right", 18).fg(cs.soft)
     }
   }
@@ -111,7 +111,7 @@ struct ListenPage: View {
       BookCover(book: b, width: w, radius: 14).shadow(color: .black.opacity(0.38), radius: 20, y: 12)
       who.padding(.top, 16)
       Text(aloud.loading ? tr("載入下一章…") : aloud.sentence.trimmed).fs(15).lineSpacing(4).fg(fg.alpha(0.85)).multilineTextAlignment(.center).lineLimit(3)
-        .id("\(aloud.chapter)-\(aloud.index)-\(aloud.loading)").transition(.opacity).frame(maxWidth: .infinity).frame(height: 70).padding(.horizontal, 32).animation(.easeOut(duration: 0.25), value: aloud.index)
+        .frame(maxWidth: .infinity).frame(height: 70).padding(.horizontal, 32)
       Spacer(minLength: 8)
       HStack(spacing: 10) {
         ThinProgress(value: aloud.progress, color: fg, track: fg.alpha(0.18))

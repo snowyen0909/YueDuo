@@ -196,7 +196,7 @@
           await sleep(6)
           return Smoke.report()
         }
-        if mode == "speak" { Prefs.shared.merge(["pageMode": "slide", "ttsRoleMode": true, "ttsVoice": ""]) }
+        if mode.hasPrefix("speak") { Prefs.shared.merge(["pageMode": "slide", "ttsRoleMode": true, "ttsVoice": ""]) }
         if mode.hasPrefix("read-") {
           let p = mode.dropFirst(5).split(separator: "-").map(String.init)
           Prefs.shared.merge(["pageMode": p[0], "readerFollowApp": false, "readerNightMode": p.contains("dark")])
@@ -218,6 +218,17 @@
           await sleep(4)
           Smoke.note("SPEAK \(a.active) 停=\(a.paused) 句 \(a.index)/\(a.lines.count) 錯=\(a.error ?? "無")")
           if !a.active || a.lines.isEmpty { Smoke.note("FAIL 朗讀沒有開始") }
+          if mode != "speak" {
+            if mode.hasSuffix("cast") { Nav.push { RoleCastView() } } else {
+              ListenPage.open(fromReader: true)
+              await sleep(1.5)
+              Smoke.note("SPEAK 頁面句子 \(a.sentence)")
+              if mode.hasSuffix("sheet") { ListenSheet.show(inPage: true) }
+              if mode.hasSuffix("pick") { VoicePicker.show() }
+            }
+            await sleep(9)
+            return Smoke.note("DONE \(mode)")
+          }
           let n = a.index
           for _ in 0..<6 {
             a.smokeNext()
@@ -230,14 +241,6 @@
           Smoke.note("SPEAK 章 \(a.chapter) 句 \(a.index)/\(a.lines.count)")
           if a.chapter != ch + 1 || a.lines.isEmpty { Smoke.note("FAIL 朗讀換章") }
           await sleep(2)
-          ListenPage.open(fromReader: true)
-          await sleep(4)
-          ListenSheet.show(inPage: true)
-          await sleep(4)
-          Nav.close()
-          await sleep(1)
-          Nav.push { RoleCastView() }
-          await sleep(3)
           a.stop()
           await sleep(1)
           Nav.push { VoicesView() }
