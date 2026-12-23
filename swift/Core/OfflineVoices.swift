@@ -204,7 +204,7 @@ final class TarWriter {
     if let m = meta {
       let t = String(decoding: m, as: UTF8.self)
       if metaKind == UInt8(ascii: "L") { long = t.replacingOccurrences(of: "\0", with: "") }
-      if metaKind == UInt8(ascii: "x"), let p = t.components(separatedBy: "\n").compactMap({ $0.range(of: " path=").map { r in String($0[r.upperBound...]) } }).first { long = p }
+      if metaKind == UInt8(ascii: "x"), let p = t.components(separatedBy: "\n").compactMap({ l in l.range(of: " path=").map { String(l[$0.upperBound...]) } }).first { long = p }
       meta = nil
     }
     try file?.close()

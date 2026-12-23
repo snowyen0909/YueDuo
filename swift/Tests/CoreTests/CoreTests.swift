@@ -733,4 +733,33 @@ final class CoreTests: XCTestCase {
     XCTAssertEqual(MangaTrans.colors(px, b("", 0.2, 0.2, 0.5, 0.5)).0, 0xFFFC_FCFC)
     XCTAssertTrue(MangaTrans.defaultPrompt("$target").contains("「$target」"))
   }
+
+  func testOfflineVoiceFiles() throws {
+    // tar：一般檔、長檔名、零長度，分成很小的塊餵
+    func block(_ name: String, _ body: String, _ kind: Character = "0") -> Data {
+      var h = [UInt8](repeating: 0, count: 512)
+      for (i, b) in name.utf8.prefix(100).enumerated() { h[i] = b }
+      for (i, b) in String(format: "%011o", body.utf8.count).utf8.enumerated() { h[124 + i] = b }
+      h[156] = kind.asciiValue!
+      let d = Data(body.utf8)
+      return Data(h) + d + Data(count: (512 - d.count % 512) % 512)
+    }
+    let long = "m/" + String(repeating: "a", count: 120) + ".fst"
+    let tar = block("m/tokens.txt", "abc") + block("m/big.onnx", String(repeating: "x", count: 700)) + block("././@LongLink", long + "\0", "L") + block(long, "z") + block("m/lexicon.txt", "") + block("../evil", "no") + Data(count: 1024)
+    let to = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString), w = TarWriter(to)
+    for a in stride(from: 0, to: tar.count, by: 77) { try w.feed(tar.subdata(in: a..<min(a + 77, tar.count))) }
+    XCTAssertEqual(try Data(contentsOf: to.appendingPathComponent("m/big.onnx")).count, 700)
+    XCTAssertFalse(FileManager.default.fileExists(atPath: to.deletingLastPathComponent().appendingPathComponent("evil").path))
+    let v = try OfflineVoice.detect(to, id: "v")
+    XCTAssertEqual(v.kind, "vits")
+    XCTAssertEqual(v.files["model"], "m/big.onnx")
+    XCTAssertEqual(v.files["lexicon"], "m/lexicon.txt")
+    XCTAssertEqual(v.files["ruleFsts"], long)
+    XCTAssertEqual(WAV.make([0, 1, -1], 24000).count, 50)
+    // 對話框去重、解碼、清理
+    let f: [Float] = [50, 50, 40, 40, 0.9, 1, 0, 52, 50, 40, 40, 0.8, 1, 0, 90, 90, 10, 10, 0.2, 1, 0]
+    XCTAssertEqual(LocalTrans.boxes(f, cols: 7, w: 100, h: 100).count, 1)
+    XCTAssertEqual(LocalTrans.decode([2, 5, 6, 3], ["", "", "", "", "", "天", "##気"]), "天気")
+    XCTAssertEqual(LocalTrans.clean("<think>\n\n</think>\n譯文：「你好」"), "你好")
+  }
 }
