@@ -69,6 +69,9 @@ final class MediaModel: ObservableObject {
       }
     }.store(in: &watch)
     Task { await start(chosen: t.chosen) }
+    #if DEBUG
+      Self.latest = self
+    #endif
   }
 
   private var source: BookSource? { AppState.shared.source(book.origin) }
