@@ -680,6 +680,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIE
     super.viewDidAppear(a)
     model.setAppDark(traitCollection.userInterfaceStyle == .dark)
     volume.visible = true
+    view.setNeedsLayout()
   }
   override func viewWillDisappear(_ a: Bool) {
     super.viewWillDisappear(a)
@@ -693,8 +694,9 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIE
 
   override func viewDidLayoutSubviews() {
     super.viewDidLayoutSubviews()
-    guard view.window != nil else { return }
-    let i = PageView.insets(view.window?.safeAreaInsets ?? view.safeAreaInsets, model.pad), w = view.bounds.width, h = view.bounds.height
+    // 從漫畫頁原地換過來時，第一次排版還沒掛到視窗上
+    guard view.bounds.width > 0 else { return }
+    let i = PageView.insets(view.window?.safeAreaInsets ?? SafeArea.insets, model.pad), w = view.bounds.width, h = view.bounds.height
     let two = model.mode != .scroll && w >= 700 && w > h * 1.05
     let inner = w - i.left - i.right
     model.setSize(CGSize(width: two ? (inner - model.pad * 2) / 2 : inner, height: h - i.top - i.bottom), spread: two ? 2 : 1)

@@ -6,6 +6,8 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
   func application(_ a: UIApplication, didFinishLaunchingWithOptions o: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
     HitchMonitor.shared.start()
     CustomFonts.loadAll()
+    // 第一次用到中文字型要載入一陣子，先在背景暖機，開書才不用等
+    Task.detached(priority: .utility) { _ = Typesetter.layout(title: "閱", blocks: [.text("多「。」")], style: PageStyle(width: 300, height: 400)) { _ in nil } }
     return true
   }
 }

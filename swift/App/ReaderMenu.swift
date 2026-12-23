@@ -85,7 +85,7 @@ struct ReaderScreen: View {
       ForEach(Self.buttons.filter { on.contains($0.key) }, id: \.key) { button($0.key) }
     }
     .padding(.horizontal, 6).frame(height: 60)
-    .background(cs.card.color, in: RoundedRectangle(cornerRadius: 22)).shadow(color: .black.opacity(0.18), radius: 8, y: 3)
+    .background { RoundedRectangle(cornerRadius: 22).fill(cs.card.color).shadow(color: .black.opacity(0.18), radius: 8, y: 3) }
   }
 
   @ViewBuilder private func button(_ k: String) -> some View {
@@ -139,7 +139,7 @@ struct ReaderScreen: View {
       }
     }
     .padding(EdgeInsets(top: 8, leading: 8, bottom: 4, trailing: 8))
-    .background(cs.card.color, in: RoundedRectangle(cornerRadius: 26)).shadow(color: .black.opacity(0.18), radius: 10, y: 4).frame(maxWidth: 620)
+    .background { RoundedRectangle(cornerRadius: 26).fill(cs.card.color).shadow(color: .black.opacity(0.18), radius: 10, y: 4) }.frame(maxWidth: 620)
   }
   private func tool(_ i: String, _ t: String, _ on: Bool = false, _ f: @escaping () -> Void) -> some View {
     Button(action: f) {
@@ -278,12 +278,17 @@ private struct Panel<V: View>: View {
   let title: String
   @ViewBuilder let content: () -> V
   var body: some View {
-    ScrollView {
-      VStack(alignment: .leading, spacing: 8) {
-        Text(tr(title)).fs(16, .bold)
-        content()
-      }.padding(EdgeInsets(top: 0, leading: 20, bottom: 16, trailing: 20)).frame(maxWidth: .infinity, alignment: .leading)
-    }.scrollBounceBehavior(.basedOnSize)
+    // 放得下就依內容高度，放不下才捲
+    ViewThatFits(in: .vertical) {
+      inner
+      ScrollView { inner }
+    }
+  }
+  private var inner: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Text(tr(title)).fs(16, .bold)
+      content()
+    }.padding(EdgeInsets(top: 0, leading: 20, bottom: 16, trailing: 20)).frame(maxWidth: .infinity, alignment: .leading)
   }
 }
 private struct NumRow: View {

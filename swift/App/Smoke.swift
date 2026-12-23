@@ -114,6 +114,7 @@
           app.addBook(l[0])
           target = ReaderTarget(book: l[0])
           await sleep(8)
+          if !Perf.entries.contains(where: { $0.name == "開書到看到字" }) { Smoke.note("FAIL Aidoku 小說沒有顯示") }
           Smoke.report()
           return Smoke.note("DONE \(mode)")
         }
