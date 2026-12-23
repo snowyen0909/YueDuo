@@ -20,7 +20,7 @@ if [ "$1" = engines ]; then
   run engines
   F="$(xcrun simctl get_app_container "$UDID" $ID data)/Documents/smoke.txt"
   for i in $(seq 1 100); do sleep 10; grep -q "DONE engines" "$F" 2>/dev/null && break; done
-  run mangatr; for i in $(seq 1 20); do sleep 5; grep -q "TRANS" "$F" && break; done; shot trans; sleep 7
+  run mangatr; for i in $(seq 1 45); do sleep 5; grep -q "TRANS" "$F" && break; done; shot trans; sleep 7
   cp "$F" shots/smoke.txt
   UDID=$(xcrun simctl list devices available -j | python3 -c "
 import json,sys

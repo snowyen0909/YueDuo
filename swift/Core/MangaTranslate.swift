@@ -205,7 +205,8 @@ enum MangaTrans {
   static func order(_ l: [MangaBox], japanese: Bool) -> [MangaBox] {
     l.sorted {
       let a = Int($0.y * 4), b = Int($1.y * 4)
-      return a != b ? a < b : japanese ? $0.x > $1.x : $0.x < $1.x
+      if a != b { return a < b }
+      return $0.x == $1.x ? $0.y < $1.y : japanese ? $0.x > $1.x : $0.x < $1.x
     }
   }
 

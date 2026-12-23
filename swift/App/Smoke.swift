@@ -240,9 +240,21 @@
           } else {
             await sleep(3)
             NotificationCenter.default.post(name: Smoke.menu, object: 9)
-            await sleep(8)
-            let l = MangaTranslator.shared.peek(b.bookUrl, "http://127.0.0.1:8765/p/0/1.png")
-            Smoke.note("TRANS \(l?.map { "\($0.box.text)→\($0.text)" } ?? []) \(MangaTranslator.shared.error(b.bookUrl, "http://127.0.0.1:8765/p/0/1.png") ?? "")")
+            let u = "http://127.0.0.1:8765/p/0/1.png", t = MangaTranslator.shared
+            func wait(_ n: String) async -> Bool {
+              let a = Date()
+              for _ in 0..<90 where t.peek(b.bookUrl, u) == nil && t.error(b.bookUrl, u) == nil { await sleep(1) }
+              let l = t.peek(b.bookUrl, u) ?? []
+              Smoke.note("OCR \(n) \(Int(Date().timeIntervalSince(a))) 秒 \(l.map { "\($0.box.text)→\($0.text)" }) \(t.error(b.bookUrl, u) ?? "")")
+              return l.count == 2
+            }
+            if await !wait("Vision") {
+              Prefs.shared.set("mangaOcrEngine", "manga_ocr")
+              NotificationCenter.default.post(name: MangaTranslator.changed, object: nil)
+              if await !wait("離線") { Smoke.note("FAIL 漫畫翻譯沒有結果") }
+            }
+            await sleep(1)
+            Smoke.note("TRANS")
           }
           await sleep(5)
           Smoke.report()
