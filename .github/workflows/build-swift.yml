@@ -82,7 +82,8 @@ jobs:
           echo '{"info":{"author":"xcode","version":1}}' > Assets.xcassets/Contents.json
           xcodegen generate
           xcodebuild -project YueduoSwift.xcodeproj -scheme YueduoSwift -configuration Debug -sdk iphonesimulator \
-            -destination 'generic/platform=iOS Simulator' -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO build > /tmp/sim.log 2>&1 \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO \
+            SWIFT_OPTIMIZATION_LEVEL=-O GCC_OPTIMIZATION_LEVEL=s build > /tmp/sim.log 2>&1 \
             || (grep -E "error:|Undefined|fatal" /tmp/sim.log | sort -u | head -60; tail -15 /tmp/sim.log; exit 1)
       - name: Run
         run: swift/Tests/smoke/run.sh
