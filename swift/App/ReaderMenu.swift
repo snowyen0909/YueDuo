@@ -20,6 +20,7 @@ struct ReaderScreen: View {
       if Prefs.shared.bool("eyeCare") { RGB(0x2EFF_9A3C).color.ignoresSafeArea().allowsHitTesting(false) }
       if model.busy { Spinner() }
       if model.auto, !model.menu { autoPill.frame(maxHeight: .infinity, alignment: .bottom).padding(.bottom, 40) }
+      if !model.menu { speech }
       VStack(spacing: 0) {
         topBar.offset(y: model.menu ? 0 : -200)
         Spacer(minLength: 0).allowsHitTesting(false)
@@ -36,16 +37,37 @@ struct ReaderScreen: View {
     .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
       Brightness.restore()
       model.flush()
+      model.left()
     }
-    .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in Brightness.apply() }
+    .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+      Brightness.apply()
+      model.returned()
+    }
     #if DEBUG
       .onReceive(NotificationCenter.default.publisher(for: Smoke.menu)) { n in
         model.menu = (n.object as? Int ?? 0) > 0
         model.panel = n.object as? Int == 2
         if n.object as? Int == 3 { more() }
         if n.object as? Int == 4 { pageSettings() }
+        if n.object as? Int == 5 { model.speak() }
       }
     #endif
+  }
+
+  /// 朗讀中：迷你播放器；自己翻走時右邊多兩顆按鈕
+  private var speech: some View {
+    ZStack(alignment: .bottom) {
+      MiniPlayer(fromReader: true).frame(maxWidth: .infinity, alignment: .leading)
+      if model.speaking, model.detached {
+        HStack(spacing: 8) {
+          pill("回到朗讀處") { model.reattach() }
+          pill("從本頁讀") { model.speak() }
+        }.frame(maxWidth: .infinity, alignment: .trailing).padding(.bottom, 64)
+      }
+    }.padding(.horizontal, 14).padding(.bottom, 30).frame(maxHeight: .infinity, alignment: .bottom)
+  }
+  private func pill(_ t: String, _ f: @escaping () -> Void) -> some View {
+    Button(action: f) { Text(tr(t)).fs(13).fg(cs.bg).padding(.horizontal, 14).padding(.vertical, 8).background(cs.ink.alpha(0.88).color, in: Capsule()) }.buttonStyle(.plain)
   }
 
   private func leave() {
@@ -138,7 +160,12 @@ struct ReaderScreen: View {
       if model.panel { panel } else { chapterRow }
       HStack(spacing: 0) {
         tool("format_list_bulleted", "目錄") { toc() }
-        tool("headphones_outlined", "朗讀") { app.show("朗讀還在移植") }
+        tool(model.speaking ? "graphic_eq" : "headphones_outlined", model.speaking ? "朗讀頁" : "朗讀", model.speaking) {
+          if model.speaking {
+            model.menu = false
+            ListenPage.open(fromReader: true)
+          } else { model.speak() }
+        }
         tool(model.dark ? "light_mode_outlined" : "dark_mode_outlined", model.dark ? "日間" : "夜間") { model.toggleNight() }
         tool("text_fields", "設定", model.panel) { withAnimation(.easeOut(duration: 0.2)) { model.panel.toggle() } }
       }

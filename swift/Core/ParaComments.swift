@@ -127,5 +127,7 @@ enum ParaComments {
     let u = dec(g[2]), c = (g[1] ?? "").trimmed, t = (g[3] ?? "").trimmed
     return (s, u.isEmpty ? nil : ParaComment(count: c.isEmpty ? "評" : c, url: u, title: t.isEmpty ? "段評" : t))
   }
+  /// 換成一樣長的空白，位置不變
+  static func mask(_ s: String) -> String { s.contains("⟦CMT") ? s.replacing(any) { String(repeating: " ", count: ($0[0] ?? "").utf16.count) } : s }
   static func strip(_ s: String) -> String { s.contains("⟦CMT") ? s.removing(any) : s }
 }

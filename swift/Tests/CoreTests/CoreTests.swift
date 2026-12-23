@@ -516,4 +516,138 @@ final class CoreTests: XCTestCase {
     XCTAssertGreaterThan(ink, 50, "有畫出字")
     XCTAssertEqual(dark, 0, "字要是指定的紅色，不能變黑")
   }
+
+  // MARK: 朗讀
+
+  func testEdgeToken() {
+    XCTAssertEqual(EdgeDrm.token(1_700_000_000), "2CD23A2CA0B2595A-F3C846C370E05F9CC83ACC5F995C5F5D87A4D0F14CE8936A0F902E64099E38A2")
+    XCTAssertEqual(EdgeDrm.token(1_700_000_399), "0919602B5750900A-EC9DD394F23CB5635CF62A0E8E24136DCD32B26D10C543B10082E482D7516397")
+    XCTAssertEqual(EdgeDrm.token(1_765_800_000), "B9B5447115B4FD1A-6BB36279F5B3D1B53F84F786AF05C81A86909ABE30E695496BBE88FFAE2E3E83")
+  }
+  func testEdgeText() throws {
+    XCTAssertEqual(try EdgeTTS.fullName("zh-CN-liaoning-XiaobeiNeural"), "Microsoft Server Speech Text to Speech Voice (zh-CN-liaoning, XiaobeiNeural)")
+    XCTAssertThrowsError(try EdgeTTS.fullName("bad_voice"))
+    XCTAssertEqual(EdgeTTS.chunks("中文字", max: 4), ["中", "文", "字"])
+    XCTAssertEqual(EdgeTTS.chunks("ab&cd", max: 5), ["ab", "&amp;", "cd"])
+    XCTAssertEqual(EdgeTTS.chunks("hello world", max: 7), ["hello", "world"])
+    XCTAssertEqual(EdgeTTS.builtin.first { $0.id == "zh-TW-YunJheNeural" }?.gender, .male)
+  }
+
+  func testSentences() {
+    XCTAssertEqual(Sentences.ranges("天色漸暗，街燈亮起來，他翻開書。").map(\.text), ["天色漸暗，", "街燈亮起來，", "他翻開書。"])
+    XCTAssertEqual(Sentences.ranges("嗯，好吧，我們走。\n喔，").map(\.text), ["嗯，好吧，我們走。", "喔，"])
+    let c = "　　第一段第一句。第二句！\n\n　　他說：「好。」然後" + String(repeating: "很長很長很長，", count: 30) + "結束。"
+    let l = Sentences.ranges(c, max: 60)
+    XCTAssertEqual(l[0], Sentence(start: 2, text: "第一段第一句。"))
+    for s in l { XCTAssertEqual(c.ns.substring(with: NSRange(location: s.start, length: s.text.utf16.count)), s.text) }
+    XCTAssertTrue(l.allSatisfy { $0.text.utf16.count <= 60 })
+    XCTAssertEqual(Sentences.parts("他說：「你好。」然後走了！"), ["他說：「你好。」然後走了！"])
+    XCTAssertEqual(Sentences.parts("……"), [])
+    XCTAssertEqual(Pronunciation.apply("長老去重慶", [("長老", "掌老"), ("重慶", "蟲慶")]), "掌老去蟲慶")
+  }
+  /// 朗讀文字的位置要和進度算法一致，高亮才對得上
+  func testSpokenPositions() {
+    let blocks: [Block] = [.text("第一段。"), .image("a.jpg"), .text("第二段「你好。」結束。")]
+    let l = Typesetter.layout(title: "章名", blocks: blocks, style: PageStyle(), extBase: 5, imageData: { _ in nil }), t = Typesetter.spoken(blocks, extBase: 5)
+    for s in Sentences.ranges(t, comma: false) {
+      let a = l.pos(ofExt: s.start), b = l.pos(ofExt: s.end)
+      XCTAssertEqual(l.string(NSRange(location: a, length: b - a)), s.text)
+    }
+  }
+
+  func who(_ t: String, _ q: String) -> String? {
+    let i = t.ns.range(of: q).location
+    return DialogueScript.attributions(t).first { $0.start <= i && i < $0.end }?.speaker
+  }
+  func testSpeakers() {
+    XCTAssertEqual(who("張若塵道：「走吧。」", "走吧"), "張若塵")
+    XCTAssertEqual(who("池瑤冷冷地說：「不必了。」", "不必了"), "池瑤")
+    XCTAssertEqual(who("「你來了。」張若塵笑道。", "你來了"), "張若塵")
+    XCTAssertEqual(who("「好。」池瑤冷冷地說。", "好"), "池瑤")
+    let beat = "「甲，」齊源老道面露無奈，「乙。」"
+    XCTAssertEqual(who(beat, "甲"), "齊源老道")
+    XCTAssertEqual(who(beat, "乙"), "齊源老道")
+    let two = "「甲。」張三道。「乙。」李四道。"
+    XCTAssertEqual(who(two, "甲"), "張三")
+    XCTAssertEqual(who(two, "乙"), "李四")
+    XCTAssertNil(who("他說：「好。」", "好"))
+    XCTAssertNil(who("她小聲道：「嗯。」", "嗯"))
+    XCTAssertNil(who("「有人嗎？」屋裡沒有人回答。", "有人嗎"))
+    XCTAssertNil(who("「走。」齊源老道面露無奈。", "走"))
+    let t = "他抬頭。「你好，」張三說，「再見。」然後走了。"
+    let l = DialogueScript.split(t, [Sentence(start: 0, text: t)])
+    XCTAssertTrue(l.map(\.text).contains("「你好，」") && l.map(\.text).contains("「再見。」"))
+    for s in l { XCTAssertEqual(t.ns.substring(with: NSRange(location: s.start, length: s.text.utf16.count)), s.text) }
+    let g = "張三道：「一。」她笑了。\n「二。」張三說。他點頭。\n小美說：「三。」\n小美轉身，她走了。小美回頭，她笑了。小美說：「四。」\n小美問：「五？」"
+    XCTAssertEqual(DialogueScript.characters(g).first?.name, "小美")
+    XCTAssertEqual(DialogueScript.guessGender(g, "小美"), .female)
+  }
+
+  private let castText = "張若塵冷冷道：「你找死？」\n池瑤輕笑道：「塵哥何必動怒。」\n他嘆道：「走吧。」"
+  private let castJSON = """
+    ```json
+    {"lines":{"q1":["塵哥","angry",3,"冷峻低沉"],"q2":["池瑤","playful",2,"輕笑挑釁"],"q3":["路人甲不存在","sad",1,""]},
+    "characters":[["張若塵","male","young","沉穩清冽"],["池瑤","female","young","清冷威嚴"],["他","male","adult",""]]}
+    ```
+    """
+  func testCastParse() throws {
+    let q = AICast.quotes(castText), w = AICast.windows(castText, q)
+    XCTAssertEqual(q.count, 3)
+    XCTAssertEqual(w.count, 1)
+    for i in 1...3 { XCTAssertTrue(w[0].body.contains("【q\(i)】")) }
+    var c = CastCharacter(name: "張若塵", gender: .male, age: .young)
+    c.aliases = ["塵哥"]
+    let r = try AICast.parse(castJSON, text: castText, known: [c])
+    XCTAssertEqual(r.lines["q1"]?.speaker, "張若塵")
+    XCTAssertEqual(r.lines["q1"]?.delivery?.emotion, .angry)
+    XCTAssertEqual(r.lines["q1"]?.delivery?.intensity, 3)
+    XCTAssertEqual(r.lines["q2"]?.speaker, "池瑤")
+    XCTAssertNil(r.lines["q3"]?.speaker ?? nil)
+    XCTAssertFalse(r.characters.contains { $0.name == "他" })
+  }
+  /// 整章分析、快取、自動配音：自訂克隆聲音優先
+  func testCastService() async throws {
+    let old = Prefs.shared.all
+    defer { for k in ["ttsVoice", "ttsRoleMode", "ttsAiDialogue", "ttsAiProviderId", "ttsAiBaseUrl", "ttsAiModel", "openaiTtsClonedProfiles"] { Prefs.shared.set(k, old[k]) } }
+    Prefs.shared.merge(["ttsVoice": "openai:alloy", "ttsRoleMode": true, "ttsAiDialogue": true, "ttsAutoCast": true, "ttsAiProviderId": "_custom", "ttsAiBaseUrl": "https://llm.example/v1", "ttsAiModel": "m"])
+    CloudTTS.saveCloned([ClonedVoiceProfile(json: ["id": "hero", "gender": "male", "age": "young"]), ClonedVoiceProfile(json: ["id": "heroine", "gender": "female", "age": "young"])])
+    let body = JSON.string(["choices": [["message": ["content": castJSON]]]])
+    Stub.handler = { r in (r.url?.path == "/v1/chat/completions" ? 200 : 404, [:], Data(body.utf8)) }
+    let d = try await AICast.analyze("book1", chapter: 0, castText)
+    XCTAssertEqual(d.lines.count, 3)
+    XCTAssertEqual(AICast.cached("book1", castText)?.lines.count, 3)
+    XCTAssertEqual(RoleCast.load("book1")["池瑤"], "openai:heroine")
+    let q = AICast.quotes(castText)[1]
+    let g = RoleCast.resolve("book1", castText, Sentence(start: q.start, text: castText.ns.substring(with: NSRange(location: q.start, length: q.end - q.start))))
+    XCTAssertEqual(g.voice, "openai:heroine")
+    XCTAssertEqual(g.delivery?.emotion, .playful)
+  }
+
+  func testCloudVoices() async throws {
+    let s = AzureTTS.ssml("你<好", "zh-CN-YunxiNeural|Boy", speed: 1.2, pitch: 1, delivery: Delivery(emotion: .angry, intensity: 3), supported: ["angry"])
+    XCTAssertTrue(s.contains("role='Boy'") && s.contains("style='angry'") && s.contains("styledegree='1.5'") && s.contains("rate='+20%'") && s.contains("你&lt;好"))
+    XCTAssertTrue(AzureTTS.ssml("好", "zh-TW-HsiaoChenNeural", speed: 1, pitch: 1, delivery: Delivery(emotion: .shout), supported: []).contains("volume='+25%'"))
+    let l = HttpTTS.parse("[{\"id\":7,\"name\":\"甲\",\"url\":\"https://t.com/say,{\\\"method\\\":\\\"POST\\\",\\\"body\\\":\\\"text={{speakText}}&spd={{speakSpeed}}\\\"}\"}]")
+    XCTAssertEqual(l.first?.id, "7")
+    let seen = Locked("")
+    Stub.handler = { r in
+      var b = r.httpBody ?? Data()
+      if let i = r.httpBodyStream {
+        i.open()
+        var buf = [UInt8](repeating: 0, count: 4096)
+        while i.hasBytesAvailable {
+          let n = i.read(&buf, maxLength: 4096)
+          if n <= 0 { break }
+          b.append(contentsOf: buf[..<n])
+        }
+      }
+      seen.with { $0 = String(decoding: b, as: UTF8.self) }
+      return (200, ["Content-Type": "audio/mpeg"], Data("ID3".utf8) + Data(count: 50))
+    }
+    let (d, e) = try await HttpTTS.synthesize(l[0], "你好", 1.5)
+    XCTAssertEqual(e, "mp3")
+    XCTAssertEqual(d.count, 53)
+    XCTAssertTrue(seen.with { $0 }.contains("spd=15"))
+    XCTAssertTrue(seen.with { $0 }.contains(URLText.encodeComponent("你好")) || seen.with { $0 }.contains("你好"))
+  }
 }

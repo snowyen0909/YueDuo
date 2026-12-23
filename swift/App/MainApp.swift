@@ -88,6 +88,7 @@ struct HomeView: View {
     let v = Tabs.visible, tab = v.contains(app.tab) ? app.tab : 0
     ZStack(alignment: .bottom) {
       ForEach(opened.union([tab]).sorted(), id: \.self) { TabPage(id: $0) }
+      if !select.active { MiniPlayer().frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 16).padding(.bottom, 84) }
       if tab == 0, select.active { ShelfActionBar() } else {
         PillBottom { safe in NavPill(items: v, safe: safe) { i in
           select.end()

@@ -169,10 +169,11 @@ struct AnalyzedURL: Sendable {
   var webView = false
   var webJs: String?
 
-  init(_ rule: String, baseUrl: String = "", key: String = "", page: Int = 1, source: BookSource? = nil, script: ScriptWorker) {
+  init(_ rule: String, baseUrl: String = "", key: String = "", page: Int = 1, source: BookSource? = nil, script: ScriptWorker, vars: [String: Any] = [:]) {
     var s = rule.trimmed
+    let head = vars.map { "var \($0.key)=\(JSON.string($0.value));" }.joined()
     func js(_ code: String, _ result: Any?) -> Any? {
-      script.context(source).eval(code, result: result, baseUrl: baseUrl, key: key, page: page)
+      script.context(source).eval(head + code, result: result, baseUrl: baseUrl, key: key, page: page)
     }
     if let pieces = RulePiece.split(s) {
       var cur: Any? = ""

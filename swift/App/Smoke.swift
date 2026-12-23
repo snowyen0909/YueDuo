@@ -196,6 +196,7 @@
           await sleep(6)
           return Smoke.report()
         }
+        if mode == "speak" { Prefs.shared.merge(["pageMode": "slide", "ttsRoleMode": true, "ttsVoice": ""]) }
         if mode.hasPrefix("read-") {
           let p = mode.dropFirst(5).split(separator: "-").map(String.init)
           Prefs.shared.merge(["pageMode": p[0], "readerFollowApp": false, "readerNightMode": p.contains("dark")])
@@ -211,6 +212,40 @@
         app.addBook(b)
         target = ReaderTarget(book: b)
         await sleep(4)
+        if mode == "speak" {
+          let a = ReadAloud.shared
+          NotificationCenter.default.post(name: Smoke.menu, object: 5)
+          await sleep(4)
+          Smoke.note("SPEAK \(a.active) 停=\(a.paused) 句 \(a.index)/\(a.lines.count) 錯=\(a.error ?? "無")")
+          if !a.active || a.lines.isEmpty { Smoke.note("FAIL 朗讀沒有開始") }
+          let n = a.index
+          for _ in 0..<6 {
+            a.smokeNext()
+            await sleep(0.2)
+          }
+          if a.index < n + 6 { Smoke.note("FAIL 朗讀沒有往下 \(a.index)") }
+          let ch = a.chapter
+          a.jump(ch + 1)
+          await sleep(3)
+          Smoke.note("SPEAK 章 \(a.chapter) 句 \(a.index)/\(a.lines.count)")
+          if a.chapter != ch + 1 || a.lines.isEmpty { Smoke.note("FAIL 朗讀換章") }
+          await sleep(2)
+          ListenPage.open(fromReader: true)
+          await sleep(4)
+          ListenSheet.show(inPage: true)
+          await sleep(4)
+          Nav.close()
+          await sleep(1)
+          Nav.push { RoleCastView() }
+          await sleep(3)
+          a.stop()
+          await sleep(1)
+          Nav.push { VoicesView() }
+          await sleep(3)
+          do { Smoke.note("EDGE \(try await EdgeTTS.synthesize("測試一下聲音。", "zh-TW-HsiaoChenNeural").count) 位元組") } catch { Smoke.note("EDGE 沒成功：\(error.localizedDescription)") }
+          Smoke.report()
+          return Smoke.note("DONE speak")
+        }
         if mode.hasPrefix("read-") {
           for i in 0..<4 {
             NotificationCenter.default.post(name: Smoke.turn, object: true)

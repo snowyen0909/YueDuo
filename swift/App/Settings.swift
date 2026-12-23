@@ -20,6 +20,7 @@ struct SettingsView: View {
           row("contrast", "外觀與配色", ["light": "日間", "dark": "夜間"][Prefs.shared.string("themeMode")] ?? "跟隨系統") { Nav.push { AppearanceView() } }
           row("font_download_outlined", "字體設定", CustomFonts.all.first { $0.family == Prefs.shared.string("readerFont") }?.name ?? "系統字體") { Nav.push { FontView() } }
           row("translate_outlined", "介面語言", AppLocale.label) { language() }
+          row("headphones_outlined", "朗讀聲音", Voice.name(Voice.current)) { Nav.push { VoicesView() } }
           row("notes", "淨化規則", "\(ReplaceRules.all.filter(\.enabled).count) 條") { Nav.push { ReplaceRulesView() } }
           row("format_list_numbered", "TXT 目錄規則", "") { Nav.push { TxtTocRulesView() } }
           row("space_dashboard_outlined", "調整導覽列", "") { Nav.push { NavTabsView() } }

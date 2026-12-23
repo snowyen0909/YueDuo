@@ -169,6 +169,18 @@ enum Typesetter {
   }
 
   /// 可以在背景執行緒呼叫。[raw]：本機檔的原文，自帶縮排與空行
+  /// 朗讀用的正文：每個字的位置和進度算法（ext）相同，看不到的東西用空白佔位
+  static func spoken(_ blocks: [Block], extBase: Int = 0, raw: Bool = false) -> String {
+    var s = String(repeating: " ", count: extBase)
+    for b in blocks {
+      switch b {
+      case .text(let t): s += (raw ? "" : "\u{3000}\u{3000}") + ParaComments.mask(t) + "\n"
+      case .image(let n): if raw { s += String(repeating: " ", count: n.utf16.count + 12) + "\n" }
+      }
+    }
+    return s
+  }
+
   static func layout(title: String, blocks: [Block], style s: PageStyle, extBase: Int = 0, raw: Bool = false, imageData: (String) -> Data?) -> ChapterLayout {
     let t0 = Date()
     let str = NSMutableAttributedString()

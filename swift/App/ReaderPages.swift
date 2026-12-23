@@ -19,9 +19,27 @@ class TextCanvas: UIView {
 
   func paint(_ ctx: CGContext) {
     guard let m = model else { return }
-    let fg = m.theme.fg
+    let fg = m.theme.fg, kind = SpeakStyle.kind
+    let hot = chapter == m.current.chapter && kind != "off" ? m.spoken.map(rects) ?? [] : []
+    let accent = SpeakStyle.color(CS(.current, dark: m.dark))
+    if kind == "box", !hot.isEmpty {
+      ctx.setFillColor(accent.alpha(0.28).cg)
+      ctx.fill(hot)
+    }
     for (p, o) in parts {
-      p.draw(ctx, origin: o, color: fg.cg) { m.image($0) }
+      if kind == "text", !hot.isEmpty {
+        // 正在唸的字換個顏色：其餘部分照畫，這幾塊另外用重點色畫
+        ctx.saveGState()
+        ctx.addRect(bounds)
+        for r in hot { ctx.addRect(r) }
+        ctx.clip(using: .evenOdd)
+        p.draw(ctx, origin: o, color: fg.cg) { m.image($0) }
+        ctx.restoreGState()
+        ctx.saveGState()
+        ctx.clip(to: hot)
+        p.draw(ctx, origin: o, color: accent.cg) { _ in nil }
+        ctx.restoreGState()
+      } else { p.draw(ctx, origin: o, color: fg.cg) { m.image($0) } }
       for (r, a) in p.items {
         let q = r.offsetBy(dx: o.x, dy: o.y)
         switch a.kind {
@@ -568,6 +586,16 @@ final class ScrollPager: UIViewController, ReaderPager, UIScrollViewDelegate {
     fill()
     if model.menu, s.isDragging { model.menu = false }
   }
+  func scrollViewWillBeginDragging(_ s: UIScrollView) { model.detach() }
+  /// 朗讀到畫面外時捲過去
+  func follow(_ p: Int) {
+    guard let l = shown, chapter == model.current.chapter, !scroll.isDragging else { return }
+    let k = l.page(at: p)
+    guard tops.indices.contains(k) else { return }
+    let y = tops[k] + (l.pages[k].rects(NSRange(location: p, length: 1)).first?.minY ?? 0), h = scroll.bounds.height, o = scroll.contentOffset.y
+    if y >= o + h * 0.08, y <= o + h * 0.75 { return }
+    scroll.setContentOffset(CGPoint(x: 0, y: min(max(y - h * 0.15, 0), limit)), animated: true)
+  }
   func scrollViewDidEndDecelerating(_ s: UIScrollView) { save() }
   func scrollViewDidEndScrollingAnimation(_ s: UIScrollView) { save() }
   func scrollViewDidEndDragging(_ s: UIScrollView, willDecelerate d: Bool) {
@@ -669,6 +697,8 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIE
       self?.volume.sync()
     }
     model.onMark = { [weak self] in self?.mark() }
+    model.onSpeak = { [weak self] in for c in self?.pager.canvases ?? [] { c.setNeedsDisplay() } }
+    model.onFollow = { [weak self] in (self?.pager as? ScrollPager)?.follow($0) }
     #if DEBUG
       NotificationCenter.default.addObserver(forName: Smoke.turn, object: nil, queue: .main) { [weak self] n in
         let f = n.object as? Bool ?? true
@@ -912,6 +942,7 @@ final class ReaderController: UIViewController, UIGestureRecognizerDelegate, UIE
         UIPasteboard.general.string = s
         Overlay.toast(tr("已複製"))
       },
+      item("從這裡讀") { [weak self] r, _ in self?.model.speak(from: r.location) },
       item("淨化") { [weak self] r, s in
         guard let self, let l = self.layout else { return }
         let b = self.model.book

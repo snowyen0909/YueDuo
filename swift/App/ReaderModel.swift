@@ -82,6 +82,16 @@ final class ReaderModel: ObservableObject {
   @Published private(set) var style = PageStyle()
   /// 目前這頁的書籤
   @Published private(set) var mark: Bookmark?
+  /// 正在唸這本書
+  @Published private(set) var speaking = false
+  /// 朗讀中自己翻走了：不再自動跟頁
+  @Published private(set) var detached = false
+  /// 正在唸的那句在排版字串裡的範圍
+  private(set) var spoken: NSRange?
+  private var spokenAt: Range<Int>?
+  private var spokenChapter = -1
+  private var ear: AnyCancellable?
+  private var leftAt: Date?
 
   private(set) var source: BookSource?
   private(set) var layouts: [Int: ChapterLayout] = [:]
@@ -121,6 +131,10 @@ final class ReaderModel: ObservableObject {
   /// 捲動模式要捲多少
   var onScroll: ((CGFloat) -> Bool)?
   var onMark: (() -> Void)?
+  /// 朗讀換句，要重畫高亮
+  var onSpeak: (() -> Void)?
+  /// 捲動模式：把這個位置捲到看得到的地方
+  var onFollow: ((Int) -> Void)?
 
   init(_ t: ReaderTarget) {
     book = t.book
@@ -129,6 +143,13 @@ final class ReaderModel: ObservableObject {
     moved = t.chosen
     current = PageRef(chapter: t.book.durChapterIndex, page: 0)
     pendingPos = t.book.durChapterPos
+    let aloud = ReadAloud.shared
+    aloud.readers += 1
+    if aloud.isBook(t.book), !t.chosen {
+      moved = true
+      current.chapter = aloud.chapter
+      pendingPos = aloud.highlight?.lowerBound ?? 0
+    }
     appDark = Overlay.window?.traitCollection.userInterfaceStyle == .dark
     let d = ReaderTheme.isDark(app: appDark)
     dark = d
@@ -138,12 +159,15 @@ final class ReaderModel: ObservableObject {
     style = look(style)
     UIApplication.shared.isIdleTimerDisabled = true
     watch = AppState.shared.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] in self?.sync() }
+    ear = aloud.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] in self?.hear() }
+    hear()
     Task { await start() }
   }
 
   private func start() async {
     let b = book
     ReadingStats.shared.start(b)
+    if speaking { ReadingStats.shared.setPlaying(!ReadAloud.shared.paused) }
     var list = await Task.detached(priority: .userInitiated) { ChapterStore.loadToc(b) }.value
     if list == nil, !b.isLocal {
       do {
@@ -269,7 +293,7 @@ final class ReaderModel: ObservableObject {
           let find: @Sendable (String) -> Data? = { epub?.data($0) ?? pics[$0] ?? ($0.hasPrefix("localfile:") ? try? Data(contentsOf: dir.appendingPathComponent($0.dropPrefix(10))) : nil) }
           let l = await Task.detached(priority: preload ? .utility : .userInitiated) {
             let title = ReplaceRules.title(b, list[i].title)
-            let (body, skipped) = Self.withoutTitle(ReplaceRules.content(b, blocks, raw: raw), title, raw)
+            let (body, skipped) = ChapterText.withoutTitle(ReplaceRules.content(b, blocks, raw: raw), title, raw)
             let text = cv.isEmpty ? body : body.map { x in if case .text(let t) = x { return .text(ChineseConvert.shared.convert(t, cv)) } else { return x } }
             return Typesetter.layout(title: ChineseConvert.shared.convert(title, cv), blocks: text, style: s, extBase: skipped, raw: raw, imageData: find)
           }.value
@@ -306,12 +330,6 @@ final class ReaderModel: ObservableObject {
       loading.remove(i)
       ready(i)
     }
-  }
-
-  /// 正文第一段就是章節標題時不重複顯示
-  nonisolated private static func withoutTitle(_ b: [Block], _ t: String, _ raw: Bool) -> ([Block], Int) {
-    if case .text(let f)? = b.first, !t.isEmpty, f.removing("\\s") == t.removing("\\s") { return (Array(b.dropFirst()), f.utf16.count + (raw ? 1 : 3)) }
-    return (b, 0)
   }
 
   /// 網路小說的插圖：一起下載，抓不到的就略過
@@ -356,6 +374,7 @@ final class ReaderModel: ObservableObject {
       }
       failure = nil
     }
+    if i == current.chapter { locate() }
     onReady?(i)
     if i == current.chapter, layouts[i] != nil {
       around()
@@ -429,6 +448,7 @@ final class ReaderModel: ObservableObject {
   func commit(_ r: PageRef, scroll: Int? = nil) {
     let changed = r.chapter != current.chapter
     moved = true
+    if speaking, r != current, mode != .scroll { detached = true }
     if changed, original {
       original = false
       layouts[current.chapter] = nil
@@ -513,7 +533,15 @@ final class ReaderModel: ObservableObject {
     stopAuto()
     preloadTask?.cancel()
     watch = nil
-    ReadingStats.shared.stop()
+    ear = nil
+    let aloud = ReadAloud.shared
+    aloud.readers -= 1
+    if aloud.active, let b = aloud.book {
+      // 離開後繼續唸：閱讀統計改由朗讀接手
+      ReadingStats.shared.start(b)
+      ReadingStats.shared.setPlaying(!aloud.paused)
+      if aloud.isBook(book) { moved = false }
+    } else { ReadingStats.shared.stop() }
     saveTask?.cancel()
     if moved { AppState.shared.saveProgress(book) }
     UIApplication.shared.isIdleTimerDisabled = false
@@ -629,10 +657,87 @@ final class ReaderModel: ObservableObject {
     remark()
   }
 
+  // MARK: 朗讀
+
+  /// 從目前這頁、或指定的字開始唸
+  func speak(from p: Int? = nil) {
+    guard let l = layouts[current.chapter] else { return }
+    stopAuto()
+    menu = false
+    detached = false
+    let a = ReadAloud.shared, e = l.ext(of: p ?? at ?? 0)
+    if speaking, a.chapter == current.chapter, !a.loading { a.restart(at: e) } else { a.start(book, source, chapters, current.chapter, from: e) }
+  }
+  func detach() { if speaking, !detached { detached = true } }
+  /// 回到朗讀處
+  func reattach() {
+    detached = false
+    spokenAt = nil
+    hear()
+  }
+
+  func left() { leftAt = Date() }
+  /// 在背景時朗讀停住了就讓使用者能把紀錄傳出來
+  func returned() {
+    let a = ReadAloud.shared
+    guard let l = leftAt else { return }
+    leftAt = nil
+    if !speaking || a.paused || -l.timeIntervalSinceNow < 25 || -a.progressAt.timeIntervalSinceNow < 40 { return }
+    Dialog.show("朗讀在背景停住了", actions: [Dialog.Action(title: "關閉"), Dialog.Action(title: "複製紀錄", filled: true) {
+      UIPasteboard.general.string = Log.all.joined(separator: "\n")
+      Overlay.toast(tr("已複製朗讀紀錄"))
+    }]) { Text(tr("剛才切到背景後朗讀沒有繼續。按「複製紀錄」後貼給開發者，就能找出原因。")).fs(14).lineSpacing(5) }
+  }
+
+  /// 朗讀狀態變了：跟著換章、翻頁、重畫高亮
+  private func hear() {
+    let a = ReadAloud.shared, on = a.isBook(book)
+    if on != speaking {
+      speaking = on
+      detached = false
+    }
+    guard on else {
+      if spoken != nil || spokenAt != nil {
+        spoken = nil
+        spokenAt = nil
+        onSpeak?()
+      }
+      return
+    }
+    if a.loading { return }
+    let h = a.highlight
+    if h == spokenAt, a.chapter == spokenChapter { return }
+    spokenAt = h
+    spokenChapter = a.chapter
+    if a.chapter != current.chapter, !detached, chapters.indices.contains(a.chapter) { open(a.chapter, ext: h?.lowerBound ?? 0, count: false) }
+    locate()
+    onSpeak?()
+    if !detached, a.chapter == current.chapter, let s = spoken { follow(s.location) }
+  }
+  private func locate() {
+    guard speaking, spokenChapter == current.chapter, let h = spokenAt, let l = layouts[current.chapter] else { return spoken = nil }
+    let s = l.pos(ofExt: h.lowerBound), e = l.pos(ofExt: h.upperBound)
+    spoken = e > s ? NSRange(location: s, length: e - s) : nil
+  }
+  private func follow(_ p: Int) {
+    guard let l = layouts[current.chapter] else { return }
+    if mode == .scroll {
+      onFollow?(p)
+      return
+    }
+    let k = screen(l.page(at: p))
+    if k == current.page { return }
+    current = PageRef(chapter: current.chapter, page: k)
+    onJump?(current)
+    save()
+    remark()
+  }
+
   // MARK: 自動閱讀
 
   func toggleAuto() { auto ? stopAuto() : startAuto() }
   func startAuto() {
+    if speaking { return AppState.shared.show("朗讀中不能自動閱讀") }
     autoTimer?.invalidate()
     auto = true
     menu = false
