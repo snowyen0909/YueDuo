@@ -101,35 +101,47 @@ struct HomeView: View {
 /// 浮在底部的膠囊導覽列
 private struct NavPill: View {
   @Environment(\.cs) private var cs
-  let items: [Int], tab: Int
+  let items: [Int]
+  let tab: Int
   let tap: (Int) -> Void
 
   var body: some View {
     let l = Prefs.shared.string("navLabels"), mode = l.isEmpty ? "all" : l
     HStack(spacing: 0) {
-      ForEach(items, id: \.self) { i in
-        Button { withAnimation(.easeOut(duration: 0.22)) { tap(i) } } label: { mode == "all" ? AnyView(full(i)) : AnyView(compact(i, mode == "selected")) }.buttonStyle(.plain).accessibilityLabel(tr(Tabs.items[i].name))
+      ForEach(items.map { Item(id: $0, on: $0 == tab, mode: mode) }) { i in
+        Button { tap(i.id) } label: { NavItem(item: i) }.buttonStyle(.plain).accessibilityLabel(tr(Tabs.items[i.id].name)).accessibilityAddTraits(i.on ? .isSelected : [])
       }
     }
     .padding(mode == "all" ? 6 : 8).frame(height: 64).frame(maxWidth: 520)
-    .background(cs.navBg.color, in: Capsule()).shadow(color: .black.opacity(0.18), radius: 12, y: 8)
+    .background { Capsule().fill(cs.navBg.color).shadow(color: .black.opacity(0.18), radius: 12, y: 8) }
     .padding(.horizontal, mode == "all" ? 20 : 16).padding(.bottom, SafeArea.bottom > 0 ? 0 : 10)
   }
-  private func full(_ i: Int) -> some View {
-    let on = i == tab, c = on ? cs.navFg : cs.navFg.alpha(0.6)
-    return VStack(spacing: 2) {
-      Icon(on ? Tabs.items[i].on : Tabs.items[i].icon, 22)
-      Text(tr(Tabs.items[i].name)).fs(11, on ? .bold : .medium).lineLimit(1)
-    }.fg(c).frame(maxWidth: .infinity, maxHeight: .infinity).background(cs.navFg.alpha(on ? 0.14 : 0).color, in: Capsule()).contentShape(Rectangle())
+  struct Item: Identifiable, Equatable {
+    let id: Int
+    let on: Bool
+    let mode: String
   }
-  /// 淺色導覽列選中的是淡主色底，深色反白
-  private func compact(_ i: Int, _ text: Bool) -> some View {
-    let on = i == tab, light = cs.navBg.luminance > 0.5
-    let bg = light ? RGB.lerp(cs.navBg, cs.accent, 0.12) : cs.navFg, fg = light ? cs.accent : cs.navBg, idle = light ? cs.soft : cs.navFg.alpha(0.7)
-    return HStack(spacing: 6) {
-      Icon(on ? Tabs.items[i].on : Tabs.items[i].icon, 22)
-      if on, text { Text(tr(Tabs.items[i].name)).fs(14, .bold).lineLimit(1).fixedSize() }
-    }.fg(on ? fg : idle).frame(maxWidth: .infinity, maxHeight: .infinity).background((on ? bg : bg.alpha(0)).color, in: Capsule()).contentShape(Rectangle())
+}
+
+private struct NavItem: View {
+  @Environment(\.cs) private var cs
+  let item: NavPill.Item
+  var body: some View {
+    let t = Tabs.items[item.id], on = item.on
+    if item.mode == "all" {
+      VStack(spacing: 2) {
+        Icon(on ? t.on : t.icon, 22)
+        Text(tr(t.name)).fs(11, on ? .bold : .medium).lineLimit(1)
+      }.fg(on ? cs.navFg : cs.navFg.alpha(0.6)).frame(maxWidth: .infinity, maxHeight: .infinity).background(Capsule().fill(cs.navFg.alpha(on ? 0.14 : 0).color)).contentShape(Rectangle())
+    } else {
+      // 淺色導覽列選中的是淡主色底，深色反白
+      let light = cs.navBg.luminance > 0.5
+      let bg = light ? RGB.lerp(cs.navBg, cs.accent, 0.12) : cs.navFg, fg = light ? cs.accent : cs.navBg, idle = light ? cs.soft : cs.navFg.alpha(0.7)
+      HStack(spacing: 6) {
+        Icon(on ? t.on : t.icon, 22)
+        if on, item.mode == "selected" { Text(tr(t.name)).fs(14, .bold).lineLimit(1).fixedSize() }
+      }.fg(on ? fg : idle).frame(maxWidth: .infinity, maxHeight: .infinity).background(Capsule().fill((on ? bg : bg.alpha(0)).color)).contentShape(Rectangle())
+    }
   }
 }
 
