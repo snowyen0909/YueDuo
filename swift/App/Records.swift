@@ -156,7 +156,8 @@ func downloadSheet(_ b: Book, _ chapters: [BookChapter], from: Int, changed: @es
 @MainActor
 private func customRange(_ total: Int, _ cur: Int, _ f: @escaping (Int, Int?) -> Void) {
   final class Box: ObservableObject {
-    @Published var a = "", n = ""
+    @Published var a = ""
+    @Published var n = ""
     var from: Int { Int(a) ?? 0 }
     var count: Int { Int(n) ?? 0 }
   }

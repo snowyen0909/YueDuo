@@ -246,15 +246,15 @@ struct DetailView: View {
     Task {
       let (l, miss) = await BookExport.collect(b, c)
       if l.isEmpty { return app.show("還沒有快取的章節，先快取再匯出") }
-      func go() {
-        Task {
+      let go: @MainActor () -> Void = {
+        Task { @MainActor in
           do {
             let d = try await Task.detached { ext == "epub" ? try BookExport.epub(b, l) : BookExport.txt(b, l) }.value
             Files.save(BookExport.fileName(b, ext), d) { app.show("已匯出") }
           } catch { app.show(error.localizedDescription) }
         }
       }
-      if miss > 0 { Dialog.confirm("匯出", "有 \(miss) 章還沒快取，只匯出已快取的 \(l.count) 章？", ok: "匯出", go) } else { go() }
+      if miss > 0 { Dialog.confirm("匯出", "有 \(miss) 章還沒快取，只匯出已快取的 \(l.count) 章？", ok: "匯出") { go() } } else { go() }
     }
   }
 }

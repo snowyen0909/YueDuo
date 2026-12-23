@@ -4,7 +4,8 @@ import SwiftUI
 struct SearchView: View {
   @Environment(\.cs) private var cs
   @EnvironmentObject var app: AppState
-  var initial = "", only: String?
+  var initial = ""
+  var only: String? = nil
 
   struct Group: Identifiable {
     let id: String

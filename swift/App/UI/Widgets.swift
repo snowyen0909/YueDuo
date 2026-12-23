@@ -30,7 +30,8 @@ struct Spinner: View {
 struct ThinProgress: View {
   @Environment(\.cs) private var cs
   let value: Double
-  var color: RGB?, track: RGB?
+  var color: RGB? = nil
+  var track: RGB? = nil
   var height: CGFloat = 3
   var body: some View {
     GeometryReader { g in
@@ -158,11 +159,14 @@ struct GroupCard<V: View>: View {
 struct ListRow<T: View>: View {
   @Environment(\.cs) private var cs
   @Environment(\.isEnabled) private var enabled
-  var icon: String?, iconColor: RGB?
-  var title: String, titleColor: RGB?
-  var subtitle: String?, lines = 2
+  var icon: String? = nil
+  var iconColor: RGB? = nil
+  var title: String
+  var titleColor: RGB? = nil
+  var subtitle: String? = nil
+  var lines = 2
   @ViewBuilder var trailing: () -> T
-  var tap: (() -> Void)?
+  var tap: (() -> Void)? = nil
 
   var body: some View {
     let row = HStack(spacing: 16) {
@@ -184,8 +188,9 @@ extension ListRow where T == EmptyView {
 }
 
 struct SwitchRow: View {
-  var icon: String?
-  var title: String, subtitle: String?
+  var icon: String? = nil
+  var title: String
+  var subtitle: String? = nil
   @Binding var on: Bool
   var body: some View { ListRow(icon: icon, title: title, subtitle: subtitle, trailing: { YDSwitch(on: $on) }) }
 }
@@ -385,7 +390,8 @@ struct RoundButton: View {
 struct Page<A: View, V: View>: View {
   @Environment(\.cs) private var cs
   let title: String
-  var back = true, big = false, background: RGB?
+  var back = true, big = false
+  var background: RGB? = nil
   @ViewBuilder var actions: () -> A
   @ViewBuilder var content: () -> V
   var body: some View {

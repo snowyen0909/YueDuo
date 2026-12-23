@@ -263,7 +263,10 @@ struct ColorPicker: View {
   @Environment(\.cs) private var cs
   let title: String
   let done: (RGB) -> Void
-  @State private var h: Double, s: Double, v: Double, hex: String
+  @State private var h: Double
+  @State private var s: Double
+  @State private var v: Double
+  @State private var hex: String
 
   private static let swatches: [UInt32] = [
     0xF7F8FA, 0xFFFFFF, 0xF3EEE5, 0xFFF6F7, 0xF4F6F2, 0xEEF3FA, 0xFDF6E3, 0xE8E4DA, 0x15181E, 0x2B2B2B, 0x3C3A36, 0x1F2A44, 0x0E1014, 0x1C1A17, 0x26302B, 0x4A4458,
