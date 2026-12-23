@@ -87,7 +87,9 @@ private struct DropMark: UIViewRepresentable {
 
 /// 掛在捲動區上的長按手勢，不影響捲動
 private struct LongPressDrag: UIViewRepresentable {
-  final class Finder: UIView {
+  final class Finder: UIView, UIGestureRecognizerDelegate {
+    // SwiftUI 的按鈕手勢會搶走長按，要允許同時辨識
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith o: UIGestureRecognizer) -> Bool { true }
     private var added = false
     override func didMoveToWindow() {
       super.didMoveToWindow()
@@ -99,13 +101,21 @@ private struct LongPressDrag: UIViewRepresentable {
         added = true
         let g = UILongPressGestureRecognizer(target: self, action: #selector(press))
         g.minimumPressDuration = 0.4
+        g.delegate = self
+        g.cancelsTouchesInView = true
         s.addGestureRecognizer(g)
       }
     }
     @objc private func press(_ g: UILongPressGestureRecognizer) {
       let p = g.location(in: nil)
       switch g.state {
-      case .began: ShelfDrag.shared.began(p)
+      case .began:
+        // 開始拖曳就停住捲動
+        if let pan = (g.view as? UIScrollView)?.panGestureRecognizer, pan.isEnabled {
+          pan.isEnabled = false
+          pan.isEnabled = true
+        }
+        ShelfDrag.shared.began(p)
       case .changed: ShelfDrag.shared.moved(p)
       default: ShelfDrag.shared.ended(p)
       }

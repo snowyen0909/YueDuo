@@ -4,6 +4,14 @@ import XCTest
 final class TapTests: XCTestCase {
   private let app = XCUIApplication()
   override func setUp() { continueAfterFailure = false }
+  /// 失敗時看得到當下的畫面與元件
+  override func tearDown() {
+    if (testRun?.failureCount ?? 0) > 0 {
+      snap("fail")
+      try? app.debugDescription.write(toFile: "/tmp/ui-\(self.name.filter(\.isLetter)).txt", atomically: true, encoding: .utf8)
+    }
+  }
+  private func snap(_ t: String) { try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "/tmp/ui-\(self.name.filter(\.isLetter))-\(t).png")) }
 
   private func open(_ mode: String) {
     app.launchEnvironment["YD_SMOKE"] = mode
@@ -30,7 +38,7 @@ final class TapTests: XCTestCase {
   /// 導覽列切換、閱讀選單、設定面板都按得到
   func testReaderMenu() {
     open("shelf")
-    let book = button("測試小說")
+    let book = button("讀到一半的書")
     XCTAssertTrue(book.waitForExistence(timeout: 30))
     sleep(4)
     app.buttons["書源"].tap()

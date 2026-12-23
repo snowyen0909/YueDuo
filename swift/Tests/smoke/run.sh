@@ -40,7 +40,7 @@ run look; sleep 8; shot O-look
 xcrun simctl terminate "$UDID" $ID 2>/dev/null
 xcodebuild test-without-building -project YueduoSwift.xcodeproj -scheme YueduoSwift -destination "id=$UDID" -derivedDataPath build-sim -resultBundlePath shots/ui.xcresult > shots/ui.log 2>&1 || echo "FAIL 點按測試" > shots/uifail.txt
 grep -E "Test Case.*(passed|failed)|error:" shots/ui.log | sort -u | head -40
-rm -rf shots/ui.xcresult
+rm -rf shots/ui.xcresult; cp /tmp/ui-* shots/ 2>/dev/null
 xcrun simctl ui "$UDID" appearance dark; run shelf; sleep 11; shot P-dark
 DATA=$(xcrun simctl get_app_container "$UDID" $ID data)
 cp "$DATA/Documents/smoke.txt" shots/ ; cat shots/uifail.txt >> shots/smoke.txt 2>/dev/null; cat shots/smoke.txt
