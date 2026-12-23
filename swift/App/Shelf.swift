@@ -34,6 +34,7 @@ final class ShelfDrag: ObservableObject {
   @Published var over: String?
   /// 剛拖完，手指放開不算點擊
   var justEnded = false
+  var busy: Bool { book != nil || justEnded }
   private var from = CGPoint.zero
 
   final class Marker: UIView {}
@@ -67,7 +68,7 @@ final class ShelfDrag: ObservableObject {
     book = nil
     over = nil
     justEnded = true
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { self.justEnded = false }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { self.justEnded = false }
     if let t = target {
       if t.hasPrefix("folder|") { AppState.shared.move([b.id], to: t.dropPrefix(7)) } else { Dialog.prompt("資料夾名稱", "新資料夾") { AppState.shared.move([b.id, t], to: $0) } }
     } else if hypot(p.x - from.x, p.y - from.y) < 24 { ShelfSelect.shared.start(b) }
@@ -344,7 +345,11 @@ struct BookGrid: View {
 
   private func bookTap<V: View>(_ b: Book, @ViewBuilder _ v: () -> V) -> some View {
     let on = select.has(b)
-    return Button { if select.active { select.toggle(b) } else { openBook(b) } } label: {
+    return Button {
+      // 長按放手那一下不算點擊，不然剛選的又被取消
+      if drag.busy { return }
+      if select.active { select.toggle(b) } else { openBook(b) }
+    } label: {
       v().opacity(select.active && !on ? 0.75 : drag.book?.id == b.id ? 0.25 : 1).contentShape(Rectangle())
     }.buttonStyle(.plain).background(DropMark(id: b.id)).scaleEffect(drag.over == b.id ? 1.06 : 1).animation(.easeOut(duration: 0.15), value: drag.over)
       .overlay(alignment: .topTrailing) { if select.active { SelectMark(on: on).padding(6).allowsHitTesting(false) } }
@@ -352,7 +357,8 @@ struct BookGrid: View {
   private func folderTap<V: View>(_ f: String, @ViewBuilder _ v: () -> V) -> some View {
     let l = app.books.filter { $0.group == f }
     return Button {
-      if select.active { select.toggleAll(l) } else if !drag.justEnded { Nav.push { FolderView(name: f) } }
+      if drag.busy { return }
+      if select.active { select.toggleAll(l) } else { Nav.push { FolderView(name: f) } }
     } label: { v().contentShape(Rectangle()) }.buttonStyle(.plain).background(DropMark(id: "folder|" + f))
       .overlay(alignment: .topTrailing) { if select.active { SelectMark(on: select.hasAll(l)).padding(6).allowsHitTesting(false) } }
   }

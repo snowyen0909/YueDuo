@@ -166,6 +166,7 @@ struct DetailView: View {
     error = nil
     let b = current, s = app.source(b.origin)
     if cache, chapters == nil, inShelf || b.isLocal { chapters = await Task.detached { ChapterStore.loadToc(b) }.value }
+    warm(b, s)
     await recount()
     if b.isLocal {
       if chapters == nil { error = "本機書籍的檔案不見了，請重新匯入" }
@@ -174,7 +175,7 @@ struct DetailView: View {
     if !cache { chapters = nil }
     do {
       let t0 = Date()
-      let (n, c) = try await BookLoader.update(b, s, on: .reader)
+      let (n, c) = try await BookLoader.update(b, s, on: .detail)
       Perf.add("載入詳情與目錄", t0)
       if c.isEmpty { throw AppError("目錄是空的") }
       var k = n
@@ -182,6 +183,7 @@ struct DetailView: View {
       k.lastChapter = c.last?.title ?? ""
       book = k
       chapters = ChapterPatches.toc(k, c)
+      warm(current, s)
       await Task.detached { ChapterStore.saveToc(k, c) }.value
       if let old = app.books.first(where: { $0.id == k.id }) {
         k.durChapterIndex = old.durChapterIndex
@@ -195,6 +197,14 @@ struct DetailView: View {
       if chapters == nil { chapters = await Task.detached { ChapterStore.loadToc(b) }.value }
       self.error = error.localizedDescription
     }
+  }
+
+  /// 先把要讀的那章抓好，點開始閱讀就能直接看到字
+  private func warm(_ b: Book, _ s: BookSource?) {
+    if b.type != 0 || b.isLocal { return }
+    guard let l = chapters, !l.isEmpty else { return prepareSource(s) }
+    let i = min(max(b.durChapterIndex, 0), l.count - 1)
+    Task.detached(priority: .utility) { _ = try? await ChapterStore.shared.content(b, s, l, i, on: .reader) }
   }
 
   private func open(_ i: Int, resume: Bool = false) {

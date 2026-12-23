@@ -36,9 +36,14 @@ run me; sleep 9; shot L-me
 run select; sleep 9; shot M-select
 run stats; sleep 8; shot N-stats
 run look; sleep 8; shot O-look
+# 真的去按畫面
+xcrun simctl terminate "$UDID" $ID 2>/dev/null
+xcodebuild test-without-building -project YueduoSwift.xcodeproj -scheme YueduoSwift -destination "id=$UDID" -derivedDataPath build-sim -resultBundlePath shots/ui.xcresult > shots/ui.log 2>&1 || echo "FAIL 點按測試" > shots/uifail.txt
+grep -E "Test Case.*(passed|failed)|error:" shots/ui.log | sort -u | head -40
+rm -rf shots/ui.xcresult
 xcrun simctl ui "$UDID" appearance dark; run shelf; sleep 11; shot P-dark
 DATA=$(xcrun simctl get_app_container "$UDID" $ID data)
-cp "$DATA/Documents/smoke.txt" shots/ ; cat shots/smoke.txt
+cp "$DATA/Documents/smoke.txt" shots/ ; cat shots/uifail.txt >> shots/smoke.txt 2>/dev/null; cat shots/smoke.txt
 ls -la ~/Library/Logs/DiagnosticReports/ 2>/dev/null | grep -i yueduo && cp ~/Library/Logs/DiagnosticReports/Yueduo* shots/
 kill $SERVER
 ! grep FAIL shots/smoke.txt && [ $(grep -c DONE shots/smoke.txt) -ge 22 ]

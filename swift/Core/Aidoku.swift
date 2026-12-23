@@ -531,7 +531,25 @@ enum Aidoku {
 
 /// 書本更新：Legado 與 Aidoku 共用的入口
 enum BookLoader {
+  private static let running = Locked<[String: Task<(Book, [BookChapter]), Error>]>([:])
+
+  /// 同一本正在抓就等同一份結果（詳情頁還在載入就點開始閱讀）
   static func update(_ b: Book, _ s: BookSource?, on w: ScriptWorker) async throws -> (Book, [BookChapter]) {
+    let k = b.id
+    let t = running.with { r -> Task<(Book, [BookChapter]), Error> in
+      if let t = r[k] { return t }
+      let q = AidokuRuntime.quiet
+      let t = Task.detached(priority: .userInitiated) {
+        defer { running.with { $0[k] = nil } }
+        return try await AidokuRuntime.$quiet.withValue(q) { try await fetch(b, s, on: w) }
+      }
+      r[k] = t
+      return t
+    }
+    return try await t.value
+  }
+
+  private static func fetch(_ b: Book, _ s: BookSource?, on w: ScriptWorker) async throws -> (Book, [BookChapter]) {
     if Aidoku.isAidoku(b.origin) { return try await Aidoku.toc(b) }
     guard let s else { throw AppError("找不到這本書的書源") }
     let web = WebBook(s, on: w)

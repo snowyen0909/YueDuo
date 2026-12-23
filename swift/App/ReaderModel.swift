@@ -264,15 +264,37 @@ final class ReaderModel: ObservableObject {
       do {
         let blocks = try await ChapterStore.shared.content(b, src, list, i, on: preload ? .preload : .reader, original: orig)
         let epub = LocalBook.isEPUB(b) ? try await ChapterStore.shared.epub(b) : nil
-        let pics = epub == nil && !b.isLocal ? await Self.download(blocks, b) : [:]
         let dir = ChapterStore.bookDir(b)
-        let find: @Sendable (String) -> Data? = { epub?.data($0) ?? pics[$0] ?? ($0.hasPrefix("localfile:") ? try? Data(contentsOf: dir.appendingPathComponent($0.dropPrefix(10))) : nil) }
-        let l = await Task.detached(priority: preload ? .utility : .userInitiated) {
-          let title = ReplaceRules.title(b, list[i].title)
-          let (body, skipped) = Self.withoutTitle(ReplaceRules.content(b, blocks, raw: raw), title, raw)
-          let text = cv.isEmpty ? body : body.map { x in if case .text(let t) = x { return .text(ChineseConvert.shared.convert(t, cv)) } else { return x } }
-          return Typesetter.layout(title: ChineseConvert.shared.convert(title, cv), blocks: text, style: s, extBase: skipped, raw: raw, imageData: find)
-        }.value
+        func layout(_ pics: [String: Data]) async -> (ChapterLayout, @Sendable (String) -> Data?) {
+          let find: @Sendable (String) -> Data? = { epub?.data($0) ?? pics[$0] ?? ($0.hasPrefix("localfile:") ? try? Data(contentsOf: dir.appendingPathComponent($0.dropPrefix(10))) : nil) }
+          let l = await Task.detached(priority: preload ? .utility : .userInitiated) {
+            let title = ReplaceRules.title(b, list[i].title)
+            let (body, skipped) = Self.withoutTitle(ReplaceRules.content(b, blocks, raw: raw), title, raw)
+            let text = cv.isEmpty ? body : body.map { x in if case .text(let t) = x { return .text(ChineseConvert.shared.convert(t, cv)) } else { return x } }
+            return Typesetter.layout(title: ChineseConvert.shared.convert(title, cv), blocks: text, style: s, extBase: skipped, raw: raw, imageData: find)
+          }.value
+          return (l, find)
+        }
+        var pics: [String: Data] = [:]
+        if !b.isLocal, blocks.contains(where: { if case .image = $0 { return true } else { return false } }) {
+          let done = Locked(false)
+          let t = Task { () -> [String: Data] in
+            defer { done.with { $0 = true } }
+            return await Self.download(blocks, b)
+          }
+          // 圖要等一下的話先讓字出來，圖到了再補進去
+          for _ in 0..<12 where !done.with({ $0 }) { try? await Task.sleep(nanoseconds: 20_000_000) }
+          if !done.with({ $0 }), !preload {
+            let l = await layout([:]).0
+            guard g == generation else { return }
+            layouts[i] = l
+            ready(i)
+          }
+          pics = await t.value
+          guard g == generation else { return }
+          if i == current.chapter, layouts[i] != nil { pendingPos = pos }
+        }
+        let (l, find) = await layout(pics)
         guard g == generation else { return }
         layouts[i] = l
         await decodeImages(l, find)

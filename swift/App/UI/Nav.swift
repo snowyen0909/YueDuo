@@ -144,19 +144,28 @@ enum Dialog {
         VStack(alignment: .leading, spacing: 16) {
           if let title { Text(tr(title)).fs(22, .heavy) }
           ScrollView { content().frame(maxWidth: .infinity, alignment: .leading) }.scrollBounceBehavior(.basedOnSize).fixedSize(horizontal: false, vertical: true)
-          HStack(spacing: 8) {
-            Spacer()
-            ForEach(actions.indices, id: \.self) { i in
-              let a = actions[i]
-              Button { Nav.close(then: a.run) } label: { Text(tr(a.title)) }
-                .buttonStyle(FilledStyle(kind: a.filled ? (a.danger ? .danger : .primary) : .text, height: 40)).disabled(!a.enabled())
-            }
-          }.id(tick)
+          Buttons(actions: actions, tick: tick)
         }
         .padding(24)
         .background(cs.card.color, in: RoundedRectangle(cornerRadius: 24))
         .frame(maxWidth: 420, maxHeight: 640).padding(.horizontal, 32)
         .onReceive(Timer.publish(every: 0.25, on: .main, in: .common).autoconnect()) { _ in tick += 1 }
+      }
+    }
+  }
+
+  /// 只更新可不可按，不重建按鈕：重建的瞬間按下去會沒反應
+  private struct Buttons: View {
+    let actions: [Action]
+    let tick: Int
+    var body: some View {
+      HStack(spacing: 8) {
+        Spacer()
+        ForEach(actions.indices, id: \.self) { i in
+          let a = actions[i]
+          Button { Nav.close(then: a.run) } label: { Text(tr(a.title)) }
+            .buttonStyle(FilledStyle(kind: a.filled ? (a.danger ? .danger : .primary) : .text, height: 40)).disabled(!a.enabled())
+        }
       }
     }
   }

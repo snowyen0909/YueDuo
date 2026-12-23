@@ -10,6 +10,8 @@ final class ScriptWorker: @unchecked Sendable {
   static let reader = ScriptWorker("reader")
   static let preload = ScriptWorker("preload")
   static let explore = ScriptWorker("explore")
+  /// 詳情與目錄：章節多時解析很久，不能擋到閱讀器抓正文
+  static let detail = ScriptWorker("detail")
   static let search = (0..<4).map { ScriptWorker("search\($0)") }
 
   private var jobs: [() -> Void] = []

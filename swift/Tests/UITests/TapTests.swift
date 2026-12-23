@@ -1,0 +1,49 @@
+import XCTest
+
+/// 真的用手指按：腳本切頁面驗不到點擊、長按、對話框
+final class TapTests: XCTestCase {
+  private let app = XCUIApplication()
+  override func setUp() { continueAfterFailure = false }
+
+  private func open(_ mode: String) {
+    app.launchEnvironment["YD_SMOKE"] = mode
+    app.launch()
+  }
+  private func button(_ t: String) -> XCUIElement { app.buttons.matching(NSPredicate(format: "label CONTAINS %@", t)).firstMatch }
+
+  /// 長按 → 多選 → 移出書架 → 確認，書真的不見
+  func testRemoveFromShelf() {
+    open("shelf")
+    let book = button("沒看過的書")
+    XCTAssertTrue(book.waitForExistence(timeout: 30))
+    sleep(4)
+    book.press(forDuration: 0.9)
+    XCTAssertTrue(app.staticTexts["已選擇 1 本書"].waitForExistence(timeout: 5), "長按後要選到這一本")
+    app.buttons["移出書架"].tap()
+    let ok = app.buttons["移出"]
+    XCTAssertTrue(ok.waitForExistence(timeout: 5))
+    ok.tap()
+    XCTAssertTrue(book.waitForNonExistence(timeout: 5), "書要從書架消失")
+    XCTAssertTrue(app.buttons["搜尋"].exists, "要回到一般書架")
+  }
+
+  /// 導覽列切換、閱讀選單、設定面板都按得到
+  func testReaderMenu() {
+    open("shelf")
+    let book = button("測試小說")
+    XCTAssertTrue(book.waitForExistence(timeout: 30))
+    sleep(4)
+    app.buttons["書源"].tap()
+    XCTAssertTrue(app.buttons["匯入書源"].waitForExistence(timeout: 5) || button("匯入書源").exists)
+    app.buttons["書架"].tap()
+    book.tap()
+    sleep(4)
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
+    let set = app.buttons["設定"]
+    XCTAssertTrue(set.waitForExistence(timeout: 5))
+    set.tap()
+    XCTAssertTrue(app.buttons["翻頁設定"].waitForExistence(timeout: 5))
+    app.buttons["目錄"].tap()
+    XCTAssertTrue(button("目錄（").waitForExistence(timeout: 5))
+  }
+}

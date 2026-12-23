@@ -66,6 +66,7 @@ final class AppState: ObservableObject {
       if n > 0 { await MainActor.run { AppState.shared.aidoku = Aidoku.installed } }
       Pictures.trim()
     }
+    if let b = books.first, b.type == 0 { prepareSource(source(b.origin)) }
   }
 
   private static var sourcesURL: URL { Paths.root.appendingPathComponent("sources.json") }
@@ -409,6 +410,12 @@ final class AppState: ObservableObject {
       return nil
     }
   }
+}
+
+/// 先建好書源的 JS 環境（jsLib 大的要一陣子）
+func prepareSource(_ s: BookSource?) {
+  guard let s else { return }
+  Task.detached(priority: .utility) { try? await ScriptWorker.reader.run { _ = $0.context(s) } }
 }
 
 /// 書源腳本隨時可能跳提示或網頁（包括閱讀頁開著時），一律疊在最上層
