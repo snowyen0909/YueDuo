@@ -16,6 +16,20 @@
     }
   }
 
+  /// 存好的網頁，代替真的網站
+  final class FakeSite: URLProtocol {
+    static var pages: [String: [String: Any]] = [:]
+    override class func canInit(with r: URLRequest) -> Bool { r.url?.host?.contains("suduguu") == true }
+    override class func canonicalRequest(for r: URLRequest) -> URLRequest { r }
+    override func startLoading() {
+      let p = Self.pages[request.url!.absoluteString]
+      client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: p == nil ? 404 : 200, httpVersion: nil, headerFields: ["Content-Type": "text/html; charset=utf-8"])!, cacheStoragePolicy: .notAllowed)
+      client?.urlProtocol(self, didLoad: Data((p?["body"] as? String ?? "").utf8))
+      client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+  }
+
   struct SmokeView: View {
     let mode: String
     @EnvironmentObject var app: AppState
@@ -30,7 +44,7 @@
           ShelfView()
         } else if mode == "sources" {
           SourcesView()
-        } else if mode == "aidoku" {
+        } else if mode == "aidoku" || mode == "aidokuhome" {
           ExploreView()
         } else if mode == "aidokuset", let s = app.aidoku.first {
           NavigationStack { AidokuSettingsView(source: s) }
@@ -73,6 +87,21 @@
             Smoke.note("EXPORT \(try Backup.read(d).json["bookmarks"] != nil)")
           }
           await sleep(3)
+          Smoke.report()
+          return Smoke.note("DONE \(mode)")
+        }
+        if mode == "aidokuhome" {
+          let site = JSON.parse(String(decoding: try await HTTP.data("http://127.0.0.1:8765/site.json").0, as: UTF8.self)) as? [String: [String: Any]] ?? [:]
+          FakeSite.pages = site
+          HTTP.session = HTTP.make(protocols: [FakeSite.self])
+          let s = try Aidoku.install(try Data(contentsOf: try await file("sudu.aix")))
+          UserDefaults.standard.set(s.origin, forKey: "exploreSource")
+          app.aidoku = Aidoku.installed
+          await sleep(8)
+          let (l, _) = try await Aidoku.search(s, "斩神")
+          app.addBook(l[0])
+          target = ReaderTarget(book: l[0])
+          await sleep(8)
           Smoke.report()
           return Smoke.note("DONE \(mode)")
         }

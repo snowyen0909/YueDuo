@@ -128,6 +128,17 @@ final class MangaModel: ObservableObject {
     book.totalChapters = list.count
     current.chapter = min(max(current.chapter, 0), list.count - 1)
     load(current.chapter)
+    // 其他裝置讀得比較後面就跳過去；已經開始翻就不打擾
+    guard AppState.syncOn, AppState.shared.books.contains(where: { $0.id == b.id }), let dav = WebDAV.saved,
+      let n = try? await dav.pull(book), !moved, list.indices.contains(n.durChapterIndex)
+    else { return }
+    let r = PageRef(chapter: n.durChapterIndex, page: n.durChapterPos)
+    if r == current { return }
+    book = n
+    current = r
+    load(r.chapter)
+    onJump?(r)
+    AppState.shared.show("已跳到其他裝置的進度")
   }
 
   func load(_ i: Int) {
@@ -374,6 +385,7 @@ final class MangaPageController: UIViewController, UIScrollViewDelegate {
   var ref: PageRef
   private let scroll = UIScrollView()
   private let host = PictureHost()
+  private var size = CGSize.zero
 
   init(_ m: MangaModel, _ r: PageRef) {
     model = m
@@ -418,7 +430,8 @@ final class MangaPageController: UIViewController, UIScrollViewDelegate {
 
   override func viewDidLayoutSubviews() {
     super.viewDidLayoutSubviews()
-    if host.bounds.size != view.bounds.size, scroll.zoomScale == 1 {
+    if size != view.bounds.size, scroll.zoomScale == 1 {
+      size = view.bounds.size
       host.frame = view.bounds
       scroll.contentSize = view.bounds.size
       fit()
@@ -426,7 +439,11 @@ final class MangaPageController: UIViewController, UIScrollViewDelegate {
   }
 
   private func fit() {
-    guard let p = host.image.picture else { return }
+    guard let p = host.image.picture, scroll.zoomScale == 1 else { return }
+    // 條漫塞進一頁會小到看不見：撐滿寬度，在頁內上下捲
+    let tall = p.aspect > max(3, view.bounds.height / max(view.bounds.width, 1) * 1.4)
+    host.frame = tall ? CGRect(x: 0, y: 0, width: view.bounds.width, height: view.bounds.width * p.aspect) : view.bounds
+    scroll.contentSize = host.bounds.size
     let b = host.bounds
     let k = min(b.width / CGFloat(p.width), b.height / CGFloat(p.height))
     let s = CGSize(width: CGFloat(p.width) * k, height: CGFloat(p.height) * k)

@@ -24,13 +24,14 @@ run list; sleep 9; shot 8-list
 run backup; sleep 9; shot 9-backup
 run epub; sleep 12; shot A-epub
 run manga; sleep 7; shot B-manga-a; sleep 3; shot C-manga-b; sleep 14
-run mangartl; sleep 7; shot D-manga-rtl; sleep 1.6; shot E-manga-rtl2; sleep 14
+run mangartl; sleep 6.3; shot D-manga-rtl; sleep 2.6; shot E-manga-rtl2; sleep 14
 run aidoku; sleep 9; shot F-aidoku
 run aidokuset; sleep 9; shot G-aidoku-settings
 run sources; sleep 9; shot H-sources
 run aidokuread; sleep 14; shot I-aidoku-read
+run aidokuhome; sleep 9; shot J-aidoku-home; sleep 9; shot K-aidoku-novel; sleep 5
 DATA=$(xcrun simctl get_app_container "$UDID" $ID data)
 cp "$DATA/Documents/smoke.txt" shots/ ; cat shots/smoke.txt
 ls -la ~/Library/Logs/DiagnosticReports/ 2>/dev/null | grep -i yueduo && cp ~/Library/Logs/DiagnosticReports/Yueduo* shots/
 kill $SERVER
-! grep FAIL shots/smoke.txt && [ $(grep -c DONE shots/smoke.txt) -ge 11 ]
+! grep FAIL shots/smoke.txt && [ $(grep -c DONE shots/smoke.txt) -ge 12 ]

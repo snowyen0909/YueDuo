@@ -1,5 +1,5 @@
 """CI 用的假書源網站（內容全是自動產生的測試文字），每個回應故意慢 0.3 秒。"""
-import io, json, struct, time, zipfile, zlib
+import gzip, io, json, os, struct, time, zipfile, zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
@@ -69,7 +69,8 @@ MANGA = [{
     'ruleSearch': {'bookList': '$[*]', 'name': '$.name', 'bookUrl': '$.u'}, 'ruleBookInfo': {},
     'ruleToc': {'chapterList': '$[*]', 'chapterName': '$.t', 'chapterUrl': '$.u'}, 'ruleContent': {'content': 'class.p@html'},
 }]
-AIX = open(__import__('os').path.join(__import__('os').path.dirname(__file__), '../../../test/fixtures/aidoku/zh.baozimanhua-v7.aix'), 'rb').read()
+FIX = os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../../test/fixtures/aidoku/')
+FILE = lambda n: open(FIX + n, 'rb').read()
 BAO = {
     '/search': ''.join('<div class="comics-card"><a class="comics-card__poster" href="/comic/m%d"><amp-img src="%s/p/0/%d.png"></amp-img></a>'
                        '<a class="comics-card__info" href="/comic/m%d"><div class="comics-card__title"><h3>漫畫 %d 號</h3></div></a></div>' % (i, H, i, i, i) for i in range(1, 6)),
@@ -87,7 +88,8 @@ class S(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         q = parse_qs(u.query)
         if u.path != '/source.json': time.sleep(0.3)
-        raw = {'/backup.zip': BACKUP, '/插圖測試.epub': EPUB, '/bao.aix': AIX}.get(unquote(u.path))
+        raw = {'/backup.zip': BACKUP, '/插圖測試.epub': EPUB, '/bao.aix': FILE('zh.baozimanhua-v7.aix'), '/sudu.aix': FILE('zh.suduguu-v1.aix'),
+               '/site.json': gzip.decompress(FILE('suduguu_site.json.gz'))}.get(unquote(u.path))
         html = BAO.get('/comic' if u.path.startswith('/comic/') else u.path)
         if u.path.startswith('/p/'):
             _, _, c, i = u.path.split('/')

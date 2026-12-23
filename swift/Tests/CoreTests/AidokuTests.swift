@@ -112,6 +112,7 @@ final class AidokuTests: XCTestCase {
     XCTAssertEqual(set.get("l") as? [String], ["甲"])
     XCTAssertEqual(set.get("x") as? Data, Data([1, 2]))
     Aidoku.uninstall(s)
+    Aidoku.repos = []
   }
 
   static func gunzip(_ d: Data) throws -> Data {
