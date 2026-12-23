@@ -4,6 +4,8 @@
   /// 只在除錯版存在：CI 用模擬器自動跑一遍流程並截圖（YD_SMOKE=explore|reader|menu）
   enum Smoke {
     static let turn = Notification.Name("smoke.turn")
+    /// 0 收起、1 選單、2 設定面板、3 更多設定、4 翻頁設定
+    static let menu = Notification.Name("smoke.menu")
     static var mode: String? { ProcessInfo.processInfo.environment["YD_SMOKE"] }
     static func note(_ s: String) {
       let u = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("smoke.txt")
@@ -164,6 +166,10 @@
           await sleep(6)
           return Smoke.report()
         }
+        if mode.hasPrefix("read-") {
+          let p = mode.dropFirst(5).split(separator: "-").map(String.init)
+          Prefs.shared.merge(["pageMode": p[0], "readerFollowApp": false, "readerNightMode": p.contains("dark")])
+        }
         let l = try await WebBook(s, on: .reader).search("測試")
         Smoke.note("SEARCH \(l.count) \(l.first?.name ?? "")")
         guard let b = l.first else { return Smoke.report() }
@@ -175,6 +181,19 @@
         app.addBook(b)
         target = ReaderTarget(book: b)
         await sleep(4)
+        if mode.hasPrefix("read-") {
+          for i in 0..<4 {
+            NotificationCenter.default.post(name: Smoke.turn, object: true)
+            await sleep(0.8)
+            Smoke.note("TURN \(mode) \(i) 章 \(app.books[0].durChapterIndex) 位置 \(app.books[0].durChapterPos)")
+          }
+          if app.books[0].durChapterIndex == 0, app.books[0].durChapterPos == 0 { Smoke.note("FAIL \(mode) 沒有翻動") }
+          let n = mode.contains("cover") ? 3 : mode.contains("none") ? 4 : mode.contains("scroll") ? 1 : 2
+          NotificationCenter.default.post(name: Smoke.menu, object: n)
+          await sleep(6)
+          Smoke.report()
+          return Smoke.note("DONE \(mode)")
+        }
         for i in 0..<14 {
           NotificationCenter.default.post(name: Smoke.turn, object: i < 10)
           await sleep(1.1)

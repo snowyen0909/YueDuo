@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import UIKit
 
@@ -16,48 +17,97 @@ struct PageRef: Equatable {
   var page: Int
 }
 
+/// 閱讀配色；編號與正式版相同：0…3 日間、4…7 夜間、100／101 自訂
 struct ReaderTheme: Identifiable, Equatable {
-  let id: String
+  let id: Int
   let name: String
-  let bg: UIColor, fg: UIColor
-  var dark: Bool { id == "night" }
+  let bg: RGB, fg: RGB
 
-  static let all = [
-    ReaderTheme(id: "paper", name: "米白", bg: UIColor(red: 0.98, green: 0.96, blue: 0.91, alpha: 1), fg: UIColor(red: 0.2, green: 0.17, blue: 0.13, alpha: 1)),
-    ReaderTheme(id: "white", name: "白", bg: .white, fg: UIColor(white: 0.13, alpha: 1)),
-    ReaderTheme(id: "green", name: "淺綠", bg: UIColor(red: 0.87, green: 0.93, blue: 0.86, alpha: 1), fg: UIColor(red: 0.13, green: 0.2, blue: 0.14, alpha: 1)),
-    ReaderTheme(id: "night", name: "夜間", bg: UIColor(white: 0.07, alpha: 1), fg: UIColor(white: 0.68, alpha: 1)),
+  static let day = [0, 1, 2, 3], night = [5, 4, 6, 7]
+  static let customDay = 100, customNight = 101
+  private static let list: [(String, UInt32, UInt32)] = [
+    ("宣紙", 0xFFF2_EBDD, 0xFF2E_2620), ("素白", 0xFFFA_F8F4, 0xFF26_231F), ("竹青", 0xFFDD_E6D5, 0xFF22_3024), ("月白", 0xFFE1_E8EE, 0xFF1E_2A35),
+    ("檀褐", 0xFF3A_322A, 0xFFD9_CDBA), ("夜墨", 0xFF11_1110, 0xFF8F_8A82), ("墨綠", 0xFF16_211B, 0xFFB5_C7BA), ("深藍", 0xFF13_1B26, 0xFFB8_C7DB),
   ]
+  static func of(_ i: Int) -> ReaderTheme {
+    let p = Prefs.shared
+    if i == customDay { return ReaderTheme(id: i, name: "日間自訂", bg: RGB(any: p.value("readerCustomBg")) ?? RGB(0xFFF2_EBDD), fg: RGB(any: p.value("readerCustomFg")) ?? RGB(0xFF2E_2620)) }
+    if i == customNight { return ReaderTheme(id: i, name: "夜間自訂", bg: RGB(any: p.value("readerNightCustomBg")) ?? RGB(0xFF15_171A), fg: RGB(any: p.value("readerNightCustomFg")) ?? RGB(0xFFD0_CEC8)) }
+    let t = list[min(max(i, 0), list.count - 1)]
+    return ReaderTheme(id: i, name: t.0, bg: RGB(t.1), fg: RGB(t.2))
+  }
+
+  private static func saved(_ k: String) -> Int? { (Prefs.shared.value(k) as? NSNumber)?.intValue }
+  /// 日間、夜間各記各的
+  static var dayId: Int {
+    func ok(_ i: Int) -> Bool { day.contains(i) || i == customDay }
+    if let d = saved("readerDayTheme"), ok(d) { return d }
+    let old = saved("lastDayTheme") ?? Prefs.shared.int("readerTheme")
+    return ok(old) ? old : day[0]
+  }
+  static var nightId: Int {
+    if let n = saved("readerNightTheme"), night.contains(n) || n == customNight { return n }
+    let old = Prefs.shared.int("readerTheme")
+    return night.contains(old) ? old : night[0]
+  }
+  static func isDark(app: Bool) -> Bool {
+    let p = Prefs.shared
+    if p.bool("readerFollowApp") { return app }
+    if let v = p.value("readerNightMode") as? Bool { return v }
+    let i = p.int("readerTheme")
+    return i == customNight || night.contains(i) || of(i).bg.luminance < 0.2
+  }
+  static func pick(_ i: Int, night: Bool) {
+    if night { Prefs.shared.set("readerNightTheme", i) } else { Prefs.shared.merge(["readerDayTheme": i, "readerTheme": i, "lastDayTheme": i]) }
+  }
 }
 
 @MainActor
 final class ReaderModel: ObservableObject {
-  enum Turn: String, CaseIterable, Identifiable {
-    case curl = "仿真", slide = "滑動", none = "無動畫"
-    var id: String { rawValue }
-  }
+  enum Mode: String { case slide, cover, curl, scroll, none }
 
   @Published private(set) var book: Book
   @Published private(set) var chapters: [BookChapter] = []
   @Published private(set) var current: PageRef
   @Published private(set) var fatal: String?
-  @Published var menu = false
-  @Published var theme: ReaderTheme { didSet { UserDefaults.standard.set(theme.id, forKey: "r.theme"); onStyle?(false) } }
-  @Published var turn: Turn { didSet { UserDefaults.standard.set(turn.rawValue, forKey: "r.turn"); onStyle?(true) } }
-  @Published private(set) var style: PageStyle
+  /// 目前這章載入失敗的原因
+  @Published private(set) var failure: String?
+  @Published private(set) var busy = false
+  @Published var menu = false { didSet { if !menu, panel { panel = false } } }
+  @Published var panel = false
+  @Published private(set) var auto = false
+  @Published private(set) var theme: ReaderTheme
+  @Published private(set) var dark: Bool
+  @Published private(set) var mode: Mode
+  @Published private(set) var style = PageStyle()
+  /// 目前這頁的書籤
+  @Published private(set) var mark: Bookmark?
 
-  let source: BookSource?
+  private(set) var source: BookSource?
   private(set) var layouts: [Int: ChapterLayout] = [:]
   private(set) var errors: [Int: String] = [:]
   private var loading: Set<Int> = []
   private var generation = 0
   private var opened: Date?
   private var waitingSince: Date?
-  /// 等這章排好後要回到的位置（Flutter 版算法）
+  /// 等這章排好後要回到的位置（正式版算法）
   private var pendingPos: Int?
   private var saveTask: Task<Void, Never>?
+  private var preloadTask: Task<Void, Never>?
+  private var autoTimer: Timer?
+  private var watch: AnyCancellable?
   private var moved = false
+  private var closed = false
+  /// 原文自己帶縮排的（本機 TXT）：照原樣，只有打開段首縮排才補
+  private var rawIndent: Bool { false }
   private var images: [String: CGImage] = [:]
+  private var convert = ""
+  /// App 現在是不是夜間
+  private var appDark = false
+  /// 一個畫面幾頁：iPad 橫放時兩頁並排
+  private(set) var spread = 1
+  /// 捲動模式目前最上面的字
+  private var scrollAt: Int?
 
   /// 某章排好（或失敗）了
   var onReady: ((Int) -> Void)?
@@ -65,6 +115,10 @@ final class ReaderModel: ObservableObject {
   var onStyle: ((Bool) -> Void)?
   /// 要求跳到某頁
   var onJump: ((PageRef) -> Void)?
+  var onTurn: ((Bool) -> Void)?
+  /// 捲動模式要捲多少
+  var onScroll: ((CGFloat) -> Bool)?
+  var onMark: (() -> Void)?
 
   init(_ t: ReaderTarget) {
     book = t.book
@@ -73,13 +127,15 @@ final class ReaderModel: ObservableObject {
     moved = t.chosen
     current = PageRef(chapter: t.book.durChapterIndex, page: 0)
     pendingPos = t.book.durChapterPos
-    let d = UserDefaults.standard
-    theme = ReaderTheme.all.first { $0.id == d.string(forKey: "r.theme") } ?? ReaderTheme.all[0]
-    turn = Turn(rawValue: d.string(forKey: "r.turn") ?? "") ?? .curl
-    style = PageStyle(
-      fontSize: d.object(forKey: "r.size") as? CGFloat ?? 20, lineHeight: d.object(forKey: "r.line") as? CGFloat ?? 1.7,
-      paraSpacing: d.object(forKey: "r.para") as? CGFloat ?? 0.6)
+    appDark = Overlay.window?.traitCollection.userInterfaceStyle == .dark
+    let d = ReaderTheme.isDark(app: appDark)
+    dark = d
+    theme = ReaderTheme.of(d ? ReaderTheme.nightId : ReaderTheme.dayId)
+    mode = Mode(rawValue: Prefs.shared.string("pageMode")) ?? .slide
+    convert = ChineseConvert.mode
+    style = look(style)
     UIApplication.shared.isIdleTimerDisabled = true
+    watch = AppState.shared.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] in self?.sync() }
     Task { await start() }
   }
 
@@ -113,23 +169,95 @@ final class ReaderModel: ObservableObject {
     guard let n = try? await dav.pull(book), current.chapter == at.chapter, !moved, chapters.indices.contains(n.durChapterIndex) else { return }
     if n.durChapterIndex == book.durChapterIndex, n.durChapterPos == book.durChapterPos { return }
     book = n
-    pendingPos = n.durChapterPos
-    current = PageRef(chapter: n.durChapterIndex, page: 0)
-    if layouts[current.chapter] != nil { ready(current.chapter) } else {
-      onJump?(current)
-      load(current.chapter)
-    }
+    open(n.durChapterIndex, ext: n.durChapterPos, count: false)
     AppState.shared.show("已跳到其他裝置的進度")
   }
 
+  // MARK: 設定
+
+  private func look(_ s: PageStyle) -> PageStyle {
+    let p = Prefs.shared
+    var n = s
+    n.fontSize = p.num("fontSize")
+    n.lineHeight = p.num("lineHeight")
+    n.paraSpacing = p.num("paraSpacing")
+    n.indent = !rawIndent || paraIndent(book)
+    n.font = CustomFonts.psName(p.string("readerFont")) ?? CustomFonts.psName(p.string("appFont"))
+    n.scroll = mode == .scroll
+    return n
+  }
+  var pad: CGFloat { Prefs.shared.num("padding") }
+
+  /// 設定、書籤、書架有變動時
+  func sync() {
+    if closed { return }
+    let d = ReaderTheme.isDark(app: appDark), t = ReaderTheme.of(d ? ReaderTheme.nightId : ReaderTheme.dayId)
+    if d != dark { dark = d }
+    let recolor = t != theme
+    if recolor { theme = t }
+    let c = ChineseConvert.mode, m = Mode(rawValue: Prefs.shared.string("pageMode")) ?? .slide
+    let old = mode
+    if m != old {
+      stopAuto()
+      mode = m
+    }
+    let n = look(style)
+    if n != style || c != convert || m != old {
+      convert = c
+      restyle(n)
+      if m != old { onStyle?(true) }
+    } else if recolor { onStyle?(false) }
+    onSize?()
+    remark()
+  }
+  /// 邊距改了要重算文字區
+  var onSize: (() -> Void)?
+  func setAppDark(_ d: Bool) {
+    if d == appDark { return }
+    appDark = d
+    sync()
+  }
+
+  func setSize(_ s: CGSize, spread k: Int) {
+    if style.width == s.width, style.height == s.height, spread == k { return }
+    spread = k
+    var n = style
+    n.width = s.width
+    n.height = s.height
+    restyle(n)
+  }
+
+  private func restyle(_ n: PageStyle) {
+    pendingPos = pendingPos ?? pos
+    style = n
+    drop()
+    load(current.chapter)
+  }
+  private func drop() {
+    generation += 1
+    layouts.removeAll()
+    loading.removeAll()
+    errors.removeAll()
+  }
+
+  /// 夜間按鈕：跟隨 App 時切換整個 App
+  func toggleNight() {
+    if Prefs.shared.bool("readerFollowApp") { Prefs.shared.set("themeMode", dark ? "light" : "dark") } else { Prefs.shared.set("readerNightMode", !dark) }
+  }
+
   // MARK: 載入與排版
+
+  func title(_ i: Int) -> String { chapters.indices.contains(i) ? ChineseConvert.shared.convert(ReplaceRules.title(book, chapters[i].title), convert) : "" }
 
   func load(_ i: Int, preload: Bool = false) {
     guard chapters.indices.contains(i), layouts[i] == nil, !loading.contains(i), style.width > 0 else { return }
     loading.insert(i)
     errors[i] = nil
-    if i == current.chapter, waitingSince == nil { waitingSince = Date() }
-    let g = generation, s = style, b = book, list = chapters, src = source
+    if i == current.chapter {
+      failure = nil
+      if waitingSince == nil { waitingSince = Date() }
+    }
+    let g = generation, s = style, b = book, list = chapters, src = source, cv = convert
     Task {
       do {
         let blocks = try await ChapterStore.shared.content(b, src, list, i, on: preload ? .preload : .reader)
@@ -139,7 +267,8 @@ final class ReaderModel: ObservableObject {
         let l = await Task.detached(priority: preload ? .utility : .userInitiated) {
           let title = ReplaceRules.title(b, list[i].title)
           let (body, skipped) = Self.withoutTitle(ReplaceRules.content(b, blocks), title)
-          return Typesetter.layout(title: title, blocks: body, style: s, extBase: skipped, imageData: find)
+          let text = cv.isEmpty ? body : body.map { x in if case .text(let t) = x { return .text(ChineseConvert.shared.convert(t, cv)) } else { return x } }
+          return Typesetter.layout(title: ChineseConvert.shared.convert(title, cv), blocks: text, style: s, extBase: skipped, imageData: find)
         }.value
         guard g == generation else { return }
         layouts[i] = l
@@ -147,6 +276,7 @@ final class ReaderModel: ObservableObject {
       } catch {
         guard g == generation else { return }
         errors[i] = error.localizedDescription
+        if i == current.chapter { failure = error.localizedDescription }
       }
       loading.remove(i)
       ready(i)
@@ -192,28 +322,47 @@ final class ReaderModel: ObservableObject {
   private func ready(_ i: Int) {
     if i == current.chapter, let l = layouts[i] {
       if let p = pendingPos {
-        current.page = l.page(at: l.pos(ofExt: p))
+        let at = l.pos(ofExt: p)
+        current.page = screen(l.page(at: at))
+        scrollAt = at
         pendingPos = nil
       } else if current.page >= l.pages.count {
-        current.page = l.pages.count - 1
+        current.page = lastPage(l)
       }
+      failure = nil
     }
     onReady?(i)
-    if i == current.chapter, layouts[i] != nil { around() }
+    if i == current.chapter, layouts[i] != nil {
+      around()
+      remark()
+    }
   }
 
-  /// 前後章先抓好、排好，翻到交界時就是真正的頁面
+  /// 前後章先抓好、排好，翻到交界時就是真正的頁面；再照設定多抓幾章
   private func around() {
-    load(current.chapter + 1, preload: true)
-    load(current.chapter - 1, preload: true)
-    for k in layouts.keys where abs(k - current.chapter) > 2 { layouts[k] = nil }
+    let i = current.chapter
+    load(i + 1, preload: true)
+    load(i - 1, preload: true)
+    for k in layouts.keys where abs(k - i) > 2 { layouts[k] = nil }
     let keep = Set(layouts.values.flatMap { $0.pages.flatMap { $0.images.map(\.1) } })
     for k in images.keys where !keep.contains(k) { images[k] = nil }
+
+    preloadTask?.cancel()
+    let n = min(max(Prefs.shared.int("preloadChapters"), 0), 50), b = book, list = chapters, src = source
+    if n < 2 || b.isLocal { return }
+    preloadTask = Task {
+      for k in (i + 2)..<max(i + 2, min(i + n + 1, list.count)) {
+        if Task.isCancelled { return }
+        _ = try? await ChapterStore.shared.content(b, src, list, k, on: .preload)
+      }
+    }
   }
 
-  func retry(_ i: Int) {
-    errors[i] = nil
-    load(i)
+  func retry() {
+    errors[current.chapter] = nil
+    failure = nil
+    load(current.chapter)
+    onReady?(current.chapter)
   }
 
   /// 第一次把字畫到螢幕上時呼叫
@@ -230,46 +379,83 @@ final class ReaderModel: ObservableObject {
 
   // MARK: 翻頁
 
+  func screen(_ p: Int) -> Int { p - p % spread }
+  func lastPage(_ l: ChapterLayout) -> Int { screen(l.pages.count - 1) }
+
   func after(_ r: PageRef) -> PageRef? {
-    if let l = layouts[r.chapter], r.page != PageRef.last, r.page + 1 < l.pages.count { return PageRef(chapter: r.chapter, page: r.page + 1) }
+    if let l = layouts[r.chapter], r.page != PageRef.last, r.page + spread < l.pages.count { return PageRef(chapter: r.chapter, page: r.page + spread) }
     if layouts[r.chapter] == nil, errors[r.chapter] == nil { return nil }
     return r.chapter + 1 < chapters.count ? PageRef(chapter: r.chapter + 1, page: 0) : nil
   }
 
   func before(_ r: PageRef) -> PageRef? {
-    if r.page > 0, r.page != PageRef.last { return PageRef(chapter: r.chapter, page: r.page - 1) }
+    if r.page > 0, r.page != PageRef.last { return PageRef(chapter: r.chapter, page: max(r.page - spread, 0)) }
     if layouts[r.chapter] == nil, errors[r.chapter] == nil { return nil }
     guard r.chapter > 0 else { return nil }
-    return PageRef(chapter: r.chapter - 1, page: layouts[r.chapter - 1].map { $0.pages.count - 1 } ?? PageRef.last)
+    return PageRef(chapter: r.chapter - 1, page: layouts[r.chapter - 1].map(lastPage) ?? PageRef.last)
   }
 
-  func commit(_ r: PageRef) {
+  /// 翻不動了：到書的頭或尾就說一聲
+  func atEdge(_ forward: Bool) {
+    guard layouts[current.chapter] != nil else { return }
+    AppState.shared.show(forward ? "已經是最後一章" : "已經是第一章")
+  }
+
+  func commit(_ r: PageRef, scroll: Int? = nil) {
     let changed = r.chapter != current.chapter
     moved = true
-    if changed { ReadingStats.shared.chapter() } else if r != current { ReadingStats.shared.page() }
+    if changed {
+      if r.chapter == current.chapter + 1 { ReadingStats.shared.chapter() }
+    } else if r != current, mode != .scroll { ReadingStats.shared.page() }
     current = r
+    scrollAt = scroll
     if changed || layouts[r.chapter] == nil {
       pendingPos = nil
+      failure = errors[r.chapter]
       load(r.chapter)
       if layouts[r.chapter] != nil { around() }
     }
     save()
+    remark()
   }
 
-  func jump(_ chapter: Int, page: Int = 0) {
+  /// 換到某章；[ext] 是正式版算法的位置
+  func open(_ chapter: Int, ext: Int = 0, last: Bool = false, count: Bool = true) {
     guard chapters.indices.contains(chapter) else { return }
-    let r = PageRef(chapter: chapter, page: page)
-    commit(r)
-    onJump?(r)
+    if count {
+      moved = true
+      if chapter == current.chapter + 1 { ReadingStats.shared.chapter() }
+    }
+    failure = nil
+    if let l = layouts[chapter] {
+      let at = last ? max(l.length - 1, 0) : l.pos(ofExt: ext)
+      current = PageRef(chapter: chapter, page: screen(l.page(at: at)))
+      scrollAt = at
+      pendingPos = nil
+      around()
+    } else {
+      current = PageRef(chapter: chapter, page: last ? PageRef.last : 0)
+      scrollAt = nil
+      pendingPos = last ? nil : ext
+      load(chapter)
+    }
+    onJump?(current)
+    if count { save() }
+    remark()
   }
+  func jump(_ chapter: Int) { open(chapter) }
 
-  private var pos: Int? {
+  /// 目前位置在排版字串裡的起點
+  var at: Int? {
     guard let l = layouts[current.chapter] else { return nil }
-    return l.ext(of: l.pages[min(current.page, l.pages.count - 1)].start)
+    if mode == .scroll, let s = scrollAt { return min(s, l.length) }
+    return l.pages[min(current.page, l.pages.count - 1)].start
   }
+  private var pos: Int? { at.flatMap { layouts[current.chapter]?.ext(of: $0) } }
 
   private func save() {
-    guard let p = pos, chapters.indices.contains(current.chapter) else { return }
+    guard chapters.indices.contains(current.chapter) else { return }
+    guard let p = pos ?? pendingPos else { return }
     book.durChapterIndex = current.chapter
     book.durChapterPos = p
     book.durChapterTitle = chapters[current.chapter].title
@@ -281,50 +467,127 @@ final class ReaderModel: ObservableObject {
     }
   }
 
+  /// 切到背景前馬上存
+  func flush() {
+    if closed || !moved { return }
+    saveTask?.cancel()
+    AppState.shared.saveProgress(book)
+  }
+
   func close() {
+    if closed { return }
+    closed = true
+    stopAuto()
+    preloadTask?.cancel()
+    watch = nil
     ReadingStats.shared.stop()
     saveTask?.cancel()
     if moved { AppState.shared.saveProgress(book) }
     UIApplication.shared.isIdleTimerDisabled = false
   }
 
-  // MARK: 外觀
-
-  func setSize(_ s: CGSize) {
-    if style.width == s.width, style.height == s.height { return }
-    restyle {
-      $0.width = s.width
-      $0.height = s.height
-    }
-  }
-
-  func setFont(_ v: CGFloat) {
-    UserDefaults.standard.set(v, forKey: "r.size")
-    restyle { $0.fontSize = v }
-  }
-  func setLine(_ v: CGFloat) {
-    UserDefaults.standard.set(v, forKey: "r.line")
-    restyle { $0.lineHeight = v }
-  }
-
-  private func restyle(_ f: (inout PageStyle) -> Void) {
-    pendingPos = pendingPos ?? pos
-    f(&style)
-    generation += 1
-    layouts.removeAll()
-    loading.removeAll()
-    load(current.chapter)
-  }
-
-  func reloadChapter() {
+  /// 重抓這一章
+  func reloadChapter(forget: Bool = true) {
     guard chapters.indices.contains(current.chapter) else { return }
     let i = current.chapter
     pendingPos = pos
     Task {
-      await ChapterStore.shared.forget(book, chapters[i])
-      layouts[i] = nil
+      if forget { await ChapterStore.shared.forget(book, chapters[i]) }
+      drop()
       load(i)
       onStyle?(false)
     }
+  }
+
+  func changeSource(_ p: Book) {
+    menu = false
+    busy = true
+    Task {
+      defer { busy = false }
+      do {
+        let old = book
+        var o = old
+        o.durChapterTitle = chapters.indices.contains(current.chapter) ? chapters[current.chapter].title : old.durChapterTitle
+        o.durChapterIndex = current.chapter
+        let s = AppState.shared.source(p.origin)
+        let (n, toc) = try await ChangeSource.move(o, to: p, s)
+        saveTask?.cancel()
+        AppState.shared.replaceBook(old, n)
+        book = n
+        source = s
+        chapters = toc
+        drop()
+        open(n.durChapterIndex, ext: n.durChapterPos)
+        AppState.shared.show("已換到「\(n.originName)」")
+      } catch { AppState.shared.show("換源失敗：\(error.localizedDescription)") }
+    }
+  }
+
+  // MARK: 書籤
+
+  /// 目前畫面在正式版正文裡的範圍
+  private var range: Range<Int>? {
+    guard let l = layouts[current.chapter], let a = at else { return nil }
+    let from = l.ext(of: a)
+    if mode == .scroll { return from..<(from + 300) }
+    let n = current.page + spread
+    return from..<max(n < l.pages.count ? l.ext(of: l.pages[n].start) : Int.max, from + 1)
+  }
+  private func remark() {
+    let m = range.flatMap { Bookmarks.shared.inRange(book.bookUrl, current.chapter, $0) }
+    if m != mark { mark = m }
+    onMark?()
+  }
+  func toggleMark() {
+    if let m = mark {
+      Bookmarks.shared.remove(m.id)
+      AppState.shared.show("已移除書籤")
+    } else {
+      guard let l = layouts[current.chapter], let a = at, l.length > 0 else { return }
+      let n = current.page + spread, b = mode == .scroll ? a + 300 : n < l.pages.count ? l.pages[n].start : l.length
+      addMark(at: a, l.string(NSRange(location: a, length: max(b - a, 0))))
+    }
+    remark()
+  }
+  func addMark(at p: Int, _ text: String) {
+    guard let l = layouts[current.chapter] else { return }
+    Bookmarks.shared.add(book, chapter: current.chapter, title: title(current.chapter), pos: l.ext(of: p), text: text)
+    AppState.shared.show("已加書籤")
+    remark()
+  }
+
+  // MARK: 自動閱讀
+
+  func toggleAuto() { auto ? stopAuto() : startAuto() }
+  func startAuto() {
+    autoTimer?.invalidate()
+    auto = true
+    menu = false
+    if mode == .scroll {
+      var last = CACurrentMediaTime()
+      autoTimer = .scheduledTimer(withTimeInterval: 1.0 / 120, repeats: true) { [weak self] _ in
+        MainActor.assumeIsolated {
+          guard let self else { return }
+          let now = CACurrentMediaTime(), dt = min(now - last, 0.1)
+          last = now
+          if self.menu || self.layouts[self.current.chapter] == nil || Overlay.covered { return }
+          if self.onScroll?(Prefs.shared.num("autoScrollSpeed") * dt) == false {
+            if self.current.chapter + 1 < self.chapters.count { self.open(self.current.chapter + 1) } else { self.stopAuto() }
+          }
+        }
+      }
+    } else {
+      autoTimer = .scheduledTimer(withTimeInterval: min(max(Prefs.shared.num("autoReadSec").rounded(), 3), 60), repeats: true) { [weak self] _ in
+        MainActor.assumeIsolated {
+          guard let self, !self.menu, self.layouts[self.current.chapter] != nil, !Overlay.covered else { return }
+          if self.after(self.current) == nil { self.stopAuto() } else { self.onTurn?(true) }
+        }
+      }
+    }
+  }
+  func stopAuto() {
+    autoTimer?.invalidate()
+    autoTimer = nil
+    if auto { auto = false }
   }
 }

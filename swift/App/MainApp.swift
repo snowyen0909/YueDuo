@@ -124,9 +124,6 @@ private struct NavPill: View {
   var body: some View {
     let l = Prefs.shared.string("navLabels"), mode = l.isEmpty ? "all" : l
     let tab = items.contains(app.tab) ? app.tab : 0
-    #if DEBUG
-      let _ = Smoke.mode.map { _ in Smoke.note("NAV pill \(tab)") }
-    #endif
     HStack(spacing: 0) {
       ForEach(items.map { Item(id: $0, on: $0 == tab, mode: mode) }) { i in
         Button { tap(i.id) } label: { NavItem(item: i) }.buttonStyle(.plain).accessibilityLabel(tr(Tabs.items[i.id].name)).accessibilityAddTraits(i.on ? .isSelected : [])

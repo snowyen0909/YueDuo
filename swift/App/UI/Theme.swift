@@ -18,6 +18,7 @@ struct RGB: Hashable {
   var g: Double { Double(v >> 8 & 255) / 255 }
   var b: Double { Double(v & 255) / 255 }
   var color: Color { Color(.sRGB, red: r, green: g, blue: b, opacity: a) }
+  var cg: CGColor { ui.cgColor }
   var ui: UIColor { UIColor(red: r, green: g, blue: b, alpha: a) }
   var hex: String { String(format: "#%06X", v & 0xFFFFFF) }
 

@@ -16,45 +16,127 @@ enum Block: Codable, Hashable, Sendable {
 /// 影響排版的參數；顏色不在裡面，換主題不用重排
 struct PageStyle: Hashable, Sendable {
   var fontSize: CGFloat = 20
+  /// 行高是字級的幾倍；段距同
   var lineHeight: CGFloat = 1.6
   var paraSpacing: CGFloat = 0.5
+  /// 字體的 PostScript 名稱；nil 用系統字
+  var font: String? = nil
+  /// 段首空兩格
+  var indent = true
+  /// 上下捲動：每一塊只有實際用到的高度，圖不獨佔一頁
+  var scroll = false
   /// 文字區大小
   var width: CGFloat = 0
   var height: CGFloat = 0
+  var gap: CGFloat { fontSize * paraSpacing }
+}
+
+/// 混在字裡的圖、段評氣泡、評論卡片
+final class Attachment: NSObject, @unchecked Sendable {
+  enum Kind {
+    case image(String)
+    case badge(ParaComment)
+    case card(CommentCard)
+  }
+  let kind: Kind
+  /// 佔的位置與實際畫的大小（圖置中）
+  let box: CGSize, size: CGSize
+  init(_ k: Kind, box b: CGSize, size s: CGSize? = nil) {
+    kind = k
+    box = b
+    size = s ?? b
+  }
 }
 
 /// 排好的一頁。CTFrame 建立後不會再變，可以在任何執行緒畫。
+/// 對外座標原點都在文字區左上角。
 final class LaidPage: @unchecked Sendable {
   let frame: CTFrame
-  let start: Int
-  let images: [(CGRect, String)]
-  init(frame: CTFrame, start: Int, images: [(CGRect, String)]) {
+  let start: Int, length: Int
+  let items: [(CGRect, Attachment)]
+  /// 這頁實際用掉的高度（上下捲動用）
+  let used: CGFloat
+  private let height: CGFloat
+  /// 固定行高時 CoreText 把字放在行底，往上移到正中
+  private let shift: CGFloat
+  /// 每一行：範圍、上下緣、左緣
+  private let lines: [(line: CTLine, range: NSRange, top: CGFloat, bottom: CGFloat, x: CGFloat)]
+
+  init(frame: CTFrame, height: CGFloat, shift: CGFloat, descent: CGFloat, gap: CGFloat, ended: Bool) {
     self.frame = frame
-    self.start = start
-    self.images = images
+    self.height = height
+    self.shift = shift
+    let r = CTFrameGetVisibleStringRange(frame)
+    start = r.location
+    length = r.length
+    let ls = CTFrameGetLines(frame) as? [CTLine] ?? []
+    var org = [CGPoint](repeating: .zero, count: ls.count)
+    CTFrameGetLineOrigins(frame, CFRange(), &org)
+    var out: [(CTLine, NSRange, CGFloat, CGFloat, CGFloat)] = []
+    var att: [(CGRect, Attachment)] = []
+    for (i, l) in ls.enumerated() {
+      var asc: CGFloat = 0, desc: CGFloat = 0
+      CTLineGetTypographicBounds(l, &asc, &desc, nil)
+      let c = CTLineGetStringRange(l), base = height - org[i].y - shift
+      out.append((l, NSRange(location: c.location, length: c.length), base - asc, base + desc, org[i].x))
+      for r in CTLineGetGlyphRuns(l) as? [CTRun] ?? [] {
+        guard let a = (CTRunGetAttributes(r) as NSDictionary)[Typesetter.attachment.rawValue] as? Attachment else { continue }
+        let x = org[i].x + CTLineGetOffsetForStringIndex(l, CTRunGetStringRange(r).location, nil)
+        // 氣泡跟字的中線對齊，圖和卡片貼著行底
+        var y = height - org[i].y - a.box.height + (a.box.height - a.size.height) / 2
+        if case .badge = a.kind { y = (base - asc + base + desc) / 2 - a.size.height / 2 }
+        att.append((CGRect(x: x + (a.box.width - a.size.width) / 2, y: y, width: a.size.width, height: a.size.height), a))
+      }
+    }
+    lines = out.map { ($0.0, $0.1, $0.2, $0.3, $0.4) }
+    items = att
+    used = org.last.map { height - $0.y + descent + (ended ? gap : 0) } ?? 0
   }
 
+  var images: [(CGRect, String)] { items.compactMap { if case .image(let n) = $0.1.kind { return ($0.0, n) } else { return nil } } }
+
   /// [ctx] 原點在左上；[origin] 是文字區左上角
-  func draw(_ ctx: CGContext, origin: CGPoint, height: CGFloat, color: CGColor, image: (String) -> CGImage?) {
+  func draw(_ ctx: CGContext, origin: CGPoint, color: CGColor, image: (String) -> CGImage?) {
     ctx.saveGState()
     ctx.translateBy(x: origin.x, y: origin.y + height)
     ctx.scaleBy(x: 1, y: -1)
     ctx.textMatrix = .identity
     ctx.setFillColor(color)
+    ctx.saveGState()
+    ctx.translateBy(x: 0, y: shift)
     CTFrameDraw(frame, ctx)
-    for (r, name) in images { if let i = image(name) { ctx.draw(i, in: r) } }
+    ctx.restoreGState()
+    for (r, name) in images { if let i = image(name) { ctx.draw(i, in: CGRect(x: r.minX, y: height - r.maxY, width: r.width, height: r.height)) } }
     ctx.restoreGState()
   }
+
+  /// 一段字在畫面上的位置，一行一塊
+  func rects(_ r: NSRange) -> [CGRect] {
+    lines.compactMap { l in
+      let i = NSIntersectionRange(l.range, r)
+      if i.length == 0 { return nil }
+      let a = CTLineGetOffsetForStringIndex(l.line, i.location, nil), b = CTLineGetOffsetForStringIndex(l.line, NSMaxRange(i), nil)
+      return CGRect(x: l.x + a, y: l.top - 2, width: max(b - a, 1), height: l.bottom - l.top + 4)
+    }
+  }
+  /// 離這點最近的字
+  func index(at p: CGPoint) -> Int? {
+    guard let l = lines.min(by: { d($0, p) < d($1, p) }) else { return nil }
+    let i = CTLineGetStringIndexForPosition(l.line, CGPoint(x: p.x - l.x, y: 0))
+    return i == kCFNotFound ? nil : min(max(i, l.range.location), max(NSMaxRange(l.range) - 1, l.range.location))
+  }
+  private func d(_ l: (line: CTLine, range: NSRange, top: CGFloat, bottom: CGFloat, x: CGFloat), _ p: CGPoint) -> CGFloat { p.y < l.top ? l.top - p.y : p.y > l.bottom ? p.y - l.bottom : 0 }
 }
 
 final class ChapterLayout: @unchecked Sendable {
   let pages: [LaidPage]
-  let length: Int
+  let text: NSString
+  var length: Int { text.length }
   /// 每段在排版字串裡的起點、在 Flutter 版正文裡的起點、長度
   private let paras: [(start: Int, ext: Int, len: Int)]
-  init(pages: [LaidPage], length: Int, paras: [(start: Int, ext: Int, len: Int)]) {
+  init(pages: [LaidPage], text: NSString, paras: [(start: Int, ext: Int, len: Int)]) {
     self.pages = pages
-    self.length = length
+    self.text = text
     self.paras = paras
   }
 
@@ -69,10 +151,13 @@ final class ChapterLayout: @unchecked Sendable {
     return p.start + min(max(e - p.ext - 2, 0), p.len)
   }
   func page(at pos: Int) -> Int { max((pages.firstIndex { $0.start > pos } ?? pages.count) - 1, 0) }
+  /// 這個位置所在的整段
+  func paragraph(at pos: Int) -> NSRange { text.length == 0 ? NSRange() : text.paragraphRange(for: NSRange(location: min(pos, text.length - 1), length: 0)) }
+  func string(_ r: NSRange) -> String { text.substring(with: NSIntersectionRange(r, NSRange(location: 0, length: text.length))).replacingOccurrences(of: "\u{FFFC}", with: "") }
 }
 
 enum Typesetter {
-  private static let imageKey = NSAttributedString.Key("yueduo.image")
+  static let attachment = NSAttributedString.Key("yueduo.attachment")
 
   private final class Box { let size: CGSize; init(_ s: CGSize) { size = s } }
 
@@ -83,26 +168,54 @@ enum Typesetter {
     return CGSize(width: w, height: h)
   }
 
+  static func badgeSize(_ c: ParaComment, _ fs: CGFloat) -> CGSize {
+    CGSize(width: min(max(fs * 0.9 + CGFloat(c.shown.count) * fs * 0.44 + 14, 36), 80), height: min(max(fs * 1.05, 20), 32))
+  }
+
   /// 可以在背景執行緒呼叫
   static func layout(title: String, blocks: [Block], style s: PageStyle, extBase: Int = 0, imageData: (String) -> Data?) -> ChapterLayout {
     let t0 = Date()
     let str = NSMutableAttributedString()
     let ctColor = NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String)
-    let body = CTFontCreateUIFontForLanguage(.system, s.fontSize, "zh-Hant" as CFString)!
-    let bold = CTFontCreateUIFontForLanguage(.emphasizedSystem, (s.fontSize * 1.3).rounded(), "zh-Hant" as CFString)!
+    let big = s.fontSize * 1.35
+    let body: CTFont, bold: CTFont
+    if let n = s.font {
+      body = CTFontCreateWithName(n as CFString, s.fontSize, nil)
+      let f = CTFontCreateWithName(n as CFString, big, nil)
+      bold = CTFontCreateCopyWithSymbolicTraits(f, big, nil, .traitBold, .traitBold) ?? f
+    } else {
+      body = CTFontCreateUIFontForLanguage(.system, s.fontSize, "zh-Hant" as CFString)!
+      bold = CTFontCreateUIFontForLanguage(.emphasizedSystem, big, "zh-Hant" as CFString)!
+    }
 
-    func para(_ indent: CGFloat, _ after: CGFloat, _ align: NSTextAlignment) -> NSParagraphStyle {
+    func para(_ indent: CGFloat, _ line: CGFloat, _ after: CGFloat, _ align: NSTextAlignment) -> NSParagraphStyle {
       let p = NSMutableParagraphStyle()
-      p.lineSpacing = s.fontSize * max(s.lineHeight - 1.2, 0)
+      p.minimumLineHeight = line
+      p.maximumLineHeight = line
       p.paragraphSpacing = after
       p.firstLineHeadIndent = indent
       p.alignment = align
       p.lineBreakMode = .byWordWrapping
       return p
     }
-    let bodyAttr: [NSAttributedString.Key: Any] = [.font: body, .paragraphStyle: para(s.fontSize * 2, s.fontSize * s.paraSpacing, .justified), ctColor: true]
-    let titleAttr: [NSAttributedString.Key: Any] = [.font: bold, .paragraphStyle: para(0, s.fontSize * 1.2, .left), ctColor: true]
-    let imgPara = para(0, s.fontSize * s.paraSpacing, .center)
+    let bodyLine = s.fontSize * s.lineHeight
+    let bodyAttr: [NSAttributedString.Key: Any] = [.font: body, .kern: 0.4, .paragraphStyle: para(s.indent ? s.fontSize * 2 : 0, bodyLine, s.gap, .justified), ctColor: true]
+    let titleAttr: [NSAttributedString.Key: Any] = [.font: bold, .paragraphStyle: para(0, big * 1.5, s.gap * 2, .left), ctColor: true]
+    // 圖和卡片那行依內容高度
+    let plain: [NSAttributedString.Key: Any] = [.font: body, .paragraphStyle: para(0, 0, s.gap, .center), ctColor: true]
+
+    /// 代理只能掛在佔位字元上，連換行一起掛會變成兩倍寬；顏色標記少了會讓後面的字變黑
+    func attach(_ a: Attachment, _ base: [NSAttributedString.Key: Any], ascent: CGFloat? = nil) {
+      var cb = CTRunDelegateCallbacks(
+        version: kCTRunDelegateVersion1,
+        dealloc: { Unmanaged<Box>.fromOpaque($0).release() },
+        getAscent: { Unmanaged<Box>.fromOpaque($0).takeUnretainedValue().size.height },
+        getDescent: { _ in 0 },
+        getWidth: { Unmanaged<Box>.fromOpaque($0).takeUnretainedValue().size.width })
+      let size = CGSize(width: a.box.width, height: ascent ?? a.box.height)
+      guard let del = CTRunDelegateCreate(&cb, Unmanaged.passRetained(Box(size)).toOpaque()) else { return }
+      str.append(NSAttributedString(string: "\u{FFFC}", attributes: base.merging([attachment: a, NSAttributedString.Key(kCTRunDelegateAttributeName as String): del]) { $1 }))
+    }
 
     if !title.isEmpty { str.append(NSAttributedString(string: title + "\n", attributes: titleAttr)) }
     var paras: [(start: Int, ext: Int, len: Int)] = []
@@ -111,60 +224,54 @@ enum Typesetter {
       switch b {
       case .text(let t):
         let n = t.utf16.count
-        paras.append((str.length, ext, n))
+        if let c = ParaComments.card(t) {
+          paras.append((str.length, ext, 0))
+          attach(Attachment(.card(c), box: CGSize(width: s.width, height: c.height)), plain)
+          str.append(NSAttributedString(string: "\n", attributes: plain))
+        } else {
+          let (clean, cmt) = ParaComments.split(t)
+          paras.append((str.length, ext, clean.utf16.count))
+          str.append(NSAttributedString(string: clean, attributes: bodyAttr))
+          if let cmt {
+            let z = badgeSize(cmt, s.fontSize)
+            attach(Attachment(.badge(cmt), box: CGSize(width: z.width + 6, height: z.height), size: z), bodyAttr, ascent: CTFontGetAscent(body))
+          }
+          str.append(NSAttributedString(string: "\n", attributes: bodyAttr))
+        }
         ext += n + 3
-        str.append(NSAttributedString(string: t + "\n", attributes: bodyAttr))
       case .image(let name):
         guard let d = imageData(name), let px = imageSize(d) else { continue }
+        let fit = min(s.width / px.width, s.height / px.height)
         let k = min(s.width / px.width, s.height * 0.92 / px.height, 2)
-        let size = CGSize(width: px.width * k, height: px.height * k)
-        var cb = CTRunDelegateCallbacks(
-          version: kCTRunDelegateVersion1,
-          dealloc: { Unmanaged<Box>.fromOpaque($0).release() },
-          getAscent: { Unmanaged<Box>.fromOpaque($0).takeUnretainedValue().size.height },
-          getDescent: { _ in 0 },
-          getWidth: { Unmanaged<Box>.fromOpaque($0).takeUnretainedValue().size.width })
-        guard let del = CTRunDelegateCreate(&cb, Unmanaged.passRetained(Box(size)).toOpaque()) else { continue }
-        // 代理只能掛在圖的字元上，連換行一起掛會變成兩倍寬；顏色標記少了會讓後面的字變黑
-        let plain: [NSAttributedString.Key: Any] = [.font: body, .paragraphStyle: imgPara, ctColor: true]
-        let pic = plain.merging([imageKey: name, NSAttributedString.Key(kCTRunDelegateAttributeName as String): del]) { $1 }
-        str.append(NSAttributedString(string: "\u{FFFC}", attributes: pic))
+        var size = CGSize(width: px.width * k, height: px.height * k), box = size
+        // 夠大的插圖自己一頁、置中
+        if !s.scroll, size.height > s.height * 0.55 {
+          size = CGSize(width: px.width * fit, height: px.height * fit)
+          box = CGSize(width: size.width, height: s.height * 0.995)
+          size.height = min(size.height, box.height)
+        }
+        attach(Attachment(.image(name), box: box, size: size), plain)
         str.append(NSAttributedString(string: "\n", attributes: plain))
       }
     }
 
+    let empty = str.length == 0
+    if empty { str.append(NSAttributedString(string: " ", attributes: bodyAttr)) }
     let fs = CTFramesetterCreateWithAttributedString(str)
-    let path = CGPath(rect: CGRect(x: 0, y: 0, width: max(s.width, 1), height: max(s.height, 1)), transform: nil)
+    let h = max(s.height, 1), path = CGPath(rect: CGRect(x: 0, y: 0, width: max(s.width, 1), height: h), transform: nil)
+    let asc = CTFontGetAscent(body), desc = CTFontGetDescent(body), shift = max((bodyLine - asc - desc) / 2, 0)
     var pages: [LaidPage] = []
     var pos = 0
+    let all = str.string as NSString
     while pos < str.length {
       let f = CTFramesetterCreateFrame(fs, CFRange(location: pos, length: 0), path, nil)
       let n = CTFrameGetVisibleStringRange(f).length
       if n <= 0 { break }
-      pages.append(LaidPage(frame: f, start: pos, images: images(in: f)))
+      pages.append(LaidPage(frame: f, height: h, shift: shift, descent: desc, gap: s.gap, ended: all.character(at: pos + n - 1) == 10))
       pos += n
     }
-    if pages.isEmpty {
-      pages = [LaidPage(frame: CTFramesetterCreateFrame(CTFramesetterCreateWithAttributedString(NSAttributedString(string: " ")), CFRange(), path, nil), start: 0, images: [])]
-    }
+    if pages.isEmpty { pages = [LaidPage(frame: CTFramesetterCreateFrame(fs, CFRange(), path, nil), height: h, shift: shift, descent: desc, gap: 0, ended: false)] }
     Perf.add("排版一章", t0)
-    return ChapterLayout(pages: pages, length: str.length, paras: paras)
-  }
-
-  private static func images(in f: CTFrame) -> [(CGRect, String)] {
-    let lines = CTFrameGetLines(f) as? [CTLine] ?? []
-    var org = [CGPoint](repeating: .zero, count: lines.count)
-    CTFrameGetLineOrigins(f, CFRange(), &org)
-    var out: [(CGRect, String)] = []
-    for (i, l) in lines.enumerated() {
-      for r in CTLineGetGlyphRuns(l) as? [CTRun] ?? [] {
-        guard let name = (CTRunGetAttributes(r) as NSDictionary)[imageKey.rawValue] as? String else { continue }
-        var asc: CGFloat = 0
-        let w = CTRunGetTypographicBounds(r, CFRange(), &asc, nil, nil)
-        let x = CTLineGetOffsetForStringIndex(l, CTRunGetStringRange(r).location, nil)
-        out.append((CGRect(x: org[i].x + x, y: org[i].y, width: CGFloat(w), height: asc), name))
-      }
-    }
-    return out
+    return ChapterLayout(pages: pages, text: empty ? "" : all.copy() as! NSString, paras: paras)
   }
 }

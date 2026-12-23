@@ -367,6 +367,53 @@ final class CoreTests: XCTestCase {
     XCTAssertEqual(own, Data([1, 2]))
   }
 
+  /// 段評、神評論：各種書源寫法都轉成標記，不影響進度位置
+  func testParaComments() throws {
+    let svg = Data("<svg><text x='1'>神評</text><text>12 則</text></svg>".utf8).base64EncodedString()
+    let h = """
+      <p>第一段文字。<comment count="1200" onPress="java.showReadingBrowser('https://c.test/a?book=1&para_index=2','番茄段评')"></p>
+      <p>第二段。<comment ident="https://c.test/b" count="3" /></p>
+      <img onPress="java.showReadingBrowser('https://c.test/get_review?x=1','')" src="data:image/svg+xml;base64,\(svg)">
+      <p>第三段。</p><img src="https://c.test/pic.jpg">
+      """
+    let l = HTMLText.format(h, images: "https://c.test/").components(separatedBy: "\n")
+    XCTAssertEqual(l.count, 5)
+    let (t, c) = ParaComments.split(l[0])
+    XCTAssertEqual(t, "第一段文字。")
+    XCTAssertEqual(c?.url, "https://c.test/a?book=1&para_index=2")
+    XCTAssertEqual(c?.shown, "999+")
+    XCTAssertEqual(ParaComments.split(l[1]).1?.url, "https://c.test/b")
+    let card = try XCTUnwrap(ParaComments.card(l[2]))
+    XCTAssertEqual(card.title, "本章說")
+    XCTAssertEqual(card.subtitle, "神評 · 12 則")
+    XCTAssertEqual(l[4], "<img src=\"https://c.test/pic.jpg\">")
+    let y = Typesetter.layout(title: "標題", blocks: ChapterStore.blocks(l.joined(separator: "\n")), style: PageStyle(fontSize: 20, width: 300, height: 600)) { _ in nil }
+    XCTAssertEqual(y.pages[0].items.count, 3)
+    for (r, _) in y.pages[0].items {
+      XCTAssertGreaterThanOrEqual(r.minX, -0.5)
+      XCTAssertLessThanOrEqual(r.maxX, 300.5)
+    }
+    XCTAssertFalse(y.string(NSRange(location: 0, length: y.length)).contains("⟦"))
+    // 第三段在正式版正文裡的位置
+    let flutter = l.prefix(3).map { $0.utf16.count + 3 }.reduce(0, +)
+    XCTAssertEqual(y.pos(ofExt: flutter), y.text.range(of: "第三段").location)
+  }
+
+  /// 行高、段距固定，字找得到、選得到
+  func testLineMetrics() throws {
+    let s = PageStyle(fontSize: 20, lineHeight: 1.8, paraSpacing: 0.6, width: 300, height: 600)
+    let y = Typesetter.layout(title: "", blocks: [.text("甲乙丙丁"), .text("戊己庚辛")], style: s) { _ in nil }
+    let a = try XCTUnwrap(y.pages[0].rects(NSRange(location: 1, length: 1)).first), b = try XCTUnwrap(y.pages[0].rects(NSRange(location: 6, length: 1)).first)
+    XCTAssertEqual(b.midY - a.midY, 36 + 12, accuracy: 0.6)
+    XCTAssertEqual(a.midY, 18, accuracy: 3)
+    XCTAssertEqual(y.pages[0].index(at: CGPoint(x: a.midX, y: a.midY)), 1)
+    XCTAssertEqual(y.pages[0].used, 36 * 2 + 24, accuracy: 1)
+    var z = s
+    z.scroll = true
+    let long = Typesetter.layout(title: "", blocks: (0..<200).map { .text("第\($0)段文字") }, style: z) { _ in nil }
+    XCTAssertEqual(long.pages.reduce(0) { $0 + $1.used }, 200 * 48, accuracy: 12)
+  }
+
   /// 插圖不能超出版面，後面的字要跟著主題色
   func testImageDrawing() throws {
     let s = PageStyle(fontSize: 20, width: 200, height: 400)
@@ -379,7 +426,7 @@ final class CoreTests: XCTestCase {
       CGContext(data: nil, width: 200, height: 400, bitsPerComponent: 8, bytesPerRow: 800, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
     c.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
     c.fill(CGRect(x: 0, y: 0, width: 200, height: 400))
-    l.pages[0].draw(c, origin: .zero, height: 400, color: CGColor(red: 1, green: 0, blue: 0, alpha: 1)) { _ in nil }
+    l.pages[0].draw(c, origin: .zero, color: CGColor(red: 1, green: 0, blue: 0, alpha: 1)) { _ in nil }
     let p = try XCTUnwrap(c.data).assumingMemoryBound(to: UInt8.self)
     var ink = 0, dark = 0
     for i in 0..<(200 * 400) where p[i * 4 + 1] < 100 {

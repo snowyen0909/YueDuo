@@ -16,9 +16,10 @@ xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b > /dev/null
 xcrun simctl install "$UDID" "$APP"
 shot() { xcrun simctl io "$UDID" screenshot "shots/$1.png" > /dev/null 2>&1; }
 run() { xcrun simctl terminate "$UDID" $ID 2>/dev/null; SIMCTL_CHILD_YD_SMOKE=$1 xcrun simctl launch "$UDID" $ID; }
-run explore; sleep 14; shot 1-explore; sleep 8; shot 1-explore-late
+run explore; sleep 14; shot 1-explore
 run detail; sleep 12; shot 2-detail
 run reader; sleep 7; shot 3-reader-a; sleep 1.35; shot 4-reader-b; sleep 0.3; shot 5-reader-c; sleep 14; shot 6-reader-end
+for m in slide cover-dark none scroll; do run read-$m; sleep 6.5; shot R-$m-page; sleep 5; shot R-$m-menu; sleep 3; done
 run shelf; sleep 14; shot 7-shelf
 run list; sleep 9; shot 8-list
 run backup; sleep 9; shot 9-backup
@@ -39,4 +40,4 @@ DATA=$(xcrun simctl get_app_container "$UDID" $ID data)
 cp "$DATA/Documents/smoke.txt" shots/ ; cat shots/smoke.txt
 ls -la ~/Library/Logs/DiagnosticReports/ 2>/dev/null | grep -i yueduo && cp ~/Library/Logs/DiagnosticReports/Yueduo* shots/
 kill $SERVER
-! grep FAIL shots/smoke.txt && [ $(grep -c DONE shots/smoke.txt) -ge 17 ]
+! grep FAIL shots/smoke.txt && [ $(grep -c DONE shots/smoke.txt) -ge 21 ]

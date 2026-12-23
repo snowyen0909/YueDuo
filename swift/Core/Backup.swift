@@ -196,69 +196,10 @@ enum Backup {
     return "閱多備份_\(f.string(from: Date())).zip"
   }
 
-  static func replaceRules() -> [[String: Any]] { withBase { ($0["replaceRules"] as? [Any])?.compactMap { $0 as? [String: Any] } ?? [] } }
-}
-
-/// 淨化規則（從備份帶過來的），格式同 Legado
-enum ReplaceRules {
-  private struct Rule {
-    let pattern: String, replacement: String, scopes: [String]
-    let title: Bool, content: Bool
-    let re: NSRegularExpression?
-    let regex: Bool
-
-    func applies(_ b: Book) -> Bool {
-      scopes.isEmpty || scopes.contains { $0 == b.name || $0 == b.origin || ($0.contains("://") && b.origin.hasPrefix($0)) }
-    }
-    func apply(_ s: String) -> String {
-      if !regex { return s.replacingOccurrences(of: pattern, with: replacement) }
-      guard let re else { return s }
-      let r = replacement
-      return s.replacing(re) { g in r.replacing("\\$(\\d+)") { d in Int(d[1] ?? "").flatMap { $0 < g.count ? g[$0] ?? "" : nil } ?? d[0] ?? "" } }
-    }
-  }
-  private static let rules = Locked<[Rule]?>(nil)
-
-  static func reload() { rules.with { $0 = nil } }
-
-  private static func active(_ b: Book) -> [Rule] {
-    let all = rules.with { r -> [Rule] in
-      if let r { return r }
-      func flag(_ v: Any?, _ d: Bool) -> Bool { v == nil || v is NSNull ? d : ["1", "true"].contains(JSON.text(v)) }
-      let l = Backup.replaceRules().filter { flag($0["isEnabled"], true) && !JSON.text($0["pattern"]).isEmpty }
-        .sorted { (($0["order"] ?? $0["serialNumber"]) as? NSNumber)?.intValue ?? 0 < (($1["order"] ?? $1["serialNumber"]) as? NSNumber)?.intValue ?? 0 }
-        .map { m -> Rule in
-          let p = JSON.text(m["pattern"]), rx = flag(m["isRegex"], false)
-          return Rule(
-            pattern: p, replacement: JSON.text(m["replacement"]),
-            scopes: JSON.text(m["scope"]).splitting("[,;，；\\n]").map(\.trimmed).filter { !$0.isEmpty },
-            title: flag(m["scopeTitle"], false), content: flag(m["scopeContent"], true), re: rx ? Rx.make(p, .anchorsMatchLines) : nil, regex: rx)
-        }
-      r = l
-      return l
-    }
-    return all.filter { $0.applies(b) }
-  }
-
-  static func title(_ b: Book, _ t: String) -> String { active(b).filter(\.title).reduce(t) { $1.apply($0) } }
-
-  static func content(_ b: Book, _ blocks: [Block]) -> [Block] {
-    let rs = active(b).filter(\.content)
-    if rs.isEmpty { return blocks }
-    var out: [Block] = []
-    var run: [String] = []
-    func flush() {
-      if run.isEmpty { return }
-      out += ChapterStore.blocks(HTMLText.lines(rs.reduce(run.joined(separator: "\n")) { $1.apply($0) }))
-      run = []
-    }
-    for x in blocks {
-      if case .text(let t) = x { run.append(t) } else {
-        flush()
-        out.append(x)
-      }
-    }
-    flush()
-    return out
+  /// 淨化規則、TXT 目錄規則：跟著備份走，沒存過回傳 nil
+  static func rules(_ k: String) -> [[String: Any]]? { withBase { ($0[k] as? [Any])?.compactMap { $0 as? [String: Any] } } }
+  static func setRules(_ k: String, _ l: [[String: Any]]) {
+    withBase { $0[k] = l }
+    saveBase()
   }
 }
