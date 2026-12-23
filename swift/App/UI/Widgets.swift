@@ -18,11 +18,11 @@ struct Spinner: View {
   @Environment(\.cs) private var cs
   var size: CGFloat = 36, width: CGFloat = 4
   var value: Double?
-  @State private var spin = false
-  var body: some View {
+  /// 角度直接由時間算，不用 repeatForever：那會把同時改變的其他畫面也帶著一直動
+  var body: some View { TimelineView(.animation(paused: value != nil)) { t in ring(value == nil ? t.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 0.9) * 400 : 0) } }
+  private func ring(_ a: Double) -> some View {
     Circle().trim(from: 0, to: value.map { max($0, 0.02) } ?? 0.7).stroke(cs.accent.color, style: StrokeStyle(lineWidth: width, lineCap: .round))
-      .rotationEffect(.degrees(value == nil && spin ? 270 : -90)).frame(width: size, height: size)
-      .onAppear { withAnimation(.linear(duration: 0.9).repeatForever(autoreverses: false)) { spin = true } }
+      .rotationEffect(.degrees(a - 90)).frame(width: size, height: size)
   }
 }
 

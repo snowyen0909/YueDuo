@@ -145,7 +145,7 @@ private struct AidokuHome: View {
   var body: some View {
     if let error, sections.allSatisfy(\.isEmpty) { Failure(message: error) { Task { await load() } } } else {
       ScrollView {
-        LazyVStack(alignment: .leading, spacing: 20) {
+        VStack(alignment: .leading, spacing: 20) {
           ForEach(Array(sections.enumerated()), id: \.offset) { _, s in if !s.isEmpty { section(s) } }
           if busy { Busy() }
         }.padding(.top, 10).padding(.bottom, 96)
