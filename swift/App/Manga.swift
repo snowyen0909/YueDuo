@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import UIKit
 
@@ -799,6 +800,8 @@ final class MangaController: UIViewController, UIGestureRecognizerDelegate {
   private let model: MangaModel
   private var content: MangaBody!
   private let double = UITapGestureRecognizer()
+  private lazy var volume = VolumeKeys { [weak self] in self?.content.turn($0) }
+  private var watch: AnyCancellable?
 
   init(_ m: MangaModel) {
     model = m
@@ -818,6 +821,8 @@ final class MangaController: UIViewController, UIGestureRecognizerDelegate {
     tap.require(toFail: double)
     view.addGestureRecognizer(tap)
     view.addGestureRecognizer(double)
+    // 在選單裡開關音量鍵要馬上生效
+    watch = AppState.shared.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] in self?.volume.sync() }
     model.onReady = { [weak self] in self?.content.ready($0) }
     model.onJump = { [weak self] in self?.content.show($0) }
     model.onMode = { [weak self] in self?.build() }
@@ -843,22 +848,36 @@ final class MangaController: UIViewController, UIGestureRecognizerDelegate {
     content.didMove(toParent: self)
   }
 
-  private func side(_ p: CGPoint) -> Int {
-    if model.mode == .scroll { return 0 }  // 捲動模式不分區，點一下就是選單
-    let x = p.x / max(view.bounds.width, 1)
-    return x < 0.32 ? -1 : x > 0.68 ? 1 : 0
+  /// 捲動模式不分區，點一下就是選單；右到左時上一頁、下一頁對調
+  private func action(_ p: CGPoint) -> String {
+    if model.mode == .scroll { return "menu" }
+    let a = TapZones.load(TapZones.manga).action(p, view.bounds.size)
+    if !model.mode.reversed { return a }
+    return a == "prev" ? "next" : a == "next" ? "prev" : a
   }
   @objc private func tapped(_ g: UITapGestureRecognizer) {
     if model.menu { return model.menu = false }
-    let s = side(g.location(in: view))
-    if s == 0 { model.menu = true } else { content.turn((s > 0) != model.mode.reversed) }
+    switch action(g.location(in: view)) {
+    case "menu": model.menu = true
+    case "prev": content.turn(false)
+    case "next": content.turn(true)
+    default: break
+    }
+  }
+  override func viewDidAppear(_ a: Bool) {
+    super.viewDidAppear(a)
+    volume.visible = true
+  }
+  override func viewWillDisappear(_ a: Bool) {
+    super.viewWillDisappear(a)
+    volume.visible = false
   }
   @objc private func doubled(_ g: UITapGestureRecognizer) { if !model.menu { content.zoom(g) } }
 
   func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive t: UITouch) -> Bool {
     if t.view is UIControl { return false }
     // 兩側點擊要立刻翻頁，不等雙擊
-    return g !== double || side(t.location(in: view)) == 0
+    return g !== double || ["menu", "none"].contains(action(t.location(in: view)))
   }
 }
 
@@ -872,7 +891,12 @@ struct MangaScreen: View {
   @StateObject private var model: MangaModel
   let toNovel: (Book) -> Void
   @State private var toc = false
-  private func dismiss() { closeReader(model.book) }
+  @EnvironmentObject private var app: AppState
+  /// 只有按返回才算離開；被別頁蓋住不收
+  private func dismiss() {
+    model.close()
+    closeReader(model.book)
+  }
 
   init(target: ReaderTarget, toNovel: @escaping (Book) -> Void) {
     _model = StateObject(wrappedValue: MangaModel(target))
@@ -909,8 +933,12 @@ struct MangaScreen: View {
     .statusBarHidden(!model.menu)
     .persistentSystemOverlays(model.menu ? .automatic : .hidden)
     .preferredColorScheme(.dark)
-    .onDisappear { model.close() }
-    .onChange(of: model.isNovel) { if $0 { toNovel(model.book) } }
+    .onChange(of: model.isNovel) { on in
+      if on {
+        model.close()
+        toNovel(model.book)
+      }
+    }
     .sheet(isPresented: $toc) {
       ChapterList(chapters: model.chapters, current: model.current.chapter) {
         model.jump($0)
@@ -952,6 +980,13 @@ struct MangaScreen: View {
         Spacer()
         Menu {
           Picker("翻頁方式", selection: Binding(get: { model.mode }, set: { model.set($0, locked: model.locked) })) { ForEach(MangaModel.Mode.allCases) { Text($0.name).tag($0) } }
+          if model.mode != .scroll {
+            Button("點擊翻閱區") {
+              model.menu = false
+              Nav.push(swipeBack: false) { TapZoneView(bg: RGB(0xFF11_1110), fg: RGB(0xFFD0_CEC8), key: TapZones.manga) }
+            }
+          }
+          Toggle("音量鍵翻頁", isOn: Binding(get: { Prefs.shared.bool("volumeKeyTurn") }, set: { Prefs.shared.set("volumeKeyTurn", $0) }))
           Toggle("只套用在這本書", isOn: Binding(get: { model.locked }, set: { model.set(model.mode, locked: $0) }))
         } label: { Label(model.mode.name, systemImage: "book") }
       }

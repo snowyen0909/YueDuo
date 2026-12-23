@@ -212,7 +212,7 @@
         app.addBook(b)
         target = ReaderTarget(book: b)
         await sleep(4)
-        if mode == "speak" {
+        if mode.hasPrefix("speak") {
           let a = ReadAloud.shared
           NotificationCenter.default.post(name: Smoke.menu, object: 5)
           await sleep(4)
