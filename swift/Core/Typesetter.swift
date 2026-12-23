@@ -125,10 +125,11 @@ enum Typesetter {
           getDescent: { _ in 0 },
           getWidth: { Unmanaged<Box>.fromOpaque($0).takeUnretainedValue().size.width })
         guard let del = CTRunDelegateCreate(&cb, Unmanaged.passRetained(Box(size)).toOpaque()) else { continue }
-        str.append(
-          NSAttributedString(
-            string: "\u{FFFC}\n",
-            attributes: [.font: body, .paragraphStyle: imgPara, imageKey: name, NSAttributedString.Key(kCTRunDelegateAttributeName as String): del]))
+        // 代理只能掛在圖的字元上，連換行一起掛會變成兩倍寬；顏色標記少了會讓後面的字變黑
+        let plain: [NSAttributedString.Key: Any] = [.font: body, .paragraphStyle: imgPara, ctColor: true]
+        let pic = plain.merging([imageKey: name, NSAttributedString.Key(kCTRunDelegateAttributeName as String): del]) { $1 }
+        str.append(NSAttributedString(string: "\u{FFFC}", attributes: pic))
+        str.append(NSAttributedString(string: "\n", attributes: plain))
       }
     }
 

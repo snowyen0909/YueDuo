@@ -335,4 +335,27 @@ final class CoreTests: XCTestCase {
     let own = try await w.restore(own: true)
     XCTAssertEqual(own, Data([1, 2]))
   }
+
+  /// 插圖不能超出版面，後面的字要跟著主題色
+  func testImageDrawing() throws {
+    let s = PageStyle(fontSize: 20, width: 200, height: 400)
+    let l = Typesetter.layout(title: "", blocks: [.image("i"), .text("測試文字測試文字")], style: s) { _ in Self.png }
+    let r = try XCTUnwrap(l.pages[0].images.first?.0)
+    XCTAssertLessThanOrEqual(r.maxX, 200.5)
+    XCTAssertGreaterThanOrEqual(r.minX, -0.5)
+    XCTAssertEqual(r.width, r.height, accuracy: 1)
+    let c = try XCTUnwrap(
+      CGContext(data: nil, width: 200, height: 400, bitsPerComponent: 8, bytesPerRow: 800, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    c.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+    c.fill(CGRect(x: 0, y: 0, width: 200, height: 400))
+    l.pages[0].draw(c, origin: .zero, height: 400, color: CGColor(red: 1, green: 0, blue: 0, alpha: 1)) { _ in nil }
+    let p = try XCTUnwrap(c.data).assumingMemoryBound(to: UInt8.self)
+    var ink = 0, dark = 0
+    for i in 0..<(200 * 400) where p[i * 4 + 1] < 100 {
+      ink += 1
+      if p[i * 4] < 150 { dark += 1 }
+    }
+    XCTAssertGreaterThan(ink, 50, "有畫出字")
+    XCTAssertEqual(dark, 0, "字要是指定的紅色，不能變黑")
+  }
 }
