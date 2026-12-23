@@ -57,15 +57,12 @@ final class LaidPage: @unchecked Sendable {
   /// 這頁實際用掉的高度（上下捲動用）
   let used: CGFloat
   private let height: CGFloat
-  /// 固定行高時 CoreText 把字放在行底，往上移到正中
-  private let shift: CGFloat
   /// 每一行：範圍、上下緣、左緣
   private let lines: [(line: CTLine, range: NSRange, top: CGFloat, bottom: CGFloat, x: CGFloat)]
 
-  init(frame: CTFrame, height: CGFloat, shift: CGFloat, descent: CGFloat, gap: CGFloat, ended: Bool) {
+  init(frame: CTFrame, height: CGFloat, below: CGFloat, gap: CGFloat, ended: Bool) {
     self.frame = frame
     self.height = height
-    self.shift = shift
     let r = CTFrameGetVisibleStringRange(frame)
     start = r.location
     length = r.length
@@ -77,7 +74,7 @@ final class LaidPage: @unchecked Sendable {
     for (i, l) in ls.enumerated() {
       var asc: CGFloat = 0, desc: CGFloat = 0
       CTLineGetTypographicBounds(l, &asc, &desc, nil)
-      let c = CTLineGetStringRange(l), base = height - org[i].y - shift
+      let c = CTLineGetStringRange(l), base = height - org[i].y
       out.append((l, NSRange(location: c.location, length: c.length), base - asc, base + desc, org[i].x))
       for r in CTLineGetGlyphRuns(l) as? [CTRun] ?? [] {
         guard let a = (CTRunGetAttributes(r) as NSDictionary)[Typesetter.attachment.rawValue] as? Attachment else { continue }
@@ -90,7 +87,7 @@ final class LaidPage: @unchecked Sendable {
     }
     lines = out.map { ($0.0, $0.1, $0.2, $0.3, $0.4) }
     items = att
-    used = org.last.map { height - $0.y + descent + (ended ? gap : 0) } ?? 0
+    used = org.last.map { height - $0.y + below + (ended ? gap : 0) } ?? 0
   }
 
   var images: [(CGRect, String)] { items.compactMap { if case .image(let n) = $0.1.kind { return ($0.0, n) } else { return nil } } }
@@ -102,10 +99,7 @@ final class LaidPage: @unchecked Sendable {
     ctx.scaleBy(x: 1, y: -1)
     ctx.textMatrix = .identity
     ctx.setFillColor(color)
-    ctx.saveGState()
-    ctx.translateBy(x: 0, y: shift)
     CTFrameDraw(frame, ctx)
-    ctx.restoreGState()
     for (r, name) in images { if let i = image(name) { ctx.draw(i, in: CGRect(x: r.minX, y: height - r.maxY, width: r.width, height: r.height)) } }
     ctx.restoreGState()
   }
@@ -259,7 +253,8 @@ enum Typesetter {
     if empty { str.append(NSAttributedString(string: " ", attributes: bodyAttr)) }
     let fs = CTFramesetterCreateWithAttributedString(str)
     let h = max(s.height, 1), path = CGPath(rect: CGRect(x: 0, y: 0, width: max(s.width, 1), height: h), transform: nil)
-    let asc = CTFontGetAscent(body), desc = CTFontGetDescent(body), shift = max((bodyLine - asc - desc) / 2, 0)
+    // 固定行高時 CoreText 會把多出來的空間平分在字的上下
+    let desc = CTFontGetDescent(body), below = desc + max((bodyLine - CTFontGetAscent(body) - desc) / 2, 0)
     var pages: [LaidPage] = []
     var pos = 0
     let all = str.string as NSString
@@ -267,10 +262,10 @@ enum Typesetter {
       let f = CTFramesetterCreateFrame(fs, CFRange(location: pos, length: 0), path, nil)
       let n = CTFrameGetVisibleStringRange(f).length
       if n <= 0 { break }
-      pages.append(LaidPage(frame: f, height: h, shift: shift, descent: desc, gap: s.gap, ended: all.character(at: pos + n - 1) == 10))
+      pages.append(LaidPage(frame: f, height: h, below: below, gap: s.gap, ended: all.character(at: pos + n - 1) == 10))
       pos += n
     }
-    if pages.isEmpty { pages = [LaidPage(frame: CTFramesetterCreateFrame(fs, CFRange(), path, nil), height: h, shift: shift, descent: desc, gap: 0, ended: false)] }
+    if pages.isEmpty { pages = [LaidPage(frame: CTFramesetterCreateFrame(fs, CFRange(), path, nil), height: h, below: below, gap: 0, ended: false)] }
     Perf.add("排版一章", t0)
     return ChapterLayout(pages: pages, text: empty ? "" : all.copy() as! NSString, paras: paras)
   }

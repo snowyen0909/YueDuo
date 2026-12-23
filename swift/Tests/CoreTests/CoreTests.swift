@@ -411,7 +411,7 @@ final class CoreTests: XCTestCase {
     var z = s
     z.scroll = true
     let long = Typesetter.layout(title: "", blocks: (0..<200).map { .text("第\($0)段文字") }, style: z) { _ in nil }
-    XCTAssertEqual(long.pages.reduce(0) { $0 + $1.used }, 200 * 48, accuracy: 12)
+    XCTAssertEqual(long.pages.reduce(0) { $0 + $1.used }, 200 * 48, accuracy: 20)
   }
 
   /// 插圖不能超出版面，後面的字要跟著主題色

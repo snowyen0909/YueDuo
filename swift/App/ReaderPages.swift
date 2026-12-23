@@ -175,7 +175,7 @@ protocol ReaderPager: UIViewController {
 /// 滑動、覆蓋、無動畫：三張紙輪流用，前後頁事先畫好
 final class SlidePager: UIViewController, ReaderPager, UIGestureRecognizerDelegate {
   private let model: ReaderModel
-  private var prev = PageView(), cur = PageView(), next = PageView()
+  private var behind = PageView(), cur = PageView(), ahead = PageView()
   private var hasPrev = false, hasNext = false
   private var dx: CGFloat = 0
   private var anim: UIViewPropertyAnimator?
@@ -192,7 +192,7 @@ final class SlidePager: UIViewController, ReaderPager, UIGestureRecognizerDelega
   override func viewDidLoad() {
     super.viewDidLoad()
     view.clipsToBounds = true
-    for v in [prev, cur, next] {
+    for v in [behind, cur, ahead] {
       v.model = model
       v.layer.shadowColor = UIColor.black.cgColor
       v.layer.shadowRadius = 8
@@ -206,7 +206,7 @@ final class SlidePager: UIViewController, ReaderPager, UIGestureRecognizerDelega
   override func viewDidLayoutSubviews() {
     super.viewDidLayoutSubviews()
     if cur.bounds.size != view.bounds.size {
-      for v in [prev, cur, next] { v.bounds = CGRect(origin: .zero, size: view.bounds.size) }
+      for v in [behind, cur, ahead] { v.bounds = CGRect(origin: .zero, size: view.bounds.size) }
       place(0)
     }
   }
@@ -238,8 +238,8 @@ final class SlidePager: UIViewController, ReaderPager, UIGestureRecognizerDelega
       }
       return r != nil
     }
-    hasPrev = set(prev, model.before(cur.ref))
-    hasNext = set(next, model.after(cur.ref))
+    hasPrev = set(behind, model.before(cur.ref))
+    hasNext = set(ahead, model.after(cur.ref))
   }
 
   private func place(_ x: CGFloat) {
@@ -247,17 +247,17 @@ final class SlidePager: UIViewController, ReaderPager, UIGestureRecognizerDelega
     let w = view.bounds.width, mid = CGPoint(x: w / 2, y: view.bounds.height / 2)
     func at(_ v: UIView, _ o: CGFloat) { v.center = CGPoint(x: mid.x + o, y: mid.y) }
     if cover {
-      view.sendSubviewToBack(prev)
-      view.bringSubviewToFront(next)
-      at(prev, 0)
+      view.sendSubviewToBack(behind)
+      view.bringSubviewToFront(ahead)
+      at(behind, 0)
       at(cur, max(x, 0))
-      at(next, w + min(x, 0))
+      at(ahead, w + min(x, 0))
       cur.layer.shadowOpacity = x > 0 ? Float(0.25 * (1 - x / max(w, 1))) : 0
-      next.layer.shadowOpacity = x < 0 ? 0.25 : 0
+      ahead.layer.shadowOpacity = x < 0 ? 0.25 : 0
     } else {
-      at(prev, x - w)
+      at(behind, x - w)
       at(cur, x)
-      at(next, x + w)
+      at(ahead, x + w)
     }
   }
 
@@ -271,7 +271,7 @@ final class SlidePager: UIViewController, ReaderPager, UIGestureRecognizerDelega
   private func finish() {
     let t = target
     target = 0
-    if t > 0 { (prev, cur, next) = (cur, next, prev) } else if t < 0 { (prev, cur, next) = (next, prev, cur) }
+    if t > 0 { (behind, cur, ahead) = (cur, ahead, behind) } else if t < 0 { (behind, cur, ahead) = (ahead, behind, cur) }
     place(0)
     if t != 0 {
       model.commit(cur.ref)
