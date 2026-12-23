@@ -417,11 +417,12 @@ final class PictureView: UIView {
       CATransaction.begin()
       CATransaction.setDisableActions(true)
       parts.forEach { $0.removeFromSuperlayer() }
-      parts = (picture?.slices ?? []).map { i in
+      parts = (picture?.slices ?? []).enumerated().map { k, i in
         let l = CALayer()
         l.contents = i
         l.minificationFilter = .trilinear
-        layer.addSublayer(l)
+        // 墊在最下面，譯文才不會被蓋住
+        layer.insertSublayer(l, at: UInt32(k))
         return l
       }
       place()
