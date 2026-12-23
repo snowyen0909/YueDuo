@@ -19,6 +19,10 @@ packages:
     url: https://github.com/swiftwasm/WasmKit.git
     minVersion: 0.2.2
     maxVersion: 0.3.0
+  # WasmKit 0.2 跟 swift-system 1.6 之後的 Stat 撞名
+  swift-system:
+    url: https://github.com/apple/swift-system.git
+    exactVersion: 1.5.0
 targets:
   YueduoSwift:
     type: application
@@ -33,6 +37,8 @@ targets:
       - package: Kanna
       - package: WasmKit
         product: WasmKit
+      - package: swift-system
+        product: SystemPackage
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.yueduo.swiftprototype
