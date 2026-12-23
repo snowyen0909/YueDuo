@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import WebKit
 
@@ -78,21 +79,42 @@ struct BrowserView: View {
   @Environment(\.dismiss) private var dismiss
   @StateObject private var holder = WebHolder()
 
+  @EnvironmentObject private var app: AppState
+  @Environment(\.cs) private var cs
+
   var body: some View {
-    NavigationStack {
-      WebContainer(web: holder.web)
-        .ignoresSafeArea(edges: .bottom)
-        .overlay(alignment: .top) { if holder.loading { ProgressView().padding(8) } }
-        .navigationTitle(request.title.isEmpty ? "網頁" : request.title)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-          ToolbarItem(placement: .cancellationAction) { Button("關閉") { dismiss() } }
-          ToolbarItem(placement: .confirmationAction) {
-            Button("完成") { Task { await done() } }
-          }
-        }
+    let desk = browserDesktop
+    VStack(spacing: 0) {
+      HStack(spacing: 0) {
+        IconButton("close", "關閉") { dismiss() }
+        VStack(alignment: .leading, spacing: 1) {
+          Text(request.title.isEmpty ? (holder.title.isEmpty ? tr("瀏覽器") : holder.title) : tr(request.title)).fs(16, .bold).lineLimit(1)
+          if !holder.host.isEmpty { Text(holder.host).fs(11).fg(cs.soft).lineLimit(1) }
+        }.frame(maxWidth: .infinity, alignment: .leading)
+        if !request.challenge { IconButton(desk ? "desktop_windows_outlined" : "phone_iphone", desk ? "切換成手機版" : "切換成電腦版") {
+          Prefs.shared.set("browserDesktop", !desk)
+          holder.web.customUserAgent = desk ? request.userAgent : desktopUA
+          holder.web.reload()
+          app.show(desk ? "已切換成手機版網頁" : "已切換成電腦版網頁")
+        } }
+        IconButton("refresh", "重新整理") { holder.web.reload() }
+        if request.waits, !request.challenge { Button { Task { await done() } } label: { IconLabel("check", "完成") }.buttonStyle(FilledStyle(height: 38)).padding(.trailing, 6) }
+      }.padding(.horizontal, 4).frame(height: 54)
+      if holder.progress < 1 { ThinProgress(value: holder.progress, height: 2) } else { Line() }
+      if request.challenge {
+        HStack(spacing: 10) {
+          Icon("verified_user_outlined", 18)
+          Text(tr("完成網站的真人驗證後會自動關閉")).fs(13)
+          Spacer()
+        }.padding(.horizontal, 16).padding(.vertical, 10).background(cs.tint.color)
+      }
+      WebContainer(web: holder.web).ignoresSafeArea(edges: .bottom)
     }
-    .onAppear { holder.open(request) }
+    .background(cs.bg.color.ignoresSafeArea())
+    .onAppear { Task {
+      if request.html == nil { await WebCookies.load(holder.web, request.url) }
+      holder.open(request)
+    } }
     .onDisappear { request.finish(nil) }
     .task {
       while request.challenge, !Task.isCancelled {
@@ -125,16 +147,23 @@ struct BrowserView: View {
 final class WebHolder: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate {
   let web = WKWebView()
   @Published var loading = false
+  @Published var progress = 0.0
+  @Published var title = ""
+  @Published var host = ""
   private var opened = false
+  private var watch: [AnyCancellable] = []
 
   func open(_ r: BrowserRequest) {
     if opened { return }
     opened = true
     web.navigationDelegate = self
     web.uiDelegate = self
-    web.customUserAgent = r.userAgent
+    web.customUserAgent = browserDesktop && r.userAgent == HTTP.userAgent && !r.challenge ? desktopUA : r.userAgent
+    web.publisher(for: \.estimatedProgress).sink { [weak self] p in self?.progress = p }.store(in: &watch)
+    web.publisher(for: \.title).sink { [weak self] t in self?.title = t ?? "" }.store(in: &watch)
+    web.publisher(for: \.url).sink { [weak self] u in self?.host = u?.host ?? "" }.store(in: &watch)
     if let h = r.html {
-      web.loadHTMLString(h, baseURL: nil)
+      web.loadHTMLString(h, baseURL: r.url.hasPrefix("http") ? URL(string: URLText.encodeFull(r.url)) : nil)
     } else if let u = URL(string: URLText.encodeFull(r.url)) {
       web.load(URLRequest(url: u))
     }
@@ -148,21 +177,17 @@ final class WebHolder: NSObject, ObservableObject, WKNavigationDelegate, WKUIDel
   func webView(_ w: WKWebView, didFail n: WKNavigation!, withError e: Error) { loading = false }
   func webView(_ w: WKWebView, didFailProvisionalNavigation n: WKNavigation!, withError e: Error) { loading = false }
 
-  private func ask(_ m: String, cancel: Bool, _ f: @escaping (Bool) -> Void) {
-    let a = UIAlertController(title: nil, message: m, preferredStyle: .alert)
-    a.addAction(UIAlertAction(title: "好", style: .default) { _ in f(true) })
-    if cancel { a.addAction(UIAlertAction(title: "取消", style: .cancel) { _ in f(false) }) }
-    var top = web.window?.rootViewController
-    while let p = top?.presentedViewController { top = p }
-    guard let top else { return f(false) }
-    top.present(a, animated: true)
+  func webView(_ w: WKWebView, decidePolicyFor a: WKNavigationAction, decisionHandler d: @escaping (WKNavigationActionPolicy) -> Void) {
+    guard let u = a.request.url, DeepLink.handles(u) else { return d(.allow) }
+    d(.cancel)
+    Nav.close { DeepLink.open(u) }
   }
   func webView(
     _ w: WKWebView, runJavaScriptAlertPanelWithMessage m: String, initiatedByFrame f: WKFrameInfo, completionHandler c: @escaping () -> Void
-  ) { ask(m, cancel: false) { _ in c() } }
+  ) { webAlert(m, cancel: false) { _ in c() } }
   func webView(
     _ w: WKWebView, runJavaScriptConfirmPanelWithMessage m: String, initiatedByFrame f: WKFrameInfo, completionHandler c: @escaping (Bool) -> Void
-  ) { ask(m, cancel: true, c) }
+  ) { webAlert(m, cancel: true, c) }
 }
 
 struct WebContainer: UIViewRepresentable {
@@ -223,13 +248,13 @@ struct CaptchaView: View {
 
   var body: some View {
     VStack(spacing: 20) {
-      if let image { Image(uiImage: image).resizable().scaledToFit().frame(maxHeight: 120) } else { ProgressView() }
-      TextField("驗證碼", text: $code).textFieldStyle(.roundedBorder).autocorrectionDisabled().textInputAutocapitalization(.never)
-      Button("送出") {
+      if let image { Image(uiImage: image).resizable().scaledToFit().frame(maxHeight: 120) } else { Spinner() }
+      InputBox { TextField(tr("驗證碼"), text: $code).autocorrectionDisabled().textInputAutocapitalization(.never) }
+      Button(tr("送出")) {
         sent = true
         request.done(code)
         dismiss()
-      }.buttonStyle(.borderedProminent)
+      }.buttonStyle(FilledStyle(wide: true))
     }
     .padding(24)
     .presentationDetents([.medium])

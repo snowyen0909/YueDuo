@@ -34,7 +34,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     w.rootViewController = NavController(rootViewController: Host { RootView() })
     w.makeKeyAndVisible()
     applyTheme()
+    if let u = options.urlContexts.first?.url { DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { DeepLink.open(u) } }
   }
+  func scene(_ s: UIScene, openURLContexts l: Set<UIOpenURLContext>) { for c in l { DeepLink.open(c.url) } }
   func sceneDidBecomeActive(_ s: UIScene) { ReadingStats.shared.foreground = true }
   func sceneDidEnterBackground(_ s: UIScene) {
     ReadingStats.shared.tick()
@@ -77,7 +79,9 @@ enum Tabs {
     case 1: ExploreView()
     case 3: SourcesView()
     case 5: SettingsView()
-    default: Page(items[i].name, back: false, big: true) { EmptyHint(icon: items[i].icon, title: "這一頁還在移植") }
+    case 2: RssView()
+    case 4: StatsView()
+    default: BrowserTab()
     }
   }
 }

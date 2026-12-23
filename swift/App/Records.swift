@@ -123,8 +123,9 @@ struct BookmarksView: View {
 func startDownload(_ b: Book, _ c: [BookChapter], from: Int = 0, count: Int? = nil, done: @escaping () -> Void = {}) {
   let app = AppState.shared
   app.addBook(b)
+  Notifier.ask()
   Task {
-    if let r = await Downloader.shared.run(b, app.source(b.origin), c, from: from, count: count) { app.show("\(r.title)\n\(r.text)") }
+    if let r = await Downloader.shared.run(b, app.source(b.origin), c, from: from, count: count) { Notifier.send(r.title, r.text) }
     done()
   }
 }

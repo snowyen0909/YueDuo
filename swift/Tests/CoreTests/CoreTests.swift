@@ -650,4 +650,63 @@ final class CoreTests: XCTestCase {
     XCTAssertTrue(seen.with { $0 }.contains("spd=15"))
     XCTAssertTrue(seen.with { $0 }.contains(URLText.encodeComponent("你好")) || seen.with { $0 }.contains("你好"))
   }
+
+  // MARK: 網頁閱讀、訂閱、影音
+
+  func testWebReader() async throws {
+    let para = String(repeating: "他推開門，看見院子裡落滿了雪。", count: 20)
+    let page = """
+      <html><head><title>第2章 風雪_某書_某站</title><meta property="og:novel:author" content="某人"></head><body><nav>首頁</nav><h1>第2章 風雪</h1>
+      <div><a href="/b/1.html">上一章</a><a href="/b/">目錄</a><a href="/b/3.html">下一章</a></div>
+      <div id="content">第2章 風雪<br>\(para)<br>加入書籤<p>第二段\(para)</p><div class="ad">廣告文字</div></div></body></html>
+      """
+    let p = WebReader.analyze(page, "https://w.com/b/2.html", block: [".ad"])
+    XCTAssertEqual(p.next, "https://w.com/b/3.html")
+    XCTAssertEqual(p.toc, "https://w.com/b/")
+    XCTAssertFalse(p.nextIsPage)
+    XCTAssertEqual(p.author, "某人")
+    XCTAssertEqual(p.text.components(separatedBy: "\n").count, 2)
+    XCTAssertFalse(p.text.contains("廣告") || p.text.contains("書籤"))
+    let list = "<h1>某書</h1><a href='/x'>登入</a><ul>" + (1...8).map { "<li><a href='/b/\($0).html'>第\($0)章 標題</a></li>" }.joined() + "</ul>"
+    Stub.handler = { r in r.url?.path == "/b/" || r.url?.path == "/b" ? (200, [:], Data(list.utf8)) : (404, [:], Data()) }
+    let (b, l, i) = try await WebReader.book("https://w.com/b/2.html", page)
+    XCTAssertEqual(b.name, "某書")
+    XCTAssertEqual(l.count, 8)
+    XCTAssertEqual(i, 1)
+    XCTAssertEqual(WebData.resolve("a.com/x"), "https://a.com/x")
+    XCTAssertTrue(WebData.resolve("斗破 蒼穹").contains("search?q="))
+  }
+
+  func testRss() async throws {
+    let xml = """
+      <?xml version="1.0"?><rss><channel><title>站</title><item><title>甲 &amp; 乙</title><link>https://r.com/1</link><pubDate>今天</pubDate>
+      <description><![CDATA[<img src="https://r.com/a.jpg"><p>內容</p>]]></description></item></channel></rss>
+      """
+    let l = RssEngine.feed(xml, "https://r.com/feed")
+    XCTAssertEqual(l.count, 1)
+    XCTAssertEqual(l[0].title, "甲 & 乙")
+    XCTAssertEqual(l[0].link, "https://r.com/1")
+    XCTAssertEqual(l[0].image, "https://r.com/a.jpg")
+    XCTAssertEqual(l[0].text, "內容")
+    let atom = "<feed><entry><title>丙</title><link rel='alternate' href='/2'/><updated>x</updated><summary>s</summary></entry></feed>"
+    XCTAssertEqual(RssEngine.feed(atom, "https://r.com/feed").first?.link, "https://r.com/2")
+    let s = RssSource.parse("[{\"sourceUrl\":\"https://r.com\",\"sourceName\":\"站\",\"sortUrl\":\"新::https://r.com/n\\n舊::https://r.com/o\",\"ruleArticles\":\"class.a\",\"ruleTitle\":\"tag.b@text\",\"ruleLink\":\"tag.a@href\"}]")
+    XCTAssertEqual(s.count, 1)
+    let e = RssEngine(s: s[0]), sorts = try await e.sorts()
+    XCTAssertEqual(sorts.map(\.name), ["新", "舊"])
+    Stub.handler = { _ in (200, [:], Data("<div class='a'><b>題</b><a href='/z'>x</a></div>".utf8)) }
+    let (a, n) = try await e.articles(sorts[0].url, page: 1)
+    XCTAssertEqual(a.first?.title, "題")
+    XCTAssertEqual(a.first?.link, "https://r.com/z")
+    XCTAssertNil(n)
+  }
+
+  func testMediaURL() throws {
+    let a = try MediaURL.resolve("https://a.com/x.mp3,{\"headers\":{\"Referer\":\"https://b.com\"}}", "")
+    XCTAssertEqual(a.url, "https://a.com/x.mp3")
+    XCTAssertEqual(a.headers["Referer"], "https://b.com")
+    XCTAssertEqual(try MediaURL.resolve("/v/1.m3u8", "https://a.com/p").url, "https://a.com/v/1.m3u8")
+    XCTAssertEqual(try MediaURL.resolve("<source src=\"https://a.com/x?a=1&amp;b=2\">", "").url, "https://a.com/x?a=1&b=2")
+    XCTAssertThrowsError(try MediaURL.resolve("沒有", "https://a.com"))
+  }
 }

@@ -78,6 +78,14 @@ targets:
               - UISceneConfigurationName: Default
                 UISceneDelegateClassName: $(PRODUCT_MODULE_NAME).SceneDelegate
         UIFileSharingEnabled: true
+        CFBundleURLTypes:
+          - CFBundleURLName: com.yueduo.swiftprototype
+            CFBundleURLSchemes: [legado, yuedu, yueduo, aidoku]
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: 書籍
+            LSHandlerRank: Alternate
+            CFBundleTypeRole: Viewer
+            LSItemContentTypes: [org.idpf.epub-container, public.plain-text, com.adobe.pdf]
         LSSupportsOpeningDocumentsInPlace: true
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true

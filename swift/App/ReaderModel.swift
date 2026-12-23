@@ -385,6 +385,7 @@ final class ReaderModel: ObservableObject {
   /// 前後章先抓好、排好，翻到交界時就是真正的頁面；再照設定多抓幾章
   private func around() {
     let i = current.chapter
+    if i == chapters.count - 1, book.origin == WebReader.origin, book.tocUrl.isEmpty { extend() }
     load(i + 1, preload: true)
     load(i - 1, preload: true)
     for k in layouts.keys where abs(k - i) > 2 { layouts[k] = nil }
@@ -399,6 +400,23 @@ final class ReaderModel: ObservableObject {
         if Task.isCancelled { return }
         _ = try? await ChapterStore.shared.content(b, src, list, k, on: .preload)
       }
+    }
+  }
+
+  private var extending = false
+  /// 沒有目錄的網頁書：沿著「下一章」接下去
+  private func extend() {
+    if extending { return }
+    extending = true
+    let l = chapters, b = book
+    Task {
+      defer { extending = false }
+      guard let c = await Task.detached(operation: { await WebReader.extend(l) }).value, chapters.count == l.count, !closed else { return }
+      chapters.append(c)
+      book.totalChapters = chapters.count
+      book.lastChapter = c.title
+      ChapterStore.saveToc(b, chapters)
+      load(c.index, preload: true)
     }
   }
 

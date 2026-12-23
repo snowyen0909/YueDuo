@@ -36,6 +36,7 @@ final class AppState: ObservableObject {
     ReadingStats.shared.onChange = poke
     Bookmarks.shared.onChange = poke
     Downloader.shared.onChange = poke
+    WebData.onChange = poke
     let ids = shelfIds
     host.toast = { m in Task { @MainActor in AppState.shared.show(m) } }
     host.refreshExplore = { _ in Task { @MainActor in AppState.shared.exploreRefresh += 1 } }
@@ -136,6 +137,7 @@ final class AppState: ObservableObject {
   /// 貼上的文字：書源 JSON、網址或 legado:// 連結
   func importText(_ t: String) async {
     var s = t.trimmed
+    if let u = URL(string: s), DeepLink.handles(u) { return DeepLink.open(u) }
     if s.matches("^(legado|yuedu|yueduo|aidoku)://", .caseInsensitive), let u = URLComponents(string: s)?.queryItems?.first(where: { ["src", "url"].contains($0.name) })?.value, !u.isEmpty { s = u }
     if s.hasPrefix("http") {
       do {
