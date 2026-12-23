@@ -291,7 +291,10 @@ final class MediaModel: ObservableObject {
       guard me == work, !closed, duration <= 0 else { return }
       log("串流沒有總時長，下載完再換成本機檔")
       guard let f = try? await fetch(u, h, "", { _ in }) else { return }
-      guard me == work, !closed, duration <= 0 else { return try? FileManager.default.removeItem(at: f) }
+      guard me == work, !closed, duration <= 0 else {
+        try? FileManager.default.removeItem(at: f)
+        return
+      }
       let was = playing, at = position
       temp = f
       saving = false

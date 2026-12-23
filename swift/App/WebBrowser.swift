@@ -118,7 +118,10 @@ struct BrowserHome: View {
     }
   }
   private func add() {
-    final class Box: ObservableObject { @Published var n = "", u = "" }
+    final class Box: ObservableObject {
+      @Published var n = ""
+      @Published var u = ""
+    }
     struct V: View {
       @ObservedObject var b: Box
       var body: some View {
