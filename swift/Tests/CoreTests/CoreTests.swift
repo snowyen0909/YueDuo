@@ -217,4 +217,122 @@ final class CoreTests: XCTestCase {
     XCTAssertEqual(l.page(at: l.pages[3].start + 1), 3)
     XCTAssertEqual(l.pages.last?.images.count, 1)
   }
+
+  // MARK: 備份
+
+  static let flutterBackup: [String: Any] = [
+    "app": "legado_flutter", "version": 3, "time": 1,
+    "sources": [["bookSourceUrl": "https://s", "bookSourceName": "源", "bookSourceComment": "留著"]],
+    "shelf": [
+      ["name": "甲", "author": "A", "bookUrl": "https://s/1", "origin": "https://s", "group": "資料夾", "durChapterIndex": 3, "durChapterPos": 50, "lastReadTime": 1_700_000_000_000, "未來欄位": 5],
+      ["name": "乙", "bookUrl": "local://abc/乙.epub", "origin": "local", "coverUrl": "localfile:custom_cover_1.jpg"],
+    ],
+    "settings": ["webdavUrl": "https://dav.test/dav", "webdavUser": "u", "webdavPass": "p", "fontSize": 19.5],
+    "cookies": ["s.com": ["a": "1"]],
+    "kv": ["data": ["loginInfo_https://s": "{}", "aidoku.installed": "[1]", "old": "x"], "expire": ["old": 1000]],
+    "replaceRules": [["id": 1, "pattern": "廣告(\\d)", "replacement": "[$1]", "isRegex": true, "isEnabled": true], ["id": 2, "pattern": "停用", "isEnabled": false]],
+    "bookmarks": [["id": 9]], "aidoku": ["x": 1], "readingStats": ["d": 2],
+  ]
+
+  func testBackupRoundTrip() throws {
+    let files = ["custom_covers/\("local://abc/乙.epub".md5)/custom_cover_1.jpg": Self.png, "chapter_patches/x/1.json": Data("p".utf8)]
+    let zip = try Backup.write(Backup.Content(json: Self.flutterBackup, files: files))
+    let c = try Backup.read(zip)
+    XCTAssertEqual(c.sources.map(\.name), ["源"])
+    XCTAssertEqual(c.books.map(\.name), ["甲", "乙"])
+    XCTAssertEqual(c.books[0].group, "資料夾")
+    XCTAssertEqual(c.files.count, 2)
+    Backup.apply(c)
+    XCTAssertEqual(KvStore.shared.get("loginInfo_https://s"), "{}")
+    XCTAssertNil(KvStore.shared.get("aidoku.installed"))
+    XCTAssertNil(KvStore.shared.get("old"), "過期的不還原")
+    XCTAssertEqual(CookieStore.shared.get("https://www.s.com/"), "a=1")
+    XCTAssertEqual(try Data(contentsOf: XCTUnwrap(Backup.customCover(c.books[1]))), Self.png)
+    XCTAssertEqual(WebDAV.saved?.url, "https://dav.test/dav/")
+
+    var b = c.books
+    b[0].durChapterIndex = 8
+    let out = try Backup.read(try Backup.write(Backup.content(sources: c.sources, books: b)))
+    let shelf = out.json["shelf"] as! [[String: Any]]
+    XCTAssertEqual(shelf[0]["durChapterIndex"] as? Int, 8)
+    XCTAssertEqual(shelf[0]["未來欄位"] as? Int, 5, "不認得的欄位要留著")
+    XCTAssertEqual(shelf[0]["lastReadTime"] as? Int, 1_700_000_000_000)
+    XCTAssertEqual(out.sources[0].str("bookSourceComment"), "留著")
+    for k in ["bookmarks", "aidoku", "readingStats", "replaceRules"] { XCTAssertEqual(out.json[k] as? NSObject, Self.flutterBackup[k] as? NSObject, k) }
+    XCTAssertEqual((out.json["settings"] as? [String: Any])?["fontSize"] as? Double, 19.5)
+    XCTAssertEqual(((out.json["kv"] as? [String: Any])?["data"] as? [String: Any])?["aidoku.installed"] as? String, "[1]")
+    XCTAssertEqual(out.files, files)
+
+    XCTAssertEqual(try Backup.read(Data(JSON.string(Self.flutterBackup).utf8)).books.count, 2, "舊版 .json")
+    XCTAssertThrowsError(try Backup.read(Data("{}".utf8)))
+  }
+
+  func testMergeKeepsNewerProgress() {
+    func b(_ u: String, _ i: Int, _ t: Double) -> Book { Book(["bookUrl": u, "durChapterIndex": i, "lastReadTime": t]) }
+    let m = Backup.merge([b("1", 5, 2e12), b("2", 1, 1e12)], [b("1", 3, 1e12), b("2", 9, 2e12), b("3", 0, 0)])
+    XCTAssertEqual(m.map(\.durChapterIndex), [5, 9, 0])
+  }
+
+  func testReplaceRules() {
+    Backup.apply(Backup.Content(json: Self.flutterBackup))
+    var b = Book()
+    b.name = "甲"
+    XCTAssertEqual(ReplaceRules.content(b, [.text("看廣告1停用"), .image("i"), .text("廣告2")]), [.text("看[1]停用"), .image("i"), .text("[2]")])
+  }
+
+  /// 位置要能在兩種算法之間來回換算
+  func testFlutterPosition() {
+    let texts = (0..<40).map { "第\($0)段一些文字內容要夠長才會換行，這樣才測得到段落中間的位置。" }
+    let flutter = texts.map { "　　" + $0 }.joined(separator: "\n").ns
+    let l = Typesetter.layout(title: "標題", blocks: texts.map { .text($0) }, style: PageStyle(fontSize: 20, width: 300, height: 400)) { _ in nil }
+    for p in l.pages { XCTAssertEqual(l.pos(ofExt: l.ext(of: p.start)), p.start) }
+    let at = flutter.range(of: "第20段一些").location
+    XCTAssertEqual(l.pos(ofExt: at) , l.pos(ofExt: at - 2))
+    let page = l.pages[l.page(at: l.pos(ofExt: at))]
+    let r = CTFrameGetVisibleStringRange(page.frame)
+    let full = ("標題\n" + texts.joined(separator: "\n") + "\n").ns
+    XCTAssertTrue(NSLocationInRange(full.range(of: "第20段一些").location, NSRange(location: r.location, length: r.length)))
+  }
+
+  func testWebDAV() async throws {
+    let store = Locked<[String: Data]>([:])
+    Stub.handler = { r in
+      XCTAssertEqual(r.value(forHTTPHeaderField: "Authorization"), "Basic dTpw")
+      let p = r.url!.path
+      switch r.httpMethod {
+      case "MKCOL": return (405, [:], Data())
+      case "PROPFIND": return (207, [:], Data())
+      case "PUT":
+        var d = r.httpBody ?? Data()
+        if let s = r.httpBodyStream {
+          s.open()
+          var buf = [UInt8](repeating: 0, count: 65536)
+          while true {
+            let n = s.read(&buf, maxLength: buf.count)
+            if n <= 0 { break }
+            d.append(contentsOf: buf[0..<n])
+          }
+        }
+        store.with { $0[p] = d }
+        return (201, [:], Data())
+      default: return store.with { $0[p] }.map { (200, [:], $0) } ?? (404, [:], Data())
+      }
+    }
+    let w = try XCTUnwrap(WebDAV(url: "https://dav.test/dav", user: "u", pass: "p"))
+    try await w.check()
+    var b = Book(["name": "甲", "author": "A", "bookUrl": "x", "durChapterIndex": 7, "durChapterPos": 12, "lastReadTime": 2e12])
+    try await w.push(b)
+    XCTAssertEqual(store.with { Array($0.keys) }, ["/dav/legado_flutter/progress/\("甲|A".md5).json"])
+    let same = try await w.pull(b)
+    XCTAssertNil(same)
+    b.lastReadTime = 1e12
+    b.durChapterIndex = 0
+    let newer = try await w.pull(b)
+    XCTAssertEqual(newer?.durChapterIndex, 7)
+    XCTAssertEqual(newer?.durChapterPos, 12)
+    try await w.backup(Data([1, 2]))
+    XCTAssertNil(store.with { $0["/dav/legado_flutter/backup.zip"] }, "不能蓋掉正式版的備份")
+    let own = try await w.restore(own: true)
+    XCTAssertEqual(own, Data([1, 2]))
+  }
 }

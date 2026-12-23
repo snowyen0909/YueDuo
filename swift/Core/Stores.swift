@@ -67,12 +67,31 @@ final class KvStore: @unchecked Sendable {
     }
   }
 
+  /// 備份還原：備份裡的值優先。到期時間在備份裡是毫秒
+  func restore(_ j: [String: Any], skip: Set<String>) {
+    let now = Date().timeIntervalSince1970
+    let ex = j["expire"] as? [String: Any] ?? [:]
+    state.with { s in
+      for (k, v) in j["data"] as? [String: Any] ?? [:] where !skip.contains(k) {
+        let e = ((ex[k] as? NSNumber)?.doubleValue ?? 0) / 1000
+        if e > 0, e < now { continue }
+        s.data[k] = JSON.text(v)
+        s.expire[k] = e > 0 ? e : nil
+      }
+    }
+    save()
+  }
+
+  func export() -> [String: Any] { state.with { ["data": $0.data, "expire": $0.expire.mapValues { Int($0 * 1000) }] } }
+
+  private func save() { file.save { [state] in state.with { ["data": $0.data, "expire": $0.expire] } } }
+
   func put(_ k: String, _ v: String?, seconds: Int = 0) {
     state.with { s in
       s.data[k] = v
       s.expire[k] = v != nil && seconds > 0 ? Date().timeIntervalSince1970 + Double(seconds) : nil
     }
-    file.save { [state] in state.with { ["data": $0.data, "expire": $0.expire] } }
+    save()
   }
 }
 
@@ -114,6 +133,17 @@ final class CookieStore: @unchecked Sendable {
     m.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: "; ")
   }
   static func merge(_ a: String, _ b: String) -> String { format(parse(a).merging(parse(b)) { $1 }) }
+
+  func restore(_ j: [String: Any]) {
+    jar.with { x in
+      for (d, v) in j {
+        let c = (v as? [String: Any])?.mapValues { JSON.text($0) } ?? (v as? String).map(Self.parse) ?? [:]
+        if !c.isEmpty { x[d, default: [:]].merge(c) { $1 } }
+      }
+    }
+    save()
+  }
+  func export() -> [String: Any] { jar.with { $0 } }
 
   func get(_ url: String) -> String { Self.format(jar.with { $0[Self.domain(url)] ?? [:] }) }
   func key(_ url: String, _ k: String) -> String { jar.with { $0[Self.domain(url)]?[k] } ?? "" }

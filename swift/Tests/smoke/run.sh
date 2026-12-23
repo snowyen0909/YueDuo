@@ -19,8 +19,12 @@ run() { xcrun simctl terminate "$UDID" $ID 2>/dev/null; SIMCTL_CHILD_YD_SMOKE=$1
 run explore; sleep 14; shot 1-explore
 run detail; sleep 12; shot 2-detail
 run reader; sleep 7; shot 3-reader-a; sleep 1.35; shot 4-reader-b; sleep 0.3; shot 5-reader-c; sleep 14; shot 6-reader-end
+run shelf; sleep 14; shot 7-shelf
+run list; sleep 9; shot 8-list
+run backup; sleep 9; shot 9-backup
+run epub; sleep 12; shot A-epub
 DATA=$(xcrun simctl get_app_container "$UDID" $ID data)
 cp "$DATA/Documents/smoke.txt" shots/ ; cat shots/smoke.txt
 ls -la ~/Library/Logs/DiagnosticReports/ 2>/dev/null | grep -i yueduo && cp ~/Library/Logs/DiagnosticReports/Yueduo* shots/
 kill $SERVER
-grep -q DONE shots/smoke.txt
+! grep FAIL shots/smoke.txt && [ $(grep -c DONE shots/smoke.txt) -ge 5 ]

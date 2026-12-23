@@ -46,19 +46,70 @@ struct BookSource: Identifiable, @unchecked Sendable {
   }
 }
 
-struct Book: Codable, Identifiable, Hashable, Sendable {
+/// 欄位名稱與 Flutter 版相同，備份可以互通
+struct Book: Identifiable, Hashable, Sendable {
   var name = "", author = "", bookUrl = "", tocUrl = "", coverUrl = "", intro = "", kind = "", lastChapter = ""
   var origin = "", originName = ""
-  var durChapterIndex = 0, durChapterTitle = "", durChapterPos = 0
+  var durChapterIndex = 0, durChapterTitle = ""
+  /// Flutter 版的位置：正文每段前有兩個全形空白、段落間一個換行（換算見 ChapterLayout）
+  var durChapterPos = 0
   var type = 0
   var totalChapters = 0
+  /// 毫秒
   var lastReadTime = 0.0
+  /// 書架資料夾，空字串＝不在資料夾裡
+  var group = ""
+  /// 使用者自己改過、不讓書源覆蓋的欄位
+  var customFields: [String] = []
+
   var id: String { "\(origin)|\(bookUrl)" }
   var isLocal: Bool { origin == "local" }
 
+  init() {}
+
+  init(_ d: [String: Any]) {
+    func s(_ k: String) -> String { JSON.text(d[k]) }
+    func n(_ k: String) -> Double { (d[k] as? NSNumber)?.doubleValue ?? 0 }
+    name = s("name")
+    author = s("author")
+    bookUrl = s("bookUrl")
+    tocUrl = s("tocUrl")
+    coverUrl = s("coverUrl")
+    intro = s("intro")
+    kind = s("kind")
+    lastChapter = s("lastChapter")
+    origin = s("origin")
+    originName = s("originName")
+    durChapterIndex = Int(n("durChapterIndex"))
+    durChapterTitle = s("durChapterTitle")
+    durChapterPos = Int(n("durChapterPos"))
+    type = Int(n("type"))
+    totalChapters = Int(n("totalChapters"))
+    lastReadTime = n("lastReadTime")
+    // 0.1.0 存的是秒
+    if lastReadTime > 0, lastReadTime < 1e11 { lastReadTime *= 1000 }
+    group = s("group")
+    customFields = (d["customFields"] as? [Any])?.map { JSON.text($0) } ?? []
+  }
+
   var dict: [String: Any] {
-    let d = (try? JSONEncoder().encode(self)) ?? Data()
-    return (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] ?? [:]
+    var d: [String: Any] = [
+      "name": name, "author": author, "bookUrl": bookUrl, "tocUrl": tocUrl, "coverUrl": coverUrl, "intro": intro, "kind": kind,
+      "lastChapter": lastChapter, "origin": origin, "originName": originName, "durChapterIndex": durChapterIndex, "durChapterTitle": durChapterTitle,
+      "durChapterPos": durChapterPos, "type": type, "totalChapters": totalChapters, "lastReadTime": Int(lastReadTime), "group": group,
+    ]
+    if !customFields.isEmpty { d["customFields"] = customFields }
+    return d
+  }
+
+  enum Kind: String, CaseIterable { case novel = "小說", manga = "漫畫", audio = "有聲", video = "影片", pdf = "PDF" }
+  var shelfKind: Kind {
+    switch type {
+    case 1: return .audio
+    case 2: return .manga
+    case 4: return .video
+    default: return isLocal && bookUrl.lowercased().hasSuffix(".pdf") ? .pdf : .novel
+    }
   }
 }
 

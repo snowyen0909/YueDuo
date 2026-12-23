@@ -9,7 +9,11 @@ actor ChapterStore {
   private var epubs: [String: EPUBFile] = [:]
 
   static func bookDir(_ b: Book) -> URL { Paths.dir("books/\(b.id.md5)") }
-  static func epubURL(_ b: Book) -> URL { Paths.dir("epub").appendingPathComponent(b.bookUrl) }
+  static func epubURL(_ b: Book) -> URL {
+    Paths.dir("epub").appendingPathComponent(b.bookUrl.hasPrefix("local://") ? b.bookUrl.md5 + ".epub" : b.bookUrl)
+  }
+  /// 本機書的檔案不在備份裡，還原後要重新匯入
+  static func missingFile(_ b: Book) -> Bool { b.isLocal && !FileManager.default.fileExists(atPath: epubURL(b).path) }
 
   private func remember(_ k: String, _ v: [Block]) {
     if memory[k] == nil { order.append(k) }
@@ -41,6 +45,7 @@ actor ChapterStore {
       let t = try await WebBook(source, on: worker).content(ch, book: book, nextUrl: next)
       Perf.add("下載一章", t0)
       if t.trimmed.isEmpty { throw AppError("這一章沒有內容") }
+      if !t.contains("\n"), t.matches("^(https?|data):\\S+$") { throw AppError("這是有聲、漫畫或影片內容，試驗版還不能開") }
       try? t.write(to: file, atomically: true, encoding: .utf8)
       return Self.blocks(t)
     }
@@ -54,6 +59,15 @@ actor ChapterStore {
   func forget(_ book: Book, _ ch: BookChapter) {
     memory["\(book.id)|\(ch.url)"] = nil
     if !book.isLocal { try? FileManager.default.removeItem(at: Self.bookDir(book).appendingPathComponent(ch.url.md5 + ".txt")) }
+  }
+
+  /// 清掉下載的章節（目錄和封面留著）
+  func clear(_ book: Book) {
+    for k in memory.keys where k.hasPrefix(book.id + "|") { memory[k] = nil }
+    let d = Self.bookDir(book)
+    for f in (try? FileManager.default.contentsOfDirectory(at: d, includingPropertiesForKeys: nil)) ?? [] where f.pathExtension == "txt" {
+      try? FileManager.default.removeItem(at: f)
+    }
   }
 
   static func blocks(_ t: String) -> [Block] { t.components(separatedBy: "\n").filter { !$0.isEmpty }.map { .text($0) } }

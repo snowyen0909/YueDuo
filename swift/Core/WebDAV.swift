@@ -1,0 +1,94 @@
+import Foundation
+
+/// 與 Flutter 版共用伺服器上的 legado_flutter/ 資料夾與進度檔
+struct WebDAV: Sendable {
+  let url: String, user: String, pass: String
+
+  init?(url: String, user: String, pass: String) {
+    let u = url.trimmed
+    if !u.matches("^https?://") { return nil }
+    self.url = u.hasSuffix("/") ? u : u + "/"
+    self.user = user
+    self.pass = pass
+  }
+  static var saved: WebDAV? { WebDAV(url: Backup.setting("webdavUrl"), user: Backup.setting("webdavUser"), pass: Backup.setting("webdavPass")) }
+
+  static let dir = "legado_flutter/"
+  /// 試驗版自己的備份檔；不蓋掉正式版的 backup.zip
+  static let mine = dir + "backup_swift.zip"
+
+  @discardableResult
+  private func send(_ m: String, _ path: String, _ d: Data? = nil, type: String? = nil, depth: String? = nil) async throws -> (Data, Int) {
+    var h = ["Authorization": "Basic " + Data("\(user):\(pass)".utf8).base64EncodedString(), "User-Agent": "legado_flutter"]
+    if let type { h["Content-Type"] = type }
+    if let depth { h["Depth"] = depth }
+    let r = try await HTTP.data(URLText.encodeFull(url + path), method: m, bytes: d, headers: h)
+    if r.1 == 401 { throw AppError("帳號或密碼錯誤") }
+    return (r.0, r.1)
+  }
+
+  func check() async throws {
+    let c = try await send("PROPFIND", "", depth: "0").1
+    if c >= 400 { throw AppError("連線失敗：HTTP \(c)") }
+    try await mkdirs()
+  }
+
+  private func mkdirs() async throws {
+    for d in [Self.dir, Self.dir + "progress/"] {
+      let c = try await send("MKCOL", d).1
+      // 405＝已經存在
+      if c >= 400, c != 405 { throw AppError("建立資料夾失敗：HTTP \(c)") }
+    }
+  }
+
+  private func get(_ p: String) async throws -> Data? {
+    let (d, c) = try await send("GET", p)
+    if c == 404 { return nil }
+    if c >= 400 { throw AppError("下載失敗：HTTP \(c)") }
+    return d
+  }
+
+  func put(_ p: String, _ d: Data, _ type: String) async throws {
+    let c = try await send("PUT", p, d, type: type).1
+    if c >= 400 { throw AppError("上傳失敗：HTTP \(c)") }
+  }
+
+  func backup(_ d: Data) async throws {
+    try await mkdirs()
+    try await put(Self.mine, d, "application/zip")
+  }
+
+  /// [own] 還原試驗版自己的備份，否則是正式版的
+  func restore(own: Bool) async throws -> Data {
+    if own {
+      guard let d = try await get(Self.mine) else { throw AppError("雲端還沒有試驗版的備份") }
+      return d
+    }
+    if let d = try await get(Self.dir + "backup.zip") { return d }
+    if let d = try await get(Self.dir + "backup.json") { return d }
+    throw AppError("雲端還沒有備份")
+  }
+
+  private static func path(_ b: Book) -> String { dir + "progress/" + "\(b.name)|\(b.author)".md5 + ".json" }
+
+  func push(_ b: Book) async throws {
+    let j: [String: Any] = [
+      "name": b.name, "author": b.author, "durChapterIndex": b.durChapterIndex, "durChapterTitle": b.durChapterTitle, "durChapterPos": b.durChapterPos,
+      "time": Int(b.lastReadTime),
+    ]
+    try await put(Self.path(b), Data(JSON.string(j).utf8), "application/json; charset=utf-8")
+  }
+
+  /// 雲端比較新才回傳更新後的書
+  func pull(_ b: Book) async throws -> Book? {
+    guard let d = try await get(Self.path(b)), let m = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return nil }
+    let t = (m["time"] as? NSNumber)?.doubleValue ?? 0
+    if t <= b.lastReadTime { return nil }
+    var n = b
+    n.durChapterIndex = (m["durChapterIndex"] as? NSNumber)?.intValue ?? b.durChapterIndex
+    n.durChapterTitle = m["durChapterTitle"].map { JSON.text($0) } ?? b.durChapterTitle
+    n.durChapterPos = (m["durChapterPos"] as? NSNumber)?.intValue ?? 0
+    n.lastReadTime = t
+    return n
+  }
+}

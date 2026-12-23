@@ -50,9 +50,23 @@ final class LaidPage: @unchecked Sendable {
 final class ChapterLayout: @unchecked Sendable {
   let pages: [LaidPage]
   let length: Int
-  init(pages: [LaidPage], length: Int) {
+  /// 每段在排版字串裡的起點、在 Flutter 版正文裡的起點、長度
+  private let paras: [(start: Int, ext: Int, len: Int)]
+  init(pages: [LaidPage], length: Int, paras: [(start: Int, ext: Int, len: Int)]) {
     self.pages = pages
     self.length = length
+    self.paras = paras
+  }
+
+  /// 排版位置 → Flutter 版位置
+  func ext(of pos: Int) -> Int {
+    guard let p = paras.last(where: { $0.start <= pos }) else { return 0 }
+    return pos == p.start ? p.ext : p.ext + 2 + min(pos - p.start, p.len)
+  }
+  /// Flutter 版位置 → 排版位置
+  func pos(ofExt e: Int) -> Int {
+    guard e > 0, let p = paras.last(where: { $0.ext <= e }) else { return 0 }
+    return p.start + min(max(e - p.ext - 2, 0), p.len)
   }
   func page(at pos: Int) -> Int { max((pages.firstIndex { $0.start > pos } ?? pages.count) - 1, 0) }
 }
@@ -70,7 +84,7 @@ enum Typesetter {
   }
 
   /// 可以在背景執行緒呼叫
-  static func layout(title: String, blocks: [Block], style s: PageStyle, imageData: (String) -> Data?) -> ChapterLayout {
+  static func layout(title: String, blocks: [Block], style s: PageStyle, extBase: Int = 0, imageData: (String) -> Data?) -> ChapterLayout {
     let t0 = Date()
     let str = NSMutableAttributedString()
     let ctColor = NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String)
@@ -91,9 +105,15 @@ enum Typesetter {
     let imgPara = para(0, s.fontSize * s.paraSpacing, .center)
 
     if !title.isEmpty { str.append(NSAttributedString(string: title + "\n", attributes: titleAttr)) }
+    var paras: [(start: Int, ext: Int, len: Int)] = []
+    var ext = extBase
     for b in blocks {
       switch b {
-      case .text(let t): str.append(NSAttributedString(string: t + "\n", attributes: bodyAttr))
+      case .text(let t):
+        let n = t.utf16.count
+        paras.append((str.length, ext, n))
+        ext += n + 3
+        str.append(NSAttributedString(string: t + "\n", attributes: bodyAttr))
       case .image(let name):
         guard let d = imageData(name), let px = imageSize(d) else { continue }
         let k = min(s.width / px.width, s.height * 0.92 / px.height, 2)
@@ -127,7 +147,7 @@ enum Typesetter {
       pages = [LaidPage(frame: CTFramesetterCreateFrame(CTFramesetterCreateWithAttributedString(NSAttributedString(string: " ")), CFRange(), path, nil), start: 0, images: [])]
     }
     Perf.add("排版一章", t0)
-    return ChapterLayout(pages: pages, length: str.length)
+    return ChapterLayout(pages: pages, length: str.length, paras: paras)
   }
 
   private static func images(in f: CTFrame) -> [(CGRect, String)] {

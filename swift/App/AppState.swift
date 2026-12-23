@@ -11,12 +11,16 @@ final class AppState: ObservableObject {
   @Published var tab = 0
   @Published var searchKey = ""
   @Published var exploreRefresh = 0
+  /// 檢查更新後多了幾章
+  @Published var newChapters: [String: Int] = [:]
+  @Published var checking = false
+  private var syncTask: Task<Void, Never>?
 
   private let shelfIds = Locked<Set<String>>([])
 
   private init() {
     if let t = try? String(contentsOf: Self.sourcesURL, encoding: .utf8) { sources = BookSource.parseList(t) }
-    if let d = try? Data(contentsOf: Self.booksURL), let b = try? JSONDecoder().decode([Book].self, from: d) { books = b }
+    if let d = try? Data(contentsOf: Self.booksURL), let l = try? JSONSerialization.jsonObject(with: d) as? [[String: Any]] { books = l.map(Book.init) }
     shelfIds.with { $0 = Set(books.map(\.bookUrl)) }
 
     let ids = shelfIds
@@ -99,48 +103,165 @@ final class AppState: ObservableObject {
     saveBooks()
   }
 
+  /// 記錄閱讀進度，並移到書架最前面
+  func saveProgress(_ b: Book) {
+    guard let i = books.firstIndex(where: { $0.id == b.id }) else { return }
+    var n = books[i]
+    n.durChapterIndex = b.durChapterIndex
+    n.durChapterTitle = b.durChapterTitle
+    n.durChapterPos = b.durChapterPos
+    n.lastReadTime = b.lastReadTime
+    n.totalChapters = b.totalChapters
+    newChapters[b.id] = nil
+    if i == 0 { books[0] = n } else {
+      books.remove(at: i)
+      books.insert(n, at: 0)
+    }
+    saveBooks()
+    if Self.syncOn, !b.isLocal, let dav = WebDAV.saved {
+      syncTask?.cancel()
+      syncTask = Task {
+        try? await Task.sleep(nanoseconds: 5_000_000_000)
+        if Task.isCancelled { return }
+        do { try await dav.push(n) } catch { Log.add("同步進度失敗：\(error.localizedDescription)") }
+      }
+    }
+  }
+  static var syncOn: Bool { Backup.setting("syncProgress") != "false" }
+
+  // MARK: 資料夾
+
+  /// 依書架順序
+  var folders: [String] {
+    var seen = Set<String>()
+    return books.map(\.group).filter { !$0.isEmpty && seen.insert($0).inserted }
+  }
+  func move(_ ids: Set<String>, to folder: String) {
+    for i in books.indices where ids.contains(books[i].id) { books[i].group = folder }
+    saveBooks()
+  }
+  func renameFolder(_ f: String, to n: String) { move(Set(books.filter { $0.group == f }.map(\.id)), to: n) }
+  func moveToTop(_ b: Book) {
+    guard let i = books.firstIndex(where: { $0.id == b.id }) else { return }
+    books.insert(books.remove(at: i), at: 0)
+    saveBooks()
+  }
+
+  // MARK: 檢查更新
+
+  func checkUpdates() async {
+    if checking { return }
+    checking = true
+    defer { checking = false }
+    let list = books.filter { !$0.isLocal }.compactMap { b in source(b.origin).map { (b, $0) } }
+    await withTaskGroup(of: (Book, [BookChapter])?.self) { g in
+      var next = 0
+      func add() {
+        guard next < list.count else { return }
+        let (b, s) = list[next], w = ScriptWorker.search[next % ScriptWorker.search.count]
+        next += 1
+        g.addTask {
+          guard let (i, res) = try? await WebBook(s, on: w).info(b), let c = try? await WebBook(s, on: w).toc(i, preloaded: res), !c.isEmpty else { return nil }
+          ChapterStore.saveToc(b, c)
+          return (i, c)
+        }
+      }
+      for _ in 0..<4 { add() }
+      for await r in g {
+        if let (i, c) = r, let k = books.firstIndex(where: { $0.id == i.id }) {
+          let more = books[k].totalChapters > 0 ? c.count - books[k].totalChapters : 0
+          if more > 0 { newChapters[i.id, default: 0] += more }
+          books[k].totalChapters = c.count
+          books[k].lastChapter = c.last?.title ?? ""
+          books[k].tocUrl = i.tocUrl
+        }
+        add()
+      }
+    }
+    saveBooks()
+  }
+
+  // MARK: 備份
+
+  func restore(_ d: Data) async throws -> String {
+    let c = try await Task.detached(priority: .userInitiated) { () throws -> Backup.Content in
+      let c = try Backup.read(d)
+      Backup.apply(c)
+      return c
+    }.value
+    sources = Backup.merge(sources, c.sources)
+    books = Backup.merge(books, c.books)
+    saveSources()
+    saveBooks()
+    let local = c.books.filter(\.isLocal).count
+    return "已還原 \(c.sources.count) 個書源、\(c.books.count) 本書" + (local > 0 ? "\n其中 \(local) 本是本機書，要重新匯入檔案" : "")
+  }
+
+  func backupData() async throws -> Data {
+    let s = sources, b = books
+    return try await Task.detached(priority: .userInitiated) { try Backup.write(Backup.content(sources: s, books: b)) }.value
+  }
+
   private func saveBooks() {
     let b = books
     shelfIds.with { $0 = Set(b.map(\.bookUrl)) }
     DispatchQueue.global(qos: .utility).async {
-      if let d = try? JSONEncoder().encode(b) { try? d.write(to: Self.booksURL, options: .atomic) }
+      if let d = try? JSONSerialization.data(withJSONObject: b.map(\.dict)) { try? d.write(to: Self.booksURL, options: .atomic) }
     }
   }
 
-  func importEPUB(_ url: URL) async {
+  /// 匯入 EPUB。書架上已有同一本但檔案不在（從備份還原的）就接回去，保留進度。
+  @discardableResult
+  func importEPUB(_ url: URL) async -> Book? {
+    let lost = books.filter(ChapterStore.missingFile)
     do {
-      let b = try await Task.detached(priority: .userInitiated) { () throws -> Book in
+      let (b, linked) = try await Task.detached(priority: .userInitiated) { () throws -> (Book, Bool) in
         let t0 = Date()
         let ok = url.startAccessingSecurityScopedResource()
         defer { if ok { url.stopAccessingSecurityScopedResource() } }
+        let file = url.lastPathComponent
+        let size = (try FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.intValue ?? 0
+        let tmp = Paths.dir("epub").appendingPathComponent(UUID().uuidString + ".tmp")
+        try FileManager.default.copyItem(at: url, to: tmp)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let i = try EPUBFile(tmp).index()
         var b = Book()
         b.origin = "local"
-        b.originName = "本機"
-        b.bookUrl = UUID().uuidString + ".epub"
+        b.originName = "本機 EPUB"
+        b.name = i.title.isEmpty ? url.deletingPathExtension().lastPathComponent : i.title
+        b.author = i.author
+        b.intro = i.intro
+        // 編號算法與 Flutter 版相同：同一個檔案在兩邊是同一本書
+        b.bookUrl = "local://" + "\(file)|\(size)|\(b.name)".md5 + "/" + file
+        var linked = false
+        if let old = lost.first(where: { $0.bookUrl == b.bookUrl }) ?? lost.first(where: { $0.bookUrl.hasSuffix("/" + file) }) ?? lost.first(where: { $0.name == b.name }) {
+          linked = true
+          b = old
+          // 兩版切章節的方式不一定相同，用章名找回位置
+          if !old.durChapterTitle.isEmpty, !(i.chapters.indices.contains(old.durChapterIndex) && i.chapters[old.durChapterIndex].title == old.durChapterTitle),
+            let k = i.chapters.filter({ $0.title == old.durChapterTitle }).min(by: { abs($0.index - old.durChapterIndex) < abs($1.index - old.durChapterIndex) })
+          { b.durChapterIndex = k.index }
+        }
+        b.totalChapters = i.chapters.count
+        b.lastChapter = i.chapters.last?.title ?? ""
         let dest = ChapterStore.epubURL(b)
-        try FileManager.default.copyItem(at: url, to: dest)
-        do {
-          let i = try EPUBFile(dest).index()
-          b.name = i.title.isEmpty ? url.deletingPathExtension().lastPathComponent : i.title
-          b.author = i.author
-          b.intro = i.intro
-          b.totalChapters = i.chapters.count
-          ChapterStore.saveToc(b, i.chapters)
-          if let c = i.cover {
-            let f = ChapterStore.bookDir(b).appendingPathComponent("cover")
-            try c.write(to: f)
-            b.coverUrl = "cover:local"
-          }
-        } catch {
-          try? FileManager.default.removeItem(at: dest)
-          throw error
+        try? FileManager.default.removeItem(at: dest)
+        try FileManager.default.moveItem(at: tmp, to: dest)
+        ChapterStore.saveToc(b, i.chapters)
+        if let c = i.cover {
+          try c.write(to: ChapterStore.bookDir(b).appendingPathComponent("cover"))
+          if !b.coverUrl.hasPrefix("localfile:custom_cover_") { b.coverUrl = "cover:local" }
         }
         Perf.add("匯入 EPUB", t0)
-        return b
+        return (b, linked)
       }.value
-      addBook(b)
-      show("已匯入「\(b.name)」")
-    } catch { show("匯入失敗：\(error.localizedDescription)") }
+      if books.contains(where: { $0.id == b.id }) { updateBook(b) } else { addBook(b) }
+      show(linked ? "已接回「\(b.name)」" : "已匯入「\(b.name)」")
+      return b
+    } catch {
+      show("匯入失敗：\(error.localizedDescription)")
+      return nil
+    }
   }
 }
 
@@ -210,11 +331,13 @@ enum CoverLoader {
     let key = book.id + book.coverUrl
     if let i = cached(key) { return i }
     let data: Data?
-    if book.coverUrl == "cover:local" {
-      let f = ChapterStore.bookDir(book).appendingPathComponent("cover")
+    if book.coverUrl == "cover:local" || book.coverUrl.hasPrefix("localfile:") {
+      let f = Backup.customCover(book) ?? ChapterStore.bookDir(book).appendingPathComponent("cover")
       data = await Task.detached { try? Data(contentsOf: f) }.value
     } else if !book.coverUrl.isEmpty {
-      data = try? await HTTP.data(book.coverUrl, headers: ["User-Agent": HTTP.userAgent, "Referer": book.origin.hasPrefix("http") ? book.origin : book.coverUrl]).0
+      // 封面網址可能帶 `,{"headers":…}`
+      let (u, _) = AnalyzedURL.splitOptions(book.coverUrl) ?? (book.coverUrl, "")
+      data = try? await HTTP.data(URLText.encodeFull(u), headers: ["User-Agent": HTTP.userAgent, "Referer": book.origin.hasPrefix("http") ? book.origin : book.coverUrl]).0
     } else {
       return nil
     }

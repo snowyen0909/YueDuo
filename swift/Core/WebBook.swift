@@ -115,6 +115,7 @@ struct WebBook: Sendable {
       if let i = r["init"], !i.isEmpty, let e = a.getElements(i).first { a.setContent(e) }
       var n = b
       func take(_ k: String, _ p: WritableKeyPath<Book, String>, _ f: (String) -> String = { $0 }) {
+        if b.customFields.contains(k) { return }
         let v = f(a.getString(r[k] ?? ""))
         if !v.isEmpty { n[keyPath: p] = v }
       }
@@ -124,7 +125,7 @@ struct WebBook: Sendable {
       take("kind", \.kind) { $0.replacingOccurrences(of: "\n", with: ",") }
       take("lastChapter", \.lastChapter)
       let cover = a.getString(r["coverUrl"] ?? "", isUrl: true)
-      if !cover.isEmpty { n.coverUrl = cover }
+      if !cover.isEmpty, !b.customFields.contains("coverUrl") { n.coverUrl = cover }
       let toc = a.getString(r["tocUrl"] ?? "", isUrl: true)
       n.tocUrl = toc.isEmpty ? res.url : toc
       return n

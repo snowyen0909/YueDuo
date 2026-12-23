@@ -1,5 +1,4 @@
 import SwiftUI
-import UniformTypeIdentifiers
 
 @main
 struct YueduoSwiftApp: App {
@@ -25,57 +24,6 @@ struct YueduoSwiftApp: App {
         PerfView().tabItem { Label("效能", systemImage: "gauge.with.needle") }.tag(4)
       }
       .environmentObject(app)
-  }
-}
-
-// MARK: - 書架
-
-struct ShelfView: View {
-  @EnvironmentObject var app: AppState
-  @State private var importing = false
-  @State private var busy = false
-  @State private var reading: ReaderTarget?
-
-  var body: some View {
-    NavigationStack {
-      Group {
-        if app.books.isEmpty {
-          VStack(spacing: 14) {
-            Image(systemName: "books.vertical").font(.largeTitle).foregroundStyle(.secondary)
-            Text("書架是空的").foregroundStyle(.secondary)
-            Button("匯入 EPUB") { importing = true }.buttonStyle(.borderedProminent)
-          }
-        } else {
-          ScrollView {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: 16)], spacing: 18) {
-              ForEach(app.books) { b in
-                Button {
-                  reading = ReaderTarget(book: b)
-                } label: {
-                  VStack(alignment: .leading, spacing: 6) {
-                    CoverView(book: b)
-                    Text(b.name).font(.footnote.weight(.medium)).lineLimit(2, reservesSpace: true).multilineTextAlignment(.leading)
-                  }
-                }
-                .buttonStyle(.plain)
-                .contextMenu { Button("移出書架", role: .destructive) { app.removeBook(b) } }
-              }
-            }.padding(16)
-          }
-        }
-      }
-      .navigationTitle("閱多試驗版")
-      .toolbar { if busy { ProgressView() } else { Button { importing = true } label: { Image(systemName: "plus") } } }
-      .fileImporter(isPresented: $importing, allowedContentTypes: [UTType(filenameExtension: "epub") ?? .epub, .epub]) { r in
-        guard case .success(let u) = r else { return }
-        busy = true
-        Task {
-          await app.importEPUB(u)
-          busy = false
-        }
-      }
-      .fullScreenCover(item: $reading) { ReaderScreen(target: $0) }
-    }
   }
 }
 
@@ -125,7 +73,7 @@ struct DetailView: View {
             var b = current
             b.durChapterIndex = c.index
             b.durChapterPos = 0
-            reading = ReaderTarget(book: b)
+            reading = ReaderTarget(book: b, chosen: true)
           }.foregroundStyle(.primary).lineLimit(1)
         }
       }

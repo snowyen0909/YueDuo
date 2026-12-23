@@ -48,7 +48,7 @@ enum HTTP {
   }
   private static let noRedirect = NoRedirect()
 
-  static func data(_ url: String, method: String = "GET", body: String? = nil, headers: [String: String] = [:]) async throws
+  static func data(_ url: String, method: String = "GET", body: String? = nil, bytes: Data? = nil, headers: [String: String] = [:]) async throws
     -> (Data, Int, [String: String], String)
   {
     guard var u = URL(string: url) else { throw AppError("網址格式不對：\(url.prefix(120))") }
@@ -68,6 +68,7 @@ enum HTTP {
         }
         r.httpBody = Data(b.utf8)
       }
+      if let bytes, m == method { r.httpBody = bytes }
       let (d, resp) = try await session.data(for: r, delegate: noRedirect)
       guard let h = resp as? HTTPURLResponse else { throw AppError("沒有收到 HTTP 回應") }
       var hs: [String: String] = [:]

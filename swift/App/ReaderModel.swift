@@ -4,6 +4,8 @@ import UIKit
 struct ReaderTarget: Identifiable {
   let id = UUID()
   let book: Book
+  /// 使用者指定了章節：直接算新進度，不被其他裝置的進度帶走
+  var chosen = false
   let tapped = Date()
 }
 
@@ -51,8 +53,10 @@ final class ReaderModel: ObservableObject {
   private var generation = 0
   private var opened: Date?
   private var waitingSince: Date?
+  /// 等這章排好後要回到的位置（Flutter 版算法）
   private var pendingPos: Int?
   private var saveTask: Task<Void, Never>?
+  private var moved = false
   private var images: [String: CGImage] = [:]
 
   /// 某章排好（或失敗）了
@@ -66,6 +70,7 @@ final class ReaderModel: ObservableObject {
     book = t.book
     source = AppState.shared.source(t.book.origin)
     opened = t.tapped
+    moved = t.chosen
     current = PageRef(chapter: t.book.durChapterIndex, page: 0)
     pendingPos = t.book.durChapterPos
     let d = UserDefaults.standard
@@ -96,8 +101,26 @@ final class ReaderModel: ObservableObject {
       return
     }
     chapters = list
-    current.chapter = min(current.chapter, list.count - 1)
+    book.totalChapters = list.count
+    current.chapter = min(max(current.chapter, 0), list.count - 1)
     load(current.chapter)
+    await pull()
+  }
+
+  /// 其他裝置讀得比較後面就跳過去；已經開始翻頁就不打擾
+  private func pull() async {
+    guard AppState.syncOn, !book.isLocal, AppState.shared.books.contains(where: { $0.id == book.id }), let dav = WebDAV.saved else { return }
+    let at = current
+    guard let n = try? await dav.pull(book), current.chapter == at.chapter, !moved, chapters.indices.contains(n.durChapterIndex) else { return }
+    if n.durChapterIndex == book.durChapterIndex, n.durChapterPos == book.durChapterPos { return }
+    book = n
+    pendingPos = n.durChapterPos
+    current = PageRef(chapter: n.durChapterIndex, page: 0)
+    if layouts[current.chapter] != nil { ready(current.chapter) } else {
+      onJump?(current)
+      load(current.chapter)
+    }
+    AppState.shared.show("已跳到其他裝置的進度")
   }
 
   // MARK: 載入與排版
@@ -112,9 +135,10 @@ final class ReaderModel: ObservableObject {
       do {
         let blocks = try await ChapterStore.shared.content(b, src, list, i, on: preload ? .preload : .reader)
         let epub = b.isLocal ? try await ChapterStore.shared.epub(b) : nil
-        let title = list[i].title
         let l = await Task.detached(priority: preload ? .utility : .userInitiated) {
-          Typesetter.layout(title: title, blocks: Self.withoutTitle(blocks, title), style: s) { epub?.data($0) }
+          let title = ReplaceRules.title(b, list[i].title)
+          let (body, skipped) = Self.withoutTitle(ReplaceRules.content(b, blocks), title)
+          return Typesetter.layout(title: title, blocks: body, style: s, extBase: skipped) { epub?.data($0) }
         }.value
         guard g == generation else { return }
         layouts[i] = l
@@ -129,9 +153,9 @@ final class ReaderModel: ObservableObject {
   }
 
   /// 正文第一段就是章節標題時不重複顯示
-  nonisolated private static func withoutTitle(_ b: [Block], _ t: String) -> [Block] {
-    if case .text(let f)? = b.first, f.removing("\\s") == t.removing("\\s") { return Array(b.dropFirst()) }
-    return b
+  nonisolated private static func withoutTitle(_ b: [Block], _ t: String) -> ([Block], Int) {
+    if case .text(let f)? = b.first, f.removing("\\s") == t.removing("\\s") { return (Array(b.dropFirst()), f.utf16.count + 3) }
+    return (b, 0)
   }
 
   private func decodeImages(_ l: ChapterLayout, _ epub: EPUBFile?) async {
@@ -153,7 +177,7 @@ final class ReaderModel: ObservableObject {
   private func ready(_ i: Int) {
     if i == current.chapter, let l = layouts[i] {
       if let p = pendingPos {
-        current.page = l.page(at: p)
+        current.page = l.page(at: l.pos(ofExt: p))
         pendingPos = nil
       } else if current.page >= l.pages.count {
         current.page = l.pages.count - 1
@@ -206,6 +230,7 @@ final class ReaderModel: ObservableObject {
 
   func commit(_ r: PageRef) {
     let changed = r.chapter != current.chapter
+    moved = true
     current = r
     if changed || layouts[r.chapter] == nil {
       pendingPos = nil
@@ -224,7 +249,7 @@ final class ReaderModel: ObservableObject {
 
   private var pos: Int? {
     guard let l = layouts[current.chapter] else { return nil }
-    return l.pages[min(current.page, l.pages.count - 1)].start
+    return l.ext(of: l.pages[min(current.page, l.pages.count - 1)].start)
   }
 
   private func save() {
@@ -232,17 +257,17 @@ final class ReaderModel: ObservableObject {
     book.durChapterIndex = current.chapter
     book.durChapterPos = p
     book.durChapterTitle = chapters[current.chapter].title
-    book.lastReadTime = Date().timeIntervalSince1970
+    book.lastReadTime = Date().timeIntervalSince1970 * 1000
     saveTask?.cancel()
     saveTask = Task {
       try? await Task.sleep(nanoseconds: 800_000_000)
-      if !Task.isCancelled { AppState.shared.updateBook(book) }
+      if !Task.isCancelled { AppState.shared.saveProgress(book) }
     }
   }
 
   func close() {
     saveTask?.cancel()
-    AppState.shared.updateBook(book)
+    if moved { AppState.shared.saveProgress(book) }
     UIApplication.shared.isIdleTimerDisabled = false
   }
 
