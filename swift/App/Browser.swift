@@ -196,47 +196,96 @@ struct WebContainer: UIViewRepresentable {
   func updateUIView(_ v: WKWebView, context: Context) {}
 }
 
-/// 背景載入需要跑網頁 JS 的頁面（網址選項 webView）
+/// 背景載入需要跑網頁 JS 的頁面（網址選項 webView）；給了 sourceRegex 就等網頁要播的那個網址出現
 @MainActor
-final class HiddenWebView: NSObject, WKNavigationDelegate {
-  private let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
-  private var finished: CheckedContinuation<Void, Never>?
+final class HiddenWebView: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
+  /// 影音不會出現在網頁的資源清單裡，所以在它們拿到網址的地方記下來；也不讓網頁自己出聲
+  private static let sniff = """
+    (function(){
+      function tell(u){try{if(!u)return;u=new URL(String(u),location.href).href;webkit.messageHandlers.yd.postMessage(u);}catch(e){}}
+      var M=HTMLMediaElement.prototype,d=Object.getOwnPropertyDescriptor(M,'src');
+      if(d&&d.set)Object.defineProperty(M,'src',{configurable:true,enumerable:true,get:d.get,set:function(v){tell(v);d.set.call(this,v);}});
+      M.play=function(){tell(this.currentSrc||this.src);return Promise.resolve();};
+      var A=window.Audio;if(A){window.Audio=function(u){var a=new A();if(u)a.src=u;return a;};window.Audio.prototype=A.prototype;}
+      var S=Element.prototype.setAttribute;Element.prototype.setAttribute=function(k,v){if(String(k).toLowerCase()==='src'&&/^(AUDIO|VIDEO|SOURCE)$/.test(this.tagName))tell(v);return S.apply(this,arguments);};
+      var F=window.fetch;if(F)window.fetch=function(u){tell(u&&u.url||u);return F.apply(this,arguments);};
+      var O=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(m,u){tell(u);return O.apply(this,arguments);};
+      function scan(){var l=document.querySelectorAll('audio,video,source');for(var i=0;i<l.length;i++)tell(l[i].currentSrc||l[i].src);
+        try{performance.getEntriesByType('resource').forEach(function(e){tell(e.name);});}catch(e){}}
+      setInterval(scan,500);
+    })();
+    """
+  private let web: WKWebView
+  private let rx: NSRegularExpression?
+  private var hit: String?, loaded = false
 
-  static func load(_ url: String, headers: [String: String], js: String?, sourceRegex: String?) async -> String? {
+  private init(_ r: String?) {
+    rx = r.flatMap { Rx.make($0) }
+    let c = WKWebViewConfiguration()
+    c.allowsInlineMediaPlayback = true
+    if rx != nil { c.userContentController.addUserScript(WKUserScript(source: Self.sniff, injectionTime: .atDocumentStart, forMainFrameOnly: false)) }
+    web = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 844), configuration: c)
+    super.init()
+    if rx != nil { c.userContentController.add(self, name: "yd") }
+    web.navigationDelegate = self
+  }
+  func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) { if let u = m.body as? String { check(u) } }
+  private func check(_ u: String) {
+    guard hit == nil, u.hasPrefix("http"), let rx, let m = rx.firstMatch(in: u, range: u.fullRange), m.range.length > 0 else { return }
+    hit = u
+  }
+
+  static func load(_ html: String?, _ url: String, headers: [String: String], js: String?, sourceRegex: String?) async -> String? {
     guard let u = URL(string: url) else { return nil }
-    let h = HiddenWebView()
-    var r = URLRequest(url: u, timeoutInterval: 25)
-    for (k, v) in headers { r.setValue(v, forHTTPHeaderField: k) }
-    let ck = CookieStore.shared.get(url)
-    if !ck.isEmpty { r.setValue(ck, forHTTPHeaderField: "Cookie") }
-    h.web.customUserAgent = headers.first { $0.key.lowercased() == "user-agent" }?.value ?? HTTP.userAgent
-    h.web.navigationDelegate = h
-    await withCheckedContinuation { c in
-      h.finished = c
-      h.web.load(r)
-      Task {
-        try? await Task.sleep(nanoseconds: 25_000_000_000)
-        h.end()
+    let h = HiddenWebView(sourceRegex), web = h.web
+    web.customUserAgent = headers.first { $0.key.lowercased() == "user-agent" }?.value ?? HTTP.userAgent
+    // 沒掛在畫面上的網頁，計時器會被系統放慢
+    web.isUserInteractionEnabled = false
+    Overlay.window?.insertSubview(web, at: 0)
+    defer {
+      web.stopLoading()
+      web.configuration.userContentController.removeScriptMessageHandler(forName: "yd")
+      web.removeFromSuperview()
+    }
+    if let html { web.loadHTMLString(html, baseURL: u) } else {
+      await WebCookies.load(web, url)
+      var r = URLRequest(url: u, timeoutInterval: 25)
+      for (k, v) in headers where k.lowercased() != "user-agent" { r.setValue(v, forHTTPHeaderField: k) }
+      let ck = CookieStore.shared.get(url)
+      if !ck.isEmpty { r.setValue(ck, forHTTPHeaderField: "Cookie") }
+      web.load(r)
+    }
+    let t0 = Date()
+    var done: Date?, ran = false
+    while h.hit == nil {
+      try? await Task.sleep(nanoseconds: 120_000_000)
+      if h.loaded, done == nil { done = Date() }
+      if let d = done {
+        let w = Date().timeIntervalSince(d)
+        if h.rx == nil, w > 0.8 { break }
+        // 有些播放器要書源的腳本去按
+        if h.rx != nil, !ran, w > 0.8, let js {
+          ran = true
+          _ = try? await web.evaluateJavaScript(js)
+        }
+        if w > 14 { break }
       }
+      if Date().timeIntervalSince(t0) > 28 { break }
     }
-    try? await Task.sleep(nanoseconds: 800_000_000)
-    await WebCookies.save(h.web, [url])
-    if let sourceRegex, let rx = Rx.make(sourceRegex) {
-      // 網頁載入過的資源清單裡找符合的
-      let l = try? await h.web.evaluateJavaScript("performance.getEntriesByType('resource').map(e=>e.name).join('\\n')") as? String
-      if let hit = (l ?? "").components(separatedBy: "\n").first(where: { rx.firstMatch(in: $0, range: $0.fullRange) != nil }) { return hit }
-    }
-    let v = try? await h.web.evaluateJavaScript(js ?? "document.documentElement.outerHTML")
+    if html == nil { await WebCookies.save(web, [url]) }
+    if let x = h.hit { return x }
+    if h.rx != nil { Log.add("網頁裡沒有等到符合的資源：\(url.prefix(160))") }
+    let v = try? await web.evaluateJavaScript(js ?? "document.documentElement.outerHTML")
     return v as? String ?? v.map { "\($0)" }
   }
 
-  private func end() {
-    finished?.resume()
-    finished = nil
+  func webView(_ w: WKWebView, decidePolicyFor a: WKNavigationAction, decisionHandler d: @escaping (WKNavigationActionPolicy) -> Void) {
+    if let u = a.request.url?.absoluteString { check(u) }
+    d(["http", "https", "about", "data", "blob"].contains(a.request.url?.scheme ?? "") ? .allow : .cancel)
   }
-  func webView(_ w: WKWebView, didFinish n: WKNavigation!) { end() }
-  func webView(_ w: WKWebView, didFail n: WKNavigation!, withError e: Error) { end() }
-  func webView(_ w: WKWebView, didFailProvisionalNavigation n: WKNavigation!, withError e: Error) { end() }
+  func webView(_ w: WKWebView, didFinish n: WKNavigation!) { loaded = true }
+  func webView(_ w: WKWebView, didFail n: WKNavigation!, withError e: Error) { loaded = true }
+  func webView(_ w: WKWebView, didFailProvisionalNavigation n: WKNavigation!, withError e: Error) { loaded = true }
 }
 
 struct CaptchaView: View {

@@ -39,6 +39,9 @@ final class AnalyzeRule {
   var key: String?
   var page: Int?
   var nextChapterUrl: String?
+  /// 腳本改了 book.type 時記在這裡（子規則共用）
+  final class Out { var type: Int? }
+  let out: Out
 
   private var root: Any?
   private var raw: String?  // 原始文字：JS 的 result 用這個
@@ -48,6 +51,7 @@ final class AnalyzeRule {
     self.baseUrl = baseUrl
     self.source = source
     self.script = script
+    out = parent?.out ?? Out()
     book = parent?.book
     chapter = parent?.chapter
     key = parent?.key

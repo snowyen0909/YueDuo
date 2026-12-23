@@ -38,6 +38,13 @@ struct SearchView: View {
     return t.contains("聚合") || (words[k] ?? []).contains(where: t.contains)
   }
 
+  /// 聚合書源自己有「t:書名」這類寫法時，依目前的篩選自動加上
+  static func prefix(_ s: BookSource, _ k: String) -> String {
+    guard s.type == 0, let w = ["comic": "漫画", "audio": "听书", "video": "短剧", "text": "小说"][k] else { return "" }
+    return s.jsLib.groups("['\"]\(w)['\"]\\s*:\\s*['\"]([a-z]:)['\"]")?[1] ?? ""
+  }
+  static func fits(_ b: Book, _ k: String) -> Bool { k == "all" || b.type == ["comic": 2, "audio": 1, "video": 4][k] ?? 0 }
+
   var body: some View {
     let k = key.trimmed
     let l = groups.sorted { a, b in
@@ -158,9 +165,9 @@ struct SearchView: View {
       : (group.isEmpty || group == "Aidoku") ? app.aidoku.filter { $0.enabled && (kind == "all" || kind == ($0.novel ? "text" : "comic")) } : []
     typealias Job = (name: String, run: () async throws -> [Book])
     // 一次搜很多書源時，不要一直跳驗證網頁
-    let quiet = src.count + aid.count > 1
+    let quiet = src.count + aid.count > 1, kd = k.matches("^[a-z][:：]") ? "all" : kind
     let jobs: [Job] =
-      src.enumerated().map { i, s in (s.name, { try await WebBook(s, on: ScriptWorker.search[i % ScriptWorker.search.count]).search(k) }) }
+      src.enumerated().map { i, s in (s.name, { try await WebBook(s, on: ScriptWorker.search[i % ScriptWorker.search.count]).search(Self.prefix(s, kd) + k).filter { kd == "all" || s.type != 0 || !s.name.contains("聚合") && !s.group.contains("聚合") || Self.fits($0, kd) } }) }
       + aid.map { s in (s.name, { try await AidokuRuntime.$quiet.withValue(quiet) { try await Aidoku.search(s, k).0 } }) }
     groups = []
     errors = []

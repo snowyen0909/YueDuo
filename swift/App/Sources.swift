@@ -133,7 +133,7 @@ struct SourcesView: View {
         ListRow(title: s.name, subtitle: [s.url, s.str("bookSourceComment")].filter { !$0.isEmpty }.joined(separator: "\n"), lines: 3)
         Line()
         if !s.loginUrl.isEmpty || !s.loginUi.isEmpty { ListRow(icon: "login", title: "登入") { Nav.close { openLogin(s) } } }
-        ListRow(icon: "edit_outlined", title: "編輯與除錯") { Nav.close { Nav.push { SourceEditor(s) } } }
+        ListRow(icon: "edit_outlined", title: "編輯與除錯") { Nav.close { Nav.push(swipeBack: false) { SourceEditor(s) } } }
         ListRow(icon: "cookie_outlined", title: "編輯 Cookie") { Nav.close { editCookie(s.url) } }
         if !s.exploreUrl.isEmpty { ExploreSwitch(url: s.url) }
         ListRow(icon: "copy", title: "複製書源 JSON") { Nav.close { UIPasteboard.general.string = pretty([s]); app.show("已複製") } }
@@ -163,7 +163,7 @@ func importMenu() {
           if t.trimmed.isEmpty { app.show("剪貼簿是空的") } else { Task { await app.importText(t) } }
         }
       }
-      ListRow(icon: "add_circle_outline", title: "新建書源", subtitle: "自己寫規則") { Nav.close { Nav.push { SourceEditor() } } }
+      ListRow(icon: "add_circle_outline", title: "新建書源", subtitle: "自己寫規則") { Nav.close { Nav.push(swipeBack: false) { SourceEditor() } } }
       ListRow(icon: "extension_outlined", title: "Aidoku 漫畫源", subtitle: "安裝 Aidoku 社群書源（.aix）") { Nav.close { Nav.push { AidokuSourcesView() } } }
     }.padding(.bottom, 8)
   }

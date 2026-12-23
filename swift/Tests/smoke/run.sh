@@ -48,6 +48,8 @@ run aidokuset; sleep 9; shot G-aidoku-settings
 run sources; sleep 9; shot H-sources
 run aidokuread; sleep 14; shot I-aidoku-read
 run aidokuhome; sleep 9; shot J-aidoku-home; sleep 26; shot K-aidoku-novel; sleep 5
+run sniff; sleep 24
+run curlback; sleep 11; for i in 1 2 3; do shot V-curl$i; sleep 1; done; sleep 9
 for m in audio video rss web webread editor transset voices2 clone; do run $m; sleep 10; shot U-$m; sleep 5; done
 run me; sleep 9; shot L-me
 run select; sleep 9; shot M-select
@@ -65,4 +67,4 @@ DATA=$(xcrun simctl get_app_container "$UDID" $ID data)
 cp "$DATA/Documents/smoke.txt" shots/ ; cat shots/uifail.txt >> shots/smoke.txt 2>/dev/null; cat shots/smoke.txt
 ls -la ~/Library/Logs/DiagnosticReports/ 2>/dev/null | grep -i yueduo && cp ~/Library/Logs/DiagnosticReports/Yueduo* shots/
 kill $SERVER
-! grep FAIL shots/smoke.txt && [ $(grep -c DONE shots/smoke.txt) -ge 36 ]
+! grep FAIL shots/smoke.txt && [ $(grep -c DONE shots/smoke.txt) -ge 38 ]

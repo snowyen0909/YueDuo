@@ -121,6 +121,9 @@ class S(BaseHTTPRequestHandler):
         if u.path.startswith('/p/'):
             _, _, c, i = u.path.split('/')
             raw = PAGES[(int(c), int(i.split('.')[0]))]
+        elif u.path == '/player':
+            html = '<html><body><p>player</p><script>setTimeout(function(){var a=new Audio();a.src="/a.mp3?sign=1";a.play();},1500);</script></body></html>'
+            raw = html.encode()
         elif u.path == '/feed': raw = RSS.encode()
         elif u.path.startswith('/w/'):
             n = u.path[3:].split('.')[0]

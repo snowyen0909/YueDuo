@@ -10,12 +10,27 @@ struct WebBook: Sendable {
     worker = w
   }
 
-  private func fetch(_ url: String, key: String = "", page: Int = 1, throwOnError: Bool = true, sourceRegex: String? = nil) async throws
+  private func fetch(_ url: String, key: String = "", page: Int = 1, throwOnError: Bool = true, sourceRegex: String? = nil, book: Book? = nil, chapter: BookChapter? = nil) async throws
     -> StrResponse
   {
     let s = source
-    let req = try await worker.run { AnalyzedURL(url, baseUrl: s.url, key: key, page: page, source: s, script: $0) }
-    return try await req.send(throwOnError: throwOnError, sourceRegex: sourceRegex)
+    let req = try await worker.run { AnalyzedURL(url, baseUrl: s.url, key: key, page: page, source: s, script: $0, book: book, chapter: chapter) }
+    let check = s.str("loginCheckJs").trimmed.removing("^(<js>|@js:)").removing("</js>$")
+    if check.isEmpty || req.url.hasPrefix("data:") { return try await req.send(throwOnError: throwOnError, sourceRegex: sourceRegex) }
+    // 登入檢查：書源看過回應，可以換成重新取得的
+    let r = try await req.send(throwOnError: false, sourceRegex: sourceRegex)
+    let out: StrResponse = try await worker.run { w in
+      let j = JSON.string(["body": r.body, "url": r.url, "code": r.code, "headers": r.headers] as [String: Any])
+      let code = """
+        result=__legado.resp(\(j));java.getStrResponse=function(){return __legado.resp(__legado.call('connect',[\(JSON.literal(url))]));};
+        var __o=eval(\(JSON.literal(ScriptContext.rhino(check))));
+        __o&&typeof __o.body==='function'?{body:String(__o.body()),url:String(__o.url()),code:__o.code()}:null
+        """
+      guard let m = w.context(s).eval(code, baseUrl: r.url, key: key, page: page) as? [String: Any] else { return r }
+      return StrResponse(url: filled(m["url"]) ?? r.url, body: JSON.text(m["body"]), code: (m["code"] as? NSNumber)?.intValue ?? r.code, headers: r.headers)
+    }
+    if out.code >= 400, throwOnError { throw AppError("HTTP \(out.code)  \(out.url.prefix(160))") }
+    return out
   }
 
   private func rule(_ w: ScriptWorker, _ r: StrResponse, _ book: Book? = nil, _ ch: BookChapter? = nil) -> AnalyzeRule {
@@ -57,6 +72,8 @@ struct WebBook: Sendable {
         b.origin = s.url
         b.originName = s.name
         b.type = s.type
+        // 聚合書源：一個書源裡有小說、聽書、漫畫
+        if s.type == 0 { b.type = ((e as? [String: Any]).flatMap { Book.kind(of: JSON.text($0["tab"])) } ?? b.guessed) ?? 0 }
         return b
       }
     }
@@ -108,7 +125,7 @@ struct WebBook: Sendable {
   // MARK: 詳情與目錄
 
   func info(_ b: Book) async throws -> (Book, StrResponse) {
-    let res = try await fetch(b.bookUrl)
+    let res = try await fetch(b.bookUrl, book: b)
     let r = source.rule("ruleBookInfo")
     let out: Book = try await worker.run { w in
       let a = rule(w, res, b)
@@ -128,19 +145,24 @@ struct WebBook: Sendable {
       if !cover.isEmpty, !b.customFields.contains("coverUrl") { n.coverUrl = cover }
       let toc = a.getString(r["tocUrl"] ?? "", isUrl: true)
       n.tocUrl = toc.isEmpty ? res.url : toc
+      if let t = a.out.type, !b.customFields.contains("type") { n.type = t }
       return n
     }
     return (out, res)
   }
 
-  func toc(_ b: Book, preloaded: StrResponse? = nil) async throws -> [BookChapter] {
+  func toc(_ b: Book, preloaded: StrResponse? = nil) async throws -> [BookChapter] { try await full(b, preloaded: preloaded).1 }
+
+  /// 目錄；規則改了書的類型時一起帶回來
+  func full(_ b: Book, preloaded: StrResponse? = nil) async throws -> (Book, [BookChapter]) {
+    var book = b
     let r = source.rule("ruleToc")
     var listRule = r["chapterList"] ?? ""
     let reverse = listRule.hasPrefix("-")
     if reverse { listRule.removeFirst() }
     let start = b.tocUrl.isEmpty ? b.bookUrl : b.tocUrl
 
-    func parse(_ res: StrResponse) async throws -> ([BookChapter], [String]) {
+    func parse(_ res: StrResponse) async throws -> ([BookChapter], [String], Int?) {
       let rl = listRule
       return try await worker.run { w in
         let a = rule(w, res, b)
@@ -152,24 +174,25 @@ struct WebBook: Sendable {
           return BookChapter(title: t, url: u.isEmpty ? res.url : u, index: 0)
         }
         let nr = r["nextTocUrl"] ?? ""
-        return (list, nr.isEmpty ? [] : a.getStringList(nr, isUrl: true))
+        return (list, nr.isEmpty ? [] : a.getStringList(nr, isUrl: true), a.out.type)
       }
     }
 
     var res: StrResponse
-    if let p = preloaded, p.url == start { res = p } else { res = try await fetch(start) }
+    if let p = preloaded, p.url == start { res = p } else { res = try await fetch(start, book: b) }
     var all: [BookChapter] = []
     var seen: Set<String> = []
     for _ in 0..<100 {
       seen.insert(res.url)
-      let (l, n) = try await parse(res)
+      let (l, n, t) = try await parse(res)
       all += l
+      if let t { book.type = t }
       let next = n.filter { !seen.contains($0) }
       if next.isEmpty { break }
       if next.count > 1 {
         // 一次給出所有分頁：同時下載、照順序解析
         let pages = try await withThrowingTaskGroup(of: (Int, StrResponse).self) { g in
-          for (i, u) in next.enumerated() { g.addTask { (i, try await fetch(u)) } }
+          for (i, u) in next.enumerated() { g.addTask { (i, try await fetch(u, book: b)) } }
           var m: [Int: StrResponse] = [:]
           for try await (i, p) in g { m[i] = p }
           return next.indices.compactMap { m[$0] }
@@ -177,14 +200,16 @@ struct WebBook: Sendable {
         for p in pages { all += try await parse(p).0 }
         break
       }
-      res = try await fetch(next[0])
+      res = try await fetch(next[0], book: b)
     }
     var dup: Set<String> = []
     var out: [BookChapter] = []
     for c in reverse ? all.reversed() : all where dup.insert("\(c.url)|\(c.title)").inserted {
       out.append(BookChapter(title: c.title, url: c.url, index: out.count))
     }
-    return out
+    if book.type == 0, source.type == 0, let g = b.guessed { book.type = g }
+    if b.customFields.contains("type") { book.type = b.type }
+    return (book, out)
   }
 
   // MARK: 正文
@@ -199,7 +224,7 @@ struct WebBook: Sendable {
     var url = ch.url
     for _ in 0..<30 {
       seen.insert(url)
-      let res = try await fetch(url, throwOnError: !isJs, sourceRegex: sr.isEmpty ? nil : sr)
+      let res = try await fetch(url, throwOnError: !isJs, sourceRegex: sr.isEmpty ? nil : sr, book: book, chapter: ch)
       let (t, n): (String, String) = try await worker.run { w in
         let a = rule(w, res, book, ch)
         a.nextChapterUrl = nextUrl
@@ -229,11 +254,13 @@ struct WebBook: Sendable {
   /// 規則結果原樣回傳（有聲書、影片的播放網址）
   func raw(_ ch: BookChapter, book: Book) async throws -> String {
     let r = source.rule("ruleContent"), cr = r["content"] ?? "", sr = (r["sourceRegex"] ?? "").trimmed
-    let res = try await fetch(ch.url, throwOnError: RulePiece.split(cr) == nil, sourceRegex: sr.isEmpty ? nil : sr)
+    let res = try await fetch(ch.url, throwOnError: RulePiece.split(cr) == nil, sourceRegex: sr.isEmpty ? nil : sr, book: book, chapter: ch)
     if cr.trimmed.isEmpty { return res.body.count < 4000 ? res.body : ch.url }
     return try await worker.run { w in
       let c = w.context(source)
       c.lastError = nil
+      c.quiet = true
+      defer { c.quiet = false }
       let t = rule(w, res, book, ch).getString(cr)
       if t.isEmpty, let e = c.lastError { throw AppError(e) }
       return t
@@ -253,7 +280,7 @@ struct WebBook: Sendable {
     var url = ch.url
     for _ in 0..<50 {
       seen.insert(url)
-      let res = try await fetch(url, throwOnError: !isJs, sourceRegex: sr.isEmpty ? nil : sr)
+      let res = try await fetch(url, throwOnError: !isJs, sourceRegex: sr.isEmpty ? nil : sr, book: book, chapter: ch)
       let (l, n): ([ImageRef], String) = try await worker.run { w in
         let a = rule(w, res, book, ch)
         a.nextChapterUrl = nextUrl

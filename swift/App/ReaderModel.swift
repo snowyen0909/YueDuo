@@ -4,7 +4,7 @@ import UIKit
 
 struct ReaderTarget: Identifiable {
   let id = UUID()
-  let book: Book
+  var book: Book
   /// 使用者指定了章節：直接算新進度，不被其他裝置的進度帶走
   var chosen = false
   let tapped = Date()

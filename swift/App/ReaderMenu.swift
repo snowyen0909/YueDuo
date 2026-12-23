@@ -31,7 +31,13 @@ struct ReaderScreen: View {
       .animation(Self.ease, value: model.menu)
     }
     .statusBarHidden(true).persistentSystemOverlays(.hidden)
-    .onAppear { Brightness.apply() }
+    .onAppear {
+      Brightness.apply()
+      Nav.onSwipe {
+        model.close()
+        askAddToShelf(model.book)
+      }
+    }
     // 只有按返回才算離開；被別頁蓋住不收
     .onDisappear { Brightness.restore() }
     .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in

@@ -247,7 +247,15 @@ func openBook(_ b: Book) {
   read(ReaderTarget(book: b))
 }
 @MainActor
-func read(_ t: ReaderTarget) { Nav.push(swipeBack: false) { BookScreen(target: t) } }
+func read(_ t: ReaderTarget) {
+  var t = t
+  // 聚合書源的聽書、漫畫、短劇，以前可能被存成小說
+  if t.book.type == 0, !t.book.customFields.contains("type"), let k = t.book.guessed, k != 0 {
+    t.book.type = k
+    AppState.shared.updateType(t.book)
+  }
+  Nav.push { [t] in BookScreen(target: t) }
+}
 
 /// 讀完不在書架上的書，退出時問要不要加入
 @MainActor

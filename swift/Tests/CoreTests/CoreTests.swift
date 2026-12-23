@@ -766,4 +766,61 @@ final class CoreTests: XCTestCase {
     XCTAssertEqual(LocalTrans.decode([2, 5, 6, 3], ["", "", "", "", "", "天", "##気"]), "天気")
     XCTAssertEqual(LocalTrans.clean("<think>\n\n</think>\n譯文：「你好」"), "你好")
   }
+
+  /// 聚合書源：搜尋結果的 tab、目錄規則裡的 book.type 都要換成對應的類型
+  func testAggregatorTypes() async throws {
+    let s = BookSource([
+      "bookSourceUrl": "聚合類型", "bookSourceName": "聚合", "searchUrl": "https://t.test/s",
+      "ruleSearch": ["bookList": "$.data", "name": "$.n", "bookUrl": "<js>`data:;base64,${java.base64Encode(JSON.stringify({tab:result.tab}))},{\"type\":\"d\"}`</js>"],
+      "ruleBookInfo": ["tocUrl": "https://t.test/toc"],
+      "ruleToc": ["chapterList": "<js>const t=JSON.parse(java.hexDecodeToString(book.bookUrl.indexOf('data:')===0?'7b7d':'7b7d'));book.type=java.getAppVariant?(2*2):8;result</js>$", "chapterName": "$.t", "chapterUrl": "$.u"],
+    ])
+    Stub.handler = { r in
+      r.url!.path == "/s" ? (200, [:], Data(#"{"data":[{"n":"甲","tab":"听书"},{"n":"乙","tab":"漫画"},{"n":"丙","tab":"小说"},{"n":"丁","tab":"短剧"}]}"#.utf8)) : (200, [:], Data(#"[{"t":"一","u":"https://t.test/1"}]"#.utf8))
+    }
+    let web = WebBook(s, on: .reader), l = try await web.search("x")
+    XCTAssertEqual(l.map(\.type), [1, 2, 0, 4])
+    XCTAssertEqual(l.map(\.guessed), [1, 2, 0, 4])
+    let (b, c) = try await web.full(try await web.info(l[2]).0)
+    XCTAssertEqual(c.count, 1)
+    XCTAssertEqual(b.type, 4, Log.all.suffix(5).joined(separator: "\n"))
+    var mine = l[2]
+    mine.customFields = ["type"]
+    let kept = try await web.full(mine).0.type
+    XCTAssertEqual(kept, 0)
+    XCTAssertEqual([0, 1, 2, 3, 4, 8, 32, 64, 256 + 8, 256 + 32].map(Book.kind(script:)), [0, 1, 2, 4, 4, 0, 1, 2, 0, 1])
+  }
+
+  /// loginCheckJs 可以換掉回應；播放網址不會抓到網頁裡的樣式表
+  func testLoginCheckAndMedia() async throws {
+    let s = BookSource([
+      "bookSourceUrl": "https://c.test", "bookSourceName": "檢查", "bookSourceType": 1, "searchUrl": "/s?w={{key}}",
+      "loginCheckJs": "if (result.body().includes('跳轉')) {\n\ta = \torg.jsoup.Jsoup.parse(result.body())\n\turl = source.key+a.select('.go a').attr('href')\n\tresult = java.connect(url)\n}\nif (result.body().includes('空')) { java.getStrResponse() } else result",
+      "ruleSearch": ["bookList": "$.data[*]", "name": "$.n", "bookUrl": "$.u"],
+      "ruleContent": ["content": "<js>java.startBrowser('https://c.test/x','');result</js>"],
+    ])
+    let n = Locked(0)
+    Stub.handler = { r in
+      switch r.url!.path {
+      case "/s": return (200, [:], Data("<div class='go'><a href='/real'>跳轉</a></div>".utf8))
+      case "/real": return (200, [:], Data(#"{"data":[{"n":"有聲書","u":"/b"}]}"#.utf8))
+      default:
+        n.with { $0 += 1 }
+        return (200, [:], Data("<html><head><link href='https://c.test/a.css'></head><script>var u='//cdn.test/1.mp3?k=1&amp;t=2';</script></html>".utf8))
+      }
+    }
+    let web = WebBook(s, on: .reader), l = try await web.search("x")
+    XCTAssertEqual(l.map(\.name), ["有聲書"], Log.all.suffix(5).joined(separator: "\n"))
+    let opened = Locked(false), old = host.openBrowser
+    host.openBrowser = { _, _, _ in opened.with { $0 = true } }
+    defer { host.openBrowser = old }
+    let raw = try await web.raw(BookChapter(title: "一", url: "https://c.test/1", index: 0), book: l[0])
+    XCTAssertFalse(opened.with { $0 })
+    XCTAssertEqual(try MediaURL.resolve(raw, "").url, "https://cdn.test/1.mp3?k=1&t=2")
+    XCTAssertThrowsError(try MediaURL.resolve("<html><link href='https://c.test/a.css'></html>", ""))
+    XCTAssertEqual(try MediaURL.resolve(#"{"url":"https:\/\/a.com\/1.m4a"}"#, "").url, "https://a.com/1.m4a")
+    XCTAssertEqual(try MediaURL.resolve("【提示】\n播放直链：\nhttps://a.com/v?id=1", "").url, "https://a.com/v?id=1")
+    let t: String = try await ScriptWorker.reader.run { w in JSON.text(w.context(s).eval("java.t2s('體驗')+java.toNumChapter('第一百二十三章 x')+java.toNumChapter('第十章')")) }
+    XCTAssertEqual(t, "体验第123章 x第10章")
+  }
 }

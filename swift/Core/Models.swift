@@ -164,3 +164,27 @@ struct ExploreKind: Identifiable, Sendable {
     basis = (st?["layout_flexBasisPercent"] as? NSNumber)?.doubleValue ?? 0
   }
 }
+
+extension Book {
+  /// 聚合書源在資料裡寫的類別 → 書的類型
+  static func kind(of tab: String) -> Int? {
+    func has(_ l: String...) -> Bool { l.contains(where: tab.contains) }
+    if has("听书", "聽書", "有声", "有聲", "音频", "音頻", "广播剧", "廣播劇") { return 1 }
+    if has("漫画", "漫畫") { return 2 }
+    if has("短剧", "短劇", "视频", "視頻", "影视", "影視", "影片") { return 4 }
+    return has("小说", "小說") ? 0 : nil
+  }
+  /// `data:;base64,{"tab":"听书",…}` 這種網址裡寫著的類別
+  var guessed: Int? {
+    guard bookUrl.hasPrefix("data:"), let b = bookUrl.groups("^data:[^,]*?;base64,([^,]+)")?[1],
+      let j = JSON.parse(String(decoding: Data(looseBase64: b), as: UTF8.self)) as? [String: Any]
+    else { return nil }
+    return Book.kind(of: JSON.text(j["tab"]))
+  }
+  /// 腳本寫進 book.type 的值：舊版 0 文字 1 有聲 2 圖片 3／4 影片；新版位元旗標 8 文字 32 有聲 64 圖片
+  static func kind(script t: Int) -> Int {
+    if t & 32 != 0 { return 1 }
+    if t & 64 != 0 { return 2 }
+    return t == 1 || t == 2 ? t : t == 3 || t & 4 != 0 ? 4 : 0
+  }
+}

@@ -62,7 +62,7 @@ final class AppState: ObservableObject {
       }
     }
     host.solveChallenge = { u, ua in await ChallengeGate.solve(u, ua) }
-    host.webView = { u, h, js, rx in await HiddenWebView.load(u, headers: h, js: js, sourceRegex: rx) }
+    host.webView = { t, u, h, js, rx in await HiddenWebView.load(t, u, headers: h, js: js, sourceRegex: rx) }
     Task.detached(priority: .utility) {
       let n = Backup.installPendingAidoku()
       if n > 0 { await MainActor.run { AppState.shared.aidoku = Aidoku.installed } }

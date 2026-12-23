@@ -109,8 +109,29 @@ var java = {
   getCookie: function (t, k) { return k ? cookie.getKey(t, k) : cookie.getCookie(t); },
   randomUUID: function () { return __legado.call('uuid', []); },
   getWebViewUA: function () { return __legado.call('ua', []); },
-  t2s: function (s) { return s; },
-  s2t: function (s) { return s; },
+  t2s: function (s) { return __legado.call('t2s', [String(s)]) || ''; },
+  s2t: function (s) { return __legado.call('s2t', [String(s)]) || ''; },
+  head: function (u, h) { return __legado.resp(__legado.call('connect', [__legado.opt(u, { method: 'HEAD', headers: __legado.hdr(h) })])); },
+  webView: function (h, u, j) { return __legado.call('webView', [h == null ? null : String(h), u == null ? null : String(u), j == null ? null : String(j), null]); },
+  webViewGetSource: function (h, u, j, r) { return __legado.call('webView', [h == null ? null : String(h), u == null ? null : String(u), j == null ? null : String(j), String(r)]); },
+  webViewGetOverrideUrl: function (h, u, j, r) { return java.webViewGetSource(h, u, j, r); },
+  cacheFile: function (u, t) { var k = 'file_' + u, v = cache.get(k); if (!v) { v = java.ajax(u); if (v) cache.put(k, v, t || 0); } return v; },
+  hexDecodeToByteArray: function (s) { return __legado.call('hexToBytes', [String(s)]); },
+  toURL: function (u, b) { return new java.net.URL(u); },
+  toNumChapter: function (s) {
+    return s == null ? s : String(s).replace(/第([零〇一二两兩三四五六七八九十百千万]+)([章节節回话話集卷])/, function (_, n, u) {
+      var d = { 零: 0, 〇: 0, 一: 1, 二: 2, 两: 2, 兩: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 }, m = { 十: 10, 百: 100, 千: 1000 }, r = 0, c = 0, w = 0;
+      if (!/[十百千万]/.test(n)) return '第' + n.split('').map(function (x) { return d[x]; }).join('') + u;
+      for (var i = 0; i < n.length; i++) { var x = n.charAt(i); if (x in d) c = d[x]; else if (x === '万') { w = (r + c) * 10000; r = c = 0; } else { r += (c || 1) * m[x]; c = 0; } }
+      return '第' + (w + r + c) + u;
+    });
+  },
+  getReadBookConfig: function () { return '{}'; },
+  getReadBookConfigMap: function () { return __mapify({}); },
+  getThemeMode: function () { return 'light'; },
+  getThemeConfig: function () { return '{}'; },
+  // 有內建影片播放器的版本
+  getAppVariant: function () { return 'yueduo'; },
   log: function (m) { __legado.call('log', [String(m)]); return m; },
   logType: function (m) { __legado.call('log', [typeof m]); },
   toast: function (m) { __legado.call('toast', [String(m), false]); },
@@ -125,7 +146,7 @@ var java = {
   searchBook: function (k) { __legado.call('searchBook', [String(k)]); },
   open: function (what, k) { if (String(what) === 'search') java.searchBook(k); },
   reLoginView: function () {},
-  importScript: function () { return ''; }
+  importScript: function (p) { return /^https?:/.test(String(p)) ? java.cacheFile(p) : ''; }
 };
 java.androidId = function () { return __legado.call('deviceId', []); };
 java.deviceID = java.androidId;
@@ -141,12 +162,22 @@ var cache = {
   put: function (k, v, t) { __legado.call('cachePut', [String(k), v == null ? null : String(v), Number(t || 0)]); },
   getFromMemory: function (k) { return cache.get(k); },
   putMemory: function (k, v) { cache.put(k, v, 0); },
+  getInt: function (k) { return parseInt(cache.get(k)) || 0; },
+  getLong: function (k) { return parseInt(cache.get(k)) || 0; },
+  getFile: function (k) { return cache.get(k); },
+  putFile: function (k, v, t) { cache.put(k, v, t || 0); },
+  deleteMemory: function (k) { cache.delete(k); },
   delete: function (k) { __legado.call('cachePut', [String(k), null, 0]); }
 };
 function __mkSource(o) {
   if (!o) return null;
   var u = o.bookSourceUrl;
+  o.key = u;
   o.getKey = function () { return u; };
+  o.getTag = function () { return o.bookSourceName; };
+  o.removeLoginInfo = function () { o.putLoginInfo(''); };
+  o.removeLoginHeader = function () { o.putLoginHeader(''); };
+  o.getHeaderMap = function () { try { return __mapify(JSON.parse(o.header || '{}')); } catch (e) { return __mapify({}); } };
   o.getVariable = function () { return __legado.call('srcVarGet', [u]); };
   o.setVariable = function (v) { __legado.call('srcVarSet', [u, v == null ? null : String(v)]); };
   o.get = function (k) { return __legado.call('srcGet', [u, String(k)]); };
@@ -165,6 +196,12 @@ function __mkInfo(o) {
   return o;
 }
 var infoMap = __mkInfo({});
+function __mkChapter(o) {
+  if (!o) return null;
+  o.getVariable = function (k) { return __legado.call('srcGet', ['chapter:' + o.url, String(k || '')]); };
+  o.putVariable = function (k, v) { __legado.call('srcPut', ['chapter:' + o.url, String(k), String(v)]); };
+  return o;
+}
 function __mkBook(o) {
   if (!o) return null;
   if (o.order === undefined) o.order = 0;
@@ -172,6 +209,9 @@ function __mkBook(o) {
   o.setUseReplaceRule = function (v) { o.readConfig.useReplaceRule = !!v; };
   o.getUseReplaceRule = function () { return !!o.readConfig.useReplaceRule; };
   o.getVariable = function (k) { return __legado.call('srcGet', ['book:' + o.bookUrl, String(k || '')]); };
+  o.getCustomVariable = function () { return o.getVariable('custom'); };
+  o.putCustomVariable = function (v) { o.putVariable('custom', v); };
+  o.setType = function (t) { o.type = Number(t); };
   o.putVariable = function (k, v) { __legado.call('srcPut', ['book:' + o.bookUrl, String(k), String(v)]); };
   return o;
 }

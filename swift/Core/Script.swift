@@ -107,7 +107,7 @@ final class ScriptContext {
     let vars =
       "baseUrl=\(JSON.literal(baseUrl));key=\(JSON.literal(key ?? rule?.key ?? ""));page=\(page ?? rule?.page ?? 1);"
       + "source=__mkSource(\(source.map(Self.sourceJSON) ?? "null"));book=__mkBook(\(book.map(Self.bookJSON) ?? "null"));"
-      + "chapter=\(chapter.map { JSON.string(["title": $0.title, "url": $0.url, "index": $0.index]) } ?? "null");"
+      + "chapter=__mkChapter(\(chapter.map { JSON.string(["title": $0.title, "url": $0.url, "index": $0.index]) } ?? "null"));"
       + "title=\(JSON.literal(chapter?.title ?? ""));nextChapterUrl=\(JSON.literal(rule?.nextChapterUrl ?? ""));"
       + (infoMap.map { "infoMap=__mkInfo(\(JSON.string($0)));" } ?? "")
     let bind = { [js] in
@@ -135,6 +135,7 @@ final class ScriptContext {
         if(typeof __r==='object'){try{return 'J'+JSON.stringify(__r);}catch(e){return 'S'+String(__r);}}
         return 'S'+String(__r);})()
         """)?.toString() ?? "N"
+    if let b = book, code.contains("book."), let t = js.evaluateScript("book&&typeof book.type==='number'?book.type:-1")?.toInt32(), t >= 0, Int(t) != b.type { rule?.out.type = Book.kind(script: Int(t)) }
     let body = String(out.dropFirst())
     switch out.first {
     case "S": return body
@@ -147,6 +148,8 @@ final class ScriptContext {
     }
   }
   var lastError: String?
+  /// 取播放網址時不讓書源自己開網頁
+  var quiet = false
 
   /// HTML 節點轉成字串，其餘照 JSON
   static func plain(_ v: Any?) -> Any? {
@@ -284,6 +287,13 @@ final class ScriptContext {
         }
       }
       return Charset.decode(out, a.s(1))
+    case "hexToBytes": return ints(Data(hexString: a.s(0)))
+    case "t2s": return ChineseConvert.shared.convert(a.s(0), "t2s")
+    case "s2t": return ChineseConvert.shared.convert(a.s(0), "s2t")
+    case "webView":
+      // html、網址、js、要攔的資源
+      let h = filled(a[0]), u = filled(a[1]) ?? (base.isEmpty ? source?.url ?? "" : base), j = filled(a[2]), rx = filled(a[3]), hs = source?.headers ?? [:]
+      return blocking { await host.webView(h, u, hs, j, rx) } ?? ""
     case "htmlFormat": return HTMLText.format(a.s(0))
     case "timeFormat": return Self.time(a.n(0), "yyyy-MM-dd HH:mm:ss", .current)
     case "timeFormatUTC": return Self.time(a.n(0), a.s(1, "yyyy-MM-dd HH:mm:ss"), TimeZone(secondsFromGMT: Int(a.n(2)) * 3600) ?? .current)
@@ -301,6 +311,7 @@ final class ScriptContext {
       if !m.isEmpty { host.toast(m) }
       return nil
     case "startBrowser":
+      if quiet { return nil }
       host.openBrowser(a.s(0), a.s(1), Self.dataHTML(a.s(0)))
       return nil
     case "startBrowserAwait":

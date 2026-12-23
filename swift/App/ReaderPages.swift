@@ -347,14 +347,30 @@ final class SlidePager: UIViewController, ReaderPager, UIGestureRecognizerDelega
 final class CurlPager: UIViewController, ReaderPager, UIPageViewControllerDataSource, UIPageViewControllerDelegate {
   private final class Paper: UIViewController {
     let page = PageView()
-    init(_ m: ReaderModel, _ r: PageRef, _ half: Int?) {
+    /// 紙的背面：同一頁反過來，淡淡透出來。系統自己畫的背面會洗白，深色模式很刺眼
+    let back: Bool
+    init(_ m: ReaderModel, _ r: PageRef, _ half: Int?, back b: Bool = false) {
+      back = b
       super.init(nibName: nil, bundle: nil)
       page.model = m
       page.ref = r
       page.half = half
     }
     required init?(coder: NSCoder) { fatalError() }
-    override func loadView() { view = page }
+    override func loadView() {
+      if !back { return view = page }
+      view = UIView()
+      view.backgroundColor = page.model?.theme.bg.ui
+      page.transform = CGAffineTransform(scaleX: -1, y: 1)
+      page.alpha = 0.16
+      view.addSubview(page)
+    }
+    override func viewDidLayoutSubviews() {
+      super.viewDidLayoutSubviews()
+      if !back { return }
+      page.bounds = view.bounds
+      page.center = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
+    }
     override func viewDidLoad() {
       super.viewDidLoad()
       page.refresh()
@@ -385,7 +401,7 @@ final class CurlPager: UIViewController, ReaderPager, UIPageViewControllerDataSo
     two = model.spread == 2
     animating = false
     pager = UIPageViewController(transitionStyle: .pageCurl, navigationOrientation: .horizontal, options: [.spineLocation: (two ? UIPageViewController.SpineLocation.mid : .min).rawValue])
-    pager.isDoubleSided = two
+    pager.isDoubleSided = true
     pager.dataSource = self
     pager.delegate = self
     // 系統的邊緣點擊翻頁跟自己的點擊區會打架
@@ -397,10 +413,12 @@ final class CurlPager: UIViewController, ReaderPager, UIPageViewControllerDataSo
     pager.didMove(toParent: self)
   }
 
-  private func papers(_ r: PageRef) -> [UIViewController] { two ? [Paper(model, r, 0), Paper(model, r, 1)] : [Paper(model, r, nil)] }
-  private var visible: Paper? { pager.viewControllers?.first as? Paper }
+  /// 單頁時第二個是翻過去那張紙的背面
+  private func papers(_ r: PageRef, back: PageRef? = nil) -> [UIViewController] { two ? [Paper(model, r, 0), Paper(model, r, 1)] : [Paper(model, r, nil), Paper(model, back ?? r, nil, back: true)] }
+  private var fronts: [Paper] { (pager.viewControllers ?? []).compactMap { $0 as? Paper }.filter { !$0.back } }
+  private var visible: Paper? { fronts.first }
 
-  var canvases: [TextCanvas] { (pager.viewControllers ?? []).compactMap { ($0 as? Paper)?.page } }
+  var canvases: [TextCanvas] { fronts.map(\.page) }
   var pans: [UIGestureRecognizer] { pager.gestureRecognizers.filter { $0 is UIPanGestureRecognizer } }
   var enabled = true { didSet { for g in pans { g.isEnabled = enabled } } }
 
@@ -416,12 +434,17 @@ final class CurlPager: UIViewController, ReaderPager, UIPageViewControllerDataSo
   }
 
   func pageViewController(_ p: UIPageViewController, viewControllerBefore v: UIViewController) -> UIViewController? {
-    guard let v = (v as? Paper)?.page else { return nil }
+    guard let q = v as? Paper else { return nil }
+    let v = q.page
+    if q.back { return Paper(model, v.ref, nil) }
+    if !two { return model.before(v.ref).map { Paper(model, $0, nil, back: true) } }
     if v.half == 1 { return Paper(model, v.ref, 0) }
     return model.before(v.ref).map { Paper(model, $0, two ? 1 : nil) }
   }
   func pageViewController(_ p: UIPageViewController, viewControllerAfter v: UIViewController) -> UIViewController? {
-    guard let v = (v as? Paper)?.page else { return nil }
+    guard let q = v as? Paper else { return nil }
+    let v = q.page
+    if !two, !q.back { return model.after(v.ref) == nil ? nil : Paper(model, v.ref, nil, back: true) }
     if v.half == 0 { return Paper(model, v.ref, 1) }
     return model.after(v.ref).map { Paper(model, $0, two ? 0 : nil) }
   }
@@ -443,7 +466,7 @@ final class CurlPager: UIViewController, ReaderPager, UIPageViewControllerDataSo
     guard !animating, let v = visible else { return }
     guard let r = f ? model.after(v.page.ref) : model.before(v.page.ref) else { return model.atEdge(f) }
     animating = true
-    pager.setViewControllers(papers(r), direction: f ? .forward : .reverse, animated: true) { [weak self] _ in
+    pager.setViewControllers(papers(r, back: f ? v.page.ref : r), direction: f ? .forward : .reverse, animated: true) { [weak self] _ in
       // 系統在動畫回呼裡還沒收尾，下一輪再處理
       DispatchQueue.main.async {
         guard let self, self.animating else { return }

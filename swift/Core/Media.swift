@@ -4,9 +4,16 @@ import Foundation
 enum MediaURL {
   /// 支援「網址,{選項}」、相對網址、夾在文字或 HTML 裡的網址
   static func resolve(_ raw: String, _ base: String) throws -> (url: String, headers: [String: String]) {
-    let t = raw.trimmed, s = t as NSString
+    let t = raw.trimmed.replacingOccurrences(of: "\\/", with: "/"), s = t as NSString
     var h: [String: String] = [:], u = ""
-    if let m = Rx.make("https?://[^\\s\"'<>]+")?.firstMatch(in: t, range: t.fullRange) {
+    // 拿到整頁網頁時只認影音檔，不要抓到樣式表
+    let page = t.matches("<(html|head|body|script|meta)[\\s>]", .caseInsensitive), any = "https?://[^\\s\"'<>]+"
+    let media = Rx.make("(?:https?:)?//[^\\s\"'<>\\\\]+?\\.(?:mp3|m4a|m4s|aac|flac|ogg|wav|mp4|m3u8|mkv)(?:\\?[^\\s\"'<>]*)?(?![\\w])", .caseInsensitive)
+    if page {
+      guard let m = media?.firstMatch(in: t, range: t.fullRange) else { throw AppError("網頁裡沒有找到播放網址") }
+      u = s.substring(with: m.range).replacingOccurrences(of: "&amp;", with: "&")
+      if u.hasPrefix("//") { u = "https:" + u }
+    } else if let m = Rx.make(any)?.firstMatch(in: t, range: t.fullRange) {
       u = s.substring(with: m.range)
       var at = -1
       if let r = u.range(of: ",{") {
@@ -22,6 +29,7 @@ enum MediaURL {
     } else {
       u = t.components(separatedBy: "\n").map(\.trimmed).first { !$0.isEmpty } ?? ""
       if let r = u.range(of: ",{"), r.lowerBound > u.startIndex { u = String(u[..<r.lowerBound]) }
+      if u.hasPrefix("//") { u = "https:" + u }
       if !u.isEmpty, base.hasPrefix("http"), u.hasPrefix("/") { u = URLText.absolute(base, u) }
     }
     guard u.hasPrefix("http") else { throw AppError("書源回傳的不是播放網址：\(t.prefix(80))") }

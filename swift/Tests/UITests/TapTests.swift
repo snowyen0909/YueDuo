@@ -55,6 +55,31 @@ final class TapTests: XCTestCase {
     XCTAssertTrue(button("目錄（").waitForExistence(timeout: 5))
   }
 
+  /// 從左邊緣往右滑：閱讀器和一般頁面都要能返回，而且滑回來之後還能再開
+  func testSwipeBack() {
+    open("shelf")
+    let book = button("讀到一半的書")
+    XCTAssertTrue(book.waitForExistence(timeout: 30))
+    sleep(4)
+    func back() { app.coordinate(withNormalizedOffset: CGVector(dx: 0.002, dy: 0.5)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5))) }
+    for _ in 0..<2 {
+      book.tap()
+      sleep(4)
+      XCTAssertFalse(book.isHittable, "要進到閱讀器")
+      back()
+      sleep(2)
+      XCTAssertTrue(book.isHittable, "要滑回書架")
+    }
+    app.buttons["我的"].tap()
+    let row = button("閱讀紀錄")
+    XCTAssertTrue(row.waitForExistence(timeout: 5))
+    row.tap()
+    sleep(2)
+    back()
+    sleep(2)
+    XCTAssertTrue(row.isHittable, "要滑回我的")
+  }
+
   /// iPad 橫放：仿真雙頁，從右到左
   func testPadSpread() throws {
     try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .pad)

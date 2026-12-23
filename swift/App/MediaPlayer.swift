@@ -484,6 +484,10 @@ private struct MediaBar: View {
       IconButton("swap_horiz", "換源") { ChangeSourceView.show(b) { m.change($0) } }
       if !m.video { IconButton("receipt_long_outlined", "聽書紀錄") { Nav.push { LogView() } } }
     }.padding(.horizontal, 6).frame(height: 56)
+      .onAppear { Nav.onSwipe {
+        m.close()
+        askAddToShelf(m.book)
+      } }
   }
 }
 @MainActor

@@ -560,6 +560,6 @@ enum BookLoader {
     guard let s else { throw AppError("找不到這本書的書源") }
     let web = WebBook(s, on: w)
     let (i, res) = try await web.info(b)
-    return (i, try await web.toc(i, preloaded: res))
+    return try await web.full(i, preloaded: res)
   }
 }

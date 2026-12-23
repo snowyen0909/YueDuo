@@ -38,7 +38,14 @@ struct PDFScreen: View {
       Pdf(view: holder.view, url: LocalBook.pdfURL(book), start: book.durChapterPos)
     }
     .background(cs.bg.color.ignoresSafeArea())
-    .onAppear { ReadingStats.shared.start(book) }
+    .onAppear {
+      ReadingStats.shared.start(book)
+      Nav.onSwipe {
+        save()
+        ReadingStats.shared.stop()
+        askAddToShelf(book)
+      }
+    }
     .onReceive(NotificationCenter.default.publisher(for: .PDFViewPageChanged)) { _ in
       ReadingStats.shared.page()
       save()

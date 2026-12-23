@@ -14,7 +14,7 @@ struct HostHooks: @unchecked Sendable {
   /// 開瀏覽器等使用者完成，回傳頁面 HTML；取消回傳 nil
   var browserAwait: (_ url: String, _ title: String, _ html: String?) async -> String? = { _, _, _ in nil }
   var verificationCode: (_ image: String) async -> String? = { _ in nil }
-  var webView: (_ url: String, _ headers: [String: String], _ webJs: String?, _ sourceRegex: String?) async -> String? = { _, _, _, _ in nil }
+  var webView: (_ html: String?, _ url: String, _ headers: [String: String], _ webJs: String?, _ sourceRegex: String?) async -> String? = { _, _, _, _, _ in nil }
   var refreshExplore: (_ source: String) -> Void = { _ in }
   var searchBook: (_ key: String) -> Void = { _ in }
   var inShelf: (_ bookUrl: String) -> Bool = { _ in false }
@@ -169,11 +169,17 @@ struct AnalyzedURL: Sendable {
   var webView = false
   var webJs: String?
 
-  init(_ rule: String, baseUrl: String = "", key: String = "", page: Int = 1, source: BookSource? = nil, script: ScriptWorker, vars: [String: Any] = [:]) {
+  init(_ rule: String, baseUrl: String = "", key: String = "", page: Int = 1, source: BookSource? = nil, script: ScriptWorker, vars: [String: Any] = [:], book: Book? = nil, chapter: BookChapter? = nil) {
     var s = rule.trimmed
     let head = vars.map { "var \($0.key)=\(JSON.string($0.value));" }.joined()
+    let rule = book.map { b -> AnalyzeRule in
+      let r = AnalyzeRule("", baseUrl: baseUrl, source: source, script: script)
+      r.book = b
+      r.chapter = chapter
+      return r
+    }
     func js(_ code: String, _ result: Any?) -> Any? {
-      script.context(source).eval(head + code, result: result, baseUrl: baseUrl, key: key, page: page)
+      script.context(source).eval(head + code, result: result, baseUrl: baseUrl, rule: rule, key: key, page: page)
     }
     if let pieces = RulePiece.split(s) {
       var cur: Any? = ""
@@ -214,6 +220,7 @@ struct AnalyzedURL: Sendable {
         for old in headers.keys where old.lowercased() == k.lowercased() { headers[old] = nil }
         headers[k] = JSON.text(v)
       }
+      if let c = filled(opt["js"]), let u = filled(js(c, s)) { s = u }
       let wv = JSON.text(opt["webView"]).trimmed.lowercased()
       webView = !wv.isEmpty && wv != "false"
       let wj = JSON.text(opt["webJs"]).trimmed
@@ -242,7 +249,7 @@ struct AnalyzedURL: Sendable {
       let i = url.firstIndex(of: ",")
       return StrResponse(url: url, body: i.map { URLText.decode(String(url[url.index(after: $0)...])) } ?? "")
     }
-    if webView, let html = await host.webView(url, headers, webJs, sourceRegex) { return StrResponse(url: url, body: html) }
+    if webView, let html = await host.webView(nil, url, headers, webJs, sourceRegex) { return StrResponse(url: url, body: html) }
     let (d, code, hs, finalUrl) = try await HTTP.data(url, method: method, body: body, headers: headers)
     if code >= 400, throwOnError { throw AppError("HTTP \(code)  \(finalUrl.prefix(160))") }
     let cs =

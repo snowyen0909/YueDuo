@@ -260,6 +260,24 @@
           Smoke.report()
           return Smoke.note("DONE \(mode)")
         }
+        if mode == "sniff" {
+          let s = BookSource(["bookSourceUrl": "http://127.0.0.1:8765", "bookSourceName": "網頁聽書", "bookSourceType": 1, "ruleContent": ["content": "<js>result</js>", "sourceRegex": ".*\\.(mp3|m4a).*"]])
+          app.sources = [s]
+          var b = Book()
+          b.name = "網頁聽書"
+          b.bookUrl = "http://127.0.0.1:8765/xb"
+          b.origin = s.url
+          b.type = 1
+          ChapterStore.saveToc(b, [BookChapter(title: "第一集", url: "http://127.0.0.1:8765/player,{webView:“true”}", index: 0)])
+          app.addBook(b)
+          target = ReaderTarget(book: b)
+          await sleep(14)
+          let m = MediaModel.latest
+          Smoke.note("SNIFF 位置 \(m?.position ?? -1) 錯=\(m?.error ?? "無")")
+          if (m?.position ?? 0) < 1 { Smoke.note("FAIL 網頁聽書沒有播放") }
+          Smoke.report()
+          return Smoke.note("DONE sniff")
+        }
         if mode == "engines" { return await engines() }
         if mode == "local" {
           let dir = FileManager.default.temporaryDirectory
@@ -424,6 +442,17 @@
           await sleep(6)
           Smoke.report()
           return Smoke.note("DONE \(mode)")
+        }
+        if mode == "curlback" {
+          Prefs.shared.merge(["pageMode": "curl", "readerFollowApp": false, "readerNightMode": true])
+          await sleep(2)
+          for i in 0..<4 {
+            Overlay.window?.layer.speed = i == 1 ? 0.08 : 1
+            NotificationCenter.default.post(name: Smoke.turn, object: i != 3)
+            await sleep(i == 1 ? 8 : 1.6)
+            Smoke.note("CURL \(i) 位置 \(app.books[0].durChapterPos)")
+          }
+          return Smoke.note("DONE curlback")
         }
         for i in 0..<14 {
           NotificationCenter.default.post(name: Smoke.turn, object: i < 10)

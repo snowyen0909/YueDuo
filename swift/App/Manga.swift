@@ -602,16 +602,19 @@ final class MangaPageController: UIViewController, UIScrollViewDelegate {
   /// 第一格
   var ref: PageRef
   private let two: Bool, side: CGFloat
+  /// 紙的背面：同一張圖反過來，淡淡透出來
+  let back: Bool
   private let scroll = UIScrollView(), box = UIView(), end = MangaEnd()
   private var hosts: [PictureHost] = []
   private var size = CGSize.zero
 
   /// [side]：圖在格子裡靠左 0、置中 0.5、靠右 1
-  init(_ m: MangaModel, _ r: PageRef, two: Bool = false, side: CGFloat = 0.5) {
+  init(_ m: MangaModel, _ r: PageRef, two: Bool = false, side: CGFloat = 0.5, back: Bool = false) {
     model = m
     ref = r
     self.two = two
     self.side = side
+    self.back = back
     super.init(nibName: nil, bundle: nil)
   }
   required init?(coder: NSCoder) { fatalError() }
@@ -627,6 +630,10 @@ final class MangaPageController: UIViewController, UIScrollViewDelegate {
     scroll.showsHorizontalScrollIndicator = false
     scroll.contentInsetAdjustmentBehavior = .never
     view.addSubview(scroll)
+    if back {
+      scroll.transform = CGAffineTransform(scaleX: -1, y: 1)
+      scroll.alpha = 0.16
+    }
     scroll.addSubview(box)
     for _ in 0..<(two ? 2 : 1) {
       let h = PictureHost()
@@ -729,7 +736,7 @@ final class MangaPager: UIViewController, MangaBody, UIPageViewControllerDataSou
     // 右到左時書背在右邊，系統的「上一頁」就是劇情的下一頁
     let spine: UIPageViewController.SpineLocation = book ? .mid : m.mode == .curl_rtl ? .max : .min
     pager = UIPageViewController(transitionStyle: m.mode.curls ? .pageCurl : .scroll, navigationOrientation: .horizontal, options: m.mode.curls ? [.spineLocation: spine.rawValue] : nil)
-    pager.isDoubleSided = book
+    pager.isDoubleSided = m.mode.curls
     super.init(nibName: nil, bundle: nil)
   }
   required init?(coder: NSCoder) { fatalError() }
@@ -749,12 +756,15 @@ final class MangaPager: UIViewController, MangaBody, UIPageViewControllerDataSou
   }
 
   /// 畫面上的第一格
-  private var visible: MangaPageController? { (pager.viewControllers as? [MangaPageController])?.min { $0.ref.page < $1.ref.page } }
+  private var visible: MangaPageController? { (pager.viewControllers as? [MangaPageController])?.filter { !$0.back }.min { $0.ref.page < $1.ref.page } }
   private func base(_ r: PageRef) -> PageRef { r.page == PageRef.last ? r : PageRef(chapter: r.chapter, page: r.page - r.page % model.step) }
 
   /// 從第一格 [r] 開始的一個畫面
-  private func screen(_ r: PageRef) -> [UIViewController] {
-    if !book { return [MangaPageController(model, r, two: model.step == 2)] }
+  private func screen(_ r: PageRef, back: PageRef? = nil) -> [UIViewController] {
+    if !book {
+      let p = MangaPageController(model, r, two: model.step == 2)
+      return model.mode.curls ? [p, MangaPageController(model, back ?? r, back: true)] : [p]
+    }
     let a = r.page == PageRef.last ? 0 : r.page, l = [half(PageRef(chapter: r.chapter, page: a)), half(PageRef(chapter: r.chapter, page: a + 1))]
     return model.mode.reversed ? l.reversed() : l
   }
@@ -773,7 +783,12 @@ final class MangaPager: UIViewController, MangaBody, UIPageViewControllerDataSou
   }
 
   private func make(_ v: UIViewController, _ forward: Bool) -> UIViewController? {
-    guard let r = (v as? MangaPageController)?.ref, let n = model.near(r, forward, by: book ? 1 : model.step, strict: book) else { return nil }
+    guard let v = v as? MangaPageController else { return nil }
+    let r = v.ref, sheet = model.mode.curls && !book
+    // 正面 → 背面 → 下一張的正面
+    if sheet, v.back, !forward { return MangaPageController(model, r) }
+    guard let n = model.near(r, forward, by: book ? 1 : model.step, strict: book) else { return nil }
+    if sheet, !v.back { return MangaPageController(model, forward ? r : n, back: true) }
     return book ? half(n) : MangaPageController(model, n, two: model.step == 2)
   }
   func pageViewController(_ p: UIPageViewController, viewControllerBefore v: UIViewController) -> UIViewController? { make(v, model.mode.reversed) }
@@ -797,7 +812,7 @@ final class MangaPager: UIViewController, MangaBody, UIPageViewControllerDataSou
   func turn(_ forward: Bool) {
     guard !animating, let v = visible, let n = model.near(v.ref, forward, by: model.step, strict: book) else { return }
     animating = true
-    pager.setViewControllers(screen(n), direction: forward != model.mode.reversed ? .forward : .reverse, animated: true) { [weak self] _ in
+    pager.setViewControllers(screen(n, back: forward ? v.ref : n), direction: forward != model.mode.reversed ? .forward : .reverse, animated: true) { [weak self] _ in
       DispatchQueue.main.async {
         guard let self else { return }
         self.animating = false
@@ -1204,6 +1219,10 @@ struct MangaScreen: View {
     model.close()
     closeReader(model.book)
   }
+  private func swiped() {
+    model.close()
+    askAddToShelf(model.book)
+  }
 
   private var chapter: Int { model.current.chapter }
   private var count: Int { model.pages[chapter]?.count ?? 0 }
@@ -1244,6 +1263,7 @@ struct MangaScreen: View {
     .animation(.easeOut(duration: 0.15), value: model.menu)
     .statusBarHidden(!model.menu)
     .persistentSystemOverlays(model.menu ? .automatic : .hidden)
+    .onAppear { Nav.onSwipe(swiped) }
     .onReceive(NotificationCenter.default.publisher(for: MangaTranslator.changed).receive(on: DispatchQueue.main)) { _ in if model.menu { tick += 1 } }
     .onChange(of: model.isNovel) { on in
       if on {
