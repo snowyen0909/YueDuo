@@ -143,13 +143,6 @@ final class ReaderModel: ObservableObject {
     moved = t.chosen
     current = PageRef(chapter: t.book.durChapterIndex, page: 0)
     pendingPos = t.book.durChapterPos
-    let aloud = ReadAloud.shared
-    aloud.readers += 1
-    if aloud.isBook(t.book), !t.chosen {
-      moved = true
-      current.chapter = aloud.chapter
-      pendingPos = aloud.highlight?.lowerBound ?? 0
-    }
     appDark = Overlay.window?.traitCollection.userInterfaceStyle == .dark
     let d = ReaderTheme.isDark(app: appDark)
     dark = d
@@ -159,6 +152,13 @@ final class ReaderModel: ObservableObject {
     style = look(style)
     UIApplication.shared.isIdleTimerDisabled = true
     watch = AppState.shared.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] in self?.sync() }
+    let aloud = ReadAloud.shared
+    aloud.readers += 1
+    if aloud.isBook(t.book), !t.chosen {
+      moved = true
+      current.chapter = aloud.chapter
+      pendingPos = aloud.highlight?.lowerBound ?? 0
+    }
     ear = aloud.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] in self?.hear() }
     hear()
     Task { await start() }
