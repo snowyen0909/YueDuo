@@ -271,7 +271,7 @@
           ChapterStore.saveToc(b, [BookChapter(title: "第一集", url: "http://127.0.0.1:8765/player,{webView:“true”}", index: 0)])
           app.addBook(b)
           target = ReaderTarget(book: b)
-          await sleep(14)
+          for _ in 0..<20 where (MediaModel.latest?.position ?? 0) < 1 { await sleep(1) }
           let m = MediaModel.latest
           Smoke.note("SNIFF 位置 \(m?.position ?? -1) 錯=\(m?.error ?? "無")")
           if (m?.position ?? 0) < 1 { Smoke.note("FAIL 網頁聽書沒有播放") }
