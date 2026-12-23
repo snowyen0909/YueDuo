@@ -84,10 +84,20 @@ struct HomeView: View {
 
   var body: some View {
     let v = Tabs.visible, tab = v.contains(app.tab) ? app.tab : 0
+    #if DEBUG
+      let _ = Probe.note("home tab=\(tab)")
+    #endif
     ZStack(alignment: .bottom) {
-      ForEach(opened.union([tab]).sorted(), id: \.self) { i in Tabs.page(i).opacity(i == tab ? 1 : 0).allowsHitTesting(i == tab).accessibilityHidden(i != tab) }
+      ForEach(opened.union([tab]).sorted(), id: \.self) { TabPage(id: $0) }
+      #if DEBUG
+        Probe(name: "直接", tab: tab)
+        ProbeTap(name: "帶動作", tab: tab) { app.tab = 0 }
+      #endif
       if tab == 0, select.active { ShelfActionBar() } else {
-        NavPill(items: v, tab: tab) { i in
+        #if DEBUG
+          Probe(name: "條件內", tab: tab)
+        #endif
+        NavPill(items: v) { i in
           select.end()
           app.tab = i
           opened.insert(i)
@@ -98,17 +108,46 @@ struct HomeView: View {
   }
 }
 
-/// 浮在底部的膠囊導覽列
+#if DEBUG
+  private struct Probe: View {
+    let name: String, tab: Int
+    static func note(_ s: String) { if Smoke.mode != nil { Smoke.note("NAV " + s) } }
+    var body: some View {
+      let _ = Self.note("probe \(name) \(tab)")
+      Color.clear.frame(width: 1, height: 1)
+    }
+  }
+  private struct ProbeTap: View {
+    let name: String, tab: Int
+    let tap: () -> Void
+    var body: some View {
+      let _ = Probe.note("probe \(name) \(tab)")
+      Color.clear.frame(width: 1, height: 1).accessibilityHidden(true)
+    }
+  }
+#endif
+
+private struct TabPage: View {
+  @EnvironmentObject var app: AppState
+  let id: Int
+  var body: some View {
+    let on = id == (Tabs.visible.contains(app.tab) ? app.tab : 0)
+    Tabs.page(id).opacity(on ? 1 : 0).allowsHitTesting(on).accessibilityHidden(!on)
+  }
+}
+
+/// 浮在底部的膠囊導覽列；選到哪頁自己看，不靠外面傳
 private struct NavPill: View {
   @Environment(\.cs) private var cs
+  @EnvironmentObject private var app: AppState
   let items: [Int]
-  let tab: Int
   let tap: (Int) -> Void
 
   var body: some View {
     let l = Prefs.shared.string("navLabels"), mode = l.isEmpty ? "all" : l
+    let tab = items.contains(app.tab) ? app.tab : 0
     #if DEBUG
-      let _ = Smoke.mode.map { _ in Smoke.note("NAV pill tab=\(tab) app=\(AppState.shared.tab) items=\(items)") }
+      let _ = Probe.note("pill \(tab)")
     #endif
     HStack(spacing: 0) {
       ForEach(items.map { Item(id: $0, on: $0 == tab, mode: mode) }) { i in
@@ -132,7 +171,7 @@ private struct NavItem: View {
   var body: some View {
     let t = Tabs.items[item.id], on = item.on
     #if DEBUG
-      let _ = Smoke.mode.map { _ in Smoke.note("NAV item \(item.id) on=\(on) icon=\(on ? t.on : t.icon)") }
+      let _ = on ? Probe.note("item on \(item.id)") : ()
     #endif
     if item.mode == "all" {
       VStack(spacing: 2) {
