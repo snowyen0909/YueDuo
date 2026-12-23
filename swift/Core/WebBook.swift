@@ -226,6 +226,20 @@ struct WebBook: Sendable {
     return out
   }
 
+  /// 規則結果原樣回傳（有聲書、影片的播放網址）
+  func raw(_ ch: BookChapter, book: Book) async throws -> String {
+    let r = source.rule("ruleContent"), cr = r["content"] ?? "", sr = (r["sourceRegex"] ?? "").trimmed
+    let res = try await fetch(ch.url, throwOnError: RulePiece.split(cr) == nil, sourceRegex: sr.isEmpty ? nil : sr)
+    if cr.trimmed.isEmpty { return res.body.count < 4000 ? res.body : ch.url }
+    return try await worker.run { w in
+      let c = w.context(source)
+      c.lastError = nil
+      let t = rule(w, res, book, ch).getString(cr)
+      if t.isEmpty, let e = c.lastError { throw AppError(e) }
+      return t
+    }
+  }
+
   /// 漫畫的一話：正文裡的 <img>，或一行一個網址
   func images(_ ch: BookChapter, book: Book, nextUrl: String?) async throws -> [ImageRef] {
     let r = source.rule("ruleContent")

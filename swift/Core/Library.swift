@@ -65,13 +65,13 @@ actor ChapterStore {
       if let t = try? String(contentsOf: file, encoding: .utf8), !t.isEmpty { return Self.blocks(t) }
       let t0 = Date()
       let t: String
-      if Aidoku.isAidoku(book.origin) { t = try await Aidoku.content(book, ch) } else {
+      if Aidoku.isAidoku(book.origin) { t = try await Aidoku.content(book, ch) } else if book.origin == WebReader.origin { t = try await WebReader.chapterText(ch) } else {
         guard let source else { throw AppError("找不到這本書的書源") }
         t = try await WebBook(source, on: worker).content(ch, book: book, nextUrl: next)
       }
       Perf.add("下載一章", t0)
       if t.trimmed.isEmpty { throw AppError("這一章沒有內容") }
-      if !t.contains("\n"), !Aidoku.isAidoku(book.origin), t.matches("^(https?|data):\\S+$") { throw AppError("這是有聲或影片內容，試驗版還不能開") }
+      if !t.contains("\n"), !Aidoku.isAidoku(book.origin), t.matches("^(https?|data):\\S+$") { throw AppError("這是有聲或影片內容，請到書籍詳情把類型改成有聲或影片") }
       try? t.write(to: file, atomically: true, encoding: .utf8)
       return Self.blocks(t)
     }

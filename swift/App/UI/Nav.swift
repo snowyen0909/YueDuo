@@ -6,6 +6,8 @@ import UniformTypeIdentifiers
 final class Host: UIHostingController<AnyView> {
   /// 閱讀器關掉，免得跟翻頁打架
   var swipeBack = true
+  /// 用開書動畫進來的，返回時合上
+  var opened: BookOpen.Info?
   init<V: View>(clear: Bool = false, swipeBack s: Bool = true, @ViewBuilder _ v: @escaping () -> V) {
     super.init(rootView: AnyView(Themed(content: v)))
     swipeBack = s
@@ -15,17 +17,23 @@ final class Host: UIHostingController<AnyView> {
 }
 
 /// 沒有系統導覽列，但保留從左邊緣滑回上一頁
-final class NavController: UINavigationController, UIGestureRecognizerDelegate {
+final class NavController: UINavigationController, UIGestureRecognizerDelegate, UINavigationControllerDelegate {
   override func viewDidLoad() {
     super.viewDidLoad()
     setNavigationBarHidden(true, animated: false)
     interactivePopGestureRecognizer?.delegate = self
+    delegate = self
   }
   override func viewSafeAreaInsetsDidChange() {
     super.viewSafeAreaInsetsDidChange()
     if let w = view.window { SafeArea.insets = w.safeAreaInsets }
   }
   func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool { viewControllers.count > 1 && (topViewController as? Host)?.swipeBack != false }
+  func navigationController(_ n: UINavigationController, animationControllerFor o: UINavigationController.Operation, from f: UIViewController, to t: UIViewController) -> UIViewControllerAnimatedTransitioning? {
+    if o == .push, let i = (t as? Host)?.opened { return BookOpenAnimator(i, open: true) }
+    if o == .pop, let i = (f as? Host)?.opened { return BookOpenAnimator(i, open: false) }
+    return nil
+  }
   override var childForStatusBarHidden: UIViewController? { topViewController }
   override var childForHomeIndicatorAutoHidden: UIViewController? { topViewController }
 }
@@ -45,7 +53,10 @@ enum Nav {
     guard let n = nav else { return }
     // 彈窗開著時先收起來
     if let p = n.presentedViewController, !(p is NavController) { p.dismiss(animated: true) }
-    n.pushViewController(Host(swipeBack: swipeBack, v), animated: true)
+    let h = Host(swipeBack: swipeBack, v)
+    h.opened = BookOpen.pending
+    BookOpen.pending = nil
+    n.pushViewController(h, animated: true)
   }
   static func pop() { nav?.popViewController(animated: true) }
 

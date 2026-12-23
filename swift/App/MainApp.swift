@@ -12,12 +12,16 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
   }
 }
 
+extension AppDelegate {
+  func application(_ a: UIApplication, supportedInterfaceOrientationsFor w: UIWindow?) -> UIInterfaceOrientationMask { Orientation.mask }
+}
+
 final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
   var window: UIWindow?
 
   func scene(_ scene: UIScene, willConnectTo s: UISceneSession, options: UIScene.ConnectionOptions) {
     guard let ws = scene as? UIWindowScene else { return }
-    let w = UIWindow(windowScene: ws)
+    let w = TouchWindow(windowScene: ws)
     window = w
     #if DEBUG
       if let m = Smoke.mode {

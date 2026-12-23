@@ -199,6 +199,13 @@ enum Backup {
     return "閱多備份_\(f.string(from: Date())).zip"
   }
 
+  /// 備份裡的其他部分（瀏覽器資料）
+  static func part(_ k: String) -> Any? { withBase { $0[k] } }
+  static func setPart(_ k: String, _ v: Any) {
+    withBase { $0[k] = v }
+    saveBase()
+  }
+
   /// 淨化規則、TXT 目錄規則：跟著備份走，沒存過回傳 nil
   static func rules(_ k: String) -> [[String: Any]]? { withBase { ($0[k] as? [Any])?.compactMap { $0 as? [String: Any] } } }
   static func setRules(_ k: String, _ l: [[String: Any]]) {

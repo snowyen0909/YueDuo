@@ -254,7 +254,7 @@ final class AppState: ObservableObject {
     if checking { return }
     checking = true
     defer { checking = false }
-    let list = books.filter { !$0.isLocal && (source($0.origin) != nil || Aidoku.source($0.origin) != nil) }.map { ($0, source($0.origin)) }
+    let list = books.filter { !$0.isLocal && (source($0.origin) != nil || Aidoku.source($0.origin) != nil || ($0.origin == WebReader.origin && !$0.tocUrl.isEmpty)) }.map { ($0, source($0.origin)) }
     await withTaskGroup(of: (Book, [BookChapter])?.self) { g in
       var next = 0
       func add() {

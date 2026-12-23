@@ -213,7 +213,6 @@ struct DetailView: View {
       b.durChapterIndex = i
       b.durChapterPos = 0
     }
-    if b.type == 1 || b.type == 4 { return app.show("這種內容試驗版還不能開") }
     read(ReaderTarget(book: b, chosen: !resume))
   }
   private func downloads() { downloadSheet(current, chapters ?? [], from: current.durChapterIndex) { Task { await recount() } } }

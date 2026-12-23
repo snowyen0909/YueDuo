@@ -551,6 +551,12 @@ enum BookLoader {
 
   private static func fetch(_ b: Book, _ s: BookSource?, on w: ScriptWorker) async throws -> (Book, [BookChapter]) {
     if Aidoku.isAidoku(b.origin) { return try await Aidoku.toc(b) }
+    if b.origin == WebReader.origin {
+      if b.tocUrl.isEmpty { return (b, ChapterStore.loadToc(b) ?? []) }
+      let l = try await WebReader.toc(b.tocUrl)
+      if l.isEmpty { throw AppError("抓不到目錄") }
+      return (b, l)
+    }
     guard let s else { throw AppError("找不到這本書的書源") }
     let web = WebBook(s, on: w)
     let (i, res) = try await web.info(b)

@@ -21,7 +21,7 @@ struct BookScreen: View {
     _novel = State(initialValue: !p && target.book.type != 2)
   }
   var body: some View {
-    if pdf { PDFScreen(book: target.book) { pdf = false } } else if novel { ReaderScreen(target: target) } else {
+    if target.book.type == 1 { AudioScreen(target: target) } else if target.book.type == 4 { VideoScreen(target: target) } else if pdf { PDFScreen(book: target.book) { pdf = false } } else if novel { ReaderScreen(target: target) } else {
       MangaScreen(target: target) { b in
         var n = b
         n.type = 0

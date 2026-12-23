@@ -470,7 +470,7 @@ struct BookCover: View {
       // 書脊的光影
       LinearGradient(colors: [.black.opacity(0.18), .white.opacity(0.1), .clear], startPoint: .leading, endPoint: .trailing).frame(width: width * 0.07)
     }
-    .frame(width: width, height: h).clipShape(RoundedRectangle(cornerRadius: radius))
+    .frame(width: width, height: h).clipShape(RoundedRectangle(cornerRadius: radius)).background(CoverAnchor(id: book.id))
     .shadow(color: .black.opacity(0.16), radius: width * 0.06, y: width * 0.05)
     .task(id: book.id + book.coverUrl) { image = await CoverLoader.load(book) }
   }

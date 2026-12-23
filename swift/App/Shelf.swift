@@ -239,11 +239,11 @@ private func percentText(_ p: Double) -> String { p > 0 && p < 0.1 ? String(form
 @MainActor
 func openBook(_ b: Book) {
   if ShelfDrag.shared.justEnded { return }
-  if b.type == 1 || b.type == 4 { return Overlay.toast("這種內容試驗版還不能開") }
   if ChapterStore.missingFile(b) {
     Overlay.toast(tr("重新選這本書的檔案，會接回原本的進度"))
     return Files.pick(bookTypes) { l in Task { await AppState.shared.importBooks(l) } }
   }
+  BookOpen.prepare(b)
   read(ReaderTarget(book: b))
 }
 @MainActor
