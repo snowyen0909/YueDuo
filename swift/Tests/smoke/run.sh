@@ -20,15 +20,16 @@ if [ "$1" = engines ]; then
   run engines
   F="$(xcrun simctl get_app_container "$UDID" $ID data)/Documents/smoke.txt"
   for i in $(seq 1 100); do sleep 10; grep -q "DONE engines" "$F" 2>/dev/null && break; done
-  run mangatr; sleep 15; shot trans
-  P=$(xcrun simctl list devices available -j | python3 -c "
+  run mangatr; for i in $(seq 1 20); do sleep 5; grep -q "TRANS" "$F" && break; done; shot trans; sleep 7
+  cp "$F" shots/smoke.txt
+  UDID=$(xcrun simctl list devices available -j | python3 -c "
 import json,sys
 d=json.load(sys.stdin)['devices']
 print([x['udid'] for k in sorted(d) if 'iOS' in k for x in d[k] if x['name'].startswith('iPad')][-1])")
-  cp "$F" shots/phone.txt; UDID=$P; xcrun simctl boot "$P"; xcrun simctl bootstatus "$P" -b > /dev/null; xcrun simctl install "$P" "$APP"
-  run mangapad; sleep 11; for i in 1 2 3 4; do shot pad$i; sleep 1.2; done; sleep 14; shot pad5
-  F="$(xcrun simctl get_app_container "$UDID" $ID data)/Documents/smoke.txt"; cat "$F" >> shots/phone.txt; F=shots/phone.txt
-  shot engines; cp "$F" shots/; cat shots/smoke.txt; cp ~/Library/Logs/DiagnosticReports/Yueduo* shots/ 2>/dev/null
+  xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b > /dev/null
+  xcodebuild test-without-building -project YueduoSwift.xcodeproj -scheme YueduoSwift -destination "id=$UDID" -derivedDataPath build-sim -only-testing:YueduoUITests/TapTests/testPadSpread > shots/ui.log 2>&1
+  cp /tmp/ui-* shots/; cat "$(xcrun simctl get_app_container "$UDID" $ID data)/Documents/smoke.txt" >> shots/smoke.txt
+  cat shots/smoke.txt; cp ~/Library/Logs/DiagnosticReports/Yueduo* shots/ 2>/dev/null
   ! grep FAIL shots/smoke.txt && grep -q "DONE engines" shots/smoke.txt && grep -q "DONE mangapad" shots/smoke.txt; exit
 fi
 run explore; sleep 14; shot 1-explore

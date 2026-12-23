@@ -54,4 +54,20 @@ final class TapTests: XCTestCase {
     app.buttons["目錄"].tap()
     XCTAssertTrue(button("目錄（").waitForExistence(timeout: 5))
   }
+
+  /// iPad 橫放：仿真雙頁，從右到左
+  func testPadSpread() throws {
+    try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .pad)
+    open("mangapad")
+    sleep(4)
+    XCUIDevice.shared.orientation = .landscapeLeft
+    sleep(4)
+    for i in 1...8 {
+      snap("\(i)")
+      usleep(1_600_000)
+    }
+    XCUIDevice.shared.orientation = .portrait
+    sleep(3)
+    snap("9")
+  }
 }

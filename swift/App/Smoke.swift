@@ -229,12 +229,10 @@
           Backup.set("mangaMode", mode == "mangatr" ? "ltr" : "curl_rtl")
           target = ReaderTarget(book: b)
           if mode == "mangapad" {
-            await sleep(2)
-            Overlay.window?.windowScene?.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight))
-            await sleep(5)
+            await sleep(9)
             for k in 0..<4 {
               NotificationCenter.default.post(name: Smoke.turn, object: true)
-              await sleep(1.6)
+              await sleep(3)
               Smoke.note("PAD \(k) 話 \(app.books[0].durChapterIndex) 頁 \(app.books[0].durChapterPos)")
             }
             if app.books[0].durChapterIndex == 0 { Smoke.note("FAIL 雙頁沒有接到下一話") }
