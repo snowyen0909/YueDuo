@@ -190,6 +190,13 @@ final class ReaderModel: ObservableObject {
       return
     }
     chapters = list
+    if book.origin == WebReader.origin, !book.tocUrl.isEmpty {
+      if !moved {
+        current.chapter = WebReader.index(current.chapter, title: book.durChapterTitle, in: list)
+        book.durChapterIndex = current.chapter
+      }
+      AppState.shared.alignWebBook(book, chapters: list)
+    }
     book.totalChapters = list.count
     current.chapter = min(max(current.chapter, 0), list.count - 1)
     load(current.chapter)
@@ -200,7 +207,9 @@ final class ReaderModel: ObservableObject {
   private func pull() async {
     guard AppState.syncOn, !book.isLocal, AppState.shared.books.contains(where: { $0.id == book.id }), let dav = WebDAV.saved else { return }
     let at = current
-    guard let n = try? await dav.pull(book), !closed, current.chapter == at.chapter, !moved, chapters.indices.contains(n.durChapterIndex) else { return }
+    guard var n = try? await dav.pull(book), !closed, current.chapter == at.chapter, !moved else { return }
+    if book.origin == WebReader.origin { n.durChapterIndex = WebReader.index(n.durChapterIndex, title: n.durChapterTitle, in: chapters) }
+    guard chapters.indices.contains(n.durChapterIndex) else { return }
     if n.durChapterIndex == book.durChapterIndex, n.durChapterPos == book.durChapterPos { return }
     book = n
     open(n.durChapterIndex, ext: n.durChapterPos, count: false)
@@ -282,7 +291,11 @@ final class ReaderModel: ObservableObject {
 
   // MARK: 載入與排版
 
-  func title(_ i: Int) -> String { chapters.indices.contains(i) ? ChineseConvert.shared.convert(ReplaceRules.title(book, chapters[i].title), convert) : "" }
+  func title(_ i: Int) -> String {
+    guard chapters.indices.contains(i) else { return "" }
+    let title = ReplaceRules.title(book, chapters[i].title)
+    return ChineseConvert.shared.convert(book.origin == WebReader.origin ? WebReader.displayTitle(title) : title, convert)
+  }
 
   func load(_ i: Int, preload: Bool = false) {
     guard !closed, chapters.indices.contains(i), layouts[i] == nil, !loading.contains(i), style.width > 0 else { return }
@@ -309,7 +322,8 @@ final class ReaderModel: ObservableObject {
             let title = ReplaceRules.title(b, list[i].title)
             let (body, skipped) = ChapterText.withoutTitle(ReplaceRules.content(b, blocks, raw: raw), title, raw)
             let text = cv.isEmpty ? body : body.map { x in if case .text(let t) = x { return .text(ChineseConvert.shared.convert(t, cv)) } else { return x } }
-            return Typesetter.layout(title: ChineseConvert.shared.convert(title, cv), blocks: text, style: s, extBase: skipped, raw: raw, imageData: find)
+            let heading = b.origin == WebReader.origin ? WebReader.displayTitle(title) : title
+            return Typesetter.layout(title: ChineseConvert.shared.convert(heading, cv), blocks: text, style: s, extBase: skipped, raw: raw, imageData: find)
           }.value
           return (l, find)
         }
@@ -438,6 +452,21 @@ final class ReaderModel: ObservableObject {
       ChapterStore.saveToc(b, chapters)
       load(c.index, preload: true)
     }
+  }
+
+  var readingPage: URL? {
+    let i = current.chapter
+    guard chapters.indices.contains(i) else { return nil }
+    return WebReader.readingURL(book, chapters[i])
+  }
+
+  func readOnSite(_ page: URL) async {
+    let i = current.chapter, g = generation
+    guard readingPage == page, let text = await BrowserRequest.readChapter(page, title: chapters[i].title),
+          !closed, g == generation, i == current.chapter, readingPage == page else { return }
+    await ChapterStore.shared.rememberDisplayed(book, chapters[i], text)
+    guard !closed, g == generation, i == current.chapter else { return }
+    retry()
   }
 
   func retry() {
@@ -691,7 +720,8 @@ final class ReaderModel: ObservableObject {
   }
   func addMark(at p: Int, _ text: String) {
     guard let l = layouts[current.chapter] else { return }
-    Bookmarks.shared.add(book, chapter: current.chapter, title: title(current.chapter), pos: l.ext(of: p), text: text)
+    let key = book.origin == WebReader.origin ? chapters[current.chapter].title : title(current.chapter)
+    Bookmarks.shared.add(book, chapter: current.chapter, title: key, pos: l.ext(of: p), text: text)
     AppState.shared.show("已加書籤")
     remark()
   }

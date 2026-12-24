@@ -82,10 +82,14 @@ struct ReaderScreen: View {
   }
 
   private func failed(_ m: String) -> some View {
-    EmptyHint(icon: "cloud_off_outlined", title: model.fatal == nil ? "這章載入失敗" : "打不開這本書", message: m) {
+    let page = m.matches("通[过過][浏瀏][览覽]器|[浏瀏][览覽]器正常|正文[获獲]取失[败敗]") ? model.readingPage : nil
+    return EmptyHint(icon: "cloud_off_outlined", title: model.fatal == nil ? "這章載入失敗" : "打不開這本書",
+                     message: page == nil ? m : "網站要求從網頁閱讀，請開啟本章。") {
       HStack(spacing: 12) {
         if model.fatal == nil { Button(tr("重試")) { model.retry() }.buttonStyle(FilledStyle()) } else { Button(tr("返回")) { leave() }.buttonStyle(FilledStyle()) }
-        if let source = model.source, ChapterStore.chapterNotice(m) != nil,
+        if let page {
+          Button(tr("開啟本章")) { Task { await model.readOnSite(page) } }.buttonStyle(FilledStyle(kind: .outline))
+        } else if let source = model.source, ChapterStore.chapterNotice(m) != nil,
            let u = URL(string: source.url), ["https", "http"].contains(u.scheme?.lowercased() ?? ""), u.host != nil {
           Button(tr("開啟網站")) {
             Task {

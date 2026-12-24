@@ -715,6 +715,63 @@ final class CoreTests: XCTestCase {
 
   // MARK: 網頁閱讀、訂閱、影音
 
+  func testWebTocReadingOrder() async throws {
+    let site = "https://webtoc.test"
+    let rows = (1...569).reversed().map { "<li><a href='/c/\($0)'>第\($0)章 \($0)：標題</a></li>" }.joined()
+    let page = "<h1>某書</h1><ul>" + rows + "</ul>"
+    Stub.handler = { _ in (200, [:], Data(page.utf8)) }
+    let (b, l, i) = try await WebReader.book(site + "/c/1", "<h1>第1章 1：標題</h1><a href='/toc'>目錄</a>")
+    XCTAssertEqual(WebReader.displayTitle("第11章 11：標題"), "第11章 標題")
+    XCTAssertEqual(WebReader.displayTitle("第1章 12：00"), "第1章 12：00")
+    XCTAssertEqual(l.count, 569)
+    XCTAssertEqual(i, 0)
+    XCTAssertEqual(l.first?.title, "第1章 1：標題")
+    XCTAssertEqual(l.dropFirst().first?.url, site + "/c/2")
+    XCTAssertEqual(l.last?.index, 568)
+    XCTAssertEqual(b.lastChapter, "第569章 569：標題")
+    XCTAssertEqual(WebReader.readingOrder(l), l)
+    let old = l.reversed().enumerated().map { BookChapter(title: $1.title, url: $1.url, index: $0) }
+    ChapterStore.saveToc(b, old)
+    let cached = try XCTUnwrap(ChapterStore.loadToc(b))
+    XCTAssertEqual(cached, l)
+    XCTAssertEqual(WebReader.index(568, title: "第1章 1：標題", in: cached), 0)
+    XCTAssertEqual(WebReader.index(300, title: "未命名", in: cached), 300)
+    let marks = Bookmarks.shared
+    let mark = marks.add(b, chapter: 567, title: "第2章 2：標題", pos: 47, text: "測試")
+    defer { marks.remove(mark.id) }
+    marks.alignWebChapters(b.bookUrl, cached)
+    XCTAssertEqual(marks.inRange(b.bookUrl, 1, 46..<50)?.id, mark.id)
+    func toc(_ titles: [String]) -> [BookChapter] {
+      titles.enumerated().map { BookChapter(title: $1, url: "/\($0)", index: $0) }
+    }
+    let titles = ["尾聲", "第四章", "第三章", "番外", "第二章", "第一章", "序章"]
+    XCTAssertEqual(WebReader.readingOrder(toc(titles)).map(\.title), Array(titles.reversed()))
+    let mixed = toc(["第四章", "第三章", "第一章", "第二章", "第三章", "第四章"])
+    XCTAssertEqual(WebReader.readingOrder(mixed), mixed)
+    XCTAssertEqual(WebReader.index(0, title: "第三章", in: mixed), 0)
+  }
+
+  func testReadingPageHandoff() async throws {
+    let site = "https://pages.test"
+    let b = Book(["bookUrl": site + "/api/v1/books/11", "origin": site])
+    var ch = BookChapter(title: "章名", url: site + "/api/v1/chapters/832?test=1", index: 0)
+    XCTAssertEqual(WebReader.readingURL(b, ch)?.absoluteString, site + "/read/832")
+    let para = String(repeating: "他走到湖邊，眼前一片開闊。", count: 12)
+    let text = try XCTUnwrap(WebReader.displayedChapter("章名\n" + para, title: ch.title))
+    XCTAssertEqual(text, para)
+    XCTAssertNil(WebReader.displayedChapter("請先登入\n" + para, title: ch.title))
+    XCTAssertNil(WebReader.displayedChapter("載入中", title: ch.title))
+    let store = ChapterStore()
+    await store.rememberDisplayed(b, ch, text)
+    let restored = try await store.content(b, nil, [ch], 0, on: w)
+    XCTAssertEqual(restored, [.text(para)])
+    XCTAssertFalse(ChapterStore.isCached(b, ch))
+    ch.url = "https://another.test/api/v1/chapters/832"
+    XCTAssertNil(WebReader.readingURL(b, ch))
+    ch.url = site + "/api/v1/chapters/not-an-id"
+    XCTAssertNil(WebReader.readingURL(b, ch))
+  }
+
   func testWebReader() async throws {
     let para = String(repeating: "他推開門，看見院子裡落滿了雪。", count: 20)
     let page = """

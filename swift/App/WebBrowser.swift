@@ -390,6 +390,7 @@ struct WebBrowserView: View {
     let u = tab.url, h = await tab.html()
     do {
       var (b, l, i) = try await Task.detached(priority: .userInitiated) { try await WebReader.book(u, h) }.value
+      app.alignWebBook(b, chapters: l)
       if let old = app.books.first(where: { $0.id == b.id }) {
         b = old
         b.totalChapters = l.count

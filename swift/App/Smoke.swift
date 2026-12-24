@@ -1,5 +1,6 @@
 #if DEBUG
   import SwiftUI
+  import WebKit
 
   /// 只在除錯版存在：CI 用模擬器自動跑一遍流程並截圖（YD_SMOKE=explore|reader|menu）
   enum Smoke {
@@ -183,6 +184,17 @@
             app.tab = 6
             page = AnyView(BrowserTab())
           case "webread":
+            let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+            let para = String(repeating: "窗外下著雨，遠處傳來一陣腳步聲。", count: 8)
+            web.loadHTMLString("<main><div class='reader-loading'>等待</div><article><p>\(para)</p><p>第二段</p><p hidden>不應帶回</p></article><aside><p>側欄</p></aside></main>", baseURL: nil)
+            var displayed = ""
+            for _ in 0..<30 {
+              await sleep(0.1)
+              displayed = (try? await web.evaluateJavaScript(BrowserRequest.paragraphs) as? String) ?? ""
+              if !displayed.isEmpty { break }
+            }
+            if displayed != para + "\n第二段" { Smoke.note("FAIL 網頁正文辨識") }
+            else { Smoke.note("WEB 可見段落辨識通過") }
             let d = String(decoding: try await HTTP.data("http://127.0.0.1:8765/w/3.html").0, as: UTF8.self)
             let (b, l, i) = try await WebReader.book("http://127.0.0.1:8765/w/3.html", d)
             Smoke.note("WEB \(b.name) \(l.count) 章 第 \(i)")

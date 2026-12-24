@@ -199,6 +199,20 @@ final class AppState: ObservableObject {
     saveBooks()
   }
 
+  /// 修正舊的網頁目錄進度，不變更閱讀時間、段落位置或書架順序。
+  func alignWebBook(_ book: Book, chapters: [BookChapter]) {
+    guard book.origin == WebReader.origin, !book.tocUrl.isEmpty, !chapters.isEmpty else { return }
+    Bookmarks.shared.alignWebChapters(book.bookUrl, chapters)
+    guard var saved = books.first(where: { $0.id == book.id }) else { return }
+    let i = WebReader.index(saved.durChapterIndex, title: saved.durChapterTitle, in: chapters)
+    let last = chapters.last?.title ?? ""
+    guard i != saved.durChapterIndex || last != saved.lastChapter || saved.totalChapters != chapters.count else { return }
+    saved.durChapterIndex = i
+    saved.lastChapter = last
+    saved.totalChapters = chapters.count
+    updateBook(saved)
+  }
+
   /// 讀了才知道是小說
   func updateType(_ b: Book) {
     aidoku = Aidoku.installed
@@ -278,6 +292,7 @@ final class AppState: ObservableObject {
           books[k].totalChapters = c.count
           books[k].lastChapter = c.last?.title ?? ""
           books[k].tocUrl = i.tocUrl
+          if i.origin == WebReader.origin { alignWebBook(i, chapters: ChapterPatches.toc(i, c)) }
         }
         add()
       }

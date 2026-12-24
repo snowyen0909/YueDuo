@@ -383,6 +383,19 @@ final class Bookmarks: @unchecked Sendable {
     file.save { [list] in ["list": list.with { $0.map(\.json) }] }
     onChange()
   }
+  func alignWebChapters(_ url: String, _ chapters: [BookChapter]) {
+    var changed: [Int: Int] = [:]
+    for mark in of(url) {
+      let i = WebReader.index(mark.chapter, title: mark.chapterTitle, in: chapters)
+      if i != mark.chapter { changed[mark.id] = i }
+    }
+    guard !changed.isEmpty else { return }
+    change { marks in
+      for i in marks.indices where marks[i].bookUrl == url {
+        if let n = changed[marks[i].id] { marks[i].chapter = n }
+      }
+    }
+  }
   func of(_ url: String) -> [Bookmark] { all.filter { $0.bookUrl == url }.sorted { ($0.chapter, $0.pos) < ($1.chapter, $1.pos) } }
   func inRange(_ url: String, _ chapter: Int, _ r: Range<Int>) -> Bookmark? { all.first { $0.bookUrl == url && $0.chapter == chapter && r.contains($0.pos) } }
   @discardableResult

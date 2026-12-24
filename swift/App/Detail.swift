@@ -123,7 +123,7 @@ struct DetailView: View {
     return Button { open(c.index) } label: {
       HStack(spacing: 6) {
         Text("\(c.index + 1)").fs(12).fg(cs.soft.alpha(0.7)).frame(width: 38, alignment: .leading)
-        Text(c.title).fs(14.5, on ? .heavy : .medium).fg(on ? cs.accent : cs.ink).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+        Text(b.origin == WebReader.origin ? WebReader.displayTitle(c.title) : c.title).fs(14.5, on ? .heavy : .medium).fg(on ? cs.accent : cs.ink).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
         if cached.contains(c.url.md5) { Icon("offline_pin", 15).fg(cs.soft.alpha(0.6)) }
       }.padding(.horizontal, 8).padding(.vertical, 12).contentShape(Rectangle())
     }.buttonStyle(Press())
@@ -166,7 +166,8 @@ struct DetailView: View {
     error = nil
     let b = current, s = app.source(b.origin)
     if cache, chapters == nil, inShelf || b.isLocal { chapters = await Task.detached { ChapterStore.loadToc(b) }.value }
-    warm(b, s)
+    if let chapters { app.alignWebBook(b, chapters: chapters) }
+    warm(current, s)
     await recount()
     if b.isLocal {
       if chapters == nil { error = "本機書籍的檔案不見了，請重新匯入" }
@@ -183,6 +184,7 @@ struct DetailView: View {
       k.lastChapter = c.last?.title ?? ""
       book = k
       chapters = ChapterPatches.toc(k, c)
+      if let chapters { app.alignWebBook(k, chapters: chapters) }
       warm(current, s)
       await Task.detached { ChapterStore.saveToc(k, c) }.value
       if let old = app.books.first(where: { $0.id == k.id }) {

@@ -15,6 +15,24 @@ struct WebPage: Sendable {
 enum WebReader {
   static let origin = "web"
 
+  /// 有些書源以數字書號及章節號存 API 網址，網站閱讀頁則用 /read/章節號。
+  /// 只有書源、書籍與章節同站、且兩種路徑都吻合才使用，不轉交登入標頭或網址參數。
+  static func readingURL(_ book: Book, _ chapter: BookChapter) -> URL? {
+    guard let site = URL(string: book.origin), site.scheme == "https", site.user == nil, site.password == nil,
+          let bookURL = URL(string: book.bookUrl), HTTP.sameOrigin(site, bookURL),
+          bookURL.path.matches("^/api/v1/books/[0-9]+/?$"),
+          let api = URL(string: chapter.url), HTTP.sameOrigin(site, api),
+          let id = api.path.groups("^/api/v1/chapters/([0-9]+)/?$")?[1] else { return nil }
+    return URL(string: "/read/" + id, relativeTo: site)?.absoluteURL
+  }
+
+  static func displayedChapter(_ text: String, title: String) -> String? {
+    let body = clean(text, title)
+    guard body.count >= 100, ChapterStore.chapterNotice(body) == nil,
+          !body.matches("请通过浏览器正常访问|請通過瀏覽器正常訪問|登录后[才可]|登入後[才可]|请先登录|請先登入|本章[节節]?(需|尚未|已被)(要)?(付[费費]|解[锁鎖]|[锁鎖]定)|[试試][读讀](已)?[结結]束") else { return nil }
+    return body
+  }
+
   static func fetch(_ url: String) async throws -> String {
     let (d, c, h, _) = try await HTTP.data(URLText.encodeFull(url), headers: ["User-Agent": HTTP.userAgent])
     if c >= 400 { throw AppError("HTTP \(c)") }
@@ -197,7 +215,38 @@ enum WebReader {
       let have = Set(l.map(\.url))
       l += p.chapters.filter { !have.contains($0.url) }
     }
-    return l.enumerated().map { BookChapter(title: $1.title, url: $1.url, index: $0) }
+    return readingOrder(l.enumerated().map { BookChapter(title: $1.title, url: $1.url, index: $0) })
+  }
+
+  /// 合併所有分頁後才判斷方向。整份反轉可保留相鄰的序章、番外和卷名。
+  static func readingOrder(_ chapters: [BookChapter]) -> [BookChapter] {
+    guard chapters.count >= 4 else { return chapters }
+    var up = 0, down = 0
+    var first: Int?, previous: Int?
+    for ch in chapters {
+      let t = ch.title
+      guard let n = ChapterDoc.number(t) ?? t.groups("^chapter\\s*(\\d+)", .caseInsensitive).flatMap({ Int($0[1] ?? "") }) else { continue }
+      if let old = previous {
+        if n > old { up += 1 }
+        if n < old { down += 1 }
+      } else { first = n }
+      previous = n
+    }
+    guard let first, let previous, first > previous, down >= 3, down >= up * 4 else { return chapters }
+    return chapters.reversed().enumerated().map { BookChapter(title: $1.title, url: $1.url, index: $0) }
+  }
+
+  /// 只清理畫面上的重複章號。原始章名和網址仍用來比對書籤、進度。
+  static func displayTitle(_ title: String) -> String {
+    title.replacing(#"^(第\s*([0-9]+)\s*章)\s*\2\s*[:：]\s*(?=\S)"#) { ($0[1] ?? "") + " " }
+  }
+
+  /// 0.8.5 以前記住的索引可能從書尾數起。只在章名能唯一對應時修正。
+  static func index(_ old: Int, title: String, in chapters: [BookChapter]) -> Int {
+    if title.isEmpty || (chapters.indices.contains(old) && chapters[old].title == title) { return old }
+    guard let i = chapters.firstIndex(where: { $0.title == title }),
+      !chapters.dropFirst(i + 1).contains(where: { $0.title == title }) else { return old }
+    return i
   }
 
   /// 目前的網頁做成一本書；找不到目錄就從這一章開始，讀的時候沿著「下一章」接下去
@@ -220,7 +269,9 @@ enum WebReader {
       if p.text.isEmpty { throw AppError("這一頁沒有正文，也不是目錄") }
       l = [BookChapter(title: p.title.isEmpty ? "第 1 章" : p.title, url: url, index: 0)]
     }
-    let i = l.firstIndex { $0.url == url } ?? 0, host = URL(string: url)?.host ?? ""
+    let exact = l.firstIndex { $0.url == url }
+    let byTitle = p.isToc ? 0 : index(0, title: p.title, in: l)
+    let i = exact ?? byTitle, host = URL(string: url)?.host ?? ""
     var b = Book()
     b.name = [tp?.bookName, p.bookName, tp?.title, p.title, host].compactMap(filled).first ?? host
     b.author = filled(tp?.author) ?? p.author

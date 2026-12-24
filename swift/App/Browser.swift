@@ -8,6 +8,7 @@ final class BrowserRequest: Identifiable {
   private var done: ((String?) -> Void)?
   var waits: Bool { done != nil }
   var userAgent = HTTP.userAgent
+  var readingPage: URL?
   /// 真人驗證：過了就自動關
   var challenge = false
   /// 按完成時要讀的 localStorage
@@ -27,6 +28,44 @@ final class BrowserRequest: Identifiable {
 }
 
 extension BrowserRequest {
+  /// 使用者在網站讀到本章後，按「帶回正文」才取出畫面上的段落。
+  @MainActor
+  static func readChapter(_ url: URL, title: String) async -> String? {
+    await withCheckedContinuation { c in
+      let r = BrowserRequest(url: url.absoluteString, title: title, html: nil) { c.resume(returning: $0) }
+      r.readingPage = url
+      if !Overlay.present(BrowserView(request: r)) { r.finish(nil) }
+    }
+  }
+
+  /// 只看可見的閱讀區，不讀 script、表單、登入資訊或隱藏文字。
+  static let paragraphs = #"""
+    (() => {
+      const skip = 'nav,aside,footer,header,form,dialog,button,[role="dialog"],[hidden],[aria-hidden="true"],[class*="comment"],[class*="cookie"],[class*="toolbar"],[class*="loading"]';
+      function visible(e) {
+        if (!e || e.closest(skip) || !e.getClientRects().length) return false;
+        for (let p = e; p; p = p.parentElement) {
+          const s = getComputedStyle(p);
+          if (s.visibility !== 'visible' || s.opacity === '0' || s.filter !== 'none') return false;
+        }
+        return true;
+      }
+      const nodes = document.querySelectorAll('article,main,[class*="reader"],[class*="chapter"],.prose,#content');
+      let best = '';
+      for (const el of nodes) {
+        if (!visible(el) || el.matches('p,span')) continue;
+        const rows = [...el.querySelectorAll('p,[class*="paragraph"]')].filter(p =>
+          visible(p) && !p.querySelector('p,[class*="paragraph"]') && !p.closest('a'));
+        const lines = rows.map(p => p.innerText.trim()).filter(Boolean);
+        if (!lines.length && el.matches('article,.prose,.reader-content,.chapter-content,#content,[class*="reader-body"],[class*="reader-text"]')
+            && !el.querySelector(skip) && [...el.children].every(visible)) lines.push(el.innerText.trim());
+        const t = lines.join('\n');
+        if (t.length > best.length) best = t;
+      }
+      return best;
+    })()
+    """#
+
   /// 網頁登入；回傳 localStorage，取消回傳 nil
   @MainActor
   static func login(_ url: String, _ title: String, _ keys: [String]) async -> [String: String]? {
@@ -98,9 +137,13 @@ struct BrowserView: View {
           app.show(desk ? "已切換成手機版網頁" : "已切換成電腦版網頁")
         } }
         IconButton("refresh", "重新整理") { holder.web.reload() }
-        if request.waits, !request.challenge { Button { Task { await done() } } label: { IconLabel("check", "完成") }.buttonStyle(FilledStyle(height: 38)).padding(.trailing, 6) }
+        if request.waits, !request.challenge { Button { Task { await done() } } label: { IconLabel("check", request.readingPage == nil ? "完成" : "帶回正文") }.buttonStyle(FilledStyle(height: 38)).padding(.trailing, 6) }
       }.padding(.horizontal, 4).frame(height: 54)
       if holder.progress < 1 { ThinProgress(value: holder.progress, height: 2) } else { Line() }
+      if request.readingPage != nil {
+        Text(tr("如需登入，請在網站登入。看到本章後可帶回正文。"))
+          .fs(12).fg(cs.soft).padding(.vertical, 8).padding(.horizontal, 12)
+      }
       if request.challenge {
         HStack(spacing: 10) {
           Icon("verified_user_outlined", 18)
@@ -125,6 +168,21 @@ struct BrowserView: View {
   }
 
   private func done() async {
+    if let expected = request.readingPage {
+      let web = holder.web
+      func onChapter() -> Bool {
+        guard let u = web.url else { return false }
+        return HTTP.sameOrigin(expected, u) && u.path == expected.path && !web.isLoading
+      }
+      guard onChapter() else { return app.show("請等本章載入完成，或回到原本的章節") }
+      guard let raw = try? await web.evaluateJavaScript(BrowserRequest.paragraphs) as? String,
+            onChapter(), let text = WebReader.displayedChapter(raw, title: request.title) else {
+        return app.show("還沒讀到本章正文，可留在網頁閱讀")
+      }
+      request.finish(text)
+      dismiss()
+      return
+    }
     await WebCookies.save(holder.web, [request.url])
     for k in request.localKeys {
       if let v = try? await holder.web.evaluateJavaScript("localStorage.getItem(\(JSON.literal(k)))") as? String { request.local[k] = v }

@@ -99,6 +99,11 @@ actor ChapterStore {
     return v
   }
 
+  /// 手動從瀏覽器帶回的本章只留在記憶體，不加入離線下載。
+  func rememberDisplayed(_ book: Book, _ chapter: BookChapter, _ text: String) {
+    remember("\(book.id)|\(chapter.url)", text.components(separatedBy: "\n").map { .text($0) })
+  }
+
   func dropMemory() {
     memory = [:]
     order = []
@@ -173,7 +178,10 @@ actor ChapterStore {
   // MARK: 目錄
 
   static func loadToc(_ b: Book) -> [BookChapter]? {
-    (try? Data(contentsOf: bookDir(b).appendingPathComponent("toc.json"))).flatMap { try? JSONDecoder().decode([BookChapter].self, from: $0) }.map { ChapterPatches.toc(b, $0) }
+    guard let data = try? Data(contentsOf: bookDir(b).appendingPathComponent("toc.json")),
+          let list = try? JSONDecoder().decode([BookChapter].self, from: data) else { return nil }
+    let ordered = b.origin == WebReader.origin && !b.tocUrl.isEmpty ? WebReader.readingOrder(list) : list
+    return ChapterPatches.toc(b, ordered)
   }
   static func saveToc(_ b: Book, _ c: [BookChapter]) {
     if let d = try? JSONEncoder().encode(c.filter { !ChapterPatches.inserted($0) }) { try? d.write(to: bookDir(b).appendingPathComponent("toc.json"), options: .atomic) }
