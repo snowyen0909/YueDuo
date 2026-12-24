@@ -1,21 +1,16 @@
 # 交接文件：閱多（YueDuo）iOS 移植專案
 
 > 給接手這個專案的人或 AI（Claude、Gemini Antigravity…）。先讀完「一、二、三」再動手。
-> 最後更新：2026-12-21，正式版本 **v1.1.2（build 81）**。
+> 2026-12-24 更新至 **v2.0.0**。iOS 正式版採用 Swift，保留 Flutter 1.1.3 原始碼與歷史。
 
 ---
 
 ## 一、專案現況總覽
 
 - **正式名稱**：**閱多（YueDuo）**（iOS 桌面名稱 `閱多`，URL Scheme 支援 `yueduo://`、`yuedu://`、`legado://`、`aidoku://`）。
-- **相容識別（切勿改動，確保覆蓋安裝資料不遺失）**：
-  - iOS Bundle ID：`com.legado.flutter.legadoFlutter`
-  - Dart 套件名：`legado_flutter`
-  - WebDAV 遠端資料夾：`legado_flutter/`
-- **GitHub Repo**：<https://github.com/snowyen0909/YueDuo>，主分支 `main`，授權 **GNU GPLv3**。
-- **正式版 Tag**：`v1.0.0`、`v1.1.0`、`v1.1.1`、`v1.1.2`（推 `v*` tag 會由 CI 自動從 `CHANGELOG.md` 對應 `### vX.Y.Z` 區段擷取更新說明並發布 GitHub Release 附 `yueduo.ipa`，讓 `README.md` 保持精簡）。
-- **iOS 最低部署版本**：**iOS 16.4**（由 CI `Patch Info.plist & Native Bridges` 腳本套用，配合 `flutter_onnxruntime` 16.0+ 與 `llamadart` 16.4+）。
-- **使用者環境**：無 Mac；每次推送到 `main` 由 GitHub Actions（`macos-15`）跑完 26 支 Flutter 測試＋2 支 JavaScriptCore 測試後編譯未簽章 `yueduo-ipa`，使用者再以 Sideloadly 安裝至 iPhone／iPad 實機測試。
+- Swift 正式版位於 `swift/`，版本號取自 `swift/project.yml` 的 `MARKETING_VERSION`，Build 編號為 Actions 的執行序號。最低支援 iOS 16.4。
+- Swift 使用 `com.yueduo.reader`。Flutter 1.x 使用 `com.legado.flutter.legadoFlutter`，舊用戶需先完整備份再還原。WebDAV 共用 `legado_flutter/`，Swift 的 `backup_swift.zip` 和舊版 `backup.zip` 分開保存。
+- [GitHub 專案](https://github.com/snowyen0909/YueDuo)採用 GNU GPLv3。主分支為 `main`，Swift 試驗分支為 `swift-prototype`。舊版 Flutter 的檔案對照及技術紀錄保留在下方。
 
 ---
 
@@ -96,10 +91,10 @@
 ### 溝通與介面原則
 - **一律用繁體中文（台灣用字）回覆**，精簡分點、聚焦手機／平板實際體驗。
 - 說明文字越少越好，走乾淨的 iOS 設定分組風格。
-- **發版規則**：
-  - **測試版（beta）**：只推 `main`、**不打 `v*` tag**、**不在 `README.md` 新增測試版更新紀錄**；`pubspec.yaml` 的 `version` 維持純數字 `x.y.z+N`，測試版號（如 `1.1.0-beta.8`）只寫在 `lib/version.dart`。
-  - **正式版**：同步更新 `lib/version.dart`、`pubspec.yaml`、`CHANGELOG.md` 的 `### vX.Y.Z` 正式版更新紀錄與 `docs/HANDOFF.md`，推上 `main` 後再推 `vX.Y.Z` tag 觸發自動 GitHub Release。
-  - 每次推送前先 `git fetch origin main` 再 `git rebase FETCH_HEAD`。
+- **Swift 發版流程**
+  1. 修改 `swift/project.yml` 的版本號。正式版同步更新 `CHANGELOG.md` 的 `### vX.Y.Z（YYYY-MM-DD）` 段落及交接文件。Flutter 版號保留在 1.1.3。
+  2. 先同步遠端再推送。確認 `main` 的 Build Swift IPA 通過核心測試、IPA 打包和兩組模擬器實跑。開發版從 Actions 下載，不加正式標籤。
+  3. 對已通過的同一提交推送 `v2.X.Y` 標籤。Publish Swift IPA 會從 main 對應建置取出 IPA，核對版本和識別碼後發布 `yueduo.ipa`。舊版 Flutter 建置僅供手動執行或 1.x 標籤使用。
 
 ### 不可踩的技術地雷（實機驗證過的教訓）
 1. **漫畫翻譯穩定性（切勿重蹈 beta.5/beta.6 覆轍）**：

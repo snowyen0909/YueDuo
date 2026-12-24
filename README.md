@@ -4,7 +4,7 @@
 
 ## 關於（About）
 
-**閱多（YueDuo）** 是一款以 Flutter 打造、面向 iOS 的開源多媒體閱讀器。相容 **Legado（開源閱讀）** 的書源、訂閱源、淨化規則與 TXT 目錄規則 JSON 格式，同時內建自研 WASM 直譯器，相容 **Aidoku** 新版 `.aix` 漫畫／小說書源；一站整合小說、漫畫（含即時翻譯與 PDF 漫畫模式）、有聲書、影視、RSS 訂閱與網頁閱讀模式。
+**閱多（YueDuo）** 是適用於 iPhone 和 iPad 的開源多媒體閱讀器。自 2.0 起，iOS 版採用原生 Swift，最低支援 iOS 16.4。相容 **Legado（開源閱讀）** 的書源、訂閱源、淨化規則與 TXT 目錄規則 JSON 格式，同時內建自研 WASM 直譯器，相容 **Aidoku** 新版 `.aix` 漫畫／小說書源；一站整合小說、漫畫（含即時翻譯與 PDF 漫畫模式）、有聲書、影視、RSS 訂閱與網頁閱讀模式。
 
 ---
 
@@ -12,8 +12,10 @@
 
 ### 一、下載未簽章 IPA
 
-- **正式版**：前往本專案右側 **Releases** 頁面直接下載對應版本的 `yueduo.ipa`。
-- **最新開發版**：每次推送到 `main`，GitHub Actions 會自動於 macOS 環境編譯並打包未簽章的 IPA，請前往 **Actions → Build iOS IPA**，點開最新一次成功的執行紀錄，於下方 **Artifacts** 下載 `yueduo-ipa`（內含 `yueduo.ipa`）。
+- [下載最新正式版 yueduo.ipa](https://github.com/snowyen0909/YueDuo/releases/latest/download/yueduo.ipa)（未簽章）。
+- [Swift 開發版](https://github.com/snowyen0909/YueDuo/actions/workflows/build-swift.yml)可從 `main` 成功的建置紀錄下載 `yueduo-swift-ipa`。
+
+> **從 Flutter 1.x 升級**　新版使用不同的 App 識別碼。請在舊版「我的 → 備份與 iCloud 同步」儲存完整 ZIP 備份，另行保留本機書籍。安裝新版後在同一選單還原並核對資料，再移除舊版。詳見[更新紀錄](CHANGELOG.md)。
 
 ### 二、安裝到 iPhone／iPad
 
@@ -27,7 +29,11 @@
 
 > 免費 Apple ID 簽署的 App 每 **7 天**需重新簽一次（覆蓋安裝資料會保留）；付費開發者帳號（US\$99/年）可簽一年。
 
-### 三、本地開發與測試（Windows／Android）
+### 三、Swift 版開發與測試（macOS）
+
+iOS 原始碼位於 [swift](swift/)，由 XcodeGen 讀取 `swift/project.yml`。在 `swift` 目錄執行 `swift test` 可測試核心功能。完整的依賴準備、圖示匯入、編譯和模擬器測試步驟見 [Build Swift IPA](.github/workflows/build-swift.yml)。
+
+### 四、舊版 Flutter 開發與測試（Windows／Android）
 
 1. 安裝 [Flutter SDK](https://docs.flutter.dev/get-started/install/windows) 與 Visual Studio（勾選「使用 C++ 的桌面開發」）。
 2. 在專案目錄執行：

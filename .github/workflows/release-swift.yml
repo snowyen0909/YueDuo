@@ -1,0 +1,58 @@
+name: Publish Swift IPA
+
+on:
+  push:
+    tags: ['v2.*']
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Download tested IPA from main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha=$(git rev-parse HEAD)
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build-swift.yml/runs?branch=main&event=push&head_sha=$sha&status=success&per_page=1" --jq '.workflow_runs[0].id // empty')
+          test -n "$run" || { echo "::error::No successful Swift build on main for $sha"; exit 1; }
+          echo "Using build https://github.com/$GITHUB_REPOSITORY/actions/runs/$run"
+          gh run download "$run" --name yueduo-swift-ipa --dir "$RUNNER_TEMP/ipa"
+          mv "$RUNNER_TEMP/ipa/yueduo-swift.ipa" yueduo.ipa
+      - name: Verify Swift app and extract release notes
+        run: |
+          python3 - <<'PY'
+          import hashlib, os, pathlib, plistlib, re, zipfile
+          tag = os.environ['GITHUB_REF_NAME']
+          if not re.fullmatch(r'v2\.[0-9]+\.[0-9]+', tag):
+              raise SystemExit('Expected a stable version tag')
+          ipa = pathlib.Path('yueduo.ipa')
+          with zipfile.ZipFile(ipa) as archive:
+              if archive.testzip() is not None:
+                  raise SystemExit('Corrupt IPA')
+              info = plistlib.loads(archive.read('Payload/YueduoSwift.app/Info.plist'))
+          if info['CFBundleIdentifier'] != 'com.yueduo.reader' or 'v' + info['CFBundleShortVersionString'] != tag:
+              raise SystemExit('IPA does not match this release')
+          text = pathlib.Path('CHANGELOG.md').read_text(encoding='utf-8')
+          section = re.search(r'^### +'+re.escape(tag)+r'（[^\n]+\n(.*?)(?=^### |\Z)', text, re.M | re.S)
+          if not section or not section[1].strip():
+              raise SystemExit('Missing release notes')
+          digest = hashlib.sha256(ipa.read_bytes()).hexdigest()
+          build = info['CFBundleVersion']
+          print(f"Verified {tag} build {build} SHA256 {digest}")
+          pathlib.Path('notes.md').write_text(section[1].strip() + f'\n\nBuild {build} · SHA-256 `{digest}`\n', encoding='utf-8')
+          PY
+      - name: Publish stable release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" yueduo.ipa --verify-tag --latest \
+            --title "閱多 YueDuo $GITHUB_REF_NAME" --notes-file notes.md
