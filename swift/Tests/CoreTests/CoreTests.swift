@@ -1,4 +1,5 @@
 import CoreText
+import Network
 import XCTest
 import ZIPFoundation
 
@@ -887,5 +888,35 @@ final class CoreTests: XCTestCase {
     XCTAssertEqual(h["Referer"], "https://p.test")
     XCTAssertEqual(h["Content-Type"], "application/x-www-form-urlencoded")
     XCTAssertTrue(Log.all.last?.contains("HTTP 200") == true)
+  }
+
+  /// 只走 IPv4 的下載：轉址、標頭、內容都要對
+  func testIPv4Download() async throws {
+    let l = try NWListener(using: .tcp), q = DispatchQueue(label: "srv"), body = Data((0..<300_000).map { UInt8($0 % 251) }), seen = Locked("")
+    let up = expectation(description: "listen")
+    l.stateUpdateHandler = { if case .ready = $0 { up.fulfill() } }
+    l.newConnectionHandler = { c in
+      c.start(queue: q)
+      c.receive(minimumIncompleteLength: 1, maximumLength: 65536) { d, _, _, _ in
+        let r = String(decoding: d ?? Data(), as: UTF8.self)
+        seen.with { $0 += r }
+        let out: Data
+        if r.hasPrefix("GET /go") { out = Data("HTTP/1.1 302 Found\r\nLocation: /a%7Cb?x=1%3D\r\nContent-Length: 0\r\n\r\n".utf8) }
+        else if r.hasPrefix("GET /none") { out = Data("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".utf8) }
+        else { out = Data("HTTP/1.1 200 OK\r\nContent-Length: \(body.count)\r\n\r\n".utf8) + body }
+        c.send(content: out, isComplete: true, completion: .contentProcessed { _ in })
+      }
+    }
+    l.start(queue: q)
+    await fulfillment(of: [up], timeout: 5)
+    defer { l.cancel() }
+    let u = "http://127.0.0.1:\(l.port!.rawValue)", f = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let c = try await IPv4.download(u + "/go", ["Referer": "https://r.test"], to: f)
+    XCTAssertEqual(c, 200)
+    XCTAssertEqual(try Data(contentsOf: f), body)
+    XCTAssertTrue(seen.with { $0 }.contains("GET /a%7Cb?x=1%3D HTTP/1.1"))
+    XCTAssertTrue(seen.with { $0 }.contains("Referer: https://r.test"))
+    let e = try await IPv4.download(u + "/none", [:], to: f)
+    XCTAssertEqual(e, 404)
   }
 }

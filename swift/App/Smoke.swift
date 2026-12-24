@@ -460,7 +460,7 @@
           ReadingStats.shared.merge(["names": ["http://a.test/1": ["舊紀錄的聽書", "某人", "", "http://a.test"], "http://a.test/2": ["新紀錄的漫畫", "某人", "", "http://b.test", "2"]], "last": ["http://a.test/1": now, "http://a.test/2": now]])
           Nav.push { HistoryView() }
           let to = FileManager.default.temporaryDirectory.appendingPathComponent("v4.mp3")
-          let c = try await IPv4.download("http://127.0.0.1:8765/a.mp3", [:], to: to), n = (try? Data(contentsOf: to).count) ?? 0
+          let c = try await Task.detached { try await IPv4.download("http://127.0.0.1:8765/a.mp3", [:], to: to) }.value, n = (try? Data(contentsOf: to).count) ?? 0
           Smoke.note("IPV4 \(c) \(n)")
           if c != 200 || n < 1000 { Smoke.note("FAIL IPv4 下載") }
           await sleep(5)
