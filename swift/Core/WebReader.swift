@@ -26,6 +26,13 @@ enum WebReader {
     return URL(string: "/read/" + id, relativeTo: site)?.absoluteURL
   }
 
+  /// 只對已確認閱讀頁格式的站點及明確的瀏覽器提示自動開頁。
+  static func shouldOpenChapter(_ page: URL, notice: String) -> Bool {
+    page.scheme == "https" && page.host?.lowercased() == "alicesw5.homes" &&
+      (page.port == nil || page.port == 443) && page.path.matches("^/read/[0-9]+$") &&
+      notice.matches("通[过過][浏瀏][览覽]器正常[访訪][问問]")
+  }
+
   static func displayedChapter(_ text: String, title: String) -> String? {
     let body = clean(text, title)
     guard body.count >= 100, ChapterStore.chapterNotice(body) == nil,

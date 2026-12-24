@@ -205,7 +205,10 @@ struct AidokuSourcesView: View {
   @State private var lang = ""
   @State private var adult = false
   @State private var busy: Set<String> = []
-  init(tab: Int = 0) { _tab = State(initialValue: tab) }
+  init(tab: Int = 0, repo: AidokuRepo? = nil) {
+    _tab = State(initialValue: tab)
+    if let repo { _repos = State(initialValue: [(url: repo.url, repo: repo, error: "")]) }
+  }
 
   var body: some View {
     Page("Aidoku 漫畫源") {
@@ -214,15 +217,22 @@ struct AidokuSourcesView: View {
       }
       IconButton("playlist_add", "書源清單") { editRepos() }
     } content: {
-      HStack(spacing: 0) {
-        ForEach(0..<2) { i in
-          Button { tab = i } label: {
-            Text(tr(["已安裝", "可安裝"][i])).fs(14, .bold).fg(tab == i ? cs.accent : cs.soft).frame(maxWidth: .infinity).frame(height: 46).overlay(alignment: .bottom) { if tab == i { Capsule().fill(cs.accent.color).frame(width: 48, height: 3) } }.contentShape(Rectangle())
-          }.buttonStyle(.plain)
-        }
-      }.overlay(alignment: .bottom) { Line() }
-      if tab == 0 { installed } else { available }
-    }.task { await load() }
+      // Page 會讓每個直接子項填滿可用高度。把分頁和內容包成一組，只讓清單伸展。
+      VStack(spacing: 0) {
+        tabs
+        if tab == 0 { installed } else { available }
+      }
+    }.task { if repos == nil { await load() } }
+  }
+
+  private var tabs: some View {
+    HStack(spacing: 0) {
+      ForEach(0..<2) { i in
+        Button { tab = i } label: {
+          Text(tr(["已安裝", "可安裝"][i])).fs(14, .bold).fg(tab == i ? cs.accent : cs.soft).frame(maxWidth: .infinity).frame(height: 46).overlay(alignment: .bottom) { if tab == i { Capsule().fill(cs.accent.color).frame(width: 48, height: 3) } }.contentShape(Rectangle())
+        }.buttonStyle(.plain)
+      }
+    }.frame(height: 46).overlay(alignment: .bottom) { Line() }
   }
 
   private func icon(_ i: UIImage?) -> some View {
@@ -262,15 +272,19 @@ struct AidokuSourcesView: View {
         let shown = all.filter { s in
           (adult || s.contentRating < 2) && (lang.isEmpty || s.languages.contains { $0 == lang || $0.hasPrefix(lang + "-") || $0 == "multi" }) && (q.trimmed.isEmpty || s.name.localizedCaseInsensitiveContains(q.trimmed) || s.id.contains(q.trimmed.lowercased()))
         }.sorted { $0.name < $1.name }
-        InputBox(icon: "search") { TextField(tr("搜尋書源名稱"), text: $q).autocorrectionDisabled() }.padding(EdgeInsets(top: 10, leading: 16, bottom: 8, trailing: 16))
+        InputBox(icon: "search") { TextField(tr("搜尋書源名稱"), text: $q).autocorrectionDisabled() }.fixedSize(horizontal: false, vertical: true).padding(EdgeInsets(top: 10, leading: 16, bottom: 8, trailing: 16))
         ScrollView(.horizontal, showsIndicators: false) {
           HStack(spacing: 8) {
             Chip(text: "18+", on: adult) { adult.toggle() }
             ForEach([""] + langs, id: \.self) { l in Chip(text: l.isEmpty ? "全部" : langName(l), on: lang == l) { lang = l } }
           }.padding(.horizontal, 16).padding(.vertical, 1)
-        }
-        ForEach(repos.filter { $0.repo == nil }, id: \.url) { r in Text("\(r.url)\n讀取失敗：\(r.error)").fs(13).fg(cs.error).padding(12) }
-        ScrollView { LazyVStack(spacing: 0) { ForEach(shown) { row($0) } }.padding(EdgeInsets(top: 4, leading: 0, bottom: 40, trailing: 0)) }.refreshable { await load() }
+        }.fixedSize(horizontal: false, vertical: true)
+        ScrollView {
+          LazyVStack(spacing: 0) {
+            ForEach(repos.filter { $0.repo == nil }, id: \.url) { r in Text("\(r.url)\n讀取失敗：\(r.error)").fs(13).fg(cs.error).padding(12) }
+            ForEach(shown) { row($0) }
+          }.padding(.top, 4).padding(.bottom, 40)
+        }.scrollDismissesKeyboard(.interactively).refreshable { await load() }
       }
     } else { Busy() }
   }

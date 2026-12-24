@@ -8,6 +8,7 @@ struct ReaderScreen: View {
   @StateObject private var model: ReaderModel
   /// 拖曳章節滑桿時停在哪章
   @State private var seek: Int?
+  @State private var attemptedPage: URL?
   private static let ease = Animation.timingCurve(0.215, 0.61, 0.355, 1, duration: 0.22)
 
   init(target: ReaderTarget) { _model = StateObject(wrappedValue: ReaderModel(target)) }
@@ -40,6 +41,7 @@ struct ReaderScreen: View {
     }
     // 只有按返回才算離開；被別頁蓋住不收
     .onDisappear { Brightness.restore() }
+    .onChange(of: model.current.chapter) { _ in attemptedPage = nil }
     .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
       Brightness.restore()
       model.flush()
@@ -100,6 +102,20 @@ struct ReaderScreen: View {
         if !model.book.isLocal { Button(tr("換源")) { change() }.buttonStyle(FilledStyle(kind: .outline)) }
       }
     }.fg(model.theme.fg).background(model.theme.bg.color).contentShape(Rectangle()).onTapGesture { model.menu.toggle() }
+    .task(id: page) {
+      guard let page, model.fatal == nil, attemptedPage != page, WebReader.shouldOpenChapter(page, notice: m) else { return }
+      // 等開書或目錄收起的轉場結束。手動關閉網頁後不會一直重開。
+      for _ in 0..<16 {
+        guard !Task.isCancelled, model.failure == m, model.readingPage == page else { return }
+        if UIApplication.shared.applicationState == .active, let nav = Overlay.top as? NavController,
+           nav.transitionCoordinator == nil, nav.presentedViewController == nil {
+          attemptedPage = page
+          await model.readOnSite(page, automatic: true)
+          return
+        }
+        try? await Task.sleep(nanoseconds: 100_000_000)
+      }
+    }
   }
 
   private func change() {

@@ -125,6 +125,11 @@ class S(BaseHTTPRequestHandler):
             html = '<html><body><p>player</p><script>setTimeout(function(){var a=new Audio();a.src="/a.mp3?sign=1";a.play();},1500);</script></body></html>'
             raw = html.encode()
         elif u.path == '/feed': raw = RSS.encode()
+        elif u.path == '/chapter-ready':
+            html = """<article></article><script>
+              setTimeout(() => { document.querySelector('article').innerHTML = '<p>' + '雨聲從遠處傳來。'.repeat(20) + '</p>'; }, 400);
+            </script>"""
+            raw = html.encode()
         elif u.path.startswith('/w/'):
             n = u.path[3:].split('.')[0]
             html = WEB(int(n)) if n else '<h1>網頁小說</h1><ul>' + ''.join('<li><a href="/w/%d.html">第%d章 測試</a></li>' % (i, i) for i in range(1, 30)) + '</ul>'

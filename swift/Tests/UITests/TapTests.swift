@@ -19,6 +19,23 @@ final class TapTests: XCTestCase {
   }
   private func button(_ t: String) -> XCUIElement { app.buttons.matching(NSPredicate(format: "label CONTAINS %@", t)).firstMatch }
 
+  func testSourceLayout() {
+    open("sourceLayout")
+    let installed = app.staticTexts["已裝範例"]
+    XCTAssertTrue(installed.waitForExistence(timeout: 30))
+    let tab = app.buttons["可安裝"]
+    XCTAssertLessThan(installed.frame.minY - tab.frame.maxY, 60, "已安裝清單要緊接分頁")
+    XCTAssertGreaterThan(button("分類名稱測試").frame.width, 110, "四欄放不下時要放寬分類")
+    tab.tap()
+    let available = app.staticTexts["可裝範例"]
+    XCTAssertTrue(available.waitForExistence(timeout: 8))
+    let field = app.textFields.firstMatch, all = app.buttons["全部"]
+    XCTAssertLessThan(field.frame.minY - tab.frame.maxY, 55)
+    XCTAssertLessThan(all.frame.minY - field.frame.maxY, 55)
+    XCTAssertLessThan(available.frame.minY - all.frame.maxY, 60)
+    XCTAssertTrue(available.isHittable)
+  }
+
   /// 長按 → 多選 → 移出書架 → 確認，書真的不見
   func testRemoveFromShelf() {
     open("shelf")
@@ -74,10 +91,11 @@ final class TapTests: XCTestCase {
     let row = button("閱讀紀錄")
     XCTAssertTrue(row.waitForExistence(timeout: 5))
     row.tap()
-    sleep(2)
+    let arrow = app.buttons["返回"]
+    XCTAssertTrue(arrow.waitForExistence(timeout: 8), "要進到閱讀紀錄")
     back()
-    sleep(2)
-    XCTAssertTrue(row.isHittable, "要滑回我的")
+    XCTAssertTrue(arrow.waitForNonExistence(timeout: 8), "要滑離閱讀紀錄")
+    XCTAssertTrue(row.waitForExistence(timeout: 8) && row.isHittable, "要滑回我的")
   }
 
   /// 用手指拖著翻：仿真翻頁往後兩頁、往前一頁

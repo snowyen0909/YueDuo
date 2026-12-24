@@ -751,6 +751,18 @@ final class CoreTests: XCTestCase {
     XCTAssertEqual(WebReader.index(0, title: "第三章", in: mixed), 0)
   }
 
+  func testAutomaticChapterRequest() throws {
+    let page = try XCTUnwrap(URL(string: "https://alicesw5.homes/read/12"))
+    let hint = "❌ 正文获取失败：请通过浏览器正常访问阅读页面。"
+    XCTAssertTrue(WebReader.shouldOpenChapter(page, notice: hint))
+    XCTAssertTrue(WebReader.shouldOpenChapter(page, notice: "請通過瀏覽器正常訪問閱讀頁面"))
+    XCTAssertFalse(WebReader.shouldOpenChapter(page, notice: "❌ 正文获取失败：请先登录"))
+    XCTAssertFalse(WebReader.shouldOpenChapter(page, notice: "🔒 本章为付费章节"))
+    for url in ["https://alicesw5.homes.example.org/read/12", "http://alicesw5.homes/read/12", "https://alicesw5.homes/books/12"] {
+      XCTAssertFalse(WebReader.shouldOpenChapter(try XCTUnwrap(URL(string: url)), notice: hint))
+    }
+  }
+
   func testReadingPageHandoff() async throws {
     let site = "https://pages.test"
     let b = Book(["bookUrl": site + "/api/v1/books/11", "origin": site])

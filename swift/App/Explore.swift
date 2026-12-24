@@ -146,7 +146,7 @@ struct ExploreView: View {
           Task { await pick(k) }
           open = false
         } label: {
-          Text(k.title).fs(15, head ? .bold : .medium).lineLimit(1).fg(on ? .white : head ? cs.soft : cs.ink).padding(.horizontal, 16).padding(.vertical, 8).frame(minHeight: 42).frame(maxWidth: .infinity)
+          Text(k.title).fs(15, head ? .bold : .medium).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true).fg(on ? .white : head ? cs.soft : cs.ink).padding(.horizontal, 16).padding(.vertical, 8).frame(minHeight: 42).frame(maxWidth: .infinity)
             .background((on ? cs.accent : cs.highest.alpha(head ? 0.75 : 1)).color, in: RoundedRectangle(cornerRadius: 22))
         }.buttonStyle(.plain).disabled(head)
       }
@@ -257,8 +257,11 @@ struct FlowKinds: Layout {
   private func place(_ full: CGFloat, _ s: Subviews) -> [CGRect] {
     var x: CGFloat = 0, y: CGFloat = 0, h: CGFloat = 0
     return s.map { v in
-      let n = v[Columns.self]
-      let w = n == 0 ? min(v.sizeThatFits(.unspecified).width, full) : ((full - gap * CGFloat(n - 1)) / CGFloat(n)).rounded(.down)
+      // 書源指定的欄數是上限。含圖示的分類名稱若放不下，改用較寬的欄位。
+      let ideal = min(ceil(v.sizeThatFits(.unspecified).width), full)
+      var n = v[Columns.self]
+      while n > 1, ideal * CGFloat(n) + gap * CGFloat(n - 1) > full { n -= 1 }
+      let w = n == 0 ? ideal : ((full - gap * CGFloat(n - 1)) / CGFloat(n)).rounded(.down)
       let z = CGSize(width: w, height: v.sizeThatFits(ProposedViewSize(width: w, height: nil)).height)
       if x > 0, x + w > full + 0.5 {
         x = 0

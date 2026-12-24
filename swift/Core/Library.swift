@@ -99,7 +99,7 @@ actor ChapterStore {
     return v
   }
 
-  /// 手動從瀏覽器帶回的本章只留在記憶體，不加入離線下載。
+  /// 從瀏覽器帶回的本章只留在記憶體，不加入離線下載。
   func rememberDisplayed(_ book: Book, _ chapter: BookChapter, _ text: String) {
     remember("\(book.id)|\(chapter.url)", text.components(separatedBy: "\n").map { .text($0) })
   }

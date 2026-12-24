@@ -460,12 +460,17 @@ final class ReaderModel: ObservableObject {
     return WebReader.readingURL(book, chapters[i])
   }
 
-  func readOnSite(_ page: URL) async {
+  private var readingOnSite = false
+  func readOnSite(_ page: URL, automatic: Bool = false) async {
+    guard !readingOnSite, !closed, readingPage == page else { return }
+    readingOnSite = true
+    defer { readingOnSite = false }
     let i = current.chapter, g = generation
-    guard readingPage == page, let text = await BrowserRequest.readChapter(page, title: chapters[i].title),
+    guard let text = await BrowserRequest.readChapter(page, title: chapters[i].title, automatic: automatic),
           !closed, g == generation, i == current.chapter, readingPage == page else { return }
     await ChapterStore.shared.rememberDisplayed(book, chapters[i], text)
     guard !closed, g == generation, i == current.chapter else { return }
+    menu = false
     retry()
   }
 

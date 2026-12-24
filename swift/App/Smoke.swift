@@ -132,6 +132,20 @@
     private func run() async {
       ReadingStats.shared.clearStats()
       do {
+        if mode == "sourceLayout" {
+          app.aidoku = [AidokuSource(json: ["id": "test.installed", "name": "已裝範例"])]
+          let item = AidokuRepoItem(id: "test.available", name: "可裝範例", version: 1, languages: ["zh"], contentRating: 0, icon: "", download: "")
+          let repo = AidokuRepo(url: "", name: "測試", items: [item])
+          page = AnyView(VStack(spacing: 0) {
+            FlowKinds(gap: 10) {
+              Button {} label: {
+                Text("📁 分類名稱測試").fs(15).padding(.horizontal, 16).frame(maxWidth: .infinity)
+              }.buttonStyle(.plain).layoutValue(key: FlowKinds.Columns.self, value: 4)
+            }.frame(width: 340)
+            AidokuSourcesView(repo: repo)
+          })
+          return
+        }
         if ["shelf", "list", "backup", "epub", "me", "look", "stats", "select"].contains(mode) {
           Prefs.shared.set("shelfLayout", mode == "list" ? "list" : "grid")
           let m = try await app.restore(try Data(contentsOf: try await file("backup.zip")))
@@ -195,6 +209,15 @@
             }
             if displayed != para + "\n第二段" { Smoke.note("FAIL 網頁正文辨識") }
             else { Smoke.note("WEB 可見段落辨識通過") }
+            let pageURL = URL(string: "http://127.0.0.1:8765/chapter-ready")!
+            web.load(URLRequest(url: pageURL))
+            let result = await BrowserRequest.stableChapter(web, page: pageURL, title: "第一章")
+            if result != String(repeating: "雨聲從遠處傳來。", count: 20) { Smoke.note("FAIL 網頁延遲載入") }
+            else { Smoke.note("WEB 自動帶回延遲正文通過") }
+            if BrowserRequest.onChapter(web, pageURL.appendingPathComponent("2")) { Smoke.note("FAIL 網頁章節核對") }
+            _ = try await web.evaluateJavaScript("document.body.insertAdjacentHTML('beforeend', '<div>請先登入</div>'); true")
+            if try await web.evaluateJavaScript(BrowserRequest.automaticParagraphs) is String { Smoke.note("FAIL 網頁登入提示應停留") }
+            else { Smoke.note("WEB 登入提示停留通過") }
             let d = String(decoding: try await HTTP.data("http://127.0.0.1:8765/w/3.html").0, as: UTF8.self)
             let (b, l, i) = try await WebReader.book("http://127.0.0.1:8765/w/3.html", d)
             Smoke.note("WEB \(b.name) \(l.count) 章 第 \(i)")

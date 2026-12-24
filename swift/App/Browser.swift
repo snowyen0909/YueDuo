@@ -9,6 +9,7 @@ final class BrowserRequest: Identifiable {
   var waits: Bool { done != nil }
   var userAgent = HTTP.userAgent
   var readingPage: URL?
+  var automatic = false
   /// 真人驗證：過了就自動關
   var challenge = false
   /// 按完成時要讀的 localStorage
@@ -28,12 +29,13 @@ final class BrowserRequest: Identifiable {
 }
 
 extension BrowserRequest {
-  /// 使用者在網站讀到本章後，按「帶回正文」才取出畫面上的段落。
+  /// 在可見的網站閱讀頁帶回本章，關閉視窗即取消。
   @MainActor
-  static func readChapter(_ url: URL, title: String) async -> String? {
+  static func readChapter(_ url: URL, title: String, automatic: Bool) async -> String? {
     await withCheckedContinuation { c in
       let r = BrowserRequest(url: url.absoluteString, title: title, html: nil) { c.resume(returning: $0) }
       r.readingPage = url
+      r.automatic = automatic
       if !Overlay.present(BrowserView(request: r)) { r.finish(nil) }
     }
   }
@@ -65,6 +67,46 @@ extension BrowserRequest {
       return best;
     })()
     """#
+
+  /// 只自動帶回已顯示且穩定的正文。登入、驗證、付費或試讀頁留給讀者操作。
+  static let automaticParagraphs = #"""
+    (() => {
+      if (!document.body || document.readyState !== 'complete') return '';
+      const blockers = 'input[type=password],iframe[src*="captcha"],iframe[src*="challenges."],[class*="paywall"],[class*="captcha"]';
+      if ([...document.querySelectorAll(blockers)].some(e => e.getClientRects().length)) return null;
+      if (/[请請]先登[入录錄](?![^。\n]{0,8}[评評][论論])|登[入录錄][後后].{0,8}[阅閱讀读查]|登[入录錄][後后].{0,5}看|[试試][读讀]|[付收][费費]章|本章.{0,6}[付收][费費]|本章.{0,6}[购購][买買]|[订訂][阅閱]本章|[购購][买買]本章|解[锁鎖]本章|人[机機][验驗][证證]|真人驗證|安全[验驗][证證]|Just a moment/i.test(document.body.innerText)) return null;
+      return \#(paragraphs);
+    })()
+    """#
+
+  @MainActor
+  static func onChapter(_ web: WKWebView, _ expected: URL) -> Bool {
+    guard let u = web.url, !web.isLoading else { return false }
+    return HTTP.sameOrigin(expected, u) && u.path == expected.path
+  }
+
+  /// 網頁本身載完時，站方可能還在載入段落。限時等到兩次結果相同才排版。
+  @MainActor
+  static func stableChapter(_ web: WKWebView, page: URL, title: String) async -> String? {
+    var previous: String?
+    for _ in 0..<50 {
+      do { try await Task.sleep(nanoseconds: 300_000_000) } catch { return nil }
+      guard UIApplication.shared.applicationState == .active else { return nil }
+      guard onChapter(web, page) else {
+        if web.url != nil, !web.isLoading { return nil }
+        previous = nil
+        continue
+      }
+      guard let result = try? await web.evaluateJavaScript(automaticParagraphs),
+            let raw = result as? String, !Task.isCancelled, onChapter(web, page) else { return nil }
+      if raw.utf8.count >= 100, raw == previous {
+        let text = await Task.detached(priority: .userInitiated) { WebReader.displayedChapter(raw, title: title) }.value
+        if let text, !Task.isCancelled, onChapter(web, page) { return text }
+      }
+      previous = raw
+    }
+    return nil
+  }
 
   /// 網頁登入；回傳 localStorage，取消回傳 nil
   @MainActor
@@ -117,6 +159,7 @@ struct BrowserView: View {
   let request: BrowserRequest
   @Environment(\.dismiss) private var dismiss
   @StateObject private var holder = WebHolder()
+  @State private var checkingChapter = false
 
   @EnvironmentObject private var app: AppState
   @Environment(\.cs) private var cs
@@ -141,7 +184,7 @@ struct BrowserView: View {
       }.padding(.horizontal, 4).frame(height: 54)
       if holder.progress < 1 { ThinProgress(value: holder.progress, height: 2) } else { Line() }
       if request.readingPage != nil {
-        Text(tr("如需登入，請在網站登入。看到本章後可帶回正文。"))
+        Text(tr(checkingChapter ? "正文載入後會自動帶回，關閉可取消。" : "如需登入，請在網站登入。看到本章後可帶回正文。"))
           .fs(12).fg(cs.soft).padding(.vertical, 8).padding(.horizontal, 12)
       }
       if request.challenge {
@@ -160,6 +203,15 @@ struct BrowserView: View {
     } }
     .onDisappear { request.finish(nil) }
     .task {
+      if request.automatic, let page = request.readingPage {
+        checkingChapter = true
+        let text = await BrowserRequest.stableChapter(holder.web, page: page, title: request.title)
+        checkingChapter = false
+        if let text, request.waits, !Task.isCancelled, UIApplication.shared.applicationState == .active {
+          request.finish(text)
+          dismiss()
+        }
+      }
       while request.challenge, !Task.isCancelled {
         try? await Task.sleep(nanoseconds: 1_000_000_000)
         if (try? await holder.web.evaluateJavaScript(Self.check)) as? String == "10" { return await done() }
@@ -170,13 +222,9 @@ struct BrowserView: View {
   private func done() async {
     if let expected = request.readingPage {
       let web = holder.web
-      func onChapter() -> Bool {
-        guard let u = web.url else { return false }
-        return HTTP.sameOrigin(expected, u) && u.path == expected.path && !web.isLoading
-      }
-      guard onChapter() else { return app.show("請等本章載入完成，或回到原本的章節") }
+      guard request.waits, BrowserRequest.onChapter(web, expected) else { return app.show("請等本章載入完成，或回到原本的章節") }
       guard let raw = try? await web.evaluateJavaScript(BrowserRequest.paragraphs) as? String,
-            onChapter(), let text = WebReader.displayedChapter(raw, title: request.title) else {
+            request.waits, BrowserRequest.onChapter(web, expected), let text = WebReader.displayedChapter(raw, title: request.title) else {
         return app.show("還沒讀到本章正文，可留在網頁閱讀")
       }
       request.finish(text)
