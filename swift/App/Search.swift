@@ -71,7 +71,7 @@ struct SearchView: View {
         if m.asked == 0 { past } else {
           EmptyHint(icon: "search_off", title: "沒有找到", message: m.title != .all || m.from != nil ? "目前有篩選，切回「全部」看看" : "試試別的關鍵字，或到書源頁啟用更多書源") {
             VStack(spacing: 10) {
-              ForEach(SearchRank.related(m.key), id: \.self) { w in Button(tr("搜「\(w)」")) { search(w) }.buttonStyle(FilledStyle(kind: .neutral, height: 38)) }
+              ForEach(m.words, id: \.self) { w in Button(tr("搜「\(w)」")) { related(w) }.buttonStyle(FilledStyle(kind: .neutral, height: 38)) }
               next
             }
           }
@@ -107,12 +107,17 @@ struct SearchView: View {
         if let f = m.from { Chip(icon: "close", text: m.rows.first { $0.id == f }?.name ?? "", on: true) { m.from = nil } }
       }
       Segmented(items: [(SearchModel.TitleFilter.all, "全部"), (.contains, "書名包含"), (.same, "書名相同")], value: Binding(get: { m.title }, set: { m.title = $0 }), height: 34)
-      let words = SearchRank.related(m.key)
-      if !words.isEmpty, !m.shown.isEmpty {
+      if !m.words.isEmpty, !m.shown.isEmpty {
         HStack(spacing: 8) {
           Text(tr("相關")).fs(12).fg(cs.soft)
-          ForEach(words, id: \.self) { w in Text(w).fs(13, .medium).fg(cs.accent).padding(.vertical, 4).contentShape(Rectangle()).onTapGesture { search(w) } }
-          Spacer(minLength: 0)
+          ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 12) {
+              ForEach(m.words, id: \.self) { w in
+                Button { related(w) } label: { Text(w).fs(13, .medium).fg(cs.accent).lineLimit(1).padding(.vertical, 5).contentShape(Rectangle()) }.buttonStyle(.plain)
+                  .contextMenu { Button(tr("不要再顯示「\(w)」"), role: .destructive) { m.hide(w) } }
+              }
+            }
+          }
         }
       }
     }.padding(EdgeInsets(top: 2, leading: 16, bottom: 4, trailing: 16))
@@ -167,7 +172,9 @@ struct SearchView: View {
     }
   }
 
-  private func search(_ w: String) {
+  /// 點了相關詞
+  private func related(_ w: String) {
+    SearchWords.tapped(w, from: m.key)
     key = w
     run()
   }
@@ -183,7 +190,10 @@ struct SearchView: View {
           HStack {
             SectionLabel("搜尋紀錄")
             Spacer()
-            Button(tr("清除")) { Prefs.shared.set("searchHistory", [String]()) }.buttonStyle(FilledStyle(kind: .text, height: 36))
+            Button(tr("清除")) {
+              Prefs.shared.set("searchHistory", [String]())
+              SearchWords.forget()
+            }.buttonStyle(FilledStyle(kind: .text, height: 36))
           }
           Wrap {
             ForEach(history, id: \.self) { h in
@@ -248,6 +258,7 @@ struct SearchView: View {
       m.reset()
       return app.show("沒有可用的書源，先到「書源」匯入")
     }
+    if k != m.key { SearchWords.searched(k) }
     m.start(k, jobs, batch: only == nil && picked.isEmpty ? batch : 0, chosen: only.map { [$0] } ?? picked)
   }
 
@@ -325,6 +336,9 @@ final class SearchModel: ObservableObject {
   @Published private(set) var others: [Group] = []
   /// 捲下去之後才來的新結果，先不插進來
   @Published private(set) var fresh = 0
+  /// 相關詞
+  @Published private(set) var words: [String] = []
+  private var mined: [String] = []
   @Published private(set) var searching = false
   @Published var title = TitleFilter.all { didSet { refresh(force: true) } }
   @Published var from: String? { didSet { refresh(force: true) } }
@@ -379,6 +393,8 @@ final class SearchModel: ObservableObject {
     jobs = l.enumerated().map { ($0.offset, SearchHealth.cost($0.element.id), $0.element) }.sorted { ($0.1, $0.0) < ($1.1, $1.0) }.map(\.2)
     rows = jobs.map { Row(id: $0.id, name: $0.name) }
     rank = SearchRank(k)
+    mined = []
+    words = SearchWords.all(k, [])
     goOn(batch)
   }
   func stop() {
@@ -388,6 +404,7 @@ final class SearchModel: ObservableObject {
     queued = 0
     for i in rows.indices where rows[i].state == .running { rows[i].state = .waiting }
     refresh(force: !away)
+    if !groups.isEmpty { think() }
   }
   func goOn(_ batch: Int) {
     let l = rows.indices.filter { rows[$0].state == .waiting }
@@ -402,6 +419,22 @@ final class SearchModel: ObservableObject {
   func verify(_ id: String) {
     guard let c = rows.first(where: { $0.id == id })?.check else { return }
     Task { if await host.solveChallenge(c.url, c.userAgent) { retry(id) } }
+  }
+
+  func hide(_ w: String) {
+    SearchWords.hide(w)
+    words = SearchWords.all(key, mined)
+  }
+  /// 從目前的結果統計相關詞
+  private func think() {
+    let me = turn, k = key, good = groups.filter { $0.level < SearchRank.unrelated }.map { SearchWords.Doc($0.best) }, other = groups.filter { $0.level >= SearchRank.unrelated }.map { SearchWords.Doc($0.best) }
+    Task {
+      let l = await Task.detached(priority: .utility) { SearchWords.mine(k, good, other) }.value
+      if me == turn {
+        mined = l
+        words = SearchWords.all(k, l)
+      }
+    }
   }
 
   private enum End { case ok, later, wait(Int) }
@@ -444,6 +477,7 @@ final class SearchModel: ObservableObject {
       self.searching = false
       self.queued = 0
       self.refresh()
+      self.think()
       SearchHealth.save()
       Perf.add("搜尋全部書源", t0)
     }

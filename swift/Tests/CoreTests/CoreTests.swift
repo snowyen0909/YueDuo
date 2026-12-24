@@ -1234,4 +1234,32 @@ final class CoreTests: XCTestCase {
       XCTFail("應該說明目錄是空的")
     } catch { XCTAssertTrue(error.localizedDescription.contains("空頁")) }
   }
+
+  func testSearchWords() {
+    func d(_ n: String, _ k: String = "", _ i: String = "") -> SearchWords.Doc { SearchWords.Doc(Book(["name": n, "kind": k, "intro": i, "bookUrl": n])) }
+    let good = [
+      d("崩壞：星穹鐵道的旅人", "同人,星際", "三月七登上列車，前往仙舟羅浮，尋找景元將軍"), d("從崩壞開始的開拓者", "同人", "穿越星穹鐵道，遇見三月七與丹恆"),
+      d("崩坏星穹铁道：无名客", "同人", "景元站在仙舟罗浮，等候三月七归队"), d("崩壞之律者降臨", "", "琪亞娜醒來，天命總部陷落"),
+      d("崩壞學園日記", "", "琪亞娜跟芽衣吃飯"), d("我在崩壞當艦長", "", "艦長帶領琪亞娜作戰，偶爾玩星穹鐵道"),
+    ]
+    let l = SearchWords.mine("崩壞", good, [d("無敵贅婿", "都市", "戰神歸來")]).map(SearchRank.norm)
+    for w in ["星穹铁道", "三月七", "琪亚娜"] { XCTAssertTrue(l.contains(w), "\(w)：\(l)") }
+    for w in ["星穹", "穹铁道", "月七", "同人", "崩坏"] { XCTAssertFalse(l.contains(w), "\(w)：\(l)") }
+    XCTAssertEqual(SearchWords.mine("崩壞", Array(good.prefix(2)), []), [])
+
+    // 習慣：接著搜兩次、或點過之後又搜，才算
+    SearchWords.forget()
+    let t = Date()
+    SearchWords.searched("測詞甲", now: t)
+    SearchWords.searched("測詞乙", now: t + 20)
+    XCTAssertEqual(SearchWords.all("測詞甲", []), [])
+    SearchWords.searched("測詞甲", now: t + 1000)
+    SearchWords.searched("測詞乙", now: t + 1030)
+    XCTAssertEqual(SearchWords.all("测词甲", ["丙丙", "測詞乙"]), ["測詞乙", "丙丙"], "習慣排前面、不重複")
+    SearchWords.hide("丙丙")
+    XCTAssertEqual(SearchWords.all("測詞甲", ["丙丙"]), ["測詞乙"])
+    SearchWords.forget()
+    XCTAssertEqual(SearchWords.all("測詞甲", []), [])
+    XCTAssertTrue(SearchWords.all("崩壞", []).contains("星穹鐵道"), "不夠時用內建的")
+  }
 }

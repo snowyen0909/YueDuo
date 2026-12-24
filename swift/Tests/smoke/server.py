@@ -119,7 +119,7 @@ class S(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path.startswith('/junk'):
-            return self.html(200, BK([('無敵贅婿 %d' % i, '乙', '熱門') for i in range(6)] + [('鬥羅大陸同人', '', '有封面'), ('穿越日記', '丙', '主角來到斗罗的世界'), ('鬥羅', '丁', '書名完全相同')] if 'p=1' in self.path else []))
+            return self.html(200, BK([('無敵贅婿 %d' % i, '乙', '熱門') for i in range(6)] + [('鬥羅大陸同人', '', '有封面')] + [('鬥羅之%s' % n, '戊%s' % n, t) for n, t in (('一', '小舞、比比東登場'), ('二', '比比東跟千仞雪'), ('三', '遇見比比東，再訪小舞'))] + [, ('穿越日記', '丙', '主角來到斗罗的世界'), ('鬥羅', '丁', '書名完全相同')] if 'p=1' in self.path else []))
         if self.path.startswith('/cf'): return self.html(403, '<title>Just a moment...</title>', cf_mitigated='challenge')
         u = urlparse(self.path)
         q = parse_qs(u.query)
