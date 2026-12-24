@@ -509,7 +509,10 @@
         }
         if mode == "txtdl" {
           Nav.push { WebBrowserView(url: "http://127.0.0.1:8765/dl.txt") }
-          for _ in 0..<20 where !app.books.contains(where: { $0.name.contains("下載測試") }) { await sleep(1) }
+          // 開新頁面會取消這個工作，等待要放在外面的 Task
+          await Task { @MainActor in
+            for _ in 0..<15 where !AppState.shared.books.contains(where: { $0.name.contains("下載測試") }) { try? await Task.sleep(nanoseconds: 1_000_000_000) }
+          }.value
           guard let b = app.books.first(where: { $0.name.contains("下載測試") }) else { return Smoke.note("FAIL 網頁下載沒有匯入") }
           Smoke.note("TXTDL \(b.name) \(b.totalChapters)")
           app.removeBook(b)
