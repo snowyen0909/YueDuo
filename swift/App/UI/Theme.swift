@@ -196,11 +196,11 @@ enum CustomFonts {
   static func loadAll() { for f in all where !FontFiles.has(f.family) { _ = FontFiles.add(f.family, Paths.dir("fonts").appendingPathComponent(f.file)) } }
 
   /// 選字體。從備份還原的只有名稱沒有檔案，請使用者重新選一次檔
-  static func pick(_ f: CustomFont, _ key: String) {
+  @MainActor static func pick(_ f: CustomFont, _ key: String) {
     if FontFiles.has(f.family) { return Prefs.shared.set(key, f.family) }
     Dialog.confirm("要重新匯入「\(f.name)」", "備份只記得字體名稱，這支手機上沒有字體檔。", ok: "選擇檔案") { choose(key, replacing: f) }
   }
-  static func choose(_ key: String, replacing old: CustomFont? = nil) {
+  @MainActor static func choose(_ key: String, replacing old: CustomFont? = nil) {
     Files.pick([.font]) { l in
       guard let u = l.first else { return }
       do {
