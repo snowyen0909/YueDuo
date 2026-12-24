@@ -147,6 +147,21 @@ final class ScriptContext {
     default: return nil
     }
   }
+  // header 也可能呼叫 java.ajax。內層請求不要遞迴執行同一段 header。
+  private var evaluatingHeader = false
+  func header(_ code: String, base: String, rule: AnalyzeRule?, key: String, page: Int) -> [String: String] {
+    guard !evaluatingHeader else { return [:] }
+    evaluatingHeader = true
+    let previous = lastError
+    defer {
+      evaluatingHeader = false
+      lastError = previous
+    }
+    let value = eval(code, baseUrl: base, rule: rule, key: key, page: page)
+    let fields = (value as? [String: Any]) ?? (value as? String).flatMap { JSON.lenient($0) as? [String: Any] }
+    return fields?.mapValues { JSON.text($0) } ?? [:]
+  }
+
   var lastError: String?
   /// 取播放網址時不讓書源自己開網頁
   var quiet = false

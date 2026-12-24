@@ -71,6 +71,57 @@ final class CoreTests: XCTestCase {
     }
   }
 
+  func testDynamicRequestHeaders() async throws {
+    let site = "https://headers.test"
+    let source = BookSource(["bookSourceUrl": site, "header": """
+      @js:
+      var state = JSON.parse(source.getVariable());
+      JSON.stringify({"Authorization": "Bearer " + state.value, "X-Page": String(page), "user-agent": "ReaderTest"});
+      """])
+    try await w.run { worker in
+      let js = worker.context(source)
+      _ = js.eval(#"source.setVariable('{"value":"one"}')"#)
+      let first = AnalyzedURL(site, page: 2, source: source, script: worker)
+      XCTAssertEqual(first.headers["Authorization"], "Bearer one")
+      XCTAssertEqual(first.headers["X-Page"], "2")
+      XCTAssertEqual(first.headers["user-agent"], "ReaderTest")
+      XCTAssertNil(first.headers["User-Agent"])
+      _ = js.eval(#"source.setVariable('{"value":"two"}')"#)
+      XCTAssertEqual(AnalyzedURL(site, source: source, script: worker).headers["Authorization"], "Bearer two")
+      let custom = AnalyzedURL(site + #",{"headers":{"authorization":"explicit"}}"#, source: source, script: worker)
+      XCTAssertEqual(custom.headers["authorization"], "explicit")
+      XCTAssertNil(custom.headers["Authorization"])
+      XCTAssertNil(AnalyzedURL("https://other.test/", source: source, script: worker).headers["Authorization"])
+    }
+    Stub.handler = { r in (200, [:], Data((r.value(forHTTPHeaderField: "X-Rule") ?? "").utf8)) }
+    let response = try await w.run { worker in
+      JSON.text(worker.context(source).eval(#"java.ajax('https://headers.test/next', '{"X-Rule":"override"}')"#))
+    }
+    XCTAssertEqual(response, "override")
+  }
+
+  func testRetryChapterNotice() async throws {
+    let site = "https://notice.test"
+    let source = BookSource(["bookSourceUrl": site, "ruleContent": ["content": "@js:result"]])
+    let b = Book(["bookUrl": site + "/b", "origin": site])
+    let ch = BookChapter(title: "第一章", url: site + "/1", index: 0)
+    let file = ChapterStore.bookDir(b).appendingPathComponent(ch.url.md5 + ".txt")
+    let notice = "❌ 正文获取失败：請稍後再試"
+    XCTAssertNil(ChapterStore.chapterNotice(notice + "\n第二段是正文"))
+    let store = ChapterStore()
+    Stub.handler = { _ in (200, [:], Data(notice.utf8)) }
+    do {
+      _ = try await store.content(b, source, [ch], 0, on: w)
+      XCTFail("不應把錯誤存為正文")
+    } catch { XCTAssertEqual(error.localizedDescription, notice) }
+    XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+    try notice.write(to: file, atomically: true, encoding: .utf8)
+    Stub.handler = { _ in (200, [:], Data("已恢復閱讀".utf8)) }
+    let text = try await store.content(b, source, [ch], 0, on: w)
+    XCTAssertEqual(text, [.text("已恢復閱讀")])
+    XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "已恢復閱讀")
+  }
+
   func testURLOptions() async throws {
     try await w.run { w in
       let a = AnalyzedURL("https://a.com/s?q={{key}}&p={{page}},{'method':'POST',body:'k={{key}}',charset:'gbk'}", key: "書", page: 2, script: w)
@@ -217,6 +268,15 @@ final class CoreTests: XCTestCase {
     XCTAssertEqual(l.page(at: l.pages[3].start), 3)
     XCTAssertEqual(l.page(at: l.pages[3].start + 1), 3)
     XCTAssertEqual(l.pages.last?.images.count, 1)
+    XCTAssertEqual(l.title, "標題")
+    for (i, p) in l.pages.enumerated() {
+      XCTAssertEqual(l.page(at: p.start), i)
+      XCTAssertEqual(l.page(at: p.start + p.length - 1), i)
+    }
+    let tops = [5, 10, 10, 20]
+    for y in [-1, 5, 9, 10, 15, 20, 50] {
+      XCTAssertEqual(ChapterLayout.upperBound(tops.count, y) { tops[$0] }, tops.filter { $0 <= y }.count)
+    }
   }
 
   // MARK: 備份
@@ -414,6 +474,7 @@ final class CoreTests: XCTestCase {
     let l = Typesetter.layout(title: "", blocks: c, style: PageStyle(width: 300, height: 400), raw: true) { _ in nil }
     XCTAssertEqual(l.pos(ofExt: 6), l.text.range(of: "無縮排").location)
     XCTAssertFalse(ChapterStore.missingFile(b))
+    XCTAssertEqual(ChapterStore.localTextToc(b), toc)
     // GBK
     let g = try LocalBook.import("第一章 甲\n内容一\n第二章 乙\n内容二".data(using: Charset.gb18030)!, "國標.txt")
     XCTAssertEqual(ChapterStore.loadToc(g)?.count, 2)

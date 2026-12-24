@@ -71,7 +71,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.yueduo.reader
         PRODUCT_NAME: YueduoSwift
-        MARKETING_VERSION: "0.8.4"
+        MARKETING_VERSION: "0.8.5"
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon

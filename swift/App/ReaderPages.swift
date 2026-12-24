@@ -154,7 +154,7 @@ final class PageView: TextCanvas {
 
     let i = Self.insets(safe, m.pad), left = half == 1 ? m.pad : i.left, right = half == 0 ? m.pad : i.right
     let small: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 11.5), .foregroundColor: m.theme.fg.alpha(0.45).ui]
-    if half != 1 { (m.title(ref.chapter) as NSString).draw(with: CGRect(x: left, y: i.top - 25, width: bounds.width - left - right, height: 15), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: small, context: nil) }
+    if half != 1 { (l.title as NSString).draw(with: CGRect(x: left, y: i.top - 25, width: bounds.width - left - right, height: 15), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: small, context: nil) }
     let y = bounds.height - i.bottom + 6, n = l.pages.count, a = min(ref.page, m.lastPage(l)), b = min(a + m.spread, n)
     if half != 1 { (Self.clock.string(from: Date()) as NSString).draw(at: CGPoint(x: left, y: y), withAttributes: small) }
     if half != 0 {
@@ -243,8 +243,13 @@ final class SlidePager: UIViewController, ReaderPager, UIGestureRecognizerDelega
   func ready(_ i: Int) {
     if anim != nil { return }
     if i == model.current.chapter, cur.ref != model.current { return show(model.current) }
-    if cur.ref.chapter == i { cur.refresh() }
-    sides()
+    if cur.ref.chapter == i {
+      cur.refresh()
+      sides()
+    } else {
+      // 預抓完成時，只需刷新跨章的那張紙。
+      for v in [behind, ahead] where !v.isHidden && v.ref.chapter == i { v.refresh() }
+    }
   }
   /// 前後頁換成正確的，提早畫好
   private func sides() {
@@ -431,7 +436,7 @@ final class CurlPager: UIViewController, ReaderPager, UIPageViewControllerDataSo
   func ready(_ i: Int) {
     // 換掉目前頁，順便讓系統忘掉之前快取的「沒有下一頁」
     if i == model.current.chapter, !animating { return show(model.current) }
-    for c in pager.children { (c as? Paper)?.page.refresh() }
+    for case let c as Paper in pager.children where c.page.ref.chapter == i { c.page.refresh() }
   }
 
   func pageViewController(_ p: UIPageViewController, viewControllerBefore v: UIViewController) -> UIViewController? {
@@ -587,21 +592,22 @@ final class ScrollPager: UIViewController, ReaderPager, UIScrollViewDelegate {
   private func fill() {
     guard let l = shown else { return }
     let a = scroll.contentOffset.y - 900, b = scroll.contentOffset.y + scroll.bounds.height + 900, x = insets.left
-    for k in tops.indices {
-      let h = l.pages[k].used, on = tops[k] + h > a && tops[k] < b
-      if on, slices[k] == nil {
-        let s = Slice(frame: CGRect(x: x, y: tops[k], width: model.style.width, height: h + 8))
-        s.backgroundColor = .clear
-        s.isOpaque = false
-        s.model = model
-        s.chapter = chapter
-        s.page = l.pages[k]
-        scroll.insertSubview(s, at: 0)
-        slices[k] = s
-      } else if !on, let s = slices[k] {
-        s.removeFromSuperview()
-        slices[k] = nil
-      }
+    let start = max(0, ChapterLayout.upperBound(tops.count, a) { tops[$0] } - 1)
+    let end = max(start, ChapterLayout.upperBound(tops.count, b) { tops[$0] })
+    for k in Array(slices.keys) where k < start || k >= end {
+      slices.removeValue(forKey: k)?.removeFromSuperview()
+    }
+    for k in start..<end where slices[k] == nil {
+      let h = l.pages[k].used
+      guard tops[k] + h > a, tops[k] < b else { continue }
+      let s = Slice(frame: CGRect(x: x, y: tops[k], width: model.style.width, height: h + 8))
+      s.backgroundColor = .clear
+      s.isOpaque = false
+      s.model = model
+      s.chapter = chapter
+      s.page = l.pages[k]
+      scroll.insertSubview(s, at: 0)
+      slices[k] = s
     }
   }
 
@@ -632,7 +638,8 @@ final class ScrollPager: UIViewController, ReaderPager, UIScrollViewDelegate {
   private func save() {
     guard let l = shown, chapter == model.current.chapter else { return }
     let y = scroll.contentOffset.y + insets.top + 4
-    guard scroll.contentOffset.y > 1, let k = tops.lastIndex(where: { $0 <= y }) else { return model.commit(PageRef(chapter: chapter, page: 0), scroll: 0) }
+    let k = ChapterLayout.upperBound(tops.count, y) { tops[$0] } - 1
+    guard scroll.contentOffset.y > 1, k >= 0 else { return model.commit(PageRef(chapter: chapter, page: 0), scroll: 0) }
     model.commit(PageRef(chapter: chapter, page: k), scroll: l.pages[k].index(at: CGPoint(x: 0, y: y - tops[k])) ?? l.pages[k].start)
   }
 

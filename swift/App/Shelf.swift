@@ -239,15 +239,28 @@ private func percentText(_ p: Double) -> String { p > 0 && p < 0.1 ? String(form
 @MainActor
 func openBook(_ b: Book) {
   if ShelfDrag.shared.justEnded { return }
-  if ChapterStore.missingFile(b) {
+  let target = ReaderTarget(book: b)
+  func pickAgain() {
     Overlay.toast(tr("重新選這本書的檔案，會接回原本的進度"))
-    return Files.pick(bookTypes) { l in Task { await AppState.shared.importBooks(l) } }
+    Files.pick(bookTypes) { l in Task { await AppState.shared.importBooks(l) } }
   }
-  BookOpen.prepare(b)
-  read(ReaderTarget(book: b))
+  if b.isLocal, b.type == 0, !LocalBook.isEPUB(b), !LocalBook.isPDF(b) {
+    let origin = Overlay.top, screen = (Overlay.top as? UINavigationController)?.topViewController
+    Task {
+      let toc = await Task.detached(priority: .userInitiated) { ChapterStore.localTextToc(b) }.value
+      guard let origin, Overlay.top === origin, (origin as? UINavigationController)?.topViewController === screen, origin.transitionCoordinator == nil else { return }
+      guard let toc else { return pickAgain() }
+      var ready = target
+      ready.localToc = toc
+      read(ready, fromShelf: true)
+    }
+    return
+  }
+  if ChapterStore.missingFile(b) { return pickAgain() }
+  read(target, fromShelf: true)
 }
 @MainActor
-func read(_ t: ReaderTarget) {
+func read(_ t: ReaderTarget, fromShelf: Bool = false) {
   var t = t
   // 聚合書源的聽書、漫畫、短劇，以前可能被存成小說
   let k = t.book.kind(in: AppState.shared.source(t.book.origin))
@@ -255,7 +268,7 @@ func read(_ t: ReaderTarget) {
     t.book.type = k
     AppState.shared.updateType(t.book)
   }
-  Nav.push { [t] in BookScreen(target: t) }
+  Nav.push(opening: fromShelf ? BookOpen.prepare(t.book) : nil) { [t] in BookScreen(target: t) }
 }
 
 /// 讀完不在書架上的書，退出時問要不要加入

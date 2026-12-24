@@ -74,7 +74,13 @@ var __legado = (function () {
   return { call: call, resp: resp, opt: opt, hdr: hdr };
 })();
 var java = {
-  ajax: function (u) { return __legado.call('ajax', [String(Array.isArray(u) ? u[0] : u)]); },
+  ajax: function (u, h) {
+    var url = String(Array.isArray(u) ? u[0] : u);
+    if (h && (typeof h === 'object' || (typeof h === 'string' && /^\s*\{/.test(h)))) {
+      url = __legado.opt(url, { headers: __legado.hdr(h) });
+    }
+    return __legado.call('ajax', [url]);
+  },
   ajaxAll: function (us) { return __legado.call('ajaxAll', [us.map(String)]).map(__legado.resp); },
   connect: function (u, h) {
     var s = h ? __legado.opt(u, { headers: __legado.hdr(h) }) : String(u);

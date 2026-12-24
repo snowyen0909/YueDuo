@@ -25,8 +25,13 @@ actor ChapterStore {
     let fm = FileManager.default
     if LocalBook.isEPUB(b) { return !fm.fileExists(atPath: epubURL(b).path) }
     if LocalBook.isPDF(b) { return !fm.fileExists(atPath: LocalBook.pdfURL(b).path) }
-    guard let c = loadToc(b)?.first(where: { !ChapterPatches.inserted($0) }) else { return true }
-    return !isCached(b, c)
+    return localTextToc(b) == nil
+  }
+
+  /// 檢查本機文字書並直接交給閱讀器使用，省去第二次解析整份目錄。
+  static func localTextToc(_ b: Book) -> [BookChapter]? {
+    guard let list = loadToc(b), let c = list.first(where: { !ChapterPatches.inserted($0) }), isCached(b, c) else { return nil }
+    return list
   }
 
   private func remember(_ k: String, _ v: [Block]) {
@@ -40,6 +45,16 @@ actor ChapterStore {
     let e = try EPUBFile(Self.epubURL(b))
     epubs = [b.bookUrl: e]
     return e
+  }
+
+  /// 部分 JS 規則將 API 錯誤當成一小段正文傳回。只辨認明確的單行提示。
+  static func chapterNotice(_ text: String) -> String? {
+    guard text.utf8.count <= 2048 else { return nil }
+    let line = text.trimmed
+    guard !line.contains(where: { $0.isNewline }) else { return nil }
+    let hints = ["❌ 正文获取失败", "❌ 正文獲取失敗", "❌ 本章内容为空", "❌ 被站点反爬校验拦截",
+                 "🔒 本章需要登录", "🔒 本章为付费", "⚠ 登录续期时网络异常", "✅ 登录已续期"]
+    return hints.contains(where: { line.hasPrefix($0) }) ? line : nil
   }
 
   /// [original] 略過使用者匯入的替換章節
@@ -56,13 +71,14 @@ actor ChapterStore {
     let next = chapters[(i + 1)...].first { !ChapterPatches.inserted($0) }?.url
     let file = Self.bookDir(book).appendingPathComponent(ch.url.md5 + ".txt")
     let local = LocalBook.isEPUB(book) ? try epub(book) : nil
-    let task = Task.detached(priority: .userInitiated) { () throws -> [Block] in
+    let task = Task.detached(priority: worker === ScriptWorker.preload ? .utility : .userInitiated) { () throws -> [Block] in
       if let local { return local.content(ch.url).0 }
       if book.isLocal {
         guard let t = try? String(contentsOf: file, encoding: .utf8) else { throw AppError("本機書籍的這一章不見了，請重新匯入") }
         return Self.blocks(t, raw: true)
       }
-      if let t = try? String(contentsOf: file, encoding: .utf8), !t.isEmpty { return Self.blocks(t) }
+      // 舊版已寫入的提示也要略過，重新載入成功才覆蓋。
+      if let t = try? String(contentsOf: file, encoding: .utf8), !t.isEmpty, Self.chapterNotice(t) == nil { return Self.blocks(t) }
       let t0 = Date()
       let t: String
       if Aidoku.isAidoku(book.origin) { t = try await Aidoku.content(book, ch) } else if book.origin == WebReader.origin { t = try await WebReader.chapterText(ch) } else {
@@ -70,6 +86,7 @@ actor ChapterStore {
         t = try await WebBook(source, on: worker).content(ch, book: book, nextUrl: next)
       }
       Perf.add("下載一章", t0)
+      if let message = Self.chapterNotice(t) { throw AppError(message) }
       if t.trimmed.isEmpty { throw AppError("這一章沒有內容") }
       if !t.contains("\n"), !Aidoku.isAidoku(book.origin), t.matches("^(https?|data):\\S+$") { throw AppError("這是有聲或影片內容，請到書籍詳情把類型改成有聲或影片") }
       try? t.write(to: file, atomically: true, encoding: .utf8)

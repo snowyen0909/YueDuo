@@ -50,14 +50,21 @@ enum HTTP {
   }
   private static let noRedirect = NoRedirect()
 
+  static func sameOrigin(_ a: URL, _ b: URL) -> Bool {
+    func port(_ u: URL) -> Int { u.port ?? (u.scheme?.lowercased() == "https" ? 443 : 80) }
+    return a.host != nil && a.host?.lowercased() == b.host?.lowercased() &&
+      a.scheme?.lowercased() == b.scheme?.lowercased() && port(a) == port(b)
+  }
+
   static func data(_ url: String, method: String = "GET", body: String? = nil, bytes: Data? = nil, headers: [String: String] = [:], timeout: Double = 20) async throws
     -> (Data, Int, [String: String], String)
   {
     guard var u = URL(string: url) else { throw AppError("網址格式不對：\(url.prefix(120))") }
     var m = method
     var b = body
-    let explicit = headers.first { $0.key.lowercased() == "cookie" }?.value ?? ""
+    var headers = headers
     for _ in 0..<10 {
+      let explicit = headers.first { $0.key.lowercased() == "cookie" }?.value ?? ""
       var r = URLRequest(url: u)
       r.httpMethod = m
       r.timeoutInterval = timeout
@@ -79,6 +86,9 @@ enum HTTP {
       CookieStore.shared.saveResponse(u.absoluteString, hs["set-cookie"])
       if [301, 302, 303, 307, 308].contains(h.statusCode), let loc = hs["location"] {
         guard let next = URL(string: URLText.absolute(u.absoluteString, URLText.encodeFull(loc))) else { throw AppError("重新導向網址不對") }
+        if !sameOrigin(u, next) {
+          headers = headers.filter { !["authorization", "proxy-authorization", "cookie"].contains($0.key.lowercased()) }
+        }
         u = next
         if h.statusCode <= 303, m != "GET", m != "HEAD" {
           m = "GET"
@@ -187,14 +197,7 @@ struct AnalyzedURL: Sendable {
       s = JSON.text(cur).trimmed
     }
 
-    headers = ["User-Agent": HTTP.userAgent]
-    if let source {
-      headers.merge(source.headers) { $1 }
-      if let l = KvStore.shared.get("loginHeader_\(source.url)"), let m = JSON.parse(l) as? [String: Any] {
-        headers.merge(m.mapValues { JSON.text($0) }) { $1 }
-      }
-    }
-
+    var overrides: [String: String] = [:]
     if !s.hasPrefix("data:") {
       s = s.replacing("<([^<>]*,[^<>]*)>") { g in
         let items = (g[1] ?? "").components(separatedBy: ",")
@@ -216,10 +219,7 @@ struct AnalyzedURL: Sendable {
       if let b = opt["body"], !(b is NSNull) { body = JSON.text(b) }
       if let c = opt["charset"], !(c is NSNull) { charset = JSON.text(c) }
       let h = (opt["headers"] as? [String: Any]) ?? (opt["headers"] as? String).flatMap { JSON.lenient($0) as? [String: Any] }
-      for (k, v) in h ?? [:] {
-        for old in headers.keys where old.lowercased() == k.lowercased() { headers[old] = nil }
-        headers[k] = JSON.text(v)
-      }
+      overrides = h?.mapValues { JSON.text($0) } ?? [:]
       if let c = filled(opt["js"]), let u = filled(js(c, s)) { s = u }
       let wv = JSON.text(opt["webView"]).trimmed.lowercased()
       webView = !wv.isEmpty && wv != "false"
@@ -228,7 +228,34 @@ struct AnalyzedURL: Sendable {
     }
     let full = URLText.absolute(baseUrl, s.trimmed)
     url = full.hasPrefix("data:") ? full : URLText.encodeQuery(full, charset)
+    // 預設 → 書源 → 登入 → 本次請求。HTTP 欄位名稱不分大小寫。
+    headers = ["User-Agent": HTTP.userAgent]
+    if let source {
+      let h = source.str("header").trimmed
+      let dynamicHeader = h.lowercased().hasPrefix("@js:") || h.lowercased().hasPrefix("<js>")
+      let same = URL(string: source.url).flatMap { origin in URL(string: url).map { HTTP.sameOrigin(origin, $0) } } ?? false
+      if dynamicHeader, let piece = RulePiece.split(h)?.first, piece.isJs {
+        if !url.hasPrefix("data:") {
+          let values = script.context(source).header(piece.text, base: baseUrl, rule: rule, key: key, page: page)
+          mergeHeaders(values, allowLogin: same)
+        }
+      } else { mergeHeaders(source.headers) }
+      if let l = KvStore.shared.get("loginHeader_\(source.url)"), let m = JSON.parse(l) as? [String: Any] {
+        mergeHeaders(m.mapValues { JSON.text($0) }, allowLogin: !dynamicHeader || same)
+      }
+    }
+    mergeHeaders(overrides)
     if let b = body, !b.trimmed.hasPrefix("{"), !b.trimmed.hasPrefix("[") { body = URLText.encodeForm(b, charset) }
+  }
+
+  private mutating func mergeHeaders(_ fields: [String: String], allowLogin: Bool = true) {
+    for (k, v) in fields {
+      let name = k.lowercased()
+      if !allowLogin && ["authorization", "proxy-authorization", "cookie"].contains(name) { continue }
+      guard !name.isEmpty, !k.contains(where: { $0.isNewline }), !v.contains(where: { $0.isNewline }) else { continue }
+      if let old = headers.keys.first(where: { $0.lowercased() == name }) { headers[old] = nil }
+      headers[k] = v
+    }
   }
 
   /// 網址本身可能有逗號（data:;base64,…），所以取第一個能解析成物件的 `,{`

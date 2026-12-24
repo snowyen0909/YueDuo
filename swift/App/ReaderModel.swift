@@ -8,6 +8,7 @@ struct ReaderTarget: Identifiable {
   /// 使用者指定了章節：直接算新進度，不被其他裝置的進度帶走
   var chosen = false
   let tapped = Date()
+  var localToc: [BookChapter]?
 }
 
 /// page == .last 代表那一章的最後一頁（往回翻、還不知道有幾頁時）
@@ -161,22 +162,29 @@ final class ReaderModel: ObservableObject {
     }
     ear = aloud.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] in self?.hear() }
     hear()
-    Task { await start() }
+    Task { await start(t.localToc) }
   }
 
-  private func start() async {
+  private func start(_ localToc: [BookChapter]?) async {
+    guard !closed else { return }
     let b = book
     ReadingStats.shared.start(b)
     if speaking { ReadingStats.shared.setPlaying(!ReadAloud.shared.paused) }
-    var list = await Task.detached(priority: .userInitiated) { ChapterStore.loadToc(b) }.value
+    var list = localToc
+    if list == nil { list = await Task.detached(priority: .userInitiated) { ChapterStore.loadToc(b) }.value }
+    guard !closed else { return }
     if list == nil, !b.isLocal {
       do {
         let (i, l) = try await BookLoader.update(b, source, on: .reader)
+        guard !closed else { return }
         book.tocUrl = i.tocUrl
-        await Task.detached { ChapterStore.saveToc(b, l) }.value
-        list = ChapterPatches.toc(b, l)
+        list = await Task.detached(priority: .userInitiated) {
+          ChapterStore.saveToc(b, l)
+          return ChapterPatches.toc(b, l)
+        }.value
       } catch { fatal = error.localizedDescription }
     }
+    guard !closed else { return }
     guard let list, !list.isEmpty else {
       if fatal == nil { fatal = "沒有目錄" }
       return
@@ -192,7 +200,7 @@ final class ReaderModel: ObservableObject {
   private func pull() async {
     guard AppState.syncOn, !book.isLocal, AppState.shared.books.contains(where: { $0.id == book.id }), let dav = WebDAV.saved else { return }
     let at = current
-    guard let n = try? await dav.pull(book), current.chapter == at.chapter, !moved, chapters.indices.contains(n.durChapterIndex) else { return }
+    guard let n = try? await dav.pull(book), !closed, current.chapter == at.chapter, !moved, chapters.indices.contains(n.durChapterIndex) else { return }
     if n.durChapterIndex == book.durChapterIndex, n.durChapterPos == book.durChapterPos { return }
     book = n
     open(n.durChapterIndex, ext: n.durChapterPos, count: false)
@@ -261,6 +269,7 @@ final class ReaderModel: ObservableObject {
   }
   private func drop() {
     generation += 1
+    preloadTask?.cancel()
     layouts.removeAll()
     loading.removeAll()
     errors.removeAll()
@@ -276,7 +285,7 @@ final class ReaderModel: ObservableObject {
   func title(_ i: Int) -> String { chapters.indices.contains(i) ? ChineseConvert.shared.convert(ReplaceRules.title(book, chapters[i].title), convert) : "" }
 
   func load(_ i: Int, preload: Bool = false) {
-    guard chapters.indices.contains(i), layouts[i] == nil, !loading.contains(i), style.width > 0 else { return }
+    guard !closed, chapters.indices.contains(i), layouts[i] == nil, !loading.contains(i), style.width > 0 else { return }
     loading.insert(i)
     errors[i] = nil
     if i == current.chapter {
@@ -287,10 +296,15 @@ final class ReaderModel: ObservableObject {
     Task {
       do {
         let blocks = try await ChapterStore.shared.content(b, src, list, i, on: preload ? .preload : .reader, original: orig)
+        guard g == generation else { return }
         let epub = LocalBook.isEPUB(b) ? try await ChapterStore.shared.epub(b) : nil
-        let dir = ChapterStore.bookDir(b)
+        let dir = b.isLocal ? ChapterStore.bookDir(b) : nil
         func layout(_ pics: [String: Data]) async -> (ChapterLayout, @Sendable (String) -> Data?) {
-          let find: @Sendable (String) -> Data? = { epub?.data($0) ?? pics[$0] ?? ($0.hasPrefix("localfile:") ? try? Data(contentsOf: dir.appendingPathComponent($0.dropPrefix(10))) : nil) }
+          let find: @Sendable (String) -> Data? = { name in
+            if let d = epub?.data(name) ?? pics[name] { return d }
+            guard name.hasPrefix("localfile:"), let dir else { return nil }
+            return try? Data(contentsOf: dir.appendingPathComponent(name.dropPrefix(10)))
+          }
           let l = await Task.detached(priority: preload ? .utility : .userInitiated) {
             let title = ReplaceRules.title(b, list[i].title)
             let (body, skipped) = ChapterText.withoutTitle(ReplaceRules.content(b, blocks, raw: raw), title, raw)
@@ -321,7 +335,8 @@ final class ReaderModel: ObservableObject {
         let (l, find) = await layout(pics)
         guard g == generation else { return }
         layouts[i] = l
-        await decodeImages(l, find)
+        await decodeImages(l, find, generation: g)
+        guard g == generation else { return }
       } catch {
         guard g == generation else { return }
         errors[i] = error.localizedDescription
@@ -347,9 +362,9 @@ final class ReaderModel: ObservableObject {
     }
   }
 
-  private func decodeImages(_ l: ChapterLayout, _ find: @escaping @Sendable (String) -> Data?) async {
+  private func decodeImages(_ l: ChapterLayout, _ find: @escaping @Sendable (String) -> Data?, generation g: Int) async {
     for n in Set(l.pages.flatMap { $0.images.map(\.1) }) where images[n] == nil {
-      images[n] = await Task.detached {
+      let image = await Task.detached {
         find(n).flatMap { d -> CGImage? in
           let o: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 2200, kCGImageSourceShouldCacheImmediately: true,
@@ -358,6 +373,8 @@ final class ReaderModel: ObservableObject {
           return CGImageSourceCreateWithData(d as CFData, nil).flatMap { CGImageSourceCreateThumbnailAtIndex($0, 0, o as CFDictionary) }
         }
       }.value
+      guard g == generation else { return }
+      images[n] = image
     }
   }
   func image(_ n: String) -> CGImage? { images[n] }
@@ -386,14 +403,17 @@ final class ReaderModel: ObservableObject {
   private func around() {
     let i = current.chapter
     if i == chapters.count - 1, book.origin == WebReader.origin, book.tocUrl.isEmpty { extend() }
-    load(i + 1, preload: true)
-    load(i - 1, preload: true)
+    let n = min(max(Prefs.shared.int("preloadChapters"), 0), 50)
+    if n > 0 {
+      load(i + 1, preload: true)
+      load(i - 1, preload: true)
+    }
     for k in layouts.keys where abs(k - i) > 2 { layouts[k] = nil }
     let keep = Set(layouts.values.flatMap { $0.pages.flatMap { $0.images.map(\.1) } })
     for k in images.keys where !keep.contains(k) { images[k] = nil }
 
     preloadTask?.cancel()
-    let n = min(max(Prefs.shared.int("preloadChapters"), 0), 50), b = book, list = chapters, src = source
+    let b = book, list = chapters, src = source
     if n < 2 || b.isLocal { return }
     preloadTask = Task {
       for k in (i + 2)..<max(i + 2, min(i + n + 1, list.count)) {
@@ -548,6 +568,7 @@ final class ReaderModel: ObservableObject {
   func close() {
     if closed { return }
     closed = true
+    generation += 1
     stopAuto()
     preloadTask?.cancel()
     watch = nil

@@ -85,6 +85,14 @@ struct ReaderScreen: View {
     EmptyHint(icon: "cloud_off_outlined", title: model.fatal == nil ? "這章載入失敗" : "打不開這本書", message: m) {
       HStack(spacing: 12) {
         if model.fatal == nil { Button(tr("重試")) { model.retry() }.buttonStyle(FilledStyle()) } else { Button(tr("返回")) { leave() }.buttonStyle(FilledStyle()) }
+        if let source = model.source, ChapterStore.chapterNotice(m) != nil,
+           let u = URL(string: source.url), ["https", "http"].contains(u.scheme?.lowercased() ?? ""), u.host != nil {
+          Button(tr("開啟網站")) {
+            Task {
+              if await BrowserRequest.login(source.url, source.name, []) != nil { model.retry() }
+            }
+          }.buttonStyle(FilledStyle(kind: .outline))
+        }
         if !model.book.isLocal { Button(tr("換源")) { change() }.buttonStyle(FilledStyle(kind: .outline)) }
       }
     }.fg(model.theme.fg).background(model.theme.bg.color).contentShape(Rectangle()).onTapGesture { model.menu.toggle() }
@@ -394,6 +402,7 @@ private struct PageSheet: View {
         Nav.close { Nav.push(swipeBack: false) { TapZoneView(bg: t.bg, fg: t.fg) } }
       }
       toggle("volume_up_outlined", "音量鍵翻頁", "音量－下一頁，＋上一頁", "volumeKeyTurn")
+      toggle("auto_stories_outlined", "開書動畫", "從書架翻開與闔上封面", "bookOpenAnim")
       if model.mode == .scroll { NumRow("自動捲動", "autoScrollSpeed", 10...200, 10) { "\(Int($0))" } } else { NumRow("自動翻頁", "autoReadSec", 3...60, 1) { "\(Int($0)) 秒" } }
     }
   }

@@ -44,7 +44,7 @@ final class NavController: UINavigationController, UIGestureRecognizerDelegate, 
   }
   func navigationController(_ n: UINavigationController, animationControllerFor o: UINavigationController.Operation, from f: UIViewController, to t: UIViewController) -> UIViewControllerAnimatedTransitioning? {
     if o == .push, let i = (t as? Host)?.opened { return BookOpenAnimator(i, open: true) }
-    if o == .pop, !swiping, let i = (f as? Host)?.opened { return BookOpenAnimator(i, open: false) }
+    if o == .pop, !swiping, BookOpen.enabled, let i = (f as? Host)?.opened { return BookOpenAnimator(i, open: false) }
     return nil
   }
   override var childForStatusBarHidden: UIViewController? { topViewController }
@@ -62,13 +62,12 @@ enum Nav {
     }
     return Overlay.window?.rootViewController as? NavController
   }
-  static func push<V: View>(swipeBack: Bool = true, @ViewBuilder _ v: @escaping () -> V) {
+  static func push<V: View>(swipeBack: Bool = true, opening: BookOpen.Info? = nil, @ViewBuilder _ v: @escaping () -> V) {
     guard let n = nav else { return }
     // 彈窗開著時先收起來
     if let p = n.presentedViewController, !(p is NavController) { p.dismiss(animated: true) }
     let h = Host(swipeBack: swipeBack, v)
-    h.opened = BookOpen.pending
-    BookOpen.pending = nil
+    h.opened = opening
     n.pushViewController(h, animated: true)
   }
   /// 目前這頁被滑走之後要做的事

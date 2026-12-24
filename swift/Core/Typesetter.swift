@@ -136,6 +136,7 @@ final class LaidPage: @unchecked Sendable {
 }
 
 final class ChapterLayout: @unchecked Sendable {
+  let title: String
   let pages: [LaidPage]
   let text: NSString
   var length: Int { text.length }
@@ -143,23 +144,38 @@ final class ChapterLayout: @unchecked Sendable {
   private let paras: [Para]
   /// [lead]：正式版正文裡這段前面的空白字數
   struct Para { let start: Int, ext: Int, lead: Int, len: Int }
-  init(pages: [LaidPage], text: NSString, paras: [Para]) {
+  init(title: String, pages: [LaidPage], text: NSString, paras: [Para]) {
+    self.title = title
     self.pages = pages
     self.text = text
     self.paras = paras
   }
 
+  /// 頁首、段首及捲動座標都已排序，二分搜尋第一個超過目標的位置。
+  static func upperBound<T: Comparable>(_ count: Int, _ target: T, _ value: (Int) -> T) -> Int {
+    var lo = 0, hi = count
+    while lo < hi {
+      let mid = lo + (hi - lo) / 2
+      if value(mid) <= target { lo = mid + 1 } else { hi = mid }
+    }
+    return lo
+  }
+
   /// 排版位置 → Flutter 版位置
   func ext(of pos: Int) -> Int {
-    guard let p = paras.last(where: { $0.start <= pos }) else { return 0 }
+    let i = Self.upperBound(paras.count, pos) { paras[$0].start }
+    guard i > 0 else { return 0 }
+    let p = paras[i - 1]
     return pos == p.start ? p.ext : p.ext + p.lead + min(pos - p.start, p.len)
   }
   /// Flutter 版位置 → 排版位置
   func pos(ofExt e: Int) -> Int {
-    guard e > 0, let p = paras.last(where: { $0.ext <= e }) else { return 0 }
+    let i = Self.upperBound(paras.count, e) { paras[$0].ext }
+    guard e > 0, i > 0 else { return 0 }
+    let p = paras[i - 1]
     return p.start + min(max(e - p.ext - p.lead, 0), p.len)
   }
-  func page(at pos: Int) -> Int { max((pages.firstIndex { $0.start > pos } ?? pages.count) - 1, 0) }
+  func page(at pos: Int) -> Int { max(Self.upperBound(pages.count, pos) { pages[$0].start } - 1, 0) }
   /// 這個位置所在的整段
   func paragraph(at pos: Int) -> NSRange { text.length == 0 ? NSRange() : text.paragraphRange(for: NSRange(location: min(pos, text.length - 1), length: 0)) }
   func string(_ r: NSRange) -> String { text.substring(with: NSIntersectionRange(r, NSRange(location: 0, length: text.length))).replacingOccurrences(of: "\u{FFFC}", with: "") }
@@ -302,6 +318,6 @@ enum Typesetter {
     }
     if pages.isEmpty { pages = [LaidPage(frame: CTFramesetterCreateFrame(fs, CFRange(), path, nil), height: h, below: below, gap: 0, ended: false)] }
     Perf.add("排版一章", t0)
-    return ChapterLayout(pages: pages, text: empty ? "" : all.copy() as! NSString, paras: paras)
+    return ChapterLayout(title: title, pages: pages, text: empty ? "" : all.copy() as! NSString, paras: paras)
   }
 }

@@ -13,17 +13,16 @@ final class TouchWindow: UIWindow {
 /// 開書動畫：封面放大成整頁，像書皮一樣往左翻開；返回時反向合上
 @MainActor
 enum BookOpen {
-  final class Anchor: UIView {}
+  final class Anchor: UIView { var bookID = "" }
   private struct Weak { weak var v: Anchor? }
   private static var anchors: [String: [Weak]] = [:]
-  /// 下一次推進來的頁面要用動畫
-  static var pending: Info?
+  static var enabled: Bool { Prefs.shared.bool("bookOpenAnim") && !UIAccessibility.isReduceMotionEnabled }
 
   final class Info {
     let id: String
     var rect: CGRect
-    let cover: UIImage
-    init(_ i: String, _ r: CGRect, _ c: UIImage) {
+    let cover: UIView
+    init(_ i: String, _ r: CGRect, _ c: UIView) {
       id = i
       rect = r
       cover = c
@@ -31,6 +30,12 @@ enum BookOpen {
   }
 
   static func register(_ id: String, _ v: Anchor) {
+    if v.bookID == id { return }
+    if !v.bookID.isEmpty {
+      anchors[v.bookID]?.removeAll { $0.v == nil || $0.v === v }
+      if anchors[v.bookID]?.isEmpty == true { anchors[v.bookID] = nil }
+    }
+    v.bookID = id
     var l = (anchors[id] ?? []).filter { $0.v != nil && $0.v !== v }
     l.append(Weak(v: v))
     anchors[id] = l
@@ -47,15 +52,17 @@ enum BookOpen {
     return l.min { d($0) < d($1) }
   }
 
-  static func prepare(_ b: Book) {
-    pending = nil
-    guard Prefs.shared.bool("bookOpenAnim"), b.type != 1, b.type != 4, !UIAccessibility.isReduceMotionEnabled, let v = find(b.id, near: TouchWindow.last), let w = v.window else { return }
-    let r = v.convert(v.bounds, to: nil)
-    let img = UIGraphicsImageRenderer(bounds: CGRect(origin: .zero, size: r.size)).image { c in
-      c.cgContext.translateBy(x: -r.minX, y: -r.minY)
-      w.drawHierarchy(in: w.bounds, afterScreenUpdates: false)
+  static func prepare(_ b: Book) -> Info? {
+    guard enabled, b.type != 1, b.type != 4, let v = find(b.id, near: TouchWindow.last), let w = v.window else { return nil }
+    let r = v.convert(v.bounds, to: w)
+    // 封面已在背景解碼。無圖的線裝書才需要截取一小塊畫面。
+    if let image = CoverLoader.cached(b.id + b.coverUrl) {
+      let cover = UIImageView(image: image)
+      cover.contentMode = .scaleAspectFill
+      return Info(b.id, r, cover)
     }
-    pending = Info(b.id, r, img)
+    guard w.bounds.contains(r), let cover = w.resizableSnapshotView(from: r, afterScreenUpdates: false, withCapInsets: .zero) else { return nil }
+    return Info(b.id, r, cover)
   }
   static func refresh(_ i: Info) { if let v = find(i.id, near: CGPoint(x: i.rect.midX, y: i.rect.midY)) { i.rect = v.convert(v.bounds, to: nil) } }
 }
@@ -72,15 +79,11 @@ struct CoverAnchor: UIViewRepresentable {
 
 final class BookOpenAnimator: NSObject, UIViewControllerAnimatedTransitioning {
   private let info: BookOpen.Info, open: Bool
-  private var link: CADisplayLink?
-  private var step: (CGFloat) -> Void = { _ in }
-  private var finish: () -> Void = {}
-  private var began: CFTimeInterval = 0
   init(_ i: BookOpen.Info, open o: Bool) {
     info = i
     open = o
   }
-  private var time: Double { open ? 0.52 : 0.46 }
+  private var time: Double { open ? 0.42 : 0.36 }
   func transitionDuration(using c: UIViewControllerContextTransitioning?) -> TimeInterval { time }
 
   func animateTransition(using c: UIViewControllerContextTransitioning) {
@@ -93,67 +96,47 @@ final class BookOpenAnimator: NSObject, UIViewControllerAnimatedTransitioning {
       BookOpen.refresh(info)
     }
     page.layoutIfNeeded()
-    let full = box.bounds, src = info.rect
-    // 封面綁在左邊轉
-    let hinge = UIView(frame: src)
+    // 只在開始時佈局一次。閱讀器保持最終尺寸，縮放和沿書脊旋轉交由 Core Animation。
+    let full = box.bounds, src = box.convert(info.rect, from: nil)
+    let small = CGAffineTransform(a: src.width / full.width, b: 0, c: 0, d: src.height / full.height,
+                                  tx: src.midX - full.midX, ty: src.midY - full.midY)
+    let hinge = UIView(frame: full)
     hinge.isUserInteractionEnabled = false
-    let cover = UIImageView(image: info.cover)
+    let cover = info.cover
     cover.layer.anchorPoint = CGPoint(x: 0, y: 0.5)
-    cover.layer.cornerRadius = 6
-    cover.clipsToBounds = true
+    cover.bounds = hinge.bounds
+    cover.layer.position = CGPoint(x: 0, y: full.height / 2)
     cover.layer.isDoubleSided = false
-    let shade = UIView()
+    cover.clipsToBounds = true
+    let shade = UIView(frame: cover.bounds)
     shade.backgroundColor = .black
     cover.addSubview(shade)
     hinge.addSubview(cover)
     box.addSubview(hinge)
     let clips = page.clipsToBounds, radius = page.layer.cornerRadius
     page.clipsToBounds = true
-    step = { v in
-      // 前後慢、中間快
-      let t = v < 0.5 ? 4 * v * v * v : 1 - pow(-2 * v + 2, 3) / 2
-      let r = CGRect(x: src.minX * (1 - t), y: src.minY * (1 - t), width: src.width + (full.width - src.width) * t, height: src.height + (full.height - src.height) * t)
-      let sx = r.width / full.width, sy = r.height / full.height
-      page.transform = CGAffineTransform(a: sx, b: 0, c: 0, d: sy, tx: r.midX - full.midX, ty: r.midY - full.midY)
-      page.layer.cornerRadius = 6 * (1 - t) / max(sx, 0.05)
-      hinge.frame = r
-      cover.bounds = CGRect(origin: .zero, size: r.size)
-      cover.layer.position = CGPoint(x: 0, y: r.height / 2)
-      shade.frame = cover.bounds
-      let a = min(t / 0.88, 1) * .pi / 2
-      var m = CATransform3DIdentity
-      m.m34 = -0.5 / max(r.width, 1)
-      cover.layer.transform = CATransform3DRotate(m, -a, 0, 1, 0)
-      cover.isHidden = a > .pi / 2 - 0.01
-      shade.alpha = 0.28 * a / (.pi / 2)
+    var perspective = CATransform3DIdentity
+    perspective.m34 = -0.5 / max(full.width, 1)
+    let turned = CATransform3DRotate(perspective, -.pi * 0.53, 0, 1, 0)
+    func pose(_ expanded: Bool) {
+      page.transform = expanded ? .identity : small
+      hinge.transform = page.transform
+      page.layer.cornerRadius = expanded ? radius : 6 / max(small.a, 0.05)
+      cover.layer.cornerRadius = page.layer.cornerRadius
+      cover.layer.transform = expanded ? turned : perspective
+      shade.alpha = expanded ? 0.28 : 0
     }
-    finish = {
+    UIView.performWithoutAnimation { pose(!open) }
+    UIView.animate(withDuration: time, delay: 0, options: .curveEaseInOut) {
+      pose(self.open)
+    } completion: { _ in
       page.transform = .identity
       page.layer.cornerRadius = radius
       page.clipsToBounds = clips
+      shade.removeFromSuperview()
+      cover.removeFromSuperview()
       hinge.removeFromSuperview()
       c.completeTransition(!c.transitionWasCancelled)
-    }
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    step(open ? 0 : 1)
-    CATransaction.commit()
-    let l = CADisplayLink(target: self, selector: #selector(tick))
-    l.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
-    l.add(to: .main, forMode: .common)
-    link = l
-  }
-  @objc private func tick(_ l: CADisplayLink) {
-    if began == 0 { began = l.timestamp }
-    let v = min((l.targetTimestamp - began) / time, 1)
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    step(CGFloat(open ? v : 1 - v))
-    CATransaction.commit()
-    if v >= 1 {
-      l.invalidate()
-      link = nil
-      finish()
     }
   }
 }
