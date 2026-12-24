@@ -563,7 +563,25 @@ enum BookLoader {
     }
     guard let s else { throw AppError("找不到這本書的書源") }
     let web = WebBook(s, on: w)
-    let (i, res) = try await web.info(b)
-    return try await web.full(i, preloaded: res)
+    var page: StrResponse?, failure: Error?
+    do {
+      let (i, res) = try await web.info(b)
+      page = res
+      let r = try await web.full(i, preloaded: res)
+      if !r.1.isEmpty { return r }
+    } catch is CancellationError { throw CancellationError() } catch { failure = error }
+    // 書源給的連結不是書頁（搜尋頁常把分類、封面連結放前面）：換同一筆裡的其他連結
+    for u in BookLinks.others(b, page: page, home: s.url) {
+      try Task.checkCancellation()
+      var c = b
+      c.bookUrl = u
+      c.tocUrl = ""
+      guard let (i, res) = try? await web.info(c), let r = try? await web.full(i, preloaded: res), !r.1.isEmpty else { continue }
+      Log.add("《\(b.name)》改用 \(u)，原本的 \(b.bookUrl.prefix(160)) 沒有目錄")
+      return r
+    }
+    if let failure { throw failure }
+    let t = (page?.body.groups("<title[^>]*>([^<]*)", .caseInsensitive)?[1] ?? "").trimmed.prefix(30)
+    throw AppError("目錄是空的（\((page?.url ?? b.bookUrl).prefix(90))\(t.isEmpty ? "" : "「\(t)」")，\(page?.body.count ?? 0) 字）")
   }
 }

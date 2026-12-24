@@ -182,6 +182,8 @@ struct DetailView: View {
       var k = n
       k.totalChapters = c.count
       k.lastChapter = c.last?.title ?? ""
+      // 原本的連結不是書頁，換成找到的那個
+      if k.id != b.id, app.books.contains(where: { $0.id == b.id }) { app.replaceBook(b, k) }
       book = k
       chapters = ChapterPatches.toc(k, c)
       if let chapters { app.alignWebBook(k, chapters: chapters) }

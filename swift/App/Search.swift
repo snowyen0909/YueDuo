@@ -55,6 +55,7 @@ struct SearchView: View {
         ScrollView(.horizontal, showsIndicators: false) {
           HStack(spacing: 8) {
             Chip(icon: "tune", text: picked.isEmpty ? "指定書源" : "已選 \(picked.count) 個", on: !picked.isEmpty) { pickSources() }
+            Chip(icon: "close", text: skip.isEmpty ? "排除書源" : "已排除 \(skip.count) 個", on: !skip.isEmpty) { pickSources(exclude: true) }
             Chip(text: batch == 0 ? "一次搜全部" : "一次搜 \(batch) 個", on: batch > 0) { pickBatch() }
             ForEach([""] + app.groups + (app.aidoku.isEmpty ? [] : ["Aidoku"]), id: \.self) { g in
               Chip(text: g.isEmpty ? "全部書源" : g, on: picked.isEmpty && group == g) {
@@ -87,6 +88,8 @@ struct SearchView: View {
     .onDisappear { if !Overlay.covered { m.stop() } }
   }
 
+  /// 一直不想搜的書源
+  private var skip: Set<String> { Set(Prefs.shared.strings("searchExclude")) }
   private var batch: Int { Int(Prefs.shared.num("searchBatch")) }
 
   /// 進度與篩選
@@ -223,13 +226,14 @@ struct SearchView: View {
     if k.isEmpty { return }
     focus = false
     Prefs.shared.set("searchHistory", Array(([k] + history.filter { $0 != k }).prefix(30)))
+    let out = skip
     let src = app.sources.filter { s in
       if let only { return s.url == only }
       if !picked.isEmpty { return picked.contains(s.url) }
-      return s.enabled && !s.searchUrl.isEmpty && (group.isEmpty || s.group.contains(group)) && Self.matches(s, kind)
+      return s.enabled && !out.contains(s.url) && !s.searchUrl.isEmpty && (group.isEmpty || s.group.contains(group)) && Self.matches(s, kind)
     }
     let aid = only != nil ? [] : !picked.isEmpty ? app.aidoku.filter { picked.contains($0.origin) }
-      : (group.isEmpty || group == "Aidoku") ? app.aidoku.filter { $0.enabled && (kind == "all" || kind == ($0.novel ? "text" : "comic")) } : []
+      : (group.isEmpty || group == "Aidoku") ? app.aidoku.filter { $0.enabled && !out.contains($0.origin) && (kind == "all" || kind == ($0.novel ? "text" : "comic")) } : []
     // 一次搜很多書源時，不要一直跳驗證網頁
     let quiet = src.count + aid.count > 1, kd = k.matches("^[a-z][:：]") ? "all" : kind
     let jobs = src.enumerated().map { i, s in
@@ -244,17 +248,21 @@ struct SearchView: View {
       m.reset()
       return app.show("沒有可用的書源，先到「書源」匯入")
     }
-    m.start(k, jobs, batch: only == nil && picked.isEmpty ? batch : 0)
+    m.start(k, jobs, batch: only == nil && picked.isEmpty ? batch : 0, chosen: only.map { [$0] } ?? picked)
   }
 
-  private func pickSources() {
+  private func pickSources(exclude: Bool = false) {
     let l = app.sources.filter { !$0.searchUrl.isEmpty && !app.hiddenSources.contains($0.url) }.map { ($0.url, $0.name, [$0.enabled ? "" : "已停用", $0.group].filter { !$0.isEmpty }.joined(separator: " · "), Self.matches($0, kind)) }
     let all = l.filter(\.3) + l.filter { !$0.3 } + app.aidoku.map { ($0.origin, $0.name, "Aidoku" + ($0.enabled ? "" : " · 已停用"), true) }
-    let p = picked
-    Sheet.show(0.75) { PickSources(all: all.map { ($0.0, $0.1, $0.2) }, picked: p) { picked = $0 } }
+    let p = exclude ? skip : picked
+    Sheet.show(0.75) { PickSources(title: exclude ? "不搜這些書源" : "只搜這些書源", none: exclude ? "不排除" : "全部", all: all.map { ($0.0, $0.1, $0.2) }, picked: p) { x in
+      if exclude { Prefs.shared.set("searchExclude", x.sorted()) } else { picked = x }
+      m.refresh(force: true)
+    } }
   }
   private struct PickSources: View {
     @Environment(\.cs) private var cs
+    let title: String, none: String
     let all: [(String, String, String)]
     @State var picked: Set<String>
     let done: (Set<String>) -> Void
@@ -262,10 +270,10 @@ struct SearchView: View {
     var body: some View {
       VStack(spacing: 8) {
         HStack {
-          Text(tr("只搜這些書源")).fs(16, .bold)
+          Text(tr(title)).fs(16, .bold)
           Spacer()
           Button(tr("清除")) { picked = [] }.buttonStyle(FilledStyle(kind: .text, height: 38))
-          Button(tr(picked.isEmpty ? "全部" : "確定 (\(picked.count))")) { Nav.close { done(picked) } }.buttonStyle(FilledStyle(height: 38))
+          Button(tr(picked.isEmpty ? none : "確定 (\(picked.count))")) { Nav.close { done(picked) } }.buttonStyle(FilledStyle(height: 38))
         }.padding(.leading, 20).padding(.trailing, 12)
         InputBox(icon: "search") { TextField(tr("搜尋書源名稱"), text: $q).autocorrectionDisabled() }.padding(.horizontal, 16)
         ScrollView {
@@ -323,6 +331,8 @@ final class SearchModel: ObservableObject {
   var away = false { didSet { if oldValue, !away { refresh(force: true) } } }
 
   private var jobs: [Job] = []
+  /// 使用者特別指定要搜的
+  private var chosen: Set<String> = []
   private var groups: [Group] = []
   private var byName: [String: [Int]] = [:]
   private var have: Set<String> = []
@@ -361,8 +371,9 @@ final class SearchModel: ObservableObject {
     away = false
     from = nil
   }
-  func start(_ k: String, _ l: [Job], batch: Int) {
+  func start(_ k: String, _ l: [Job], batch: Int, chosen c: Set<String>) {
     reset()
+    chosen = c
     key = k
     // 平常快的先搜，常失敗的排最後
     jobs = l.enumerated().map { ($0.offset, SearchHealth.cost($0.element.id), $0.element) }.sorted { ($0.1, $0.0) < ($1.1, $1.0) }.map(\.2)
@@ -513,12 +524,14 @@ final class SearchModel: ObservableObject {
     }
   }
   func refresh(force: Bool = false) {
+    // 剛排除的書源，已經搜到的也收起來；特別指定要搜的不受影響
+    let out = Set(Prefs.shared.strings("searchExclude")).subtracting(chosen)
     let l = groups.compactMap { g -> Group? in
       if title == .same, g.title != .same { return nil }
       if title == .contains, g.title == .none { return nil }
-      guard let from else { return g }
+      if from == nil, out.isEmpty { return g }
       var x = g
-      x.books = g.books.filter { $0.origin == from }
+      x.books = g.books.filter { (from == nil || $0.origin == from) && !out.contains($0.origin) }
       return x.books.isEmpty ? nil : x
     }
     let good = l.filter { $0.level < SearchRank.unrelated }
@@ -554,6 +567,12 @@ private struct SearchSources: View {
                 if !m.searching { Button(tr("重試")) { m.retry(r.id) }.buttonStyle(FilledStyle(kind: .neutral, height: 32)) }
               } else if r.count > 0 { Text(tr("\(r.count) 本")).fs(14, .semibold).fg(m.from == r.id ? cs.accent : cs.ink) }
             }, tap: r.count > 0 ? { Nav.close { m.from = m.from == r.id ? nil : r.id } } : nil)
+              .contextMenu {
+                Button(tr("以後不搜這個書源"), role: .destructive) {
+                  Prefs.shared.set("searchExclude", Set(Prefs.shared.strings("searchExclude") + [r.id]).sorted())
+                  m.refresh(force: true)
+                }
+              }
           }
         }
       }

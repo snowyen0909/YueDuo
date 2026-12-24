@@ -1204,4 +1204,34 @@ final class CoreTests: XCTestCase {
     do { _ = try await withLimit(0.2) { self.blockingSleep() } ; XCTFail("要逾時") } catch { XCTAssertLessThan(Date().timeIntervalSince(t), 1) }
   }
   private func blockingSleep() { Thread.sleep(forTimeInterval: 1.5) }
+
+  /// 搜尋結果第一個連結是分類、不是書頁時，要自己找到真正的書
+  func testSearchLinkFallback() async throws {
+    let h = "https://link.test", shelf = "<h1>同人小說</h1><a href='/tongren/9.html'>別本</a>"
+    Stub.handler = { r in
+      switch r.url!.path {
+      case "/s": return (200, [:], Data("<div class=bk><a href='/tongren/'>分類</a><h3><a href='/tongren/7.html'>崩坏指北(全本)</a></h3></div><div class=bk><a>沒連結</a><h3>乙<a href='/tongren/8.html'>乙</a></h3></div>".utf8))
+      case "/tongren": return (200, [:], Data(shelf.utf8))
+      case "/tongren/7.html", "/tongren/8.html": return (200, [:], Data("<h1>書</h1><div class=book_list><a href='/tongren/7/1.html'>第1节</a></div>".utf8))
+      case "/list": return (200, [:], Data("<title>搜尋</title><a href='/tongren/7.html'>崩坏指北</a>".utf8))
+      default: return (200, [:], Data("<title>空頁</title>".utf8))
+      }
+    }
+    let s = BookSource(["bookSourceUrl": h, "bookSourceName": "l", "searchUrl": "/s?k={{key}}", "ruleSearch": ["bookList": ".bk", "name": "h3@text", "bookUrl": "tag.a.0@href"], "ruleBookInfo": ["kind": "h2@text"],
+      "ruleToc": ["chapterList": ".book_list a", "chapterName": "text", "chapterUrl": "href"]])
+    let l = try await WebBook(s, on: w).search("崩坏")
+    XCTAssertEqual(l.first?.bookUrl, h + "/tongren/", "書源的規則先照用")
+    XCTAssertEqual(l.last?.bookUrl, h + "/tongren/8.html", "規則拿不到連結時用書名的")
+    let (b, c) = try await BookLoader.update(l[0], s, on: w)
+    XCTAssertEqual(b.bookUrl, h + "/tongren/7.html")
+    XCTAssertEqual(c.map(\.url), [h + "/tongren/7/1.html"])
+    // 重開 App 後不記得其他連結，也能從那一頁找；手機版網域換回書源的
+    let again = try await BookLoader.update(Book(["name": "崩坏指北", "bookUrl": h + "/list", "origin": h]), s, on: w)
+    XCTAssertEqual(again.0.bookUrl, h + "/tongren/7.html")
+    XCTAssertEqual(BookLinks.others(Book(["name": "x", "bookUrl": "http://m.link.test/tongren/7.html", "origin": h]), page: nil, home: h), [h + "/tongren/7.html"])
+    do {
+      _ = try await BookLoader.update(Book(["name": "丙", "bookUrl": h + "/none", "origin": h]), s, on: w)
+      XCTFail("應該說明目錄是空的")
+    } catch { XCTAssertTrue(error.localizedDescription.contains("空頁")) }
+  }
 }

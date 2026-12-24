@@ -68,7 +68,8 @@ struct WebBook: Sendable {
         if b.name.isEmpty { return nil }
         b.author = Self.author(g("author"))
         b.bookUrl = c.getString(r["bookUrl"] ?? "", isUrl: true)
-        if b.bookUrl.isEmpty { b.bookUrl = res.url }
+        let links = BookLinks.inside(e, name: b.name, base: res.url)
+        if b.bookUrl.isEmpty { b.bookUrl = links.first ?? res.url }
         b.coverUrl = c.getString(r["coverUrl"] ?? "", isUrl: true)
         b.intro = HTMLText.format(g("intro"))
         b.kind = g("kind").replacingOccurrences(of: "\n", with: ",")
@@ -78,6 +79,7 @@ struct WebBook: Sendable {
         b.type = s.type
         // 聚合書源：一個書源裡有小說、聽書、漫畫
         if s.type == 0 { b.type = ((e as? [String: Any]).flatMap { Book.kind(of: JSON.text($0["tab"])) } ?? b.guessed) ?? 0 }
+        BookLinks.remember(b, links)
         return b
       }
     }
