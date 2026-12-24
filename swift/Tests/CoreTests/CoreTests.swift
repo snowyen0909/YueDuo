@@ -1278,6 +1278,10 @@ final class CoreTests: XCTestCase {
 
     let gbk = String(data: Charset.encode("崩坏.txt", "gbk"), encoding: .isoLatin1)!
     XCTAssertEqual(LocalBook.fileName(gbk), "崩坏.txt")
+    // iOS 用 Windows-1252 解：下載測試.txt
+    XCTAssertEqual(LocalBook.fileName("\u{CF}\u{C2}\u{DD}d\u{153}y\u{D4}\u{2021}.txt"), "下載測試.txt")
+    XCTAssertEqual(LocalBook.fileName("I\u{308}A\u{302}\u{DD}d\u{153}yO\u{302}\u{2021}.txt"), "下載測試.txt")
+    XCTAssertEqual(LocalBook.fileName("café.txt"), "café.txt")
     XCTAssertEqual(LocalBook.fileName("%E6%9B%B8.txt"), "書.txt")
     XCTAssertEqual(LocalBook.fileName("a/b.txt"), "a_b.txt")
   }
