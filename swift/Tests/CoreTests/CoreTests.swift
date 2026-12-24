@@ -1262,4 +1262,23 @@ final class CoreTests: XCTestCase {
     XCTAssertEqual(SearchWords.all("測詞甲", []), [])
     XCTAssertTrue(SearchWords.all("崩壞", []).contains("星穹鐵道"), "不夠時用內建的")
   }
+
+  /// 書頁沒有章節、只有 TXT 下載時要講清楚；有章節連結就不是這種情況
+  func testNoChapters() async throws {
+    let nav = "<a href='/'>首页</a><a href='/tongren/'>同人小说</a><h1>書(1-1377)</h1><a href='/txt/2-7.html'>txt下载</a>"
+    XCTAssertEqual(NoChapters.find(StrResponse(url: "https://n.test/tongren/7.html", body: nav))?.txt, "https://n.test/txt/2-7.html")
+    XCTAssertNil(NoChapters.find(StrResponse(url: "https://n.test/tongren/7.html", body: nav + "<a href='/7/1.html'>第1节</a>")))
+    XCTAssertNil(NoChapters.find(StrResponse(url: "https://n.test/", body: "<a href='/'>首页</a>")))
+    Stub.handler = { _ in (200, [:], Data(nav.utf8)) }
+    let s = BookSource(["bookSourceUrl": "https://n.test", "bookSourceName": "n", "ruleToc": ["chapterList": ".book_list a", "chapterName": "text", "chapterUrl": "href"]])
+    do {
+      _ = try await BookLoader.update(Book(["name": "書", "bookUrl": "https://n.test/tongren/7.html", "origin": "https://n.test"]), s, on: w)
+      XCTFail("要說明沒有線上章節")
+    } catch { XCTAssertTrue(error is NoChapters, "\(error)") }
+
+    let gbk = String(data: Charset.encode("崩坏.txt", "gbk"), encoding: .isoLatin1)!
+    XCTAssertEqual(LocalBook.fileName(gbk), "崩坏.txt")
+    XCTAssertEqual(LocalBook.fileName("%E6%9B%B8.txt"), "書.txt")
+    XCTAssertEqual(LocalBook.fileName("a/b.txt"), "a_b.txt")
+  }
 }

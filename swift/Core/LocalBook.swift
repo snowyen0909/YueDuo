@@ -72,6 +72,16 @@ enum LocalBook {
     }
   }
 
+  /// 網站給的檔名：簡體站常直接放 GBK 位元組，會被當成西歐文字變亂碼
+  static func fileName(_ s: String) -> String {
+    var n = URLText.decode(s)
+    if !n.matches("[\\u4e00-\\u9fff]"), n.matches("[\\u0080-\\u00ff]{2}"), let d = n.data(using: .isoLatin1) {
+      if let t = String(data: d, encoding: .utf8) { n = t } else if let t = String(data: d, encoding: Charset.gb18030), t.matches("[\\u4e00-\\u9fff]") { n = t }
+    }
+    n = n.replacing("[/\\\\:\\u0000-\\u001f]") { _ in "_" }.trimmed
+    return n.isEmpty ? "下載" : String(n.suffix(120))
+  }
+
   static func `import`(_ d: Data, _ file: String) throws -> Book {
     let ext = (file as NSString).pathExtension.lowercased()
     var b = Book()

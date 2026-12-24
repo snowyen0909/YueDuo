@@ -51,3 +51,18 @@ enum BookLinks {
     return Array(l.filter { $0.hasPrefix("http") && !bad.contains($0) && have.insert($0).inserted }.prefix(4))
   }
 }
+
+/// 書頁打得開，但網站沒放線上章節
+struct NoChapters: LocalizedError {
+  let txt: String
+  var errorDescription: String? { "網站上這本書沒有線上章節，只提供 TXT 下載" }
+
+  /// 有 TXT 下載、又完全沒有「第幾章」的連結才算；不然多半是書源規則的問題
+  static func find(_ page: StrResponse) -> NoChapters? {
+    guard let d = try? HTMLText.parse(page.body), let l = try? d.select("a[href]").array() else { return nil }
+    let all = l.map { ((try? $0.text()) ?? "", (try? $0.attr("href")) ?? "") }
+    if all.contains(where: { $0.0.matches("第\\s*[\\d一二三四五六七八九十百千零〇两兩]+\\s*[章节節回话話卷]") }) { return nil }
+    guard let t = all.first(where: { $0.0.matches("txt\\s*(全集|全文)?\\s*下[载載]|下[载載]\\s*txt|全文下[载載]", .caseInsensitive) && !$0.1.isEmpty && !$0.1.hasPrefix("#") && !$0.1.lowercased().hasPrefix("javascript:") }) else { return nil }
+    return NoChapters(txt: URLText.absolute(page.url, t.1))
+  }
+}

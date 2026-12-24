@@ -191,7 +191,7 @@ func webAlert(_ m: String, cancel: Bool, _ f: @escaping (Bool) -> Void) {
 }
 
 @MainActor
-final class WebTab: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
+final class WebTab: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, WKDownloadDelegate {
   @Published private(set) var web: WKWebView
   @Published private(set) var url = ""
   @Published private(set) var title = ""
@@ -234,6 +234,8 @@ final class WebTab: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelega
     v.publisher(for: \.canGoBack).sink { [weak self] b in self?.back = b }.store(in: &watch)
     v.publisher(for: \.canGoForward).sink { [weak self] b in self?.forward = b }.store(in: &watch)
   }
+
+  private var files: [ObjectIdentifier: URL] = [:]
 
   func open(_ s: String) {
     let u = WebData.resolve(s)
@@ -301,8 +303,40 @@ final class WebTab: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelega
       d(.cancel, p)
       return DeepLink.open(u)
     }
+    if a.shouldPerformDownload { return d(.download, p) }
     d(["http", "https", "about", "blob", "data"].contains(a.request.url?.scheme?.lowercased() ?? "") ? .allow : .cancel, p)
   }
+
+  // MARK: 下載：書直接匯入書架，其他檔案讓使用者選地方存
+
+  func webView(_ w: WKWebView, decidePolicyFor r: WKNavigationResponse, decisionHandler d: @escaping (WKNavigationResponsePolicy) -> Void) {
+    let file = (r.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition")?.lowercased().contains("attachment") == true
+    d(r.isForMainFrame && (file || !r.canShowMIMEType) ? .download : .allow)
+  }
+  func webView(_ w: WKWebView, navigationAction a: WKNavigationAction, didBecome x: WKDownload) { x.delegate = self }
+  func webView(_ w: WKWebView, navigationResponse r: WKNavigationResponse, didBecome x: WKDownload) { x.delegate = self }
+  func download(_ x: WKDownload, decideDestinationUsing r: URLResponse, suggestedFilename n: String, completionHandler c: @escaping (URL?) -> Void) {
+    let d = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+    let u = d.appendingPathComponent(LocalBook.fileName(n))
+    files[ObjectIdentifier(x)] = u
+    AppState.shared.show("開始下載「\(u.lastPathComponent)」")
+    c(u)
+  }
+  func downloadDidFinish(_ x: WKDownload) {
+    guard let u = files.removeValue(forKey: ObjectIdentifier(x)) else { return }
+    if ["txt", "epub", "pdf"].contains(u.pathExtension.lowercased()) {
+      Task {
+        await AppState.shared.importBooks([u])
+        try? FileManager.default.removeItem(at: u.deletingLastPathComponent())
+      }
+    } else { Files.save(file: u) }
+  }
+  func download(_ x: WKDownload, didFailWithError e: Error, resumeData: Data?) {
+    files[ObjectIdentifier(x)] = nil
+    AppState.shared.show("下載失敗：\(e.localizedDescription)")
+  }
+
   func webView(_ w: WKWebView, createWebViewWith c: WKWebViewConfiguration, for a: WKNavigationAction, windowFeatures f: WKWindowFeatures) -> WKWebView? {
     if a.targetFrame == nil { w.load(a.request) }
     return nil

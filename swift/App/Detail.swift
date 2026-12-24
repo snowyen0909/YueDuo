@@ -8,6 +8,8 @@ struct DetailView: View {
   @State private var chapters: [BookChapter]?
   @State private var cached: Set<String> = []
   @State private var error: String?
+  /// 網站只給 TXT 時的下載頁
+  @State private var txt: String?
   @State private var intro = false
   @State private var reversed = false
 
@@ -42,7 +44,9 @@ struct DetailView: View {
             HStack(spacing: 10) {
               Icon("error_outline").fg(cs.accent)
               Text(error).fs(13).fg(cs.onTint).frame(maxWidth: .infinity, alignment: .leading)
-              Button(tr("重試")) { Task { await load(cache: false) } }.buttonStyle(FilledStyle(kind: .text, height: 36))
+              if let txt { Button(tr("下載頁")) { Nav.push { WebBrowserView(url: txt) } }.buttonStyle(FilledStyle(kind: .text, height: 36)) } else {
+                Button(tr("重試")) { Task { await load(cache: false) } }.buttonStyle(FilledStyle(kind: .text, height: 36))
+              }
               Button(tr("換源")) { change() }.buttonStyle(FilledStyle(kind: .text, height: 36))
             }.padding(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 8)).background(cs.tint.color, in: RoundedRectangle(cornerRadius: 20)).padding(EdgeInsets(top: 12, leading: 16, bottom: 0, trailing: 16))
           }
@@ -164,6 +168,7 @@ struct DetailView: View {
   /// 先上網更新，失敗才用存下來的目錄
   private func load(cache: Bool) async {
     error = nil
+    txt = nil
     let b = current, s = app.source(b.origin)
     if cache, chapters == nil, inShelf || b.isLocal { chapters = await Task.detached { ChapterStore.loadToc(b) }.value }
     if let chapters { app.alignWebBook(b, chapters: chapters) }
@@ -200,6 +205,7 @@ struct DetailView: View {
     } catch is CancellationError {} catch {
       if chapters == nil { chapters = await Task.detached { ChapterStore.loadToc(b) }.value }
       self.error = error.localizedDescription
+      txt = (error as? NoChapters)?.txt
     }
   }
 

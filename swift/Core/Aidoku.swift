@@ -581,6 +581,7 @@ enum BookLoader {
       return r
     }
     if let failure { throw failure }
+    if let page, let e = NoChapters.find(page) { throw e }
     let t = (page?.body.groups("<title[^>]*>([^<]*)", .caseInsensitive)?[1] ?? "").trimmed.prefix(30)
     throw AppError("目錄是空的（\((page?.url ?? b.bookUrl).prefix(90))\(t.isEmpty ? "" : "「\(t)」")，\(page?.body.count ?? 0) 字）")
   }
