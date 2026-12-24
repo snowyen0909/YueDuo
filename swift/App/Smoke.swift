@@ -290,8 +290,8 @@
             }
             await sleep(1)
             Smoke.note("TRANS")
+            await sleep(5)
           }
-          await sleep(5)
           Smoke.report()
           return Smoke.note("DONE \(mode)")
         }

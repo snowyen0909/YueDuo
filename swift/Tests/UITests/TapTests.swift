@@ -126,7 +126,7 @@ final class TapTests: XCTestCase {
       usleep(1_600_000)
     }
     XCUIDevice.shared.orientation = .portrait
-    sleep(3)
+    sleep(5)
     snap("9")
   }
 }
