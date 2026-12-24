@@ -349,21 +349,12 @@ private struct SpacingSheet: View {
     let p = Prefs.shared, cur = p.string("readerFont"), fonts = CustomFonts.all
     Panel(title: "字體與間距") {
       Wrap {
-        Chip(text: "系統字體", on: !fonts.contains { $0.family == cur }) { p.set("readerFont", "") }
+        Chip(text: "系統字體", on: CustomFonts.usable(cur) == nil) { p.set("readerFont", "") }
         ForEach(fonts) { f in
-          Chip(text: f.name, on: f.family == cur) { p.set("readerFont", f.family) }
+          Chip(text: FontFiles.has(f.family) ? f.name : f.name + tr("（缺檔）"), on: f.family == cur && FontFiles.has(f.family)) { CustomFonts.pick(f, "readerFont") }
             .contextMenu { Button(tr("刪除"), role: .destructive) { CustomFonts.remove(f) } }
         }
-        Chip(icon: "add", text: "匯入字體") {
-          Files.pick([.font]) { l in
-            guard let u = l.first else { return }
-            do {
-              let f = try CustomFonts.add(u)
-              p.set("readerFont", f.family)
-              app.show("已匯入字體「\(f.name)」")
-            } catch { app.show("匯入失敗：不是可用的字體檔") }
-          }
-        }
+        Chip(icon: "add", text: "匯入字體") { CustomFonts.choose("readerFont") }
       }
       if !fonts.isEmpty { Text(tr("長按字體可刪除")).fs(12).fg(cs.soft) }
       NumRow("字級", "fontSize", 12...36, 1) { "\(Int($0))" }

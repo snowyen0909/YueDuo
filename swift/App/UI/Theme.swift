@@ -110,7 +110,7 @@ struct CS: Equatable {
   var dark = false
   var bg, card, deep, highest, ink, soft, accent, line: RGB
   var navBg, navFg, heroBg, heroFg, error: RGB
-  /// 使用者選的介面字體（PostScript 名稱）
+  /// 使用者選的介面字體代號
   var font: String?
 
   init(_ p: Palette, dark d: Bool, font f: String? = nil) {
@@ -152,7 +152,7 @@ struct Themed<V: View>: View {
   @Environment(\.colorScheme) private var scheme
   @ViewBuilder var content: () -> V
   var body: some View {
-    let cs = CS(.current, dark: scheme == .dark, font: CustomFonts.psName(Prefs.shared.string("appFont")))
+    let cs = CS(.current, dark: scheme == .dark, font: CustomFonts.usable(Prefs.shared.string("appFont")))
     content()
       .environment(\.cs, cs).environmentObject(app)
       .modifier(FS(size: 14, weight: .regular)).foregroundStyle(cs.ink.color).tint(cs.accent.color)
@@ -162,14 +162,14 @@ struct Themed<V: View>: View {
 struct FS: ViewModifier {
   @Environment(\.cs) private var cs
   let size: CGFloat, weight: Font.Weight
-  func body(content: Content) -> some View { content.font(cs.font.map { Font.custom($0, fixedSize: size).weight(weight) } ?? .system(size: size, weight: weight)) }
+  func body(content: Content) -> some View { content.font(cs.font.flatMap { CustomFonts.font($0, size) }.map { $0.weight(weight) } ?? .system(size: size, weight: weight)) }
 }
 /// 標題、書名用的明體
 struct Serif: ViewModifier {
   @Environment(\.cs) private var cs
   let size: CGFloat
   static let has = UIFont(name: "STSongti-TC-Bold", size: 12) != nil
-  func body(content: Content) -> some View { content.font(cs.font.map { Font.custom($0, fixedSize: size).bold() } ?? (Self.has ? .custom("STSongti-TC-Bold", fixedSize: size) : .system(size: size, weight: .bold))) }
+  func body(content: Content) -> some View { content.font(cs.font.flatMap { CustomFonts.font($0, size) }.map { $0.bold() } ?? (Self.has ? .custom("STSongti-TC-Bold", fixedSize: size) : .system(size: size, weight: .bold))) }
 }
 extension View {
   func fs(_ s: CGFloat, _ w: Font.Weight = .regular) -> some View { modifier(FS(size: s, weight: w)) }
@@ -186,28 +186,40 @@ struct CustomFont: Identifiable, Hashable {
 
 /// 從「檔案」匯入的 TTF／OTF；清單存在設定 customFonts
 enum CustomFonts {
-  private static var ps: [String: String] = [:]
   static var all: [CustomFont] {
     (Prefs.shared.list("customFonts") ?? []).compactMap { $0 as? [String: Any] }.map { CustomFont(family: JSON.text($0["family"]), name: JSON.text($0["name"]), file: JSON.text($0["file"])) }
   }
-  static func psName(_ family: String) -> String? { ps[family] }
-  static func font(_ family: String, _ size: CGFloat) -> UIFont? { ps[family].flatMap { UIFont(name: $0, size: size) } }
+  /// 檔案還在、能用才回傳
+  static func usable(_ id: String) -> String? { FontFiles.has(id) ? id : nil }
+  static func font(_ id: String, _ size: CGFloat) -> Font? { FontFiles.font(id, size).map { Font($0) } }
 
-  static func loadAll() { for f in all where ps[f.family] == nil { register(f.family, Paths.dir("fonts").appendingPathComponent(f.file)) } }
-  @discardableResult
-  private static func register(_ family: String, _ u: URL) -> Bool {
-    guard let d = CTFontManagerCreateFontDescriptorsFromURL(u as CFURL) as? [CTFontDescriptor], let f = d.first, let n = CTFontDescriptorCopyAttribute(f, kCTFontNameAttribute) as? String else { return false }
-    CTFontManagerRegisterFontsForURL(u as CFURL, .process, nil)
-    guard UIFont(name: n, size: 12) != nil else { return false }
-    ps[family] = n
-    return true
+  static func loadAll() { for f in all where !FontFiles.has(f.family) { _ = FontFiles.add(f.family, Paths.dir("fonts").appendingPathComponent(f.file)) } }
+
+  /// 選字體。從備份還原的只有名稱沒有檔案，請使用者重新選一次檔
+  static func pick(_ f: CustomFont, _ key: String) {
+    if FontFiles.has(f.family) { return Prefs.shared.set(key, f.family) }
+    Dialog.confirm("要重新匯入「\(f.name)」", "備份只記得字體名稱，這支手機上沒有字體檔。", ok: "選擇檔案") { choose(key, replacing: f) }
+  }
+  static func choose(_ key: String, replacing old: CustomFont? = nil) {
+    Files.pick([.font]) { l in
+      guard let u = l.first else { return }
+      do {
+        let f = try add(u)
+        Prefs.shared.set(key, f.family)
+        if let old {
+          for k in ["readerFont", "appFont"] where Prefs.shared.string(k) == old.family { Prefs.shared.set(k, f.family) }
+          remove(old)
+        }
+        AppState.shared.show("已匯入字體「\(f.name)」")
+      } catch { AppState.shared.show("匯入失敗：\(error.localizedDescription)") }
+    }
   }
   static func add(_ u: URL) throws -> CustomFont {
     let id = Int(Date().timeIntervalSince1970 * 1000), ext = u.pathExtension.isEmpty ? "ttf" : u.pathExtension
     let f = CustomFont(family: "userfont_\(id)", name: u.deletingPathExtension().lastPathComponent, file: "\(id).\(ext)")
     let dst = Paths.dir("fonts").appendingPathComponent(f.file)
     try FileManager.default.copyItem(at: u, to: dst)
-    guard register(f.family, dst) else {
+    guard FontFiles.add(f.family, dst) else {
       try? FileManager.default.removeItem(at: dst)
       throw AppError("不是可用的字體檔")
     }
@@ -215,6 +227,7 @@ enum CustomFonts {
     return f
   }
   static func remove(_ f: CustomFont) {
+    FontFiles.remove(f.family)
     try? FileManager.default.removeItem(at: Paths.dir("fonts").appendingPathComponent(f.file))
     for k in ["readerFont", "appFont"] where Prefs.shared.string(k) == f.family { Prefs.shared.set(k, "") }
     save(all.filter { $0 != f })

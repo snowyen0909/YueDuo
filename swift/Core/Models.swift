@@ -181,6 +181,12 @@ extension Book {
     else { return nil }
     return Book.kind(of: JSON.text(j["tab"]))
   }
+  /// 該用哪種閱讀器開：使用者指定 > 已經知道 > 聚合書源的分類 > 書源本身的類型
+  func kind(in s: BookSource?) -> Int {
+    if type != 0 || customFields.contains("type") || isLocal { return type }
+    if let g = guessed { return g }
+    return [1, 2, 4].contains(s?.type ?? 0) ? s!.type : 0
+  }
   /// 腳本寫進 book.type 的值：舊版 0 文字 1 有聲 2 圖片 3／4 影片；新版位元旗標 8 文字 32 有聲 64 圖片
   static func kind(script t: Int) -> Int {
     if t & 32 != 0 { return 1 }

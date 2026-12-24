@@ -250,7 +250,8 @@ func openBook(_ b: Book) {
 func read(_ t: ReaderTarget) {
   var t = t
   // 聚合書源的聽書、漫畫、短劇，以前可能被存成小說
-  if t.book.type == 0, !t.book.customFields.contains("type"), let k = t.book.guessed, k != 0 {
+  let k = t.book.kind(in: AppState.shared.source(t.book.origin))
+  if k != t.book.type {
     t.book.type = k
     AppState.shared.updateType(t.book)
   }

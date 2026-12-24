@@ -443,6 +443,30 @@
           Smoke.report()
           return Smoke.note("DONE \(mode)")
         }
+        if mode == "font" {
+          Prefs.shared.set("customFonts", [["family": "userfont_1", "name": "備份來的字體", "file": "1.ttf"]])
+          // 模擬器讀得到電腦上的檔案；這個字體 iOS 沒有
+          let f = try CustomFonts.add(URL(fileURLWithPath: "/System/Library/Fonts/Supplemental/Arial Unicode.ttf"))
+          Prefs.shared.set("readerFont", f.family)
+          await sleep(2)
+          if CustomFonts.usable("userfont_1") != nil || CustomFonts.usable(f.family) == nil { Smoke.note("FAIL 字體狀態不對") }
+          await sleep(3)
+          Prefs.shared.set("appFont", f.family)
+          Nav.push { FontView() }
+          await sleep(4)
+          let s = BookSource(["bookSourceUrl": "http://a.test", "bookSourceName": "聽", "bookSourceType": 1])
+          app.sources.append(s)
+          let now = Int(Date().timeIntervalSince1970 * 1000)
+          ReadingStats.shared.merge(["names": ["http://a.test/1": ["舊紀錄的聽書", "某人", "", "http://a.test"], "http://a.test/2": ["新紀錄的漫畫", "某人", "", "http://b.test", "2"]], "last": ["http://a.test/1": now, "http://a.test/2": now]])
+          Nav.push { HistoryView() }
+          let to = FileManager.default.temporaryDirectory.appendingPathComponent("v4.mp3")
+          let c = try await IPv4.download("http://127.0.0.1:8765/a.mp3", [:], to: to), n = (try? Data(contentsOf: to).count) ?? 0
+          Smoke.note("IPV4 \(c) \(n)")
+          if c != 200 || n < 1000 { Smoke.note("FAIL IPv4 下載") }
+          await sleep(5)
+          Prefs.shared.merge(["appFont": "", "readerFont": ""])
+          return Smoke.note("DONE font")
+        }
         if mode == "curltap" { return Prefs.shared.merge(["pageMode": "curl"]) }
         if mode == "curlback" {
           Prefs.shared.merge(["pageMode": "curl", "readerFollowApp": false, "readerNightMode": true])

@@ -158,10 +158,18 @@ final class MediaModel: ObservableObject {
   }
 
   /// 依序換標頭試；有聲書都不行就整個下載再播。回傳是不是播本機檔
-  private func open(_ u: String, _ h: [String: String], _ me: Int) async throws -> Bool {
+  private func open(_ link: String, _ head: [String: String], _ me: Int) async throws -> Bool {
+    var (u, h, kind) = (link, head, "")
+    if !video {
+      let p = try await probe(u, h, me)
+      if let f = p.file {
+        temp = f
+        try await ready(AVURLAsset(url: f), 25)
+        return true
+      }
+      (u, h, kind) = (p.url, p.headers, p.kind)
+    }
     guard let url = URL(string: u) else { throw AppError("播放網址不對") }
-    var kind = ""
-    if !video { kind = try await probe(u, h, me) }
     var full = h.filter { !["accept", "accept-encoding", "host"].contains($0.key.lowercased()) }
     if !full.keys.contains(where: { $0.lowercased() == "user-agent" }) { full["User-Agent"] = HTTP.userAgent }
     let plain = full.filter { !["referer", "origin"].contains($0.key.lowercased()) }
@@ -190,28 +198,66 @@ final class MediaModel: ObservableObject {
   }
   private static let mime = ["mp3": "audio/mpeg", "aac": "audio/aac", "wav": "audio/wav", "flac": "audio/flac", "m4a": "audio/mp4"]
 
-  /// 先抓開頭一小段：認格式；剛產生的音檔伺服器會先回 404／5xx，等一下再試
-  private func probe(_ u: String, _ h: [String: String], _ me: Int) async throws -> String {
-    var last = ""
-    for n in 0...10 {
+  private struct Probe {
+    var url: String, headers: [String: String], kind = ""
+    /// 只有 IPv4 拿得到，已經下載好的檔案
+    var file: URL?
+  }
+  /// 先用普通的 GET 看開頭一小段：認格式，也找出伺服器肯給的連線方式。
+  /// 剛產生的音檔會先回 404／5xx，等一下再試；中途重新向書源要一次網址
+  private func probe(_ link: String, _ head: [String: String], _ me: Int) async throws -> Probe {
+    var (u, h, last) = (link, head, "")
+    for n in 0...6 {
       guard me == work else { throw CancellationError() }
       if n > 0 {
-        log("音訊還沒準備好（\(last)），重試 \(n)/10")
-        try await Task.sleep(nanoseconds: n < 4 ? 2_000_000_000 : 3_000_000_000)
+        log("音訊還沒準備好（\(last)），重試 \(n)/6")
+        try await Task.sleep(nanoseconds: 3_000_000_000)
         guard me == work else { throw CancellationError() }
       }
-      do {
-        let (d, c) = try await Self.head(u, h)
-        if c < 400 { return AudioKind.ext(d) }
-        last = "HTTP \(c)"
-        if c == 403 { break }
-        if c != 404, c < 500 { return "" }
-      } catch {
-        log("試探連線失敗：\(error.localizedDescription)")
-        return ""
+      if n == 2 || n == 4, let x = try? await MediaURL.load(book, source, chapters, index, { _ in }) {
+        guard me == work else { throw CancellationError() }
+        log(x.url == u ? "重新要網址：一樣" : "重新要網址：\(x.url)")
+        (u, h) = (x.url, x.headers)
+      }
+      for (name, x) in [("書源標頭", h), ("不帶標頭", [:])] where name == "書源標頭" || n < 2 {
+        do {
+          let r = try await Self.head(u, x, bare: name != "書源標頭")
+          if r.code < 400 { return Probe(url: u, headers: x, kind: AudioKind.ext(r.data)) }
+          last = "HTTP \(r.code)"
+          if n < 2 { log("\(name)：\(last)　\(r.note)") }
+        } catch {
+          last = error.localizedDescription
+          log("\(name)：\(last)")
+        }
+        guard me == work else { throw CancellationError() }
+      }
+      if n == 0 || n == 2 || n == 6 {
+        let f = FileManager.default.temporaryDirectory.appendingPathComponent("audio-\(UUID().uuidString)")
+        var ua = h
+        if !ua.keys.contains(where: { $0.lowercased() == "user-agent" }) { ua["User-Agent"] = HTTP.userAgent }
+        do {
+          let c = try await IPv4.download(u, ua, to: f) { p in Task { @MainActor [weak self] in if self?.work == me { self?.download = p } } }
+          log("IPv4：HTTP \(c)")
+          if c < 300 {
+            let b = (try? FileHandle(forReadingFrom: f)).flatMap { try? $0.read(upToCount: 16) } ?? Data(), e = AudioKind.ext(b)
+            let to = f.appendingPathExtension(e.isEmpty ? "mp3" : e)
+            try FileManager.default.moveItem(at: f, to: to)
+            guard me == work else {
+              try? FileManager.default.removeItem(at: to)
+              throw CancellationError()
+            }
+            return Probe(url: u, headers: h, file: to)
+          }
+          last = "HTTP \(c)"
+        } catch {
+          if me != work { throw CancellationError() }
+          log("IPv4：\(error.localizedDescription)")
+        }
+        try? FileManager.default.removeItem(at: f)
+        download = nil
       }
     }
-    throw AppError("音訊伺服器拒絕了這支手機的連線（\(last)）。多半是伺服器依地區或網路擋下，可以試試切換 Wi-Fi／行動網路。")
+    throw AppError("音訊伺服器不給這支手機檔案（\(last)），換過標頭、IPv4 和新網址都一樣。可以切換 Wi-Fi／行動網路，或在書源裡換一個音色或來源。")
   }
   nonisolated private static func request(_ u: String, _ h: [String: String]) throws -> URLRequest {
     guard let x = URL(string: u) else { throw AppError("播放網址不對") }
@@ -220,17 +266,27 @@ final class MediaModel: ObservableObject {
     for (k, v) in h { r.setValue(v, forHTTPHeaderField: k) }
     return r
   }
-  nonisolated private static func head(_ u: String, _ h: [String: String]) async throws -> (Data, Int) {
+  private final class Peer: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    let ip = Locked("")
+    func urlSession(_ s: URLSession, task: URLSessionTask, didFinishCollecting m: URLSessionTaskMetrics) { ip.with { $0 = m.transactionMetrics.last?.remoteAddress ?? "" } }
+  }
+  /// 不帶 Range 的普通 GET，讀到開頭就停；失敗時留下能看出原因的資訊
+  nonisolated private static func head(_ u: String, _ h: [String: String], bare: Bool) async throws -> (data: Data, code: Int, note: String) {
     var r = try request(u, h)
-    r.setValue("bytes=0-4095", forHTTPHeaderField: "Range")
-    let (s, resp) = try await URLSession.shared.bytes(for: r)
+    if bare { r.setValue(nil, forHTTPHeaderField: "User-Agent") }
+    let peer = Peer()
+    let (s, resp) = try await URLSession.shared.bytes(for: r, delegate: peer)
+    let x = resp as? HTTPURLResponse, code = x?.statusCode ?? 200
     var d = Data()
     for try await b in s {
       d.append(b)
-      if d.count >= 64 { break }
+      if d.count >= (code < 400 ? 64 : 300) { break }
     }
     s.task.cancel()
-    return (d, (resp as? HTTPURLResponse)?.statusCode ?? 200)
+    if code < 400 { return (d, code, "") }
+    try? await Task.sleep(nanoseconds: 100_000_000)
+    let hs = ["Server", "Via", "X-Cache", "x-tt-logid"].compactMap { k in x?.value(forHTTPHeaderField: k).map { "\(k)=\($0.prefix(60))" } }
+    return (d, code, ([peer.ip.with { $0 }] + hs + [String(decoding: d, as: UTF8.self).replacingOccurrences(of: "\n", with: " ")]).filter { !$0.isEmpty }.joined(separator: " "))
   }
 
   private final class Fetch: NSObject, URLSessionDownloadDelegate {

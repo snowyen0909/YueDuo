@@ -342,29 +342,20 @@ struct FontView: View {
           .background(cs.card.color, in: RoundedRectangle(cornerRadius: 20)).padding(.horizontal, 16)
         SectionTitle("閱讀字體")
         GroupCard {
-          RadioRow(title: "系統字體", on: !fonts.contains { $0.family == r }) { Prefs.shared.set("readerFont", "") }
+          RadioRow(title: "系統字體", on: CustomFonts.usable(r) == nil) { Prefs.shared.set("readerFont", "") }
           ForEach(fonts) { f in
             HStack(spacing: 0) {
-              pick(f, r == f.family) { Prefs.shared.set("readerFont", f.family) }
+              pick(f, r == f.family) { CustomFonts.pick(f, "readerFont") }
               IconButton("delete_outline", "刪除", size: 20) { Dialog.confirm("刪除字體「\(f.name)」？", ok: "刪除") { CustomFonts.remove(f) } }.padding(.trailing, 8)
             }
           }
-          ListRow(icon: "add_circle_outline", iconColor: cs.accent, title: "匯入自訂字體", titleColor: cs.accent, subtitle: "支援 TTF／OTF／TTC 字體檔") {
-            Files.pick([.font]) { l in
-              guard let u = l.first else { return }
-              do {
-                let f = try CustomFonts.add(u)
-                Prefs.shared.set("readerFont", f.family)
-                app.show("已匯入字體「\(f.name)」")
-              } catch { app.show("匯入失敗：\(error.localizedDescription)") }
-            }
-          }
+          ListRow(icon: "add_circle_outline", iconColor: cs.accent, title: "匯入自訂字體", titleColor: cs.accent, subtitle: "支援 TTF／OTF／TTC 字體檔") { CustomFonts.choose("readerFont") }
         }
         if !fonts.isEmpty {
           SectionTitle("介面字體")
           GroupCard {
-            RadioRow(title: "系統預設", on: !fonts.contains { $0.family == a }) { Prefs.shared.set("appFont", "") }
-            ForEach(fonts) { f in pick(f, a == f.family) { Prefs.shared.set("appFont", f.family) } }
+            RadioRow(title: "系統預設", on: CustomFonts.usable(a) == nil) { Prefs.shared.set("appFont", "") }
+            ForEach(fonts) { f in pick(f, a == f.family) { CustomFonts.pick(f, "appFont") } }
           }
         }
         SectionTitle("預設閱讀排版")
@@ -375,12 +366,14 @@ struct FontView: View {
       }
     }
   }
-  private func font(_ f: String, _ s: CGFloat) -> Font { CustomFonts.psName(f).map { .custom($0, fixedSize: s) } ?? .system(size: s) }
+  private func font(_ f: String, _ s: CGFloat) -> Font { CustomFonts.font(f, s) ?? .system(size: s) }
   private func pick(_ f: CustomFont, _ on: Bool, _ tap: @escaping () -> Void) -> some View {
-    Button(action: tap) {
+    let ok = FontFiles.has(f.family)
+    return Button(action: tap) {
       HStack(spacing: 16) {
-        Icon(on ? "radio_button_checked" : "radio_button_unchecked").fg(on ? cs.accent : cs.soft)
+        Icon(on && ok ? "radio_button_checked" : "radio_button_unchecked").fg(on && ok ? cs.accent : cs.soft)
         Text(f.name).font(font(f.family, 16)).lineLimit(1)
+        if !ok { Text(tr("缺檔，點一下重新匯入")).fs(12).fg(cs.soft) }
         Spacer()
       }.padding(.horizontal, 18).frame(minHeight: 56).contentShape(Rectangle())
     }.buttonStyle(Press())

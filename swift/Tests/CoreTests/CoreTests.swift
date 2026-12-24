@@ -823,4 +823,69 @@ final class CoreTests: XCTestCase {
     let t: String = try await ScriptWorker.reader.run { w in JSON.text(w.context(s).eval("java.t2s('體驗')+java.toNumChapter('第一百二十三章 x')+java.toNumChapter('第十章')")) }
     XCTAssertEqual(t, "体验第123章 x第10章")
   }
+
+  func testHTTPReply() throws {
+    let plain = Data("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello多餘".utf8)
+    let chunk = Data("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n6;x=1\r\n world\r\n0\r\n\r\n".utf8)
+    for (d, want) in [(plain, "hello"), (chunk, "hello world")] {
+      for step in [1, 7, 500] {
+        var r = HTTPReply(), out = Data(), i = 0
+        while i < d.count, !r.done {
+          out += try r.feed(d.subdata(in: i..<min(i + step, d.count)))
+          i += step
+        }
+        XCTAssertEqual(String(decoding: out, as: UTF8.self), want)
+        XCTAssertTrue(r.done)
+        XCTAssertEqual(r.code, 200)
+      }
+    }
+  }
+
+  func testKindAndFont() throws {
+    let audio = BookSource(["bookSourceUrl": "a", "bookSourceName": "a", "bookSourceType": 1])
+    var b = Book(["bookUrl": "https://a.test/1", "name": "x"])
+    XCTAssertEqual(b.kind(in: audio), 1)
+    XCTAssertEqual(b.kind(in: nil), 0)
+    b.customFields = ["type"]
+    XCTAssertEqual(b.kind(in: audio), 0)
+    b.type = 4
+    XCTAssertEqual(b.kind(in: audio), 4)
+
+    let u = URL(fileURLWithPath: "/System/Library/Fonts/Supplemental/Arial Unicode.ttf")
+    try XCTSkipUnless(FileManager.default.fileExists(atPath: u.path))
+    XCTAssertTrue(FontFiles.add("t1", u))
+    var s = PageStyle(width: 300, height: 500)
+    s.font = "t1"
+    func name(_ s: PageStyle) -> String {
+      let l = Typesetter.layout(title: "", blocks: [.text("春眠不覺曉處處聞啼鳥")], style: s, imageData: { _ in nil })
+      let lines = CTFrameGetLines(l.pages[0].frame) as! [CTLine]
+      let runs = CTLineGetGlyphRuns(lines[lines.count - 1]) as! [CTRun]
+      let f = (CTRunGetAttributes(runs[0]) as NSDictionary)[kCTFontAttributeName as String] as! CTFont
+      return CTFontCopyPostScriptName(f) as String
+    }
+    XCTAssertEqual(name(s), "ArialUnicodeMS")
+    s.font = "不存在"
+    XCTAssertNotEqual(name(s), "ArialUnicodeMS")
+    XCTAssertFalse(FontFiles.add("bad", URL(fileURLWithPath: "/etc/hosts")))
+  }
+
+  /// POST 的選項有換行、簽名標頭時要照樣送出
+  func testPostWithOptions() async throws {
+    let got = Locked<[String: String]>([:])
+    Stub.handler = { r in
+      got.with { $0 = r.allHTTPHeaderFields ?? [:]; $0["m"] = r.httpMethod }
+      return (200, [:], Data(#"{"url":"https://c.test/1.mp3"}"#.utf8))
+    }
+    let s = BookSource(["bookSourceUrl": "https://p.test", "bookSourceName": "p", "bookSourceType": 1, "header": #"{"Referer":"https://p.test"}"#])
+    let t: String = try await ScriptWorker.reader.run { w in
+      JSON.text(w.context(s).eval("var u='https://p.test/play,'+JSON.stringify({body:'nid=a&cid=b&sort=read',headers:{sc:'1_2',sp:'x-_'},method:'POST'},null,2);JSON.parse(java.ajax(u)).url"))
+    }
+    XCTAssertEqual(t, "https://c.test/1.mp3")
+    let h = got.with { $0 }
+    XCTAssertEqual(h["m"], "POST")
+    XCTAssertEqual(h["sc"] ?? h["Sc"], "1_2")
+    XCTAssertEqual(h["Referer"], "https://p.test")
+    XCTAssertEqual(h["Content-Type"], "application/x-www-form-urlencoded")
+    XCTAssertTrue(Log.all.last?.contains("HTTP 200") == true)
+  }
 }

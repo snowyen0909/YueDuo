@@ -36,6 +36,9 @@ enum MediaURL {
     return (URLText.encodeFull(u), h)
   }
 
+  private static let audio = "^https?://[^\\s]+\\.(mp3|m4a|m4s|aac|flac|ogg|mp4|m3u8)(\\?[^\\s]*)?$"
+  private static let tapPlay = "(function(){var l=document.querySelectorAll('audio,video');for(var i=0;i<l.length;i++)l[i].play();var b=document.querySelector('[class*=play-btn],[class*=playbtn],[class*=btn-play],#play,.play');if(b)b.click();})()"
+
   /// 每次都重新向書源要（簽名常常有時效），失敗才用上次存的
   static func load(_ b: Book, _ s: BookSource?, _ l: [BookChapter], _ i: Int, _ log: @escaping @Sendable (String) -> Void) async throws -> (url: String, headers: [String: String]) {
     let ch = l[i], file = ChapterStore.bookDir(b).appendingPathComponent(ch.url.md5 + ".txt")
@@ -44,9 +47,18 @@ enum MediaURL {
       err = error
       log("向書源取得內容失敗：\(error.localizedDescription)")
     } }
+    if raw.trimmed.isEmpty {
+      for x in Log.all.suffix(8) { log(x) }
+      // 書源沒算出來：開那一章的網頁，聽它自己要播什麼
+      let page = AnalyzedURL.splitOptions(ch.url)?.0 ?? ch.url
+      if let s, page.hasPrefix("http") {
+        log("書源沒給網址，改開網頁找")
+        let v = await host.webView(nil, page, ["User-Agent": HTTP.userAgent].merging(s.headers) { $1 }, tapPlay, audio)
+        if let v, v.hasPrefix("http"), v.matches(audio, .caseInsensitive) { raw = v }
+      }
+    }
     if raw.trimmed.isEmpty { raw = (try? String(contentsOf: file, encoding: .utf8)) ?? "" }
     if raw.trimmed.isEmpty {
-      for x in Log.all.suffix(6) { log(x) }
       throw err ?? AppError(s == nil ? "找不到書源" : "書源沒有回傳播放網址")
     }
     log("書源回傳：\(raw.prefix(300))")

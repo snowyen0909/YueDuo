@@ -13,13 +13,26 @@ enum Block: Codable, Hashable, Sendable {
   case image(String)
 }
 
+/// 匯入的字體。直接用檔案建立，不靠名稱找：不同檔案常常取同一個名字，用名稱會拿到先載入的那個
+enum FontFiles {
+  private static let all = Locked<[String: CTFontDescriptor]>([:])
+  static func add(_ id: String, _ u: URL) -> Bool {
+    guard let d = (CTFontManagerCreateFontDescriptorsFromURL(u as CFURL) as? [CTFontDescriptor])?.first else { return false }
+    all.with { $0[id] = d }
+    return true
+  }
+  static func remove(_ id: String) { all.with { $0[id] = nil } }
+  static func has(_ id: String) -> Bool { all.with { $0[id] != nil } }
+  static func font(_ id: String, _ size: CGFloat) -> CTFont? { all.with { $0[id] }.map { CTFontCreateWithFontDescriptor($0, size, nil) } }
+}
+
 /// 影響排版的參數；顏色不在裡面，換主題不用重排
 struct PageStyle: Hashable, Sendable {
   var fontSize: CGFloat = 20
   /// 行高是字級的幾倍；段距同
   var lineHeight: CGFloat = 1.6
   var paraSpacing: CGFloat = 0.5
-  /// 字體的 PostScript 名稱；nil 用系統字
+  /// 匯入字體的代號；nil 用系統字
   var font: String? = nil
   /// 段首空兩格
   var indent = true
@@ -187,9 +200,8 @@ enum Typesetter {
     let ctColor = NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String)
     let big = s.fontSize * 1.35
     let body: CTFont, bold: CTFont
-    if let n = s.font {
-      body = CTFontCreateWithName(n as CFString, s.fontSize, nil)
-      let f = CTFontCreateWithName(n as CFString, big, nil)
+    if let n = s.font, let x = FontFiles.font(n, s.fontSize), let f = FontFiles.font(n, big) {
+      body = x
       bold = CTFontCreateCopyWithSymbolicTraits(f, big, nil, .traitBold, .traitBold) ?? f
     } else {
       body = CTFontCreateUIFontForLanguage(.system, s.fontSize, "zh-Hant" as CFString)!

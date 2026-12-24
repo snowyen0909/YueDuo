@@ -256,7 +256,7 @@ final class ReadingStats: @unchecked Sendable {
     tickAt = Date()
     touched = Date()
     state.with { s in
-      s.names[b.bookUrl] = [b.name, b.author, b.coverUrl, b.origin]
+      s.names[b.bookUrl] = [b.name, b.author, b.coverUrl, b.origin, "\(b.type)"]
       s.last[b.bookUrl] = Int(Date().timeIntervalSince1970 * 1000)
       s.days[Self.key(Date()), default: Day()].books[b.bookUrl, default: 0] += 0
     }

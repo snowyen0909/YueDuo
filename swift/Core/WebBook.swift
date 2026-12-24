@@ -181,12 +181,15 @@ struct WebBook: Sendable {
     var res: StrResponse
     if let p = preloaded, p.url == start { res = p } else { res = try await fetch(start, book: b) }
     var all: [BookChapter] = []
-    var seen: Set<String> = []
+    var seen: Set<String> = [], typed = false
     for _ in 0..<100 {
       seen.insert(res.url)
       let (l, n, t) = try await parse(res)
       all += l
-      if let t { book.type = t }
+      if let t {
+        book.type = t
+        typed = true
+      }
       let next = n.filter { !seen.contains($0) }
       if next.isEmpty { break }
       if next.count > 1 {
@@ -207,7 +210,7 @@ struct WebBook: Sendable {
     for c in reverse ? all.reversed() : all where dup.insert("\(c.url)|\(c.title)").inserted {
       out.append(BookChapter(title: c.title, url: c.url, index: out.count))
     }
-    if book.type == 0, source.type == 0, let g = b.guessed { book.type = g }
+    if book.type == 0, !typed { book.type = b.kind(in: source) }
     if b.customFields.contains("type") { book.type = b.type }
     return (book, out)
   }

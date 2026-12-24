@@ -200,7 +200,10 @@ final class ScriptContext {
   private var base: String { stack.last?.baseUrl ?? "" }
 
   private func ajax(_ spec: String) -> StrResponse {
-    AnalyzedURL(spec, baseUrl: base.isEmpty ? source?.url ?? "" : base, source: source, script: worker).sendSync()
+    let r = AnalyzedURL(spec, baseUrl: base.isEmpty ? source?.url ?? "" : base, source: source, script: worker).sendSync()
+    // 聽書、影片出錯時最需要知道伺服器回了什麼
+    if quiet || source?.type == 1 || source?.type == 4 { Log.add("回應 HTTP \(r.code)，\(r.body.count) 字：\(r.body.prefix(200).replacingOccurrences(of: "\n", with: " "))") }
+    return r
   }
   private func pack(_ r: StrResponse) -> [String: Any] { ["body": r.body, "url": r.url, "code": r.code, "headers": r.headers] }
 

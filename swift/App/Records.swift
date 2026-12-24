@@ -7,7 +7,11 @@ private func bookOf(_ url: String) -> (book: Book, onShelf: Bool) {
   if let b = AppState.shared.books.first(where: { $0.bookUrl == url }) { return (b, true) }
   let n = ReadingStats.shared.snapshot.names[url] ?? []
   func at(_ i: Int) -> String { n.indices.contains(i) ? n[i] : "" }
-  return (Book(["name": at(0).isEmpty ? url : at(0), "author": at(1), "coverUrl": at(2), "origin": at(3), "bookUrl": url]), false)
+  var b = Book(["name": at(0).isEmpty ? url : at(0), "author": at(1), "coverUrl": at(2), "origin": at(3), "bookUrl": url])
+  // 舊紀錄沒存類型，照書源判斷
+  b.type = Int(at(4)) ?? Aidoku.source(b.origin).map { $0.novel ? 0 : 2 } ?? 0
+  b.type = b.kind(in: AppState.shared.source(b.origin))
+  return (b, false)
 }
 
 struct HistoryView: View {
@@ -73,9 +77,9 @@ struct HistoryView: View {
         BookCover(book: b, width: 40, radius: 4)
         VStack(alignment: .leading, spacing: 3) {
           Text(b.name).fs(16, .semibold).lineLimit(1)
-          Text([on && !b.durChapterTitle.isEmpty ? "讀到 \(b.durChapterTitle)" : b.author, time(e.last), tr(read)].filter { !$0.isEmpty }.joined(separator: "・")).fs(12).fg(cs.soft).lineLimit(2).multilineTextAlignment(.leading)
+          Text([[1: "聽書", 2: "漫畫", 4: "影片"][b.type] ?? "", on && !b.durChapterTitle.isEmpty ? "讀到 \(b.durChapterTitle)" : b.author, time(e.last), tr(read)].filter { !$0.isEmpty }.joined(separator: "・")).fs(12).fg(cs.soft).lineLimit(2).multilineTextAlignment(.leading)
         }.frame(maxWidth: .infinity, alignment: .leading)
-        if on { Text(tr("繼續讀")).fs(14, .semibold).fg(cs.accent) } else { Text(tr("不在書架")).fs(11.5).fg(cs.soft) }
+        if on { Text(tr(b.type == 1 ? "繼續聽" : b.type == 4 ? "繼續看" : "繼續讀")).fs(14, .semibold).fg(cs.accent) } else { Text(tr("不在書架")).fs(11.5).fg(cs.soft) }
       }.padding(.horizontal, 18).padding(.vertical, 9).contentShape(Rectangle())
     }.buttonStyle(Press())
   }

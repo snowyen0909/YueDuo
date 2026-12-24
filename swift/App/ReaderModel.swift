@@ -208,7 +208,7 @@ final class ReaderModel: ObservableObject {
     n.lineHeight = p.num("lineHeight")
     n.paraSpacing = p.num("paraSpacing")
     n.indent = !raw || paraIndent(book)
-    n.font = CustomFonts.psName(p.string("readerFont")) ?? CustomFonts.psName(p.string("appFont"))
+    n.font = CustomFonts.usable(p.string("readerFont")) ?? CustomFonts.usable(p.string("appFont"))
     n.scroll = mode == .scroll
     return n
   }
