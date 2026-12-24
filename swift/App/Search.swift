@@ -296,7 +296,8 @@ final class SearchModel: ObservableObject {
     var level: Int
     var title: SearchRank.Title
     var books: [Book]
-    var best: Book { books.first { !$0.coverUrl.isEmpty } ?? books[0] }
+    /// 優先用有封面又有作者的那筆
+    var best: Book { books.first { !$0.coverUrl.isEmpty && !$0.author.isEmpty } ?? books.first { !$0.coverUrl.isEmpty } ?? books.first { !$0.author.isEmpty } ?? books[0] }
     var sources: Int { Set(books.map(\.origin)).count }
   }
   enum State: Equatable { case waiting, running, ok, failed(String), cooling(Int) }
