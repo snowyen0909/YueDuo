@@ -19,6 +19,7 @@ struct SettingsView: View {
         group {
           row("contrast", "外觀與配色", ["light": "日間", "dark": "夜間"][Prefs.shared.string("themeMode")] ?? "跟隨系統") { Nav.push { AppearanceView() } }
           row("font_download_outlined", "字體設定", CustomFonts.all.first { $0.family == Prefs.shared.string("readerFont") }?.name ?? "系統字體") { Nav.push { FontView() } }
+          row("photo_library_outlined", "開屏圖片", Prefs.shared.bool("splashOn") ? "" : "關閉") { Nav.push { SplashSettings() } }
           row("translate_outlined", "介面語言", AppLocale.label) { language() }
           row("auto_fix_high_outlined", "漫畫翻譯", MangaTrans.summary) { Nav.push { MangaTranslateView() } }
           row("headphones_outlined", "朗讀聲音", Voice.name(Voice.current)) { Nav.push { VoicesView() } }
@@ -394,7 +395,7 @@ struct BackupView: View {
   @EnvironmentObject var app: AppState
   @State private var busy = false
   @State private var done = 0.0
-  @State private var sizes: (files: Int, models: Int)?
+  @State private var size: Int?
 
   private func sizeNote(_ t: String, _ n: Int?) -> String { n.map { $0 > 0 ? "\(t)・\(sizeText($0))" : "\(t)・目前沒有" } ?? t }
 
@@ -406,8 +407,7 @@ struct BackupView: View {
         }
         SectionTitle("備份內容")
         GroupCard {
-          SwitchRow(icon: "folder_outlined", title: "匯入的檔案", subtitle: sizeNote("本機書、字體、複刻聲音", sizes?.files), on: Binding(get: { Prefs.shared.bool("backupFiles") }, set: { Prefs.shared.set("backupFiles", $0) }))
-          SwitchRow(icon: "record_voice_over_outlined", title: "離線模型", subtitle: sizeNote("語音與漫畫翻譯", sizes?.models), on: Binding(get: { Prefs.shared.bool("backupModels") }, set: { Prefs.shared.set("backupModels", $0) }))
+          SwitchRow(icon: "folder_outlined", title: "匯入的檔案", subtitle: sizeNote("本機書、字體、複刻聲音、開屏圖片", size), on: Binding(get: { Prefs.shared.bool("backupFiles") }, set: { Prefs.shared.set("backupFiles", $0) }))
         }
         SectionTitle("iCloud 雲碟／檔案")
         GroupCard {
@@ -417,7 +417,7 @@ struct BackupView: View {
           ListRow(icon: "cloud_download_outlined", title: "從 iCloud 雲碟還原", subtitle: "選擇 .zip 或舊版 .json 備份檔，與目前資料合併") {
             Files.pick([.zip, .json]) { l in if let u = l.first { work { try await app.restore(file: u, tell) } } }
           }
-          SwitchRow(icon: "save_outlined", title: "自動備份", subtitle: "存到 檔案 App →「我的 iPhone」→「閱多」，不含匯入的檔案與模型", on: Binding(get: { Prefs.shared.bool("autoBackup") }, set: { v in
+          SwitchRow(icon: "save_outlined", title: "自動備份", subtitle: "存到 檔案 App →「我的 iPhone」→「閱多」，不含匯入的檔案", on: Binding(get: { Prefs.shared.bool("autoBackup") }, set: { v in
             Prefs.shared.set("autoBackup", v)
             if v { app.autoBackup(now: true) }
           }))
@@ -443,7 +443,7 @@ struct BackupView: View {
 
   private func measure() async {
     let b = app.books
-    sizes = await Task.detached { (UserFiles.size(UserFiles.imported(b)), UserFiles.size(UserFiles.models())) }.value
+    size = await Task.detached { UserFiles.size(UserFiles.imported(b)) }.value
   }
   private var tell: @Sendable (Double) -> Void { { p in Task { @MainActor in if p >= done + 0.01 || p >= 1 { done = p } } } }
 

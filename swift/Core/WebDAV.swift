@@ -73,7 +73,7 @@ struct WebDAV: Sendable {
     var r = try request("PUT", Self.mine)
     r.setValue("application/zip", forHTTPHeaderField: "Content-Type")
     let c = (try await Self.session.upload(for: r, fromFile: f).1 as? HTTPURLResponse)?.statusCode ?? 0
-    if c == 413 || c == 507 { throw AppError("伺服器放不下這麼大的備份，可以先關掉「離線模型」再試（HTTP \(c)）") }
+    if c == 413 || c == 507 { throw AppError("伺服器放不下這麼大的備份，可以先關掉「匯入的檔案」再試（HTTP \(c)）") }
     if c >= 400 { throw AppError("上傳失敗：HTTP \(c)") }
   }
   func download() async throws -> URL {

@@ -1052,6 +1052,26 @@ final class CoreTests: XCTestCase {
     XCTAssertEqual(e, 404)
   }
 
+  func testSplash() throws {
+    Prefs.shared.merge(["splashOff": [], "splashOn": true, "splashLast": ""])
+    XCTAssertEqual(SplashStore.chosen, ["splash1", "splash2"])
+    XCTAssertNotEqual(SplashStore.next(), SplashStore.next(), "兩張輪流")
+    try SplashStore.add(Self.png)
+    let mine = try XCTUnwrap(SplashStore.custom.first)
+    XCTAssertTrue(SplashStore.chosen.contains(mine), "新加的自動選中")
+    XCTAssertTrue(UserFiles.imported([]).contains { $0.path == "files/splash/" + mine })
+    for x in SplashStore.builtin { SplashStore.toggle(x) }
+    XCTAssertEqual(SplashStore.next(), mine)
+    SplashStore.remove("splash1")
+    SplashStore.remove(mine)
+    XCTAssertNil(SplashStore.next())
+    SplashStore.toggle("splash2")
+    XCTAssertEqual(SplashStore.next(), "splash2")
+    Prefs.shared.set("splashOn", false)
+    XCTAssertNil(SplashStore.next())
+    Prefs.shared.merge(["splashOff": [], "splashOn": true])
+  }
+
   /// 本機書、字體、模型要能備份到檔案再完整放回去；已有的檔案不動，怪路徑不寫
   func testBackupUserFiles() throws {
     let fm = FileManager.default, tag = UUID().uuidString
@@ -1065,7 +1085,7 @@ final class CoreTests: XCTestCase {
     OfflineVoice.all = [OfflineVoice(id: tag, name: "測試", kind: "vits", files: ["tokens": "tokens.txt"])]
     Prefs.shared.set("customFonts", [["family": "f" + tag, "name": "甲", "file": tag + ".ttf"]])
 
-    let u = fm.temporaryDirectory.appendingPathComponent(tag + ".zip"), items = UserFiles.imported([b]) + UserFiles.models().filter { $0.path.contains(tag) }
+    let u = fm.temporaryDirectory.appendingPathComponent(tag + ".zip"), items = UserFiles.imported([b]) + [UserFiles.Item(path: "files/tts_voices/\(tag)/dict/中文.onnx", file: voice, bytes: big.count)]
     defer { try? fm.removeItem(at: u) }
     let last = Locked(0.0)
     try Backup.write(Backup.content(sources: [], books: [b]), items, to: u) { p in last.with { $0 = p } }

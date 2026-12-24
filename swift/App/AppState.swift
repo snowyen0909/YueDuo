@@ -339,12 +339,12 @@ final class AppState: ObservableObject {
     return try await Task.detached(priority: .userInitiated) { try Backup.write(Backup.content(sources: s, books: b)) }.value
   }
 
-  /// 完整備份寫成暫存檔，依設定帶上匯入的檔案與模型
+  /// 完整備份寫成暫存檔，依設定帶上匯入的檔案
   func backupFile(_ tell: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> URL {
-    let s = sources, b = books, files = Prefs.shared.bool("backupFiles"), models = Prefs.shared.bool("backupModels")
+    let s = sources, b = books, files = Prefs.shared.bool("backupFiles")
     return try await Task.detached(priority: .userInitiated) {
       let u = FileManager.default.temporaryDirectory.appendingPathComponent(Backup.fileName)
-      try Backup.write(Backup.content(sources: s, books: b), (files ? UserFiles.imported(b) : []) + (models ? UserFiles.models() : []), to: u, tell)
+      try Backup.write(Backup.content(sources: s, books: b), files ? UserFiles.imported(b) : [], to: u, tell)
       return u
     }.value
   }

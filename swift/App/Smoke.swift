@@ -161,7 +161,22 @@
           } else if mode == "stats" {
             fakeStats()
             page = AnyView(StatsView())
-          } else if mode == "look" { page = AnyView(PaletteEditor()) } else if mode == "backup" {
+          } else if mode == "look" { page = AnyView(PaletteEditor()) } else if mode == "splash" {
+            // 加一張自己的，備份後刪掉再還原
+            let d = try Data(contentsOf: SplashStore.url("splash1")!)
+            try SplashImage.add(d)
+            guard let mine = SplashStore.custom.first else { return Smoke.note("FAIL 沒加入開屏圖片") }
+            let u = try await app.backupFile()
+            SplashStore.remove(mine)
+            _ = try await app.restore(file: u)
+            if SplashStore.custom != [mine] { Smoke.note("FAIL 開屏圖片沒有還原") }
+            if let w = Overlay.window { SplashView.show(on: w, "splash1", seconds: 5) }
+            page = AnyView(SplashSettings())
+            await sleep(8)
+            if let w = Overlay.window { SplashView.show(on: w, "splash2", seconds: 3) }
+            await sleep(5)
+            SplashStore.remove(mine)
+          } else if mode == "backup" {
             // 本機書備份後刪掉檔案，再從備份放回來
             let txt = FileManager.default.temporaryDirectory.appendingPathComponent("備份測試.txt")
             try Data("第1章 起\n內容一\n\n第2章 承\n內容二".utf8).write(to: txt)

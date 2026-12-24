@@ -34,6 +34,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     w.rootViewController = NavController(rootViewController: Host { RootView() })
     w.makeKeyAndVisible()
     applyTheme()
+    // 從連結打開、還沒同意協議時不擋
+    if options.urlContexts.isEmpty, Prefs.shared.string("disclaimerAcceptedVersion") == disclaimerVersion { SplashView.show(on: w) }
     if let u = options.urlContexts.first?.url { DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { DeepLink.open(u) } }
   }
   func scene(_ s: UIScene, openURLContexts l: Set<UIOpenURLContext>) { for c in l { DeepLink.open(c.url) } }

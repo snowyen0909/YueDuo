@@ -1,8 +1,8 @@
 import Foundation
 import ZIPFoundation
 
-/// 使用者自己放進來的檔案：本機書、字體、複刻聲音、離線模型。備份時放在 zip 的 files/ 底下。
-/// 可能有好幾 GB，一律邊讀邊寫。
+/// 使用者自己放進來的檔案：本機書、字體、複刻聲音、開屏圖片。備份時放在 zip 的 files/ 底下。
+/// 可能很大，一律邊讀邊寫。離線模型可以重新下載，不備份；2.0.1 測試版備份過的仍能還原。
 enum UserFiles {
   struct Item: Sendable { var path: String, file: URL, bytes: Int }
   static let prefix = "files/"
@@ -15,7 +15,7 @@ enum UserFiles {
   /// zip 裡的資料夾 → 這支手機上的位置。只認得這幾個，其他路徑不寫入
   private static func root(_ n: String) -> URL? {
     switch n {
-    case "books", "epub", "fonts", "cloned_refs": return Paths.dir(n)
+    case "books", "epub", "fonts", "cloned_refs", "splash": return Paths.dir(n)
     case "cloned_voices": return LocalClone.root
     case "tts_voices": return OfflineVoice.root
     case "manga_models": return mangaModels
@@ -40,9 +40,9 @@ enum UserFiles {
     }
     return out
   }
-  /// 匯入的書、字體、聲音
+  /// 匯入的書、字體、聲音、開屏圖片
   static func imported(_ books: [Book]) -> [Item] {
-    var out = scan("fonts") + scan("cloned_refs") + scan("cloned_voices")
+    var out = scan("fonts") + scan("cloned_refs") + scan("cloned_voices") + scan("splash")
     for b in books where b.isLocal {
       out += scan("books", ChapterStore.bookDir(b).lastPathComponent)
       let u = ChapterStore.epubURL(b)
@@ -52,8 +52,6 @@ enum UserFiles {
     }
     return out
   }
-  /// 離線語音與漫畫翻譯模型
-  static func models() -> [Item] { scan("tts_voices") + scan("manga_models") }
   static func size(_ l: [Item]) -> Int { l.reduce(0) { $0 + $1.bytes } }
 
   static func needSpace(_ n: Int) throws {

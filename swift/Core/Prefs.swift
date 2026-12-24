@@ -11,7 +11,7 @@ final class Prefs: @unchecked Sendable {
     "ttsHighlightColor": 0, "ttsMixWithOthers": false, "ttsRoleMode": false, "ttsAiDialogue": false, "ttsEmotionMode": true, "ttsAutoCast": true,
     "ttsPronunciation": "[]", "ttsDialogueVoice": "", "themeMode": "system", "appLanguage": "system", "appFont": "", "readerFont": "",
     "shelfLayout": "grid", "webdavUrl": "", "webdavUser": "", "webdavPass": "", "syncProgress": true,
-    "backupFiles": true, "backupModels": true,
+    "backupFiles": true, "splashOn": true, "splashSec": 1.5,
   ]
 
   private let file = JSONFile("settings.json")
