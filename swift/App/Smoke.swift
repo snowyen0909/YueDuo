@@ -507,6 +507,12 @@
           Smoke.report()
           return Smoke.note("DONE \(mode)")
         }
+        if mode.hasPrefix("search") {
+          app.importSources(String(decoding: try await HTTP.data("http://127.0.0.1:8765/search.json").0, as: UTF8.self))
+          Nav.push { SearchView(initial: "鬥羅") }
+          await sleep(12)
+          return Smoke.note("DONE search")
+        }
         if mode == "font" {
           Prefs.shared.set("customFonts", [["family": "userfont_1", "name": "備份來的字體", "file": "1.ttf"]])
           // 模擬器讀得到電腦上的檔案；這個字體 iOS 沒有

@@ -44,7 +44,11 @@ struct WebBook: Sendable {
 
   func search(_ key: String, page: Int = 1) async throws -> [Book] {
     if source.searchUrl.isEmpty { return [] }
-    return try await bookList(try await fetch(source.searchUrl, key: key, page: page), source.rule("ruleSearch"), key)
+    return try await SearchForms.run(key, charset: SearchForms.charset(source), id: source.url, page: page) { k in
+      let r = try await fetch(source.searchUrl, key: k, page: page), l = try await bookList(r, source.rule("ruleSearch"), k)
+      if l.isEmpty, let w = SearchWait.find(r.body) { throw w }
+      return l
+    }
   }
 
   func explore(_ url: String, page: Int) async throws -> [Book] {

@@ -349,6 +349,10 @@ enum Aidoku {
     return s
   }
 
+  /// 搜尋頁用：繁簡都試
+  static func find(_ s: AidokuSource, _ q: String, page: Int = 1) async throws -> [Book] {
+    try await SearchForms.run(q, charset: "", id: s.origin, page: page) { try await search(s, $0, page: page).0 }
+  }
   static func search(_ s: AidokuSource, _ q: String, page: Int = 1, filters: [AFilter] = []) async throws -> ([Book], Bool) {
     let (l, more) = try await runtime(s.id).search(q, page: page, filters: filters)
     return (l.map { book(s, $0) }, more)

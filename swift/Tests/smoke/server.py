@@ -74,6 +74,13 @@ M = lambda t, n: {
     'ruleSearch': {'bookList': '$[*]', 'name': '$.name', 'author': '$.author', 'intro': '$.intro', 'bookUrl': '$.u'}, 'ruleBookInfo': {},
     'ruleToc': {'chapterList': '$[*]', 'chapterName': '$.t', 'chapterUrl': '$.u'}, 'ruleContent': {'content': '$.url'}}
 MEDIA = [M(1, '測試聽書'), M(4, '測試影片')]
+# 搜尋：一個只認簡體、GBK、要隔 3 秒的站；一個什麼都回的站；一個要驗證的站
+G = lambda n, u, extra='': {'bookSourceUrl': H + u, 'bookSourceName': n, 'bookSourceType': 0, 'enabled': True, 'searchUrl': H + u + extra,
+    'ruleSearch': {'bookList': '.bk', 'name': 'h3@text', 'author': '.booknews@ownText##^\\s*作者[:：]\\s*##', 'intro': 'p@text', 'bookUrl': 'h3 a@href##([^,]+)$##$1,{"charset":"gbk"}'},
+    'ruleBookInfo': {}, 'ruleToc': {}, 'ruleContent': {}}
+SEARCH = [G('簡體冷卻站', '/gb', ',{"method":"POST","body":"keyboard={{key}}&show=title","charset":"gbk"}'), G('亂回站', '/junk', '?k={{key}}&p={{page}}'), G('要驗證站', '/cf', '?k={{key}}')]
+BK = lambda l: '<div class="books">' + ''.join('<div class="bk"><h3><a href="/b/%d.html">%s</a></h3><div class="booknews">作者：%s<label class="date">x</label></div><p>%s</p></div>' % (i, n, a, t) for i, (n, a, t) in enumerate(l)) + '</div>'
+GBTIME = [0]
 HERE = os.path.dirname(os.path.abspath(__file__))
 CLIP = {'/a.mp3': open(os.path.join(HERE, 'a.mp3'), 'rb').read(), '/v.mp4': open(os.path.join(HERE, 'v.mp4'), 'rb').read()}
 RSS = '<?xml version="1.0"?><rss><channel><title>測試訂閱</title>' + ''.join(
@@ -96,7 +103,24 @@ BAO = {
 class S(BaseHTTPRequestHandler):
     def log_message(self, *a): print('REQ', self.path, flush=True)
 
+    def html(self, code, s, cs='utf-8', **h):
+        b = s.encode(cs)
+        self.send_response(code)
+        for k, v in {'Content-Type': 'text/html; charset=' + cs, 'Content-Length': str(len(b)), **h}.items(): self.send_header(k.replace('_', '-'), v)
+        self.end_headers()
+        self.wfile.write(b)
+
+    def do_POST(self):
+        k = parse_qs(self.rfile.read(int(self.headers['Content-Length'])).decode(), encoding='gbk')['keyboard'][0]
+        print('GB', k, flush=True)
+        wait, GBTIME[0] = time.time() - GBTIME[0] < 3, time.time()
+        if wait: return self.html(200, '<p>系统限制的搜索时间间隔为 3 秒</p>', 'gbk')
+        self.html(200, BK([('斗罗大陆同人(全本)', '甲', '简介')] if k == '斗罗' else []), 'gbk')
+
     def do_GET(self):
+        if self.path.startswith('/junk'):
+            return self.html(200, BK([('無敵贅婿 %d' % i, '乙', '熱門') for i in range(6)] + [('鬥羅大陸同人', '', '有封面'), ('穿越日記', '丙', '主角來到斗罗的世界'), ('鬥羅', '丁', '書名完全相同')] if 'p=1' in self.path else []))
+        if self.path.startswith('/cf'): return self.html(403, '<title>Just a moment...</title>', cf_mitigated='challenge')
         u = urlparse(self.path)
         q = parse_qs(u.query)
         if u.path != '/source.json': time.sleep(0.3)
@@ -147,6 +171,7 @@ class S(BaseHTTPRequestHandler):
             p = int(q.get('page', ['1'])[0])
             r = {'data': [{'id': p * 100 + i, 'name': '測試小說 %d' % (p * 100 + i), 'author': '測試作者', 'intro': '這是自動產生的簡介，用來看清單排版。' * 2} for i in range(12)]}
         elif u.path == '/manga.json': r = MANGA
+        elif u.path == '/search.json': r = SEARCH
         elif u.path == '/media.json': r = MEDIA
         elif u.path == '/xl': r = [{'name': '測試有聲書' if q['t'][0] == '1' else '測試影片', 'author': '某主播', 'intro': '自動產生的簡介。', 'u': '/xt?t=' + q['t'][0]}]
         elif u.path == '/xt': r = [{'t': '第%d集' % (i + 1), 'u': '/xc?t=%s&i=%d' % (q['t'][0], i)} for i in range(12)]

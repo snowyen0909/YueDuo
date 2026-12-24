@@ -1123,4 +1123,84 @@ final class CoreTests: XCTestCase {
     Prefs.shared.set("customFonts", [])
     try fm.removeItem(at: font)
   }
+
+  func testSearchRank() {
+    func level(_ key: String, _ name: String, author: String = "", kind: String = "", intro: String = "") -> Int {
+      SearchRank(key).hit(Book(["name": name, "author": author, "kind": kind, "intro": intro, "bookUrl": "u"])).level
+    }
+    XCTAssertEqual(level("鬥羅", "斗罗"), 0)
+    XCTAssertEqual(level("斗罗大陆", "鬥羅大陸(全本)"), 0)
+    XCTAssertEqual(level("原神", "原神：旅人的故事"), 1)
+    XCTAssertEqual(level("唐家三少", "神印王座", author: "唐家三少"), 1)
+    XCTAssertEqual(level("原神", "穿越原神當店長"), 2)
+    XCTAssertEqual(level("原神 貓娘", "貓娘在原神"), 2)
+    XCTAssertEqual(level("貓娘", "日常", kind: "猫娘,校園"), 3)
+    XCTAssertEqual(level("星見亞", "絕區零：星見雅"), 3)
+    XCTAssertEqual(level("崩壞", "旅途", intro: "從崩坏世界開始"), 4)
+    XCTAssertEqual(level("原神", "元神出竅", intro: "修仙"), SearchRank.unrelated, "兩個字的同音不算")
+    XCTAssertEqual(level("鳴潮", "無敵贅婿", intro: "熱門"), SearchRank.unrelated)
+    XCTAssertEqual(SearchRank("原神").hit(Book(["name": "原神", "bookUrl": "u"])).title, .same)
+    XCTAssertTrue(SearchRank.related("崩坏").contains("星穹鐵道"))
+  }
+
+  /// 簡體 GBK 站：繁體要先轉、POST 用 GBK 編碼、搜尋太頻繁要說清楚
+  func testSearchGBKAndCooldown() async throws {
+    let id = "https://gb-\(UUID().uuidString).test"
+    let s = BookSource(["bookSourceUrl": id, "bookSourceName": "g", "searchUrl": "/e/search/index.php,{\"charset\":\"gb2312\",\"method\":\"POST\",\"body\":\"keyboard={{key}}&show=title&classid=0\"}",
+      "ruleSearch": ["bookList": ".bk", "name": "h3@text##\\((全本|完结|\\d+[-~]\\d+)\\)$", "author": ".booknews@textNodes##作者[:：]\\s*|\\s+$", "intro": "p@text", "bookUrl": "h3 a@href##([^,]+)$##$1,{\"charset\":\"gbk\"}"]])
+    let paths = Locked<[String]>([]), slow = Locked(false)
+    Stub.handler = { r in
+      var body = ""
+      if let i = r.httpBodyStream {
+        i.open()
+        var b = [UInt8](repeating: 0, count: 4096)
+        body = String(decoding: b.prefix(max(i.read(&b, maxLength: 4096), 0)), as: UTF8.self)
+      }
+      paths.with { $0.append("\(r.httpMethod ?? "") \(r.url!.path) \(body)") }
+      if r.httpMethod == "POST" { return (302, ["Location": "result/?searchid=7"], Data()) }
+      if slow.with({ $0 }) { return (200, [:], Charset.encode("<p>系统限制的搜索时间间隔为&nbsp;60&nbsp;秒</p>", "gbk")) }
+      return (200, [:], Charset.encode("<div class=bk><h3><a href='/tongren/1.html'>斗罗之旅(全本)</a></h3><div class=booknews>作者：某人 <label class=date>1</label></div><p>简介</p></div>", "gbk"))
+    }
+    let l = try await WebBook(s, on: w).search("鬥羅")
+    XCTAssertEqual(paths.with { $0.first }, "POST /e/search/index.php keyboard=%B6%B7%C2%DE&show=title&classid=0")
+    XCTAssertEqual(paths.with { $0.count }, 2)
+    XCTAssertEqual(l.first?.name, "斗罗之旅")
+    XCTAssertEqual(l.first?.author, "某人")
+    XCTAssertEqual(l.first?.bookUrl, id + "/tongren/1.html,{\"charset\":\"gbk\"}")
+
+    slow.with { $0 = true }
+    func wait() async -> Int? { do { _ = try await WebBook(s, on: w).search("原神"); return nil } catch { return (error as? SearchWait)?.seconds } }
+    let first = await wait(), n = paths.with { $0.count }, second = await wait()
+    XCTAssertEqual(first, 60)
+    XCTAssertNotNil(second)
+    XCTAssertEqual(paths.with { $0.count }, n, "冷卻中不再打擾網站")
+  }
+
+  /// 一般書源：先用原樣，沒有相關的再換另一種，並記住
+  func testSearchForms() async throws {
+    let id = UUID().uuidString, asked = Locked<[String]>([])
+    func go(_ k: String) async throws -> [Book] {
+      try await SearchForms.run(k, charset: "", id: id) { q in
+        asked.with { $0.append(q) }
+        return [Book(["name": q == "斗罗" ? "斗罗大陆" : "熱門書", "bookUrl": q])]
+      }
+    }
+    let l = try await go("鬥羅")
+    XCTAssertEqual(l.first?.name, "斗罗大陆")
+    _ = try await go("鬥羅")
+    XCTAssertEqual(asked.with { $0 }, ["鬥羅", "斗罗", "斗罗"])
+
+    Stub.handler = { _ in (403, ["cf-mitigated": "challenge"], Data()) }
+    let s = BookSource(["bookSourceUrl": "https://cf.test", "bookSourceName": "c", "searchUrl": "/s?k={{key}}", "header": #"{"User-Agent":"UA1"}"#, "ruleSearch": ["bookList": ".bk"]])
+    do {
+      _ = try await WebBook(s, on: w).search("x")
+      XCTFail("要回報需要驗證")
+    } catch {
+      XCTAssertEqual((error as? SiteCheck)?.url, "https://cf.test/")
+      XCTAssertEqual((error as? SiteCheck)?.userAgent, "UA1")
+    }
+    let t = Date()
+    do { _ = try await withLimit(0.2) { self.blockingSleep() } ; XCTFail("要逾時") } catch { XCTAssertLessThan(Date().timeIntervalSince(t), 1) }
+  }
+  private func blockingSleep() { Thread.sleep(forTimeInterval: 1.5) }
 }

@@ -323,10 +323,8 @@ struct ChangeSourceView: View {
   private func run() async {
     if total > 0 { return }
     let b = book, app = AppState.shared, q = b.name.trimmed
-    let simple = await Task.detached { ChineseConvert.shared.convert(q, "t2s") }.value
-    let queries = simple == q ? [q] : [q, simple]
     var jobs: [(String) async throws -> [Book]] = app.sources.filter { $0.enabled && !$0.searchUrl.isEmpty && $0.type == b.type }.enumerated().map { i, s in { try await WebBook(s, on: ScriptWorker.search[i % ScriptWorker.search.count]).search($0) } }
-    if b.type == 0 || b.type == 2 { jobs += app.aidoku.filter { $0.enabled && $0.novel == (b.type == 0) }.map { s in { k in try await AidokuRuntime.$quiet.withValue(true) { try await Aidoku.search(s, k).0 } } } }
+    if b.type == 0 || b.type == 2 { jobs += app.aidoku.filter { $0.enabled && $0.novel == (b.type == 0) }.map { s in { k in try await AidokuRuntime.$quiet.withValue(true) { try await Aidoku.find(s, k) } } } }
     total = jobs.count
     if jobs.isEmpty { return done = 0 }
     await withTaskGroup(of: [(Int, Book)].self) { g in
@@ -336,11 +334,7 @@ struct ChangeSourceView: View {
         let f = jobs[next]
         next += 1
         g.addTask {
-          for k in queries {
-            let l = ((try? await f(k)) ?? []).map { (ChangeSource.score(b, $0), $0) }.filter { $0.0 > 0 }
-            if !l.isEmpty { return l }
-          }
-          return []
+          ((try? await f(q)) ?? []).map { (ChangeSource.score(b, $0), $0) }.filter { $0.0 > 0 }
         }
       }
       for _ in 0..<8 { add() }

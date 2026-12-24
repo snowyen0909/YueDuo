@@ -278,7 +278,13 @@ struct AnalyzedURL: Sendable {
     }
     if webView, let html = await host.webView(nil, url, headers, webJs, sourceRegex) { return StrResponse(url: url, body: html) }
     let (d, code, hs, finalUrl) = try await HTTP.data(url, method: method, body: body, headers: headers)
-    if code >= 400, throwOnError { throw AppError("HTTP \(code)  \(finalUrl.prefix(160))") }
+    if code >= 400, throwOnError {
+      if AidokuRuntime.isChallenge(code, hs, d) {
+        // 驗證是整站的，開首頁就好（搜尋頁多半要 POST）
+        throw SiteCheck(url: finalUrl.groups("^https?://[^/?#]+")?[0].map { $0 + "/" } ?? finalUrl, userAgent: headers.first { $0.key.lowercased() == "user-agent" }?.value ?? HTTP.userAgent)
+      }
+      throw AppError("HTTP \(code)  \(finalUrl.prefix(160))")
+    }
     let cs =
       charset ?? hs["content-type"]?.groups("charset=([\\w-]+)", .caseInsensitive)?[1]
       ?? String(decoding: d.prefix(2048), as: UTF8.self).groups("<meta[^>]+charset=[\"']?([\\w-]+)", .caseInsensitive)?[1]
