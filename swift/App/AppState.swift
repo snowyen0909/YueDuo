@@ -307,18 +307,46 @@ final class AppState: ObservableObject {
       let c = try Backup.read(d)
       return (c, Backup.apply(c))
     }.value
+    return restored(c, n, 0)
+  }
+
+  /// 從檔案還原：先放回使用者檔案，再套用資料
+  func restore(file u: URL, _ tell: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> String {
+    let (c, n, f) = try await Task.detached(priority: .userInitiated) { () throws -> (Backup.Content, Int, Int) in
+      defer { if u.path.contains("/tmp/") { try? FileManager.default.removeItem(at: u) } }
+      let c = try Backup.read(file: u), zip = (try? FileHandle(forReadingFrom: u)).flatMap { try? $0.read(upToCount: 2) } == Data([0x50, 0x4B])
+      let f = zip ? try UserFiles.install(u, tell) : 0
+      return (c, Backup.apply(c), f)
+    }.value
+    CustomFonts.loadAll()
+    LocalModels.shared.objectWillChange.send()
+    Prefs.shared.onChange()
+    return restored(c, n, f)
+  }
+
+  private func restored(_ c: Backup.Content, _ n: Int, _ files: Int) -> String {
     aidoku = Aidoku.installed
     sources = Backup.merge(sources, c.sources)
     books = Backup.merge(books, c.books)
     saveSources()
     saveBooks()
-    let local = c.books.filter(\.isLocal).count
-    return "已還原 \(c.sources.count) 個書源、\(c.books.count) 本書" + (n > 0 ? "、\(n) 個 Aidoku 書源" : "") + (local > 0 ? "\n其中 \(local) 本是本機書，要重新匯入檔案" : "")
+    let local = c.books.filter(ChapterStore.missingFile).count
+    return "已還原 \(c.sources.count) 個書源、\(c.books.count) 本書" + (n > 0 ? "、\(n) 個 Aidoku 書源" : "") + (files > 0 ? "、\(files) 個檔案" : "") + (local > 0 ? "\n其中 \(local) 本是本機書，要重新匯入檔案" : "")
   }
 
   func backupData() async throws -> Data {
     let s = sources, b = books
     return try await Task.detached(priority: .userInitiated) { try Backup.write(Backup.content(sources: s, books: b)) }.value
+  }
+
+  /// 完整備份寫成暫存檔，依設定帶上匯入的檔案與模型
+  func backupFile(_ tell: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> URL {
+    let s = sources, b = books, files = Prefs.shared.bool("backupFiles"), models = Prefs.shared.bool("backupModels")
+    return try await Task.detached(priority: .userInitiated) {
+      let u = FileManager.default.temporaryDirectory.appendingPathComponent(Backup.fileName)
+      try Backup.write(Backup.content(sources: s, books: b), (files ? UserFiles.imported(b) : []) + (models ? UserFiles.models() : []), to: u, tell)
+      return u
+    }.value
   }
 
   /// 寫到「檔案」App 的閱多資料夾；短時間內的變動合成一次

@@ -161,7 +161,20 @@
           } else if mode == "stats" {
             fakeStats()
             page = AnyView(StatsView())
-          } else if mode == "look" { page = AnyView(PaletteEditor()) } else if mode == "backup" { page = AnyView(BackupView()) } else if mode == "select" {
+          } else if mode == "look" { page = AnyView(PaletteEditor()) } else if mode == "backup" {
+            // 本機書備份後刪掉檔案，再從備份放回來
+            let txt = FileManager.default.temporaryDirectory.appendingPathComponent("備份測試.txt")
+            try Data("第1章 起\n內容一\n\n第2章 承\n內容二".utf8).write(to: txt)
+            await app.importBooks([txt])
+            let u = try await app.backupFile()
+            Smoke.note("EXPORTFILE \(try Backup.read(file: u).json["bookmarks"] != nil)")
+            guard let b = app.books.first(where: { $0.name.contains("備份測試") }) else { return Smoke.note("FAIL 沒匯入備份測試") }
+            try FileManager.default.removeItem(at: ChapterStore.bookDir(b))
+            Smoke.note("RESTORE \(try await app.restore(file: u))")
+            if ChapterStore.missingFile(b) { Smoke.note("FAIL 本機書沒有還原") }
+            app.removeBook(b)
+            page = AnyView(BackupView())
+          } else if mode == "select" {
             ShelfSelect.shared.start(app.books[1])
           } else if mode == "shelf" {
             await app.checkUpdates()

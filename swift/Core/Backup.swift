@@ -14,10 +14,17 @@ enum Backup {
 
   // MARK: 讀寫檔案
 
-  static func read(_ d: Data) throws -> Content {
+  static func read(_ d: Data) throws -> Content { try read(d.starts(with: [0x50, 0x4B]) ? try Archive(data: d, accessMode: .read) : nil, d) }
+  /// 只讀資料部分；使用者檔案由 UserFiles.install 另外解開
+  static func read(file u: URL) throws -> Content {
+    let h = try FileHandle(forReadingFrom: u)
+    defer { try? h.close() }
+    if try h.read(upToCount: 2) == Data([0x50, 0x4B]) { return try read(try Archive(url: u, accessMode: .read), Data()) }
+    return try read(nil, try Data(contentsOf: u))
+  }
+  private static func read(_ zip: Archive?, _ d: Data) throws -> Content {
     var c: Content?
-    if d.starts(with: [0x50, 0x4B]) {
-      let z = try Archive(data: d, accessMode: .read)
+    if let z = zip {
       var files: [String: Data] = [:]
       var main: Data?
       for e in z where e.type == .file {
@@ -39,13 +46,34 @@ enum Backup {
 
   static func write(_ c: Content) throws -> Data {
     let z = try Archive(data: Data(), accessMode: .create)
+    try fill(z, c)
+    guard let d = z.data else { throw AppError("產生備份失敗") }
+    return d
+  }
+  /// 連同使用者檔案直接寫到檔案
+  static func write(_ c: Content, _ items: [UserFiles.Item], to u: URL, _ tell: @escaping (Double) -> Void) throws {
+    let total = UserFiles.size(items)
+    try UserFiles.needSpace(total)
+    try? FileManager.default.removeItem(at: u)
+    do {
+      let z = try Archive(url: u, accessMode: .create)
+      try fill(z, c)
+      var got = 0
+      try UserFiles.add(items, to: z) { n in
+        got += n
+        if total > 0 { tell(min(Double(got) / Double(total), 1)) }
+      }
+    } catch {
+      try? FileManager.default.removeItem(at: u)
+      throw error
+    }
+  }
+  private static func fill(_ z: Archive, _ c: Content) throws {
     func add(_ n: String, _ d: Data) throws {
       try z.addEntry(with: n, type: .file, uncompressedSize: Int64(d.count), compressionMethod: .deflate) { p, s in d.subdata(in: Int(p)..<(Int(p) + s)) }
     }
     try add("backup.json", try JSONSerialization.data(withJSONObject: c.json, options: [.withoutEscapingSlashes]))
     for (n, d) in c.files.sorted(by: { $0.key < $1.key }) { try add(n, d) }
-    guard let d = z.data else { throw AppError("產生備份失敗") }
-    return d
   }
 
   // MARK: 原樣保留的部分
@@ -122,10 +150,26 @@ enum Backup {
     }
     saveBase()
     // 備份裡沒有 WebDAV 帳號時，不要蓋掉這裡已經填好的
-    Prefs.shared.merge((c.json["settings"] as? [String: Any] ?? [:]).filter { !($0.key.hasPrefix("webdav") && JSON.text($0.value).isEmpty) })
+    var settings = (c.json["settings"] as? [String: Any] ?? [:]).filter { !($0.key.hasPrefix("webdav") && JSON.text($0.value).isEmpty) }
+    // 這支手機上已經匯入的字體、聲音要留在清單裡
+    func union(_ k: String, _ id: String) {
+      guard let new = settings[k] as? [Any], let old = Prefs.shared.list(k) else { return }
+      let have = Set(new.compactMap { ($0 as? [String: Any]).map { JSON.text($0[id]) } })
+      settings[k] = new + old.filter { x in (x as? [String: Any]).map { !have.contains(JSON.text($0[id])) } ?? false }
+    }
+    union("customFonts", "family")
+    union("openaiTtsClonedProfiles", "id")
+    Prefs.shared.merge(settings)
+    let (voices, clones) = (OfflineVoice.all, LocalClone.all)
     if let j = c.json["readingStats"] as? [String: Any] { ReadingStats.shared.merge(j) }
     if let l = c.json["bookmarks"] as? [Any] { Bookmarks.shared.merge(l) }
     if let k = c.json["kv"] as? [String: Any] { KvStore.shared.restore(k, skip: ["aidoku.installed", "aidoku.repos"]) }
+    // 備份沒帶檔案的模型和聲音不列出來，免得選了不能用
+    let fm = FileManager.default
+    var seen = Set<String>()
+    OfflineVoice.all = (OfflineVoice.all + voices).filter { seen.insert($0.id).inserted && fm.fileExists(atPath: $0.dir.path) }
+    seen = []
+    LocalClone.all = (LocalClone.all + clones).filter { seen.insert($0.id).inserted && fm.fileExists(atPath: $0.file.path) }
     if let k = c.json["cookies"] as? [String: Any] { CookieStore.shared.restore(k) }
     for (n, d) in c.files {
       let u = filesDir.appendingPathComponent(n)

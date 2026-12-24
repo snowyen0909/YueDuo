@@ -77,8 +77,7 @@ final class LocalModels: ObservableObject {
   private var tasks: [String: Task<Void, Error>] = [:]
 
   nonisolated static let root: URL = {
-    var u = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("manga_models")
-    try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
+    var u = UserFiles.mangaModels
     var v = URLResourceValues()
     v.isExcludedFromBackup = true
     try? u.setResourceValues(v)

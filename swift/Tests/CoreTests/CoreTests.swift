@@ -422,9 +422,11 @@ final class CoreTests: XCTestCase {
     let newer = try await w.pull(b)
     XCTAssertEqual(newer?.durChapterIndex, 7)
     XCTAssertEqual(newer?.durChapterPos, 12)
-    try await w.backup(Data([1, 2]))
+    let zip = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try Data([1, 2]).write(to: zip)
+    try await w.backup(zip)
     XCTAssertNil(store.with { $0["/dav/legado_flutter/backup.zip"] }, "不能蓋掉正式版的備份")
-    let own = try await w.restore(own: true)
+    let own = try Data(contentsOf: try await w.download())
     XCTAssertEqual(own, Data([1, 2]))
   }
 
@@ -1048,5 +1050,57 @@ final class CoreTests: XCTestCase {
     XCTAssertTrue(seen.with { $0 }.contains("Referer: https://r.test"))
     let e = try await IPv4.download(u + "/none", [:], to: f)
     XCTAssertEqual(e, 404)
+  }
+
+  /// 本機書、字體、模型要能備份到檔案再完整放回去；已有的檔案不動，怪路徑不寫
+  func testBackupUserFiles() throws {
+    let fm = FileManager.default, tag = UUID().uuidString
+    let b = try LocalBook.import(Data("第1章 起\n內容一\n\n第2章 承\n內容二".utf8), "備份\(tag).txt")
+    let font = Paths.dir("fonts").appendingPathComponent(tag + ".ttf"), big = Data((0..<3_000_000).map { UInt8(truncatingIfNeeded: $0 &* 31) })
+    try big.write(to: font)
+    let voice = OfflineVoice.root.appendingPathComponent(tag + "/dict/中文.onnx")
+    try fm.createDirectory(at: voice.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try big.write(to: voice)
+    defer { try? fm.removeItem(at: OfflineVoice.root.appendingPathComponent(tag)) }
+    OfflineVoice.all = [OfflineVoice(id: tag, name: "測試", kind: "vits", files: ["tokens": "tokens.txt"])]
+    Prefs.shared.set("customFonts", [["family": "f" + tag, "name": "甲", "file": tag + ".ttf"]])
+
+    let u = fm.temporaryDirectory.appendingPathComponent(tag + ".zip"), items = UserFiles.imported([b]) + UserFiles.models().filter { $0.path.contains(tag) }
+    defer { try? fm.removeItem(at: u) }
+    let last = Locked(0.0)
+    try Backup.write(Backup.content(sources: [], books: [b]), items, to: u) { p in last.with { $0 = p } }
+    XCTAssertEqual(last.with { $0 }, 1, accuracy: 0.001)
+
+    // 換一支手機：檔案都不在，另外匯入過一個字體
+    try fm.removeItem(at: font)
+    try fm.removeItem(at: OfflineVoice.root.appendingPathComponent(tag))
+    try fm.removeItem(at: ChapterStore.bookDir(b))
+    XCTAssertTrue(ChapterStore.missingFile(b))
+    OfflineVoice.all = []
+    Prefs.shared.set("customFonts", [["family": "other", "name": "乙", "file": "x.ttf"]])
+
+    let c = try Backup.read(file: u)
+    XCTAssertEqual(c.books.first?.bookUrl, b.bookUrl)
+    XCTAssertFalse(c.files.keys.contains { $0.hasPrefix("files/") }, "大檔案不讀進記憶體")
+    XCTAssertGreaterThanOrEqual(try UserFiles.install(u) { _ in }, 4)
+    Backup.apply(c)
+    XCTAssertEqual(try Data(contentsOf: font), big)
+    XCTAssertEqual(try Data(contentsOf: voice), big)
+    XCTAssertFalse(ChapterStore.missingFile(b))
+    XCTAssertEqual(ChapterStore.localTextToc(b)?.count, 2)
+    XCTAssertEqual(OfflineVoice.all.map(\.id), [tag])
+    XCTAssertEqual((Prefs.shared.list("customFonts") ?? []).compactMap { ($0 as? [String: Any])?["name"] as? String }, ["甲", "乙"])
+
+    try Data("自己的".utf8).write(to: font)
+    XCTAssertEqual(try UserFiles.install(u) { _ in }, 0)
+    XCTAssertEqual(try Data(contentsOf: font), Data("自己的".utf8))
+    for p in ["files/fonts/../x", "files/other/x", "files/fonts", "files/fonts//x", "x/fonts/y"] { XCTAssertNil(UserFiles.place(p), p) }
+
+    // 沒帶模型的備份：不列出不能用的聲音
+    try fm.removeItem(at: OfflineVoice.root.appendingPathComponent(tag))
+    Backup.apply(c)
+    XCTAssertTrue(OfflineVoice.all.isEmpty)
+    Prefs.shared.set("customFonts", [])
+    try fm.removeItem(at: font)
   }
 }

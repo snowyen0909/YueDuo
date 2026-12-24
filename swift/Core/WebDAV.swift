@@ -53,17 +53,43 @@ struct WebDAV: Sendable {
     if c >= 400 { throw AppError("上傳失敗：HTTP \(c)") }
   }
 
-  func backup(_ d: Data) async throws {
+  /// 大檔案傳完後伺服器要時間處理，等久一點
+  private static var session: URLSession {
+    let c = HTTP.session.configuration
+    c.timeoutIntervalForRequest = 300
+    return URLSession(configuration: c)
+  }
+  /// 備份可能很大，直接從檔案上傳、下載到檔案
+  private func request(_ m: String, _ p: String) throws -> URLRequest {
+    guard let u = URL(string: URLText.encodeFull(url + p)) else { throw AppError("伺服器網址不對") }
+    var r = URLRequest(url: u, timeoutInterval: 300)
+    r.httpMethod = m
+    r.setValue("Basic " + Data("\(user):\(pass)".utf8).base64EncodedString(), forHTTPHeaderField: "Authorization")
+    r.setValue("legado_flutter", forHTTPHeaderField: "User-Agent")
+    return r
+  }
+  func backup(_ f: URL) async throws {
     try await mkdirs()
-    try await put(Self.mine, d, "application/zip")
+    var r = try request("PUT", Self.mine)
+    r.setValue("application/zip", forHTTPHeaderField: "Content-Type")
+    let c = (try await Self.session.upload(for: r, fromFile: f).1 as? HTTPURLResponse)?.statusCode ?? 0
+    if c == 413 || c == 507 { throw AppError("伺服器放不下這麼大的備份，可以先關掉「離線模型」再試（HTTP \(c)）") }
+    if c >= 400 { throw AppError("上傳失敗：HTTP \(c)") }
+  }
+  func download() async throws -> URL {
+    let (f, r) = try await Self.session.download(for: try request("GET", Self.mine))
+    let c = (r as? HTTPURLResponse)?.statusCode ?? 0
+    if c >= 400 {
+      try? FileManager.default.removeItem(at: f)
+      throw AppError(c == 404 ? "雲端還沒有新版的備份" : c == 401 ? "帳號或密碼錯誤" : "下載失敗：HTTP \(c)")
+    }
+    let to = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".zip")
+    try FileManager.default.moveItem(at: f, to: to)
+    return to
   }
 
-  /// [own] 還原試驗版自己的備份，否則是正式版的
-  func restore(own: Bool) async throws -> Data {
-    if own {
-      guard let d = try await get(Self.mine) else { throw AppError("雲端還沒有新版的備份") }
-      return d
-    }
+  /// 舊版（Flutter）的備份
+  func restoreOld() async throws -> Data {
     if let d = try await get(Self.dir + "backup.zip") { return d }
     if let d = try await get(Self.dir + "backup.json") { return d }
     throw AppError("雲端還沒有備份")

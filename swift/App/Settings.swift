@@ -74,7 +74,7 @@ struct SettingsView: View {
   }
 }
 
-func sizeText(_ b: Int) -> String { b > 1 << 20 ? String(format: "%.1f MB", Double(b) / 1_048_576) : "\(b / 1024) KB" }
+func sizeText(_ b: Int) -> String { b > 1 << 30 ? String(format: "%.2f GB", Double(b) / 1_073_741_824) : b > 1 << 20 ? String(format: "%.1f MB", Double(b) / 1_048_576) : "\(b / 1024) KB" }
 
 struct RadioRow: View {
   @Environment(\.cs) private var cs
@@ -393,20 +393,31 @@ struct BackupView: View {
   @Environment(\.cs) private var cs
   @EnvironmentObject var app: AppState
   @State private var busy = false
+  @State private var done = 0.0
+  @State private var sizes: (files: Int, models: Int)?
+
+  private func sizeNote(_ t: String, _ n: Int?) -> String { n.map { $0 > 0 ? "\(t)・\(sizeText($0))" : "\(t)・目前沒有" } ?? t }
 
   var body: some View {
     Page("備份與同步") {
       ListPage {
-        if busy { ProgressView().progressViewStyle(.linear) }
+        if busy {
+          if done > 0 { ProgressView(value: done).progressViewStyle(.linear) } else { ProgressView().progressViewStyle(.linear) }
+        }
+        SectionTitle("備份內容")
+        GroupCard {
+          SwitchRow(icon: "folder_outlined", title: "匯入的檔案", subtitle: sizeNote("本機書、字體、複刻聲音", sizes?.files), on: Binding(get: { Prefs.shared.bool("backupFiles") }, set: { Prefs.shared.set("backupFiles", $0) }))
+          SwitchRow(icon: "record_voice_over_outlined", title: "離線模型", subtitle: sizeNote("語音與漫畫翻譯", sizes?.models), on: Binding(get: { Prefs.shared.bool("backupModels") }, set: { Prefs.shared.set("backupModels", $0) }))
+        }
         SectionTitle("iCloud 雲碟／檔案")
         GroupCard {
           ListRow(icon: "cloud_upload_outlined", title: "完整備份到 iCloud 雲碟", subtitle: "ZIP 壓縮封裝：含書源、書架、登入資訊、Cookie、設定與已替換章節，請勿公開分享", lines: 3) {
-            work { let d = try await app.backupData(); Files.save(Backup.fileName, d) { app.show("已儲存備份") }; return nil }
+            work { let u = try await app.backupFile(tell); Files.save(file: u) { app.show("已儲存備份") }; return nil }
           }
           ListRow(icon: "cloud_download_outlined", title: "從 iCloud 雲碟還原", subtitle: "選擇 .zip 或舊版 .json 備份檔，與目前資料合併") {
-            Files.pick([.zip, .json]) { l in if let u = l.first { work { try await app.restore(try Data(contentsOf: u)) } } }
+            Files.pick([.zip, .json]) { l in if let u = l.first { work { try await app.restore(file: u, tell) } } }
           }
-          SwitchRow(icon: "save_outlined", title: "自動備份", subtitle: "完整備份至 檔案 App →「我的 iPhone」→「閱多」", on: Binding(get: { Prefs.shared.bool("autoBackup") }, set: { v in
+          SwitchRow(icon: "save_outlined", title: "自動備份", subtitle: "存到 檔案 App →「我的 iPhone」→「閱多」，不含匯入的檔案與模型", on: Binding(get: { Prefs.shared.bool("autoBackup") }, set: { v in
             Prefs.shared.set("autoBackup", v)
             if v { app.autoBackup(now: true) }
           }))
@@ -415,18 +426,37 @@ struct BackupView: View {
         GroupCard {
           let u = Prefs.shared.string("webdavUrl")
           ListRow(icon: "cloud_outlined", title: "伺服器", subtitle: u.isEmpty ? "尚未設定（堅果雲、Nextcloud…）" : u, lines: 1, trailing: { Icon("chevron_right") }) { server() }
-          ListRow(icon: "backup_outlined", title: "完整備份到雲端", subtitle: "ZIP 壓縮：含書源、書架、登入資訊、Cookie、設定與已替換章節") { dav { try await $0.backup(try await app.backupData()); return "備份完成" } }
-          ListRow(icon: "settings_backup_restore", title: "從雲端還原", subtitle: "與目前資料合併") { dav { try await app.restore(try await $0.restore(own: true)) } }
-          ListRow(icon: "settings_backup_restore", title: "從舊版（Flutter）的雲端備份還原", subtitle: "新版另存一份，不會蓋掉舊版的備份") { dav { try await app.restore(try await $0.restore(own: false)) } }
+          ListRow(icon: "backup_outlined", title: "完整備份到雲端", subtitle: "ZIP 壓縮：含書源、書架、登入資訊、Cookie、設定與已替換章節") { dav { d in
+            let u = try await app.backupFile(tell)
+            defer { try? FileManager.default.removeItem(at: u) }
+            done = 0
+            try await d.backup(u)
+            return "備份完成"
+          } }
+          ListRow(icon: "settings_backup_restore", title: "從雲端還原", subtitle: "與目前資料合併") { dav { try await app.restore(file: try await $0.download(), tell) } }
+          ListRow(icon: "settings_backup_restore", title: "從舊版（Flutter）的雲端備份還原", subtitle: "新版另存一份，不會蓋掉舊版的備份") { dav { try await app.restore(try await $0.restoreOld()) } }
           PrefSwitch("sync", "同步閱讀進度", key: "syncProgress")
         }
       }
-    }.disabled(busy)
+    }.disabled(busy).task { await measure() }
   }
+
+  private func measure() async {
+    let b = app.books
+    sizes = await Task.detached { (UserFiles.size(UserFiles.imported(b)), UserFiles.size(UserFiles.models())) }.value
+  }
+  private var tell: @Sendable (Double) -> Void { { p in Task { @MainActor in if p >= done + 0.01 || p >= 1 { done = p } } } }
 
   private func work(_ f: @escaping () async throws -> String?) {
     busy = true
+    done = 0
+    // 檔案多時要一陣子，別讓螢幕自動鎖定中斷
+    UIApplication.shared.isIdleTimerDisabled = true
     Task {
+      defer {
+        UIApplication.shared.isIdleTimerDisabled = false
+        Task { await measure() }
+      }
       do { if let m = try await f() { app.show(m) } } catch { app.show("失敗：\(error.localizedDescription)") }
       busy = false
     }

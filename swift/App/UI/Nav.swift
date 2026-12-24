@@ -227,12 +227,17 @@ enum Dialog {
 enum Files {
   private final class Delegate: NSObject, UIDocumentPickerDelegate {
     let done: ([URL]) -> Void
+    var end: () -> Void = {}
     init(_ f: @escaping ([URL]) -> Void) { done = f }
     func documentPicker(_ c: UIDocumentPickerViewController, didPickDocumentsAt u: [URL]) {
       Files.current = nil
       done(u)
+      end()
     }
-    func documentPickerWasCancelled(_ c: UIDocumentPickerViewController) { Files.current = nil }
+    func documentPickerWasCancelled(_ c: UIDocumentPickerViewController) {
+      Files.current = nil
+      end()
+    }
   }
   private static var current: Delegate?
 
@@ -248,8 +253,13 @@ enum Files {
   static func save(_ name: String, _ data: Data, _ f: @escaping () -> Void = {}) {
     let u = FileManager.default.temporaryDirectory.appendingPathComponent(name)
     do { try data.write(to: u) } catch { return Overlay.toast(error.localizedDescription) }
+    save(file: u, f)
+  }
+  /// 存出暫存檔，存完或取消就刪掉
+  static func save(file u: URL, _ f: @escaping () -> Void = {}) {
     let p = UIDocumentPickerViewController(forExporting: [u], asCopy: true)
     let d = Delegate { _ in f() }
+    d.end = { try? FileManager.default.removeItem(at: u) }
     current = d
     p.delegate = d
     Overlay.top?.present(p, animated: true)
