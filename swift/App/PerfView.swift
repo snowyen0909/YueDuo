@@ -59,7 +59,7 @@ struct PerfView: View {
     logs = Log.all
   }
   private var report: String {
-    "閱多試驗版 效能\n" + rows.map { "\($0.name)：\($0.count) 次，一般 \(Int($0.median)) ms，最久 \(Int($0.worst)) ms" }.joined(separator: "\n")
+    "閱多 效能\n" + rows.map { "\($0.name)：\($0.count) 次，一般 \(Int($0.median)) ms，最久 \(Int($0.worst)) ms" }.joined(separator: "\n")
       + "\n\n日誌\n" + logs.suffix(80).joined(separator: "\n")
   }
 }

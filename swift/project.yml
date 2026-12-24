@@ -36,7 +36,7 @@ targets:
       - target: YueduoSwift
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.yueduo.swiftprototype.uitests
+        PRODUCT_BUNDLE_IDENTIFIER: com.yueduo.reader.uitests
         GENERATE_INFOPLIST_FILE: "YES"
         SWIFT_VERSION: "5.0"
   YueduoSwift:
@@ -69,9 +69,9 @@ targets:
       - sdk: libz.tbd
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.yueduo.swiftprototype
+        PRODUCT_BUNDLE_IDENTIFIER: com.yueduo.reader
         PRODUCT_NAME: YueduoSwift
-        MARKETING_VERSION: "0.8.3"
+        MARKETING_VERSION: "0.8.4"
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
@@ -80,7 +80,7 @@ targets:
     info:
       path: Info.plist
       properties:
-        CFBundleDisplayName: 閱多試驗版
+        CFBundleDisplayName: 閱多
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CADisableMinimumFrameDurationOnPhone: true
@@ -96,7 +96,7 @@ targets:
         UIFileSharingEnabled: true
         NSMicrophoneUsageDescription: 錄一小段聲音，在這台裝置上複刻成朗讀聲音
         CFBundleURLTypes:
-          - CFBundleURLName: com.yueduo.swiftprototype
+          - CFBundleURLName: com.yueduo.reader
             CFBundleURLSchemes: [legado, yuedu, yueduo, aidoku]
         CFBundleDocumentTypes:
           - CFBundleTypeName: 書籍

@@ -61,7 +61,7 @@ struct WebDAV: Sendable {
   /// [own] 還原試驗版自己的備份，否則是正式版的
   func restore(own: Bool) async throws -> Data {
     if own {
-      guard let d = try await get(Self.mine) else { throw AppError("雲端還沒有試驗版的備份") }
+      guard let d = try await get(Self.mine) else { throw AppError("雲端還沒有新版的備份") }
       return d
     }
     if let d = try await get(Self.dir + "backup.zip") { return d }

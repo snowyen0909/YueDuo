@@ -417,7 +417,7 @@ struct BackupView: View {
           ListRow(icon: "cloud_outlined", title: "伺服器", subtitle: u.isEmpty ? "尚未設定（堅果雲、Nextcloud…）" : u, lines: 1, trailing: { Icon("chevron_right") }) { server() }
           ListRow(icon: "backup_outlined", title: "完整備份到雲端", subtitle: "ZIP 壓縮：含書源、書架、登入資訊、Cookie、設定與已替換章節") { dav { try await $0.backup(try await app.backupData()); return "備份完成" } }
           ListRow(icon: "settings_backup_restore", title: "從雲端還原", subtitle: "與目前資料合併") { dav { try await app.restore(try await $0.restore(own: true)) } }
-          ListRow(icon: "settings_backup_restore", title: "從正式版的雲端備份還原", subtitle: "試驗版另存一份，不會蓋掉正式版的備份") { dav { try await app.restore(try await $0.restore(own: false)) } }
+          ListRow(icon: "settings_backup_restore", title: "從舊版（Flutter）的雲端備份還原", subtitle: "新版另存一份，不會蓋掉舊版的備份") { dav { try await app.restore(try await $0.restore(own: false)) } }
           PrefSwitch("sync", "同步閱讀進度", key: "syncProgress")
         }
       }

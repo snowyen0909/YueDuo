@@ -6,7 +6,7 @@ mkdir -p shots
 python3 Tests/smoke/server.py > shots/server.log 2>&1 &
 SERVER=$!
 APP=build-sim/Build/Products/Debug-iphonesimulator/YueduoSwift.app
-ID=com.yueduo.swiftprototype
+ID=com.yueduo.reader
 UDID=$(xcrun simctl list devices available -j | python3 -c "
 import json,sys
 d=json.load(sys.stdin)['devices']
