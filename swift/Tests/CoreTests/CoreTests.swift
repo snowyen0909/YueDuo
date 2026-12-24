@@ -164,7 +164,7 @@ final class CoreTests: XCTestCase {
       "ruleContent": ["content": "<js>JSON.parse(result).c</js>"],
     ])
     let web = WebBook(s, on: w)
-    let books = try await web.search("關鍵字")
+    let books = try await web.search("書名")
     XCTAssertEqual(books.map(\.name), ["書名"], Log.all.joined(separator: "\n"))
     XCTAssertEqual(books.first?.author, "某人")
     let (b, res) = try await web.info(books[0])
@@ -1154,7 +1154,8 @@ final class CoreTests: XCTestCase {
       if let i = r.httpBodyStream {
         i.open()
         var b = [UInt8](repeating: 0, count: 4096)
-        body = String(decoding: b.prefix(max(i.read(&b, maxLength: 4096), 0)), as: UTF8.self)
+        let n = max(i.read(&b, maxLength: 4096), 0)
+        body = String(decoding: b.prefix(n), as: UTF8.self)
       }
       paths.with { $0.append("\(r.httpMethod ?? "") \(r.url!.path) \(body)") }
       if r.httpMethod == "POST" { return (302, ["Location": "result/?searchid=7"], Data()) }
