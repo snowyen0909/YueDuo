@@ -146,7 +146,7 @@
           })
           return
         }
-        if ["shelf", "list", "backup", "epub", "me", "look", "stats", "select"].contains(mode) {
+        if ["shelf", "list", "backup", "splash", "epub", "me", "look", "stats", "select"].contains(mode) {
           Prefs.shared.set("shelfLayout", mode == "list" ? "list" : "grid")
           let m = try await app.restore(try Data(contentsOf: try await file("backup.zip")))
           Smoke.note("RESTORE \(m.replacingOccurrences(of: "\n", with: " ")) 書架 \(app.books.count) 資料夾 \(app.folders)")
@@ -176,6 +176,7 @@
             if let w = Overlay.window { SplashView.show(on: w, "splash2", seconds: 3) }
             await sleep(5)
             SplashStore.remove(mine)
+            Prefs.shared.set("splashSec", 5.0)
           } else if mode == "backup" {
             // 本機書備份後刪掉檔案，再從備份放回來
             let txt = FileManager.default.temporaryDirectory.appendingPathComponent("備份測試.txt")

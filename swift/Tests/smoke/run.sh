@@ -39,7 +39,9 @@ for m in slide cover-dark none scroll; do run read-$m; sleep 6.5; shot R-$m-page
 run shelf; sleep 14; shot 7-shelf
 run list; sleep 9; shot 8-list
 run backup; sleep 9; shot 9-backup
-run splash; sleep 6; shot X-splash1; sleep 5; shot X-splash-set; sleep 3; shot X-splash2; sleep 6
+run splash; sleep 6; shot X-splash1; sleep 5; shot X-splash-set; sleep 3; shot X-splash2; sleep 10
+# 照平常的方式打開，要先看到開屏再淡出
+xcrun simctl terminate "$UDID" $ID 2>/dev/null; xcrun simctl launch "$UDID" $ID; sleep 3; shot X-splash-real; sleep 6; shot X-splash-gone
 run epub; sleep 12; shot A-epub
 run local; sleep 6; shot S-txt; sleep 6; shot S-pdf; sleep 4
 run manga; sleep 7; shot B-manga-a; sleep 3; shot C-manga-b; sleep 11.5; shot C-manga-menu; sleep 4
@@ -69,4 +71,4 @@ DATA=$(xcrun simctl get_app_container "$UDID" $ID data)
 cp "$DATA/Documents/smoke.txt" shots/ ; cat shots/uifail.txt >> shots/smoke.txt 2>/dev/null; cat shots/smoke.txt
 ls -la ~/Library/Logs/DiagnosticReports/ 2>/dev/null | grep -i yueduo && cp ~/Library/Logs/DiagnosticReports/Yueduo* shots/ && echo "FAIL 閃退" >> shots/smoke.txt
 kill $SERVER
-! grep FAIL shots/smoke.txt && [ $(grep -c DONE shots/smoke.txt) -ge 41 ]
+! grep FAIL shots/smoke.txt && [ $(grep -c DONE shots/smoke.txt) -ge 46 ]
