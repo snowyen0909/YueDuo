@@ -16,6 +16,7 @@ import androidx.test.uiautomator.Until
 import com.yueduo.reader.core.*
 import com.yueduo.reader.ui.CustomFonts
 import com.yueduo.reader.ui.Nav
+import kotlinx.coroutines.launch
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -92,9 +93,7 @@ class RunTest {
 
     // 開書、點擊翻頁、滑動
     text("繼續閱讀").click()
-    SystemClock.sleep(230)
-    shot("03-opening")
-    rest(1500)
+    rest(2500)
     shot("04-page")
     val p0 = Perf.all.joinToString { "${it.name} ${it.last.toInt()}ms" }
     note("PERF $p0")
@@ -168,6 +167,17 @@ class RunTest {
     shot("22-shelf-after")
     assertEquals(0, main { Nav.layers.size })
 
+    // 開書動畫停在中間拍照
+    main { com.yueduo.reader.reader.openBook(AppState.books[0]) }
+    for ((p, n) in listOf(0.3f to "03-opening-a", 0.65f to "03-opening-b")) {
+      main { AppState.scope.launch { Nav.layers.last().shown.snapTo(p) } }
+      rest(500)
+      shot(n)
+    }
+    main { AppState.scope.launch { Nav.layers.last().shown.snapTo(1f) } }
+    rest(400)
+    dev.pressBack(); rest(1200)
+
     // EPUB 插圖
     main { com.yueduo.reader.reader.openBook(AppState.books.first { it.isEpub }) }
     rest(1800)
@@ -182,6 +192,8 @@ class RunTest {
     val t = text("插圖測試").visibleCenter
     dev.swipe(t.x, t.y - 150, t.x, t.y - 150, 140); rest(700)
     shot("26-multiselect")
+    assertTrue("長按要進入多選", main { com.yueduo.reader.ui.ShelfSelect.active })
+    assertEquals("長按不能同時開書", 0, main { Nav.layers.size })
     dev.pressBack(); rest(500)
     main { Prefs.merge(mapOf("shelfLayout" to "list", "themeMode" to "dark")) }; rest(700)
     shot("27-list-dark")

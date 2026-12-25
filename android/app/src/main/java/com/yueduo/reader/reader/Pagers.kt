@@ -18,6 +18,8 @@ import com.yueduo.reader.core.*
 import com.yueduo.reader.ui.CS
 import com.yueduo.reader.ui.Palette
 import com.yueduo.reader.ui.argb
+import com.yueduo.reader.ui.mix
+import androidx.compose.ui.graphics.luminance
 import java.util.Date
 import kotlin.math.abs
 
@@ -314,7 +316,7 @@ class CurlPager(c: Context, m: ReaderModel, edge: () -> Edge) : Pager(c, m, edge
     private val ghost = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG).apply { alpha = 40 }
     private val plain = Paint(Paint.ANTI_ALIAS_FLAG)
     private val shade = Paint()
-    private val tinted = IntArray(1200)
+    private val tinted = IntArray(2400)
     // 這種畫法 Android 10 才有硬體加速
     init { if (Build.VERSION.SDK_INT < 29) setLayerType(LAYER_TYPE_SOFTWARE, null) }
 
@@ -354,7 +356,8 @@ class CurlPager(c: Context, m: ReaderModel, edge: () -> Edge) : Pager(c, m, edge
       c.drawRect(0f, 0f, w, h, shade)
       mesh(c, k.front, k.front.color, face)
       // 背面：先是有明暗的素紙，再淡淡透出這一頁的字
-      val bg = m.theme.bg.argb
+      // 夜間的紙太黑，明暗看不出來：背面調亮一點
+      val bg = m.theme.bg.let { if (it.luminance() < 0.2f) mix(it, m.theme.fg, 0.22f) else it }.argb
       for (i in 0 until k.back.n) {
         val g = k.back.color[i] and 255
         tinted[i] = -0x1000000 or ((bg shr 16 and 255) * g / 255 shl 16) or ((bg shr 8 and 255) * g / 255 shl 8) or ((bg and 255) * g / 255)
@@ -366,7 +369,7 @@ class CurlPager(c: Context, m: ReaderModel, edge: () -> Edge) : Pager(c, m, edge
       c.restore()
     }
     private val lipXy = FloatArray(12)
-    private val lipC = IntArray(6)
+    private val lipC = IntArray(12)
     private fun lip(c: Canvas, k: Curl, h: Float, w: Float) {
       fun put(i: Int, y: Float, off: Float, col: Int) {
         val d = w * k.nx + y * k.ny - k.a

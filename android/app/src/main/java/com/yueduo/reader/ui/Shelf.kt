@@ -170,7 +170,7 @@ private fun BookGrid(folders: List<String>, books: List<Book>, header: LazyGridS
 @Composable
 private fun Cell(id: String, on: Boolean, dim: Float, tap: () -> Unit, content: @Composable () -> Unit) {
   val s by animateFloatAsState(if (Drag.over == id) 1.06f else 1f, label = "")
-  Box(Modifier.onGloballyPositioned { Drag.spots[id] = it }.graphicsLayer { scaleX = s; scaleY = s; alpha = dim }.tap(tap)) {
+  Box(Modifier.onGloballyPositioned { Drag.spots[id] = it }.graphicsLayer { scaleX = s; scaleY = s; alpha = dim }.tap { if (Drag.book == null) tap() }) {
     content()
     if (ShelfSelect.active) Box(Modifier.align(Alignment.TopEnd).padding(14.dp).size(24.dp).background(if (on) cs.accent else Color.Black.copy(alpha = 0.28f), CircleShape).border(1.6.dp, Color.White, CircleShape), Alignment.Center) { if (on) Icon("check", 15f, Color.White) }
   }

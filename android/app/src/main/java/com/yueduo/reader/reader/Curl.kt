@@ -16,7 +16,8 @@ class Curl(private val w: Float, private val h: Float) {
   class Mesh(max: Int) {
     val xy = FloatArray(max * 2)
     val uv = FloatArray(max * 2)
-    val color = IntArray(max)
+    /** Android 9 以前要求和座標陣列一樣長，不然會閃退 */
+    val color = IntArray(max * 2)
     var n = 0
     fun clear() { n = 0 }
     fun add(x: Float, y: Float, u: Float, v: Float, c: Int) {
