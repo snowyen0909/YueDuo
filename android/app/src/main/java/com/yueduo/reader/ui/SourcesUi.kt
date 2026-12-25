@@ -28,7 +28,7 @@ import com.yueduo.reader.browser.WebRequest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
-private fun copyText(t: String) = App.me.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("", t))
+fun copyText(t: String) = App.me.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("", t))
 
 /** 一排可以左右滑的小按鈕 */
 @Composable
@@ -51,6 +51,7 @@ fun SourcesView() {
       Row(Modifier.height(64.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         if (s == null) {
           T("書源", 24f, 800, modifier = Modifier.weight(1f).padding(start = 16.dp))
+          IconButton("extension_outlined", "Aidoku 漫畫源") { Nav.push { AidokuSourcesView() } }
           IconButton("checklist", "多選整理", enabled = all.isNotEmpty()) { sel = emptySet() }
           IconButton("more_vert", "更多") {
             val urls = list.map { it.url }.toSet()
@@ -135,6 +136,7 @@ fun importMenu() = Sheet.show {
   Column(Modifier.padding(bottom = 8.dp)) {
     ListRow("本機檔案", "選擇 .json／.txt 書源檔（可多選）", "folder_open_outlined") { Nav.close { AppState.pickSources() } }
     ListRow("網址", "書源訂閱網址或 legado:// 匯入連結", "link") { Nav.close { Dialog.prompt("從網址匯入", hint = "https://… 或 legado://import/…", ok = "下一步") { t -> AppState.scope.launch { AppState.importText(t) } } } }
+    ListRow("Aidoku 漫畫源", "安裝 Aidoku 社群書源（.aix）", "extension_outlined") { Nav.close { Nav.push { AidokuSourcesView() } } }
     ListRow("剪貼簿", "已複製的書源 JSON 或網址", "content_paste") {
       Nav.close {
         val t = App.me.getSystemService(ClipboardManager::class.java).primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(App.me)?.toString() ?: ""

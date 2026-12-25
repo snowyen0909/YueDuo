@@ -23,6 +23,13 @@ object KvStore {
     if (v != null && seconds > 0) expire[k] = System.currentTimeMillis() / 1000.0 + seconds else expire.remove(k)
     save()
   }
+  @Synchronized fun all(prefix: String): Map<String, String> = data.filterKeys { it.startsWith(prefix) }
+  @Synchronized fun export() = mapOf("data" to HashMap(data), "expire" to HashMap(expire))
+  @Synchronized fun restore(j: Map<String, Any?>, skip: Set<String>) {
+    j["data"].asMap().forEach { (k, v) -> if (k !in skip) data[k] = Json.text(v) }
+    j["expire"].asMap().forEach { (k, v) -> if (k !in skip) (v as? Number)?.let { expire[k] = it.toDouble() } }
+    save()
+  }
 }
 
 /** 依主網域保存 Cookie（www.a.com 與 m.a.com 共用） */
@@ -61,6 +68,8 @@ object CookieStore {
   @Synchronized fun set(url: String, c: String) { jar.getOrPut(domain(url)) { LinkedHashMap() }.putAll(parse(c)); save() }
   @Synchronized fun replace(url: String, c: String) { jar[domain(url)] = parse(c); save() }
   @Synchronized fun remove(url: String) { jar.remove(domain(url)); save() }
+  @Synchronized fun export(): Map<String, Any?> = jar.mapValues { HashMap(it.value) }
+  @Synchronized fun restore(j: Map<String, Any?>) { j.forEach { (d, v) -> jar.getOrPut(d) { LinkedHashMap() }.putAll(v.asMap().mapValues { Json.text(it.value) }) }; save() }
   @Synchronized fun saveResponse(url: String, l: List<String>) {
     if (l.isEmpty()) return
     val m = jar.getOrPut(domain(url)) { LinkedHashMap() }

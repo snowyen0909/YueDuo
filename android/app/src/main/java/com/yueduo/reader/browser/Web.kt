@@ -28,7 +28,7 @@ import java.io.ByteArrayInputStream
 import kotlin.coroutines.resume
 
 /** 要使用者在網頁裡完成某件事：登入、驗證、書源開的網頁 */
-class WebRequest(val url: String, val title: String, val html: String? = null, val userAgent: String = Http.userAgent, /** 真人驗證：過了就自動關 */ val challenge: Boolean = false, private var done: ((String?) -> Unit)? = null) {
+class WebRequest(val url: String, val title: String, val html: String? = null, val userAgent: String = Http.userAgent, /** 真人驗證：過了就自動關 */ val challenge: Boolean = false, /** 按完成時要從網頁取回什麼 */ val script: String = "document.documentElement.outerHTML", /** 網頁導向這個開頭的網址就算完成，回傳那個網址 */ val scheme: String? = null, private var done: ((String?) -> Unit)? = null) {
   val waits get() = done != null
   /** 只會回覆一次；沒按完成就關掉算取消 */
   fun finish(s: String?) { val d = done; done = null; d?.invoke(s) }
@@ -37,14 +37,14 @@ class WebRequest(val url: String, val title: String, val html: String? = null, v
 object Web {
   fun open(r: WebRequest) = Nav.push(onGone = { r.finish(null) }) { WebPage(r) }
   /** 開網頁等使用者完成，回傳頁面內容；取消回傳 null */
-  suspend fun await(url: String, title: String, html: String? = null, ua: String = Http.userAgent, challenge: Boolean = false): String? = withContext(Dispatchers.Main) {
-    suspendCancellableCoroutine { c -> open(WebRequest(url, title, html, ua, challenge) { if (c.isActive) c.resume(it) }) }
+  suspend fun await(url: String, title: String, html: String? = null, ua: String = Http.userAgent, challenge: Boolean = false, script: String = "document.documentElement.outerHTML", scheme: String? = null): String? = withContext(Dispatchers.Main) {
+    suspendCancellableCoroutine { c -> open(WebRequest(url, title, html, ua, challenge, script, scheme) { if (c.isActive) c.resume(it) }) }
   }
   private val gates = HashMap<String, Deferred<Boolean>>()
   /** 同一個網站同時只開一個驗證頁，其他請求等它的結果 */
   suspend fun challenge(url: String, ua: String): Boolean = withContext(Dispatchers.Main) {
     val k = CookieStore.domain(url)
-    (gates[k] ?: AppState.scope.async { await(url, "請完成網站的驗證", ua = ua, challenge = true) != null }.also { g -> gates[k] = g; g.invokeOnCompletion { gates.remove(k) } }).await()
+    (gates[k] ?: AppState.scope.async { (await(url, "請完成網站的驗證", ua = ua, challenge = true) != null).also { if (it) VerifiedHosts.set(url, ua) } }.also { g -> gates[k] = g; g.invokeOnCompletion { gates.remove(k) } }).await()
   }
 
   /** 網頁裡的 Cookie 收回來給書源用 */
@@ -53,7 +53,9 @@ object Web {
   fun load(url: String) { if (url.startsWith("http")) CookieStore.parse(CookieStore.get(url)).forEach { (k, v) -> CookieManager.getInstance().setCookie(url, "$k=$v; path=/") } }
 
   @SuppressLint("SetJavaScriptEnabled")
-  fun make(c: Context, ua: String): WebView = WebView(c).apply {
+  fun make(c: Context, ua: String): WebView = WebView(c).also { setup(it, ua) }
+  @SuppressLint("SetJavaScriptEnabled")
+  fun setup(w: WebView, ua: String) = w.run {
     settings.run {
       javaScriptEnabled = true
       domStorageEnabled = true
@@ -67,6 +69,7 @@ object Web {
       userAgentString = ua
     }
     CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+    Unit
   }
   suspend fun WebView.js(code: String): String? = suspendCancellableCoroutine { c -> evaluateJavascript(code) { r -> if (c.isActive) c.resume(Json.parse(r ?: "null")?.let { Json.text(it) }) } }
 
@@ -145,6 +148,7 @@ private fun WebPage(r: WebRequest) {
       webViewClient = object : WebViewClient() {
         override fun shouldOverrideUrlLoading(v: WebView, q: WebResourceRequest): Boolean {
           val u = q.url
+          if (r.scheme != null && u.scheme.equals(r.scheme, true)) { r.finish(u.toString()); Nav.close(); return true }
           if (DeepLink.handles(u)) { Nav.close { DeepLink.open(u) }; return true }
           return u.scheme !in setOf("http", "https", "about", "data", "blob")
         }
@@ -157,7 +161,7 @@ private fun WebPage(r: WebRequest) {
   DisposableEffect(Unit) { onDispose { web.stopLoading(); web.destroy() } }
   suspend fun done() {
     Web.save(r.url); Web.save(web.url)
-    val h = with(Web) { web.js("document.documentElement.outerHTML") }
+    val h = with(Web) { web.js(r.script) }
     r.finish(h ?: "")
     Nav.close()
   }
@@ -168,7 +172,7 @@ private fun WebPage(r: WebRequest) {
       IconButton("close", "關閉") { Nav.close() }
       Column(Modifier.weight(1f)) { T(r.title.ifEmpty { title.ifEmpty { "瀏覽器" } }, 16f, 700, lines = 1); if (host.isNotEmpty()) T(host, 11f, color = cs.soft, lines = 1) }
       IconButton("refresh", "重新整理") { web.reload() }
-      if (r.waits && !r.challenge) { YDButton("完成", icon = "check", height = 38) { scope.launch { done() } }; Spacer(Modifier.width(6.dp)) }
+      if (r.waits && !r.challenge && r.scheme == null) { YDButton("完成", icon = "check", height = 38) { scope.launch { done() } }; Spacer(Modifier.width(6.dp)) }
     }
     if (progress < 100) ThinProgress(progress / 100.0) else Line()
     if (r.challenge) Row(Modifier.fillMaxWidth().background(cs.tint).padding(16.dp, 10.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) { Icon("verified_user_outlined", 18f); T("完成網站的真人驗證後會自動關閉", 13f) }

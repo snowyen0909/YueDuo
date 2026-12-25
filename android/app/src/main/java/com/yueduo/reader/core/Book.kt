@@ -58,10 +58,11 @@ object Bookmarks {
   var onChange: () -> Unit = {}
 
   fun load() {
-    all = file.load().asMap()["list"].asList().map { it.asMap() }.map { j ->
-      fun n(k: String) = (j[k] as? Number)?.toLong() ?: 0
-      Bookmark(n("id"), Json.text(j["b"]), Json.text(j["n"]), n("c").toInt(), Json.text(j["ct"]), n("p").toInt(), Json.text(j["t"]), n("at"))
-    }
+    all = file.load().asMap()["list"].asList().map { of(it.asMap()) }
+  }
+  private fun of(j: Map<String, Any?>): Bookmark {
+    fun n(k: String) = (j[k] as? Number)?.toLong() ?: 0
+    return Bookmark(n("id"), Json.text(j["b"]), Json.text(j["n"]), n("c").toInt(), Json.text(j["ct"]), n("p").toInt(), Json.text(j["t"]), n("at"))
   }
   private fun change(l: List<Bookmark>) {
     all = l
@@ -75,5 +76,6 @@ object Bookmarks {
     val now = System.currentTimeMillis()
     change(all + Bookmark(now * 1000 + (System.nanoTime() / 1000 % 1000), b.bookUrl, b.name, chapter, title, pos, if (t.length > 80) t.take(80) + "…" else t, now))
   }
+  fun merge(l: List<Any?>) { val have = all.map { it.id }.toHashSet(); val n = l.map { of(it.asMap()) }.filter { it.bookUrl.isNotEmpty() && have.add(it.id) }; if (n.isNotEmpty()) change(all + n) }
   fun remove(id: Long) = change(all.filter { it.id != id })
 }

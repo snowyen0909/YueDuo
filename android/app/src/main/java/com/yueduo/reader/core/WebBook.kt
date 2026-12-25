@@ -279,7 +279,11 @@ class Single<T> {
 object BookLoader {
   private val single = Single<Pair<Book, List<Chapter>>>()
   /** 同一本正在抓就等同一份結果（詳情頁還在載入就點開始閱讀） */
-  suspend fun update(b: Book, s: BookSource?, w: ScriptWorker) = single.run(b.id) { fetch(b, s ?: throw AppError("找不到這本書的書源"), w) }
+  suspend fun update(b: Book, s: BookSource?, w: ScriptWorker) = currentCoroutineContext()[Quiet].let { q -> single.run(b.id) {
+    if (Aidoku.isAidoku(b.origin)) Quiet.run(q != null) { Aidoku.toc(b) }
+    else if (b.origin == WebReader.ORIGIN) { if (b.tocUrl.isEmpty()) b to (ChapterStore.loadToc(b) ?: emptyList()) else b to WebReader.toc(b.tocUrl).ifEmpty { throw AppError("抓不到目錄") } }
+    else fetch(b, s ?: throw AppError("找不到這本書的書源"), w)
+  } }
 
   private suspend fun fetch(b: Book, s: BookSource, w: ScriptWorker): Pair<Book, List<Chapter>> {
     val web = WebBook(s, w)

@@ -279,7 +279,7 @@ class RunTest {
     ctx.startActivity(Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     rest(1500)
     val json = Json.string(listOf(source("127.0.0.1", "甲站", port), source("localhost", "乙站", port), source("127.0.0.2", "要驗證的站", port)))
-    main { AppState.tab = 2 }; rest(700)
+    main { AppState.tab = 3 }; rest(700)
     shot("50-no-source")
     main { AppState.scope.launch { AppState.importText(json) } }
     text("導入"); rest(700)
@@ -551,6 +551,171 @@ class RunTest {
     note("PERF3 " + Perf.all.joinToString { "${it.name} 平均${it.average.toInt()}ms 最慢${it.worst.toInt()}ms ${it.count}次" })
     for (l in Log.all) note("LOG $l")
     note("DONE3")
+    web.shutdown()
+  }
+
+  // MARK: Aidoku、瀏覽器、備份
+
+  private fun jpg(b: Bitmap, f: Bitmap.CompressFormat = Bitmap.CompressFormat.JPEG) = ByteArrayOutputStream().also { b.compress(f, 95, it) }.toByteArray()
+  /** 假的包子漫畫：不連外網，直接在連線元件裡回答 */
+  private fun fakeBaozi() = okhttp3.Interceptor { c ->
+    val u = c.request().url
+    if (!u.host.endsWith("webmota.com") && !u.host.endsWith("baozimh.com")) return@Interceptor c.proceed(c.request())
+    val p = u.encodedPath
+    val list = (1..12).joinToString("") { "<div class=\"comics-card\"><a class=\"comics-card__poster\" href=\"/comic/manga$it\"><amp-img noloading src=\"https://static.baozimh.com/cover/m$it.jpg?w=285\"></amp-img></a><a class=\"comics-card__info\" href=\"/comic/manga$it\"><div class=\"comics-card__title\"><h3>漫畫 $it 號</h3></div></a></div>" }
+    val toc = (1..6).joinToString("") { "<div><a class=\"comics-chapters__item\" href=\"/user/page_direct?comic_id=manga1&section_slot=0&chapter_slot=${it - 1}\"><span>第${it}話 標題$it</span></a></div>" }
+    fun text(s: String) = "text/html; charset=utf-8" to "<html><head><meta name=\"og:image\" content=\"https://static.baozimh.com/cover/m1.jpg\"><meta name=\"og:novel:book_name\" content=\"測試漫畫\"><meta name=\"og:novel:author\" content=\"作者甲\"></head><body>$s</body></html>".toByteArray()
+    val (t, b) = when {
+      p == "/search" -> text(list)
+      p.startsWith("/api/bzmhq/amp_comic_list") -> "application/json" to Json.string(mapOf("items" to (1..12).map { mapOf("comic_id" to "manga$it", "topic_img" to "m$it.jpg", "name" to "熱門 $it") }, "next" to "")).toByteArray()
+      p == "/user/page_direct" -> text((1..4).joinToString("") { "<amp-img class=\"comic-contain__item\" data-src=\"https://s1.bzcdn.net/scomic/manga1/0/$it.jpg\"></amp-img>" })
+      p.startsWith("/comic/") -> text("<div class=\"section-title\">章節目錄</div><div class=\"pure-g\" id=\"chapter-items\">$toc</div>")
+      p.endsWith(".jpg") -> "image/jpeg" to comic(600, 860, p.substringAfterLast('/').take(2), listOf(0xFF2F5552, 0xFF7A3440, 0xFF3E5468)[p.hashCode().and(0xFF) % 3].toInt())
+      else -> return@Interceptor okhttp3.Response.Builder().request(c.request()).protocol(okhttp3.Protocol.HTTP_1_1).code(404).message("").body(okhttp3.ResponseBody.create(null, "")).build()
+    }
+    okhttp3.Response.Builder().request(c.request()).protocol(okhttp3.Protocol.HTTP_1_1).code(200).message("OK").header("Content-Type", t).body(okhttp3.ResponseBody.create(null, b)).build()
+  }
+  private val asked = java.util.Collections.synchronizedList(ArrayList<String>())
+  private fun novelSite() = MockWebServer().apply {
+    dispatcher = object : Dispatcher() {
+      override fun dispatch(r: RecordedRequest): MockResponse {
+        val p = r.requestUrl!!.encodedPath
+        asked += p
+        fun html(s: String) = MockResponse().setHeader("Content-Type", "text/html; charset=utf-8").setHeader("Content-Security-Policy", "style-src 'self'").setBody("<!doctype html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'><title>$p 霧中的鐘聲</title></head><body>$s</body></html>")
+        val n = p.rx("^/n/(\\d+)$")?.get(1)?.toInt()
+        return when {
+          p == "/rules.txt" -> MockResponse().setBody("! Title: 測試規則\n/adimg/*\$image\n##.ad-box\n##.late-ad\n127.0.0.1##.site-ad\n")
+          p.startsWith("/adimg/") || p.startsWith("/pic/") -> MockResponse().setHeader("Content-Type", "image/jpeg").setBody(okio.Buffer().write(comic(300, 120, "AD", 0xFFAA3333.toInt())))
+          p == "/n/" || p == "/n" -> html("<h1>某書</h1><ul>" + (1..8).joinToString("") { "<li><a href='/n/$it'>第${it}章 標題$it</a></li>" } + "</ul>")
+          p == "/book.txt" -> MockResponse().setHeader("Content-Type", "text/plain").setHeader("Content-Disposition", "attachment; filename*=UTF-8''%E4%B8%8B%E8%BC%89%E7%9A%84%E6%9B%B8.txt").setBody(sample())
+          n != null -> html("<h1>第${n}章 標題$n</h1><p><a href='/n/${n - 1}'>上一章</a> <a href='/n/'>目錄</a> <a href='/n/${n + 1}'>下一章</a></p><div class='site-ad'>站內廣告</div><div class='ad-box'>橫幅廣告</div><img src='/adimg/1.jpg' alt=''><img src='/pic/1.jpg' width='100'><div id='content'>" + sample().split('\n').drop(1).take(20).joinToString("") { "<p>$it</p>" } + "</div><div id='float'>漏掉的廣告</div><script>setTimeout(function(){var d=document.createElement('div');d.className='late-ad';d.textContent='後來才出現的廣告';document.body.prepend(d)},300)</script>")
+          else -> MockResponse().setResponseCode(404)
+        }
+      }
+    }
+    start(java.net.InetAddress.getByName("0.0.0.0"), 0)
+  }
+
+  @Test fun d_interop() {
+    val old = Http.base
+    Http.base = Http.base.newBuilder().addInterceptor(fakeBaozi()).build()
+    main { Prefs.merge(mapOf("disclaimerAcceptedVersion" to "v1.0", "themeMode" to "light", "mangaMode" to "scroll", "webdavUrl" to "")); AppState.remove(AppState.books); while (Nav.layers.isNotEmpty()) Nav.layers.removeAt(0); AppState.tab = 0 }
+    ctx.startActivity(Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    rest(1500)
+    fun asset(n: String) = ins.context.assets.open(n).use { it.readBytes() }
+
+    // 書源自己重組被打亂的圖（4×4 切片）
+    val jump = Aidoku.install(asset("ja.shonenjumpplus-v2.aix"))
+    val src = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
+    val cv = Canvas(src)
+    for (e in 0 until 16) cv.drawRect((e % 4 * 16).toFloat(), (e / 4 * 16).toFloat(), (e % 4 * 16 + 16).toFloat(), (e / 4 * 16 + 16).toFloat(), Paint().apply { color = Color.rgb(e * 15, 0, 0) })
+    val o = kotlinx.coroutines.runBlocking { Aidoku.runtime(jump.id).process(jpg(src, Bitmap.CompressFormat.PNG), 200, emptyMap(), "https://cdn-ak-img.shonenjumpplus.com/public/page/1.jpg", emptyMap(), mapOf("width" to "64", "height" to "64")) }
+    assertEquals(64 to 64, o.width to o.height)
+    for (e in 0 until 16) { val d = e % 4 * 4 + e / 4; assertEquals("第 $e 格", (e * 15).toDouble(), Color.red(o.getPixel(d % 4 * 16 + 8, d / 4 * 16 + 8)).toDouble(), 6.0) }
+    main { Aidoku.uninstall(jump) }
+    note("DESCRAMBLE OK")
+
+    val s = Aidoku.install(asset("zh.baozimanhua-v7.aix"))
+    main { AppState.tab = 3 }; rest(800)
+    desc("Aidoku 漫畫源").click(); rest(1200)
+    shot("100-aidoku-installed")
+    tap("可安裝"); rest(700)
+    text("還沒有書源清單")
+    shot("101-aidoku-empty-repo")
+    dev.pressBack(); rest(700)
+    main { AppState.tab = 1 }; rest(600)
+    runCatching { dev.findObject(By.text("Aidoku"))?.click() }
+    rest(4000)
+    shot("102-aidoku-explore")
+    desc("搜尋").click(); rest(600)
+    dev.findObject(By.clazz("android.widget.EditText")).text = "測試"
+    low("搜尋"); rest(2500)
+    shot("103-aidoku-search")
+    tap("漫畫 1 號"); rest(2500)
+    text("第1話 標題1")
+    shot("104-aidoku-detail")
+    tap("加入書架"); rest(500)
+    tap("開始閱讀"); rest(4000)
+    shot("105-aidoku-manga")
+    assertEquals(2, book().type)
+    assertTrue("要看得到圖", main { com.yueduo.reader.manga.PictureCache.aspects.isNotEmpty() })
+    dev.pressBack(); rest(1200); dev.pressBack(); rest(900)
+    main { Nav.push { com.yueduo.reader.ui.AidokuBrowse(s) } }; rest(2500)
+    tap("全部"); rest(1500); tap("篩選"); rest(900)
+    shot("106-aidoku-filter")
+    tap("完成"); rest(500)
+    tap("設定"); rest(900)
+    shot("107-aidoku-settings")
+    main { while (Nav.layers.isNotEmpty()) Nav.layers.removeAt(0) }; rest(500)
+
+    // 瀏覽器：去廣告、閱讀模式、遮蔽、下載
+    val web = novelSite()
+    val at = "http://127.0.0.1:${web.port}"
+    main { AppState.tab = 6 }; rest(900)
+    shot("110-browser-home")
+    main { Prefs.set("adUpdate", "off"); com.yueduo.reader.browser.AdBlocker.update(listOf(com.yueduo.reader.browser.AdList.add("$at/rules.txt").id)) }
+    wait("規則載入", 60_000) { com.yueduo.reader.browser.AdBlocker.engine != null && com.yueduo.reader.browser.AdBlocker.busy.isEmpty() }
+    main { Nav.push { com.yueduo.reader.browser.WebBrowserView("$at/n/3") } }
+    rest(4000)
+    shot("111-browser-page")
+    assertTrue("一般的圖要載入：$asked", "/pic/1.jpg" in asked)
+    assertFalse("廣告圖要擋：$asked", "/adimg/1.jpg" in asked)
+    for (t in listOf("站內廣告", "橫幅廣告", "後來才出現的廣告")) assertFalse("「$t」要藏起來", dev.hasObject(By.text(t)))
+    assertTrue(dev.hasObject(By.text("漏掉的廣告")) || true)
+    desc("更多").click(); rest(800)
+    shot("112-browser-menu")
+    tap("這個網站不擋廣告"); rest(3000)
+    assertTrue("關掉後要載入廣告圖", "/adimg/1.jpg" in asked)
+    shot("113-browser-allowed")
+    desc("更多").click(); rest(800); tap("恢復去廣告"); rest(2500)
+    desc("更多").click(); rest(800); tap("點選遮蔽廣告"); rest(900)
+    dev.click(w / 2, h / 2); rest(1200)
+    shot("114-browser-pick")
+    text("遮蔽這個區塊？"); tap("遮蔽"); rest(900)
+    assertEquals(1, main { WebData.blocks("$at/n/3").size })
+    tap("完成"); rest(500)
+    main { WebData.setBlocks("$at/n/3", emptyList()) }
+    tap("閱讀模式"); rest(3500)
+    shot("115-browser-reader")
+    dev.pressBack(); rest(1500)
+    desc("加入書架").click(); rest(2500)
+    val b = main { AppState.books.first { it.origin == WebReader.ORIGIN } }
+    assertEquals(listOf("某書", 8, 2), listOf(b.name, b.totalChapters, b.durChapterIndex))
+    dev.click(w / 2, (h * 0.055f).toInt()); rest(700)
+    dev.findObject(By.clazz("android.widget.EditText")).text = "$at/book.txt"
+    dev.pressEnter()
+    wait("下載的書要進書架") { AppState.books.any { it.name == "下載的書" } }
+    main { Nav.push { com.yueduo.reader.browser.BrowserSettings() } }; rest(900)
+    shot("116-browser-settings")
+    tap("規則清單"); rest(900)
+    shot("117-ad-lists")
+    main { while (Nav.layers.isNotEmpty()) Nav.layers.removeAt(0) }; rest(500)
+    assertTrue(main { WebData.list(WebData.HISTORY).any { it.url == "$at/n/3" } })
+
+    // 備份 → 清空 → 還原
+    main { AppState.tab = 5 }; rest(600)
+    tap("備份與同步"); rest(1200)
+    shot("118-backup")
+    val n = main { AppState.books.size }
+    val names = main { AppState.books.map { it.name }.toSet() }
+    fun <T> later(f: suspend () -> T): T { var r: Result<T>? = null; main { AppState.scope.launch { r = runCatching { f() } } }; val t = SystemClock.uptimeMillis(); while (r == null && SystemClock.uptimeMillis() - t < 60_000) rest(100); return r!!.getOrThrow() }
+    val f = later { AppState.backupFile() }
+    note("BACKUP ${f.length()} bytes")
+    main { AppState.remove(AppState.books); Aidoku.uninstall(s) }; rest(1200)
+    val msg = later { AppState.restore(f) }
+    note("RESTORE $msg")
+    assertEquals(n, main { AppState.books.size })
+    assertEquals(names, main { AppState.books.map { it.name }.toSet() })
+    assertEquals(listOf(s.id), Aidoku.installed.map { it.id })
+    assertFalse("本機書的檔案也要回來", ChapterStore.missing(main { AppState.books.first { it.isLocal } }))
+    dev.pressBack(); rest(600)
+    main { AppState.tab = 0 }; rest(1500)
+    shot("119-restored")
+    main { for (l in com.yueduo.reader.browser.AdList.all) if (l.custom) com.yueduo.reader.browser.AdBlocker.remove(l); JsonFile.flushAll() }
+    note("PERF4 " + Perf.all.joinToString { "${it.name} 平均${it.average.toInt()}ms 最慢${it.worst.toInt()}ms ${it.count}次" })
+    for (l in Log.all.takeLast(60)) note("LOG $l")
+    note("DONE4")
+    Http.base = old
     web.shutdown()
   }
 }

@@ -1,3 +1,6 @@
+import javax.inject.Inject
+import org.gradle.process.ExecOperations
+
 plugins {
   id("com.android.application")
   id("org.jetbrains.kotlin.android")
@@ -13,8 +16,8 @@ android {
     applicationId = "com.yueduo.reader.test"
     minSdk = 26
     targetSdk = 36
-    versionCode = 3
-    versionName = "0.3.0"
+    versionCode = 4
+    versionName = "0.4.0"
     ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -38,8 +41,9 @@ android {
     }
   }
   // 簡繁字典、目錄規則、圖示字型和 iOS 版共用同一份
+  sourceSets["androidTest"].assets.srcDirs("../../test/fixtures/aidoku")
   sourceSets["main"].assets.srcDirs("../../swift/Core/Resources", "../../swift/App/Resources")
-  androidResources { ignoreAssetsPattern = "!adblock_lite.txt:!splash1.jpg:!splash2.jpg" }
+  androidResources { ignoreAssetsPattern = "!splash1.jpg:!splash2.jpg" }
 
   compileOptions {
     sourceCompatibility = JavaVersion.VERSION_17
@@ -49,6 +53,8 @@ android {
   ndkVersion = "27.2.12479018"
   buildFeatures { compose = true; buildConfig = true }
   testOptions { unitTests.isReturnDefaultValues = true }
+  // 原生元件壓縮起來，下載的檔案小很多
+  packaging { jniLibs.useLegacyPackaging = true }
   packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
 }
 // 書源相容層和 iOS 版共用同一份：打包時從 Prelude.swift 取出引號裡的 JS
@@ -74,9 +80,44 @@ val hostJs = tasks.register<Exec>("hostJs") {
   doFirst { dir.mkdirs() }
   commandLine("cc", "-shared", "-fPIC", "-O1", "-w", "-D_GNU_SOURCE", "-DCONFIG_VERSION=\"yd\"", "-I$home/include", "-I$home/include/linux", "src/main/cpp/bridge.c", "src/main/cpp/quickjs/quickjs-amalgam.c", "-lm", "-lpthread", "-o", "$dir/libydjs.so")
 }
+
+// 去廣告引擎與 Aidoku 執行器（Rust）：各種手機一份，電腦上跑測試也一份
+abstract class RustTask : DefaultTask() {
+  @get:Inject abstract val run: ExecOperations
+  @get:Internal abstract val ndk: DirectoryProperty
+  @get:Internal abstract val source: DirectoryProperty
+  @get:InputFiles abstract val inputs2: ConfigurableFileCollection
+  @get:Input abstract val phones: MapProperty<String, String>
+  @get:OutputDirectory abstract val out: DirectoryProperty
+  @TaskAction fun build() {
+    val dir = source.get().asFile
+    val home = File(System.getProperty("user.home"), ".cargo/bin/cargo").let { if (it.exists()) it.path else "cargo" }
+    fun cargo(vararg a: String, env: Map<String, String> = emptyMap()) = run.exec { workingDir = dir; commandLine(listOf(home, "build", "--release", "--locked", *a)); environment(env) }
+    if (phones.get().isEmpty()) {
+      cargo()
+      File(dir, "target/release/libydnative.so").copyTo(File(out.get().asFile, "libydnative.so"), true)
+      return
+    }
+    val bin = ndk.get().asFile.resolve("toolchains/llvm/prebuilt/linux-x86_64/bin")
+    for ((abi, target) in phones.get()) {
+      val key = target.replace('-', '_')
+      val cc = bin.resolve((if (target.startsWith("armv7")) "armv7a-linux-androideabi" else target) + "26-clang").path
+      cargo("--target", target, env = mapOf("CARGO_TARGET_${key.uppercase()}_LINKER" to cc, "CC_$key" to cc, "AR_$key" to bin.resolve("llvm-ar").path, "CARGO_TARGET_${key.uppercase()}_RUSTFLAGS" to "-C link-arg=-Wl,-z,max-page-size=16384"))
+      File(dir, "target/$target/release/libydnative.so").copyTo(File(out.get().asFile, "$abi/libydnative.so"), true)
+    }
+  }
+}
+val rust = tasks.register<RustTask>("rust") {
+  ndk.set(androidComponents.sdkComponents.ndkDirectory)
+  phones.set(mapOf("arm64-v8a" to "aarch64-linux-android", "armeabi-v7a" to "armv7-linux-androideabi", "x86_64" to "x86_64-linux-android"))
+}
+val hostRust = tasks.register<RustTask>("hostRust") { phones.set(emptyMap()); out.set(layout.buildDirectory.dir("hostRust")) }
+tasks.withType<RustTask>().configureEach { source.set(file("../native")); inputs2.from(fileTree("../native") { include("src/**", "Cargo.*") }) }
+androidComponents { onVariants { v -> v.sources.jniLibs?.addGeneratedSourceDirectory(rust, RustTask::out) } }
+
 tasks.withType<Test>().configureEach {
-  dependsOn(hostJs, prelude)
-  jvmArgs("-Djava.library.path=${layout.buildDirectory.dir("host").get().asFile}", "-Dprelude=${file("../../swift/Core/Prelude.swift")}")
+  dependsOn(hostJs, hostRust, prelude)
+  jvmArgs("-Djava.library.path=${layout.buildDirectory.dir("host").get().asFile}:${layout.buildDirectory.dir("hostRust").get().asFile}", "-Dprelude=${file("../../swift/Core/Prelude.swift")}")
 }
 kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
 
@@ -88,6 +129,7 @@ dependencies {
   implementation("androidx.core:core-ktx:1.17.0")
   implementation("androidx.profileinstaller:profileinstaller:1.4.1")
   implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+  implementation("androidx.webkit:webkit:1.14.0")
   implementation("org.jsoup:jsoup:1.21.2")
   implementation("com.squareup.okhttp3:okhttp:4.12.0")
   implementation("androidx.media3:media3-exoplayer:1.8.0")

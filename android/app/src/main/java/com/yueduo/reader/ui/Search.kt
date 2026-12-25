@@ -250,19 +250,22 @@ fun SearchView(initial: String = "", only: String? = null) {
     val now = Prefs.string("searchKind").ifEmpty { "all" }
     val out = Prefs.strings("searchExclude").toSet()
     val src = AppState.sources.filter { s -> if (only != null) s.url == only else if (picked.isNotEmpty()) s.url in picked else s.enabled && s.url !in out && s.searchUrl.isNotEmpty() && (group.isEmpty() || group in s.group) && suits(s, now) }
+    val aid = if (only != null) emptyList() else Aidoku.installed.filter { s -> if (picked.isNotEmpty()) s.origin in picked else s.enabled && s.origin !in out && (group.isEmpty() || group == "Aidoku") && (now == "all" || now == if (s.novel) "text" else "comic") }
+    // 一次搜很多書源時，不要一直跳驗證網頁
+    val quiet = src.size + aid.size > 1
     val kd = if (k.has("^[a-z][:：]") || only != null) "all" else now
     more = false
-    if (src.isEmpty()) { m.reset(); Toast.show("沒有可用的書源，先到「書源」匯入"); return }
+    if (src.isEmpty() && aid.isEmpty()) { m.reset(); Toast.show("沒有可用的書源，先到「書源」匯入"); return }
     if (k != m.key) SearchWords.searched(k)
     m.start(k, src.mapIndexed { i, s ->
       SearchModel.Job(s.url, s.name, prefix(s, kd) + k, kd, s.searchUrl.contains("page", true)) { q, p ->
         WebBook(s, ScriptWorker.search[i % ScriptWorker.search.size]).search(q, p).filter { kd == "all" || s.type != 0 || "聚合" !in s.name && "聚合" !in s.group || it.type == (typeOf[kd] ?: 0) }
       }
-    }, if (only == null && picked.isEmpty()) batch else 0, only?.let { setOf(it) } ?: picked)
+    } + aid.map { s -> SearchModel.Job(s.origin, s.name, k, "", true) { q, p -> Quiet.run(quiet) { Aidoku.find(s, q, p) } } }, if (only == null && picked.isEmpty()) batch else 0, only?.let { setOf(it) } ?: picked)
   }
   fun related(w: String) { SearchWords.tapped(w, m.key); run(w) }
   fun choose(exclude: Boolean) {
-    val l = AppState.sources.filter { it.searchUrl.isNotEmpty() }.sortedBy { !suits(it, kind) }
+    val l = AppState.sources.filter { it.searchUrl.isNotEmpty() }.sortedBy { !suits(it, kind) }.map { Triple(it.url, it.name, listOf(if (it.enabled) "" else "已停用", it.group).filter { x -> x.isNotEmpty() }.joinToString(" · ")) } + Aidoku.installed.map { Triple(it.origin, it.name, "Aidoku" + if (it.enabled) "" else " · 已停用") }
     pickMany(if (exclude) "不搜這些書源" else "只搜這些書源", if (exclude) "不排除" else "全部", l, if (exclude) skip else picked) { if (exclude) Prefs.set("searchExclude", it.sorted()) else picked = it; m.refresh(true) }
   }
   LaunchedEffect(Unit) { if (initial.isNotEmpty()) run() }
@@ -286,7 +289,7 @@ fun SearchView(initial: String = "", only: String? = null) {
         Chip(if (picked.isEmpty()) "指定書源" else "已選 ${picked.size} 個", picked.isNotEmpty(), "tune") { choose(false) }
         Chip(if (skip.isEmpty()) "排除書源" else "已排除 ${skip.size} 個", skip.isNotEmpty(), "close") { choose(true) }
         Chip(if (batch == 0) "一次搜全部" else "一次搜 $batch 個", batch > 0) { val l = listOf(0, 20, 50, 100); Sheet.pick(l.map { null to if (it == 0) "一次搜全部書源" else "一次搜 $it 個，再按「繼續搜」" }, l.indexOf(batch)) { Prefs.set("searchBatch", l[it]) } }
-        for (g in listOf("") + AppState.groups) Chip(if (g.isEmpty()) "全部書源" else g, picked.isEmpty() && group == g) { group = g; picked = emptySet() }
+        for (g in listOf("") + AppState.groups + if (Aidoku.installed.isEmpty()) emptyList() else listOf("Aidoku")) Chip(if (g.isEmpty()) "全部書源" else g, picked.isEmpty() && group == g) { group = g; picked = emptySet() }
       }
     }
     if (m.asked > 0) Column(Modifier.padding(16.dp, 2.dp, 16.dp, 4.dp), Arrangement.spacedBy(6.dp)) {
@@ -364,7 +367,7 @@ private fun rowsSheet(m: SearchModel) = Sheet.show(0.7f) {
     }
   }
 }
-private fun pickMany(title: String, none: String, all: List<BookSource>, old: Set<String>, f: (Set<String>) -> Unit) {
+private fun pickMany(title: String, none: String, all: List<Triple<String, String, String>>, old: Set<String>, f: (Set<String>) -> Unit) {
   val sel = mutableStateOf(old)
   val q = mutableStateOf("")
   Sheet.show(0.75f) {
@@ -375,9 +378,9 @@ private fun pickMany(title: String, none: String, all: List<BookSource>, old: Se
     }
     Box(Modifier.padding(16.dp, 8.dp)) { InputBox(q.value, "搜尋書源名稱", icon = "search") { q.value = it } }
     LazyColumn(Modifier.fillMaxSize()) {
-      items(all.filter { q.value.isBlank() || it.name.contains(q.value.trim(), true) }, key = { it.url }) { s ->
-        val on = s.url in sel.value
-        ListRow(s.name, listOf(if (s.enabled) "" else "已停用", s.group).filter { it.isNotEmpty() }.joinToString(" · "), lines = 1, trailing = { Icon(if (on) "check_box_rounded" else "check_box_outline_blank_rounded", color = if (on) cs.accent else cs.soft) }) { sel.value = if (on) sel.value - s.url else sel.value + s.url }
+      items(all.filter { q.value.isBlank() || it.second.contains(q.value.trim(), true) }, key = { it.first }) { (u, n, note) ->
+        val on = u in sel.value
+        ListRow(n, note, if (Aidoku.isAidoku(u)) "extension_outlined" else null, lines = 1, trailing = { Icon(if (on) "check_box_rounded" else "check_box_outline_blank_rounded", color = if (on) cs.accent else cs.soft) }) { sel.value = if (on) sel.value - u else sel.value + u }
       }
     }
   }

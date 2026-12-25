@@ -56,6 +56,8 @@ object AppState {
     Bookmarks.load()
     ReadingStats.load()
     Prefs.onChange = ::poke
+    WebData.onChange = ::poke
+    Aidoku.onChange = ::poke
     Bookmarks.onChange = ::poke
     Downloader.onChange = { poke(); main.post(DownloadService::update) }
     scope.launch {
@@ -105,7 +107,7 @@ object AppState {
     checking = true
     scope.launch {
       ready.await()
-      val list = books.filter { !it.isLocal }.mapNotNull { b -> source(b.origin)?.let { b to it } }
+      val list = books.filter { !it.isLocal && reachable(it) && !(it.origin == WebReader.ORIGIN && it.tocUrl.isEmpty()) }.map { it to source(it.origin) }
       val next = java.util.concurrent.atomic.AtomicInteger()
       var more = 0
       var bad = 0
@@ -114,7 +116,7 @@ object AppState {
           launch {
             while (true) {
               val (b, s) = list.getOrNull(next.getAndIncrement()) ?: break
-              val r = try { withContext(Dispatchers.Default) { BookLoader.update(b, s, ScriptWorker.search[k]).also { (i, c) -> if (c.isNotEmpty()) ChapterStore.saveToc(i, c) } } } catch (e: CancellationException) { throw e } catch (e: Exception) { Log.add("《${b.name}》檢查更新失敗：${e.say}"); null }
+              val r = try { withContext(Dispatchers.Default + Quiet.on) { BookLoader.update(b, s, ScriptWorker.search[k]).also { (i, c) -> if (c.isNotEmpty()) ChapterStore.saveToc(i, c) } } } catch (e: CancellationException) { throw e } catch (e: Exception) { Log.add("《${b.name}》檢查更新失敗：${e.say}"); null }
               if (r == null || r.second.isEmpty()) { bad++; continue }
               val (i, c) = r
               val o = books.firstOrNull { it.id == b.id } ?: continue
@@ -133,6 +135,8 @@ object AppState {
   // MARK: 書源
 
   fun source(url: String) = sources.firstOrNull { it.url == url }
+  /** 有辦法連網更新、下載的書 */
+  fun reachable(b: Book) = source(b.origin) != null || Aidoku.source(b.origin) != null || b.origin == WebReader.ORIGIN
   val groups get() = sources.flatMap { it.groups }.distinct().sorted()
   val exploreSources get() = sources.filter { it.enabled && it.enabledExplore && it.exploreUrl.isNotBlank() }
   private fun put(l: List<BookSource>) { sources = l; sourceFile.save { l.map { it.raw } } }
@@ -140,6 +144,18 @@ object AppState {
   fun deleteSources(u: Set<String>) = put(sources.filter { it.url !in u })
   fun pickSources() = Files.pick(listOf("*/*"), true) { l -> scope.launch { importFiles(l) } }
   private suspend fun importFiles(l: List<Uri>) {
+    // Aidoku 書源檔是壓縮檔，其他的是 JSON
+    val rest = l.filter { u ->
+      val d = withContext(Dispatchers.IO) { runCatching { App.me.contentResolver.openInputStream(u)!!.use { it.readBytes() } }.getOrNull() }
+      if (d == null || d.size < 4 || d[0].toInt() != 0x50 || d[1].toInt() != 0x4B) true else { installAix(d, nameOf(u)); false }
+    }
+    if (rest.isNotEmpty()) importJson(rest)
+  }
+  private suspend fun installAix(d: ByteArray, name: String) {
+    if (!name.lowercase().endsWith(".aix") && !name.lowercase().endsWith(".zip")) return Toast.show("認不出這個檔案：$name")
+    try { Toast.show("已安裝「${withContext(Dispatchers.IO) { Aidoku.install(d) }.name}」") } catch (e: Exception) { Toast.show(e.say) }
+  }
+  private suspend fun importJson(l: List<Uri>) {
     val all = withContext(Dispatchers.IO) { l.flatMap { u -> runCatching { BookSource.parse(clean(App.me.contentResolver.openInputStream(u)!!.use { it.readBytes() })) }.getOrElse { Log.add("讀不了書源檔：${it.say}"); emptyList() } } }
     if (l.isNotEmpty()) offer(all)
   }
@@ -153,6 +169,8 @@ object AppState {
         Toast.show("下載中…")
         val r = Http.data(UrlText.full(s), headers = mapOf("User-Agent" to Http.userAgent), seconds = 60)
         if (r.code >= 400) throw AppError("HTTP ${r.code}")
+        if (r.body.size > 3 && r.body[0].toInt() == 0x50 && r.body[1].toInt() == 0x4B) return installAix(r.body, s.substringBefore('?').substringAfterLast('/'))
+        if (Aidoku.parseRepo(r.body, s) != null) { if (s !in Aidoku.repos) Aidoku.repos = Aidoku.repos + s; return Toast.show("已加入 Aidoku 清單") }
         clean(r.body)
       }
       offer(withContext(Dispatchers.Default) { BookSource.parse(text) })
@@ -178,6 +196,7 @@ object AppState {
   fun saveProgress(b: Book) {
     val o = books.firstOrNull { it.id == b.id } ?: return
     newChapters = newChapters - b.id
+    push(b)
     add(o.copy(durChapterIndex = b.durChapterIndex, durChapterTitle = b.durChapterTitle, durChapterPos = b.durChapterPos, lastReadTime = b.lastReadTime, totalChapters = b.totalChapters, lastChapter = b.lastChapter))
   }
   /** 依書架順序 */
@@ -191,10 +210,10 @@ object AppState {
   private fun nameOf(u: Uri): String = runCatching {
     App.me.contentResolver.query(u, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
   }.getOrNull() ?: u.lastPathSegment?.substringAfterLast('/') ?: "檔案"
-  private fun copy(u: Uri, to: File) { (App.me.contentResolver.openInputStream(u) ?: throw AppError("打不開檔案")).use { i -> to.outputStream().use { i.copyTo(it) } } }
+  fun copy(u: Uri, to: File) { (App.me.contentResolver.openInputStream(u) ?: throw AppError("打不開檔案")).use { i -> to.outputStream().use { i.copyTo(it) } } }
 
   /** 從檔案管理「用閱多開啟」 */
-  fun open(u: Uri) { scope.launch { if (withContext(Dispatchers.IO) { nameOf(u) }.lowercase().endsWith(".json")) importFiles(listOf(u)) else importBooks(listOf(u)) } }
+  fun open(u: Uri) { scope.launch { if (withContext(Dispatchers.IO) { nameOf(u) }.lowercase().let { it.endsWith(".json") || it.endsWith(".aix") }) importFiles(listOf(u)) else importBooks(listOf(u)) } }
   fun pickBooks() = Files.pick(listOf("application/epub+zip", "text/plain", "application/octet-stream"), true) { importBooks(it) }
   fun importBooks(l: List<Uri>) {
     if (l.isEmpty() || importing) return
@@ -224,6 +243,51 @@ object AppState {
       Toast.show(listOf(if (ok.isEmpty()) "" else "已匯入 " + ok.joinToString("、"), if (bad.isEmpty()) "" else "失敗 " + bad.joinToString("、")).filter { it.isNotEmpty() }.joinToString("\n"))
     }
   }
+  /** 瀏覽器下載的書 */
+  suspend fun importFile(f: File, name: String) { val b = withContext(Dispatchers.IO) { LocalBook.import(f, name) }; accept(b); Toast.show("已匯入 ${b.name}（${b.totalChapters} 章）") }
+
+  // MARK: 備份
+
+  /** 完整備份寫成暫存檔，依設定帶上匯入的檔案 */
+  suspend fun backupFile(tell: (Double) -> Unit = {}): File {
+    ready.await()
+    val s = sources
+    val b = books
+    val st = ReadingStats.json()
+    val f = File(App.me.cacheDir, "backup.zip")
+    withContext(Dispatchers.IO) { Backup.write(Backup.content(s, b, st), if (Prefs.bool("backupFiles")) UserFiles.imported(b) else emptyList(), f, tell) }
+    return f
+  }
+  /** 先放回使用者檔案，再套用資料，與目前的合併 */
+  suspend fun restore(f: File, tell: (Double) -> Unit = {}): String {
+    ready.await()
+    val (c, files, n) = withContext(Dispatchers.IO) { val c = Backup.read(f); val k = if (Backup.isZip(f)) UserFiles.install(f, tell) else 0; Triple(c, k, Backup.apply(c)) }
+    Backup.applyMarks(c)
+    withContext(Dispatchers.IO) { CustomFonts.loadAll() }
+    put(Backup.mergeSources(sources, c.sources))
+    change(Backup.mergeBooks(books, c.books))
+    val gone = withContext(Dispatchers.IO) { c.books.count(ChapterStore::missing) }
+    poke()
+    return "已還原 ${c.sources.size} 個書源、${c.books.size} 本書" + (if (n > 0) "、$n 個 Aidoku 書源" else "") + (if (files > 0) "、$files 個檔案" else "") + if (gone > 0) "\n其中 $gone 本是本機書，要重新匯入檔案" else ""
+  }
+
+  // MARK: 進度同步
+
+  private var sync: Job? = null
+  /** 停下來幾秒才上傳，不會每翻一頁都傳 */
+  private fun push(b: Book) {
+    if (!Prefs.bool("syncProgress") || Prefs.bool("incognito")) return
+    val d = WebDav.saved ?: return
+    sync?.cancel()
+    sync = scope.launch { delay(4000); withContext(NonCancellable + Dispatchers.IO) { runCatching { d.push(b) }.onFailure { Log.add("同步進度失敗：${it.say}") } } }
+  }
+  /** 其他裝置讀得比較後面就回傳新的位置 */
+  suspend fun pull(b: Book): Book? {
+    if (!Prefs.bool("syncProgress") || books.none { it.id == b.id }) return null
+    val d = WebDav.saved ?: return null
+    return try { withTimeoutOrNull(8000) { d.pull(b) }?.takeIf { it.durChapterIndex != b.durChapterIndex || it.durChapterPos != b.durChapterPos } } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+  }
+
   /** 同一本書重新匯入時保留進度 */
   fun accept(b: Book) {
     val o = books.firstOrNull { it.bookUrl == b.bookUrl }

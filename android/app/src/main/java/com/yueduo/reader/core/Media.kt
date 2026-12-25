@@ -77,21 +77,25 @@ object Pictures {
   private val single = Single<ByteArray>()
   suspend fun data(r: ImageRef, b: Book): ByteArray {
     if (r.url.startsWith("epubfile:")) return withContext(Dispatchers.IO) { ChapterStore.epub(b).data(r.url.drop(9)) } ?: throw AppError("書裡找不到這張圖")
-    val f = File(folder, r.url.md5)
-    return single.run(r.url) {
+    if (r.url.startsWith("bookfile:")) return withContext(Dispatchers.IO) { File(ChapterStore.dir(b), r.url.drop(9)).takeIf { '/' !in it.name && it.exists() }?.readBytes() } ?: throw AppError("這張圖不見了，請重新載入這一話")
+    val key = if (r.process == null) r.url else r.url + "|" + r.process
+    val f = File(folder, key.md5)
+    return single.run(key) {
       withContext(Dispatchers.IO) {
         if (f.exists()) { f.setLastModified(System.currentTimeMillis()); return@withContext f.readBytes() }
         val t0 = System.nanoTime()
-        val h = LinkedHashMap(mapOf("User-Agent" to Http.userAgent))
+        val h = LinkedHashMap(mapOf("User-Agent" to (VerifiedHosts.ua(r.url) ?: Http.userAgent)))
         for ((k, v) in r.headers) { h.keys.firstOrNull { it.equals(k, true) }?.let(h::remove); h[k] = v }
         val u = UrlText.full(r.url)
         var got = try { Http.data(u, headers = h, seconds = 30) } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
         if (got == null || got.code >= 500) got = Http.data(u, headers = h, seconds = 30)
         if (got.code >= 400) throw AppError("圖片下載失敗（HTTP ${got.code}）")
-        if (!looks(got.body)) throw AppError("網站回傳的不是圖片")
+        val s = r.process?.let { Aidoku.source(b.origin) }
+        val body = if (s == null) got.body else AidokuRuntime.jpeg(Aidoku.runtime(s.id).process(got.body, got.code, got.headers, r.url, h, Json.parse(r.process!!).asMap().mapValues { Json.text(it.value) }.takeIf { r.process != "null" }))
+        if (!looks(body)) throw AppError("網站回傳的不是圖片")
         Perf.since("漫畫圖片下載", t0)
-        runCatching { f.writeSafely { it.writeBytes(got.body) } }
-        got.body
+        runCatching { f.writeSafely { it.writeBytes(body) } }
+        body
       }
     }
   }

@@ -23,6 +23,9 @@ import com.yueduo.reader.core.JsonFile
 import com.yueduo.reader.core.Prefs
 import com.yueduo.reader.core.ReadingStats
 import com.yueduo.reader.ui.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
   /** 閱讀頁開著時接手音量鍵 */
@@ -33,10 +36,10 @@ class MainActivity : ComponentActivity() {
   private val single = registerForActivityResult(ActivityResultContracts.OpenDocument()) { u -> picked?.invoke(listOfNotNull(u)); picked = null }
 
   private var write: ((java.io.OutputStream) -> Unit)? = null
-  private val create = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { u ->
+  private val create = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { u ->
     val f = write
     write = null
-    if (u != null && f != null) runCatching { contentResolver.openOutputStream(u)!!.use(f) }.onSuccess { Toast.show("已匯出") }.onFailure { Toast.show("匯出失敗：${it.message}") }
+    if (u != null && f != null) AppState.scope.launch { runCatching { withContext(Dispatchers.IO) { contentResolver.openOutputStream(u)!!.use(f) } }.onSuccess { Toast.show("已儲存") }.onFailure { Toast.show("儲存失敗：${it.message}") } }
   }
 
   override fun onDestroy() { super.onDestroy(); if (now === this) now = null }

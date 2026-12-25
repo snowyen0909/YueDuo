@@ -44,9 +44,10 @@ fun Root() {
 }
 
 /** 做好一頁才放上導覽列 */
-private class Tab(val icon: String, val on: String, val name: String)
-private val tabs = listOf(Tab("auto_stories_outlined", "auto_stories", "書架"), Tab("explore_outlined", "explore", "發現"), Tab("hub_outlined", "hub", "書源"), Tab("person_outline", "person", "我的"))
-object Tabs { const val EXPLORE = 1; const val SOURCES = 2 }
+private class Tab(val id: Int, val icon: String, val on: String, val name: String)
+private val tabs = listOf(Tab(0, "auto_stories_outlined", "auto_stories", "書架"), Tab(1, "explore_outlined", "explore", "發現"), Tab(6, "travel_explore_outlined", "travel_explore", "瀏覽"), Tab(3, "hub_outlined", "hub", "書源"), Tab(5, "person_outline", "person", "我的"))
+/** 編號和 iOS 版相同 */
+object Tabs { const val EXPLORE = 1; const val SOURCES = 3; const val BROWSER = 6 }
 
 @Composable
 private fun Home() {
@@ -55,7 +56,7 @@ private fun Home() {
     LaunchedEffect(AppState.tab) { opened = opened + AppState.tab }
     for (i in opened + AppState.tab) key(i) {
       val on = AppState.tab == i
-      Box(Modifier.fillMaxSize().drawWithContent { if (on) drawContent() }.let { if (on) it else it.offset(x = 5000.dp) }) { when (i) { 0 -> ShelfView(); 1 -> ExploreView(); 2 -> SourcesView(); else -> SettingsView() } }
+      Box(Modifier.fillMaxSize().drawWithContent { if (on) drawContent() }.let { if (on) it else it.offset(x = 5000.dp) }) { when (i) { 0 -> ShelfView(); Tabs.EXPLORE -> ExploreView(); Tabs.SOURCES -> SourcesView(); Tabs.BROWSER -> com.yueduo.reader.browser.BrowserTab(); else -> SettingsView() } }
     }
     if (!ShelfSelect.active) MiniPlayer(Modifier.align(Alignment.BottomStart).navigationBarsPadding().padding(start = 16.dp, bottom = 84.dp))
     if (ShelfSelect.active) ShelfActionBar(Modifier.align(Alignment.BottomCenter)) else NavPill(Modifier.align(Alignment.BottomCenter))
@@ -65,7 +66,8 @@ private fun Home() {
 @Composable
 private fun NavPill(modifier: Modifier) {
   Row(modifier.navigationBarsPadding().padding(20.dp, 0.dp, 20.dp, 10.dp).widthIn(max = 520.dp).fillMaxWidth().height(64.dp).shadow(12.dp, CircleShape).background(cs.navBg, CircleShape).block().padding(6.dp)) {
-    tabs.forEachIndexed { i, t ->
+    for (t in tabs) {
+      val i = t.id
       val on = AppState.tab == i
       val c = if (on) cs.navFg else cs.navFg.copy(alpha = 0.6f)
       Column(Modifier.weight(1f).fillMaxHeight().clip(CircleShape).background(cs.navFg.copy(alpha = if (on) 0.14f else 0f)).tap { AppState.tab = i }, Arrangement.spacedBy(2.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
@@ -89,12 +91,13 @@ private fun SettingsView() {
         { Row1("contrast", "外觀與配色", mapOf("light" to "日間", "dark" to "夜間")[Prefs.string("themeMode")] ?: "跟隨系統") { Nav.push { AppearanceView() } } },
         { Row1("font_download_outlined", "字體設定", CustomFonts.all.firstOrNull { it.family == Prefs.string("readerFont") }?.name ?: "系統字體") { Nav.push { FontView() } } },
         { Row1("headphones_outlined", "朗讀聲音", Voice.name(Voice.current)) { Nav.push { VoicesView() } } },
+        { Row1("travel_explore_outlined", "瀏覽器", if (com.yueduo.reader.browser.AdBlocker.on) "去廣告" else "") { Nav.push { com.yueduo.reader.browser.BrowserSettings() } } },
         { Row1("translate_outlined", "介面語言", AppLocale.label) {
           val l = listOf("system" to "跟隨系統", "zh_Hant" to "繁體中文", "zh_Hans" to "簡體中文")
           Sheet.pick(l.map { null to it.second }, l.indexOfFirst { it.first == AppLocale.code }) { Prefs.set("appLanguage", l[it].first) }
         } },
         modifier = Modifier.padding(bottom = 14.dp))
-      GroupCard({ Row1("info_outline", "關於・日誌", "v${BuildConfig.VERSION_NAME}") { Nav.push { AboutView() } } })
+      GroupCard({ Row1("cloud_outlined", "備份與同步", "") { Nav.push { BackupView() } } }, { Row1("info_outline", "關於・日誌", "v${BuildConfig.VERSION_NAME}") { Nav.push { AboutView() } } })
     }
   }
 }

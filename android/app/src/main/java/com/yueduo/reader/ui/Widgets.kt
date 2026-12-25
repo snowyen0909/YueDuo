@@ -286,7 +286,7 @@ object Covers {
   private fun key(b: Book) = b.id + b.coverUrl
   fun cached(b: Book): Bitmap? = cache[key(b)]
   suspend fun load(b: Book): Bitmap? = cached(b) ?: withContext(Dispatchers.IO) {
-    val d = try { if (b.coverUrl == "cover:local") File(ChapterStore.dir(b), "cover").readBytes() else remote(b) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null }
+    val d = try { if (b.coverUrl == "cover:local" || b.coverUrl.startsWith("localfile:")) (Backup.customCover(b) ?: File(ChapterStore.dir(b), "cover")).readBytes() else remote(b) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null }
     d?.let { decode(it, 420) }?.also { cache.put(key(b), it) }
   }
   /** 網路封面：抓過就存在快取資料夾，空間不夠時系統會自己清 */
@@ -296,6 +296,7 @@ object Covers {
     if (!u.startsWith("http")) return null
     val f = File(File(com.yueduo.reader.App.me.cacheDir, "covers"), b.coverUrl.md5)
     if (f.exists()) return f.readBytes()
+    if (Aidoku.isAidoku(b.origin)) return Aidoku.cover(b)?.also { d -> f.writeSafely { it.writeBytes(d) } }
     val own = AnalyzedUrl.options(b.coverUrl)?.second?.let(Json::lenient).asMap()["headers"].asMap().mapValues { Json.text(it.value) }
     val r = Http.data(UrlText.full(u), headers = mapOf("User-Agent" to Http.userAgent) + (if (b.origin.startsWith("http")) mapOf("Referer" to b.origin) else emptyMap()) + own)
     if (r.code >= 400 || Images.size(r.body) == null) return null

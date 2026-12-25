@@ -24,14 +24,20 @@ object ReadingStats {
   private fun int(v: Any?) = (v as? Number)?.toInt() ?: 0
   fun load() {
     val j = file.load().asMap()
-    for ((k, v) in j["days"].asMap()) v.asMap().let { d -> days[k] = Day(int(d["s"]), int(d["c"]), int(d["p"]), d["b"].asMap().mapValues { int(it.value) }.toMutableMap()) }
+    for ((k, v) in j["days"].asMap()) days[k] = day(v)
     for ((k, v) in j["names"].asMap()) names[k] = v.asList().map { Json.text(it) }
     for ((k, v) in j["last"].asMap()) last[k] = (v as? Number)?.toLong() ?: 0
   }
-  private fun save() {
-    val s = mapOf("days" to days.mapValues { it.value.json() }, "names" to names.toMap(), "last" to last.toMap())
-    file.save { s }
+  fun json(): Map<String, Any?> = mapOf("days" to days.mapValues { it.value.json() }, "names" to names.toMap(), "last" to last.toMap())
+  private fun save() { val s = json(); file.save { s } }
+  /** 還原備份：同一天取讀得比較久的 */
+  fun merge(j: Map<String, Any?>) {
+    for ((k, v) in j["days"].asMap()) { val d = day(v); if (d.seconds > (days[k]?.seconds ?: -1)) days[k] = d }
+    for ((k, v) in j["names"].asMap()) names.getOrPut(k) { v.asList().map { Json.text(it) } }
+    for ((k, v) in j["last"].asMap()) last[k] = maxOf(last[k] ?: 0, (v as? Number)?.toLong() ?: 0)
+    save()
   }
+  private fun day(v: Any?) = v.asMap().let { d -> Day(int(d["s"]), int(d["c"]), int(d["p"]), d["b"].asMap().mapValues { int(it.value) }.toMutableMap()) }
   fun key(c: Calendar) = "%d-%02d-%02d".format(c[Calendar.YEAR], c[Calendar.MONTH] + 1, c[Calendar.DAY_OF_MONTH])
   private fun today() = days.getOrPut(key(Calendar.getInstance())) { Day() }
 

@@ -183,11 +183,11 @@ object ChapterStore {
       val old = if (f.exists()) f.readText() else ""
       val t = if (old.isNotEmpty() && notice(old) == null) old else {
         val t0 = System.nanoTime()
-        val n = WebBook(s ?: throw AppError("找不到這本書的書源"), w).content(c, b, chapters.getOrNull(i + 1)?.url)
+        val n = if (Aidoku.isAidoku(b.origin)) Aidoku.content(b, c) else if (b.origin == WebReader.ORIGIN) WebReader.chapterText(c) else WebBook(s ?: throw AppError("找不到這本書的書源"), w).content(c, b, chapters.getOrNull(i + 1)?.url)
         Perf.since("下載一章", t0)
         notice(n)?.let { throw AppError(it) }
         if (n.isBlank()) throw AppError("這一章沒有內容")
-        if ('\n' !in n && n.has("^(https?|data):\\S+$")) throw AppError("這一章是有聲或影片，不是文字")
+        if ('\n' !in n && !Aidoku.isAidoku(b.origin) && n.has("^(https?|data):\\S+$")) throw AppError("這一章是有聲或影片，不是文字")
         f.writeSafely(n)
         n
       }
@@ -204,7 +204,7 @@ object ChapterStore {
       val old = if (f.exists()) f.readText() else ""
       parse(old.ifEmpty {
         val t0 = System.nanoTime()
-        val t = WebBook(s ?: throw AppError("找不到這本書的書源"), w).images(c, b, chapters.getOrNull(i + 1)?.url).joinToString("\n") { it.line }
+        val t = if (Aidoku.isAidoku(b.origin)) Aidoku.content(b, c) else WebBook(s ?: throw AppError("找不到這本書的書源"), w).images(c, b, chapters.getOrNull(i + 1)?.url).joinToString("\n") { it.line }
         if (t.isEmpty()) throw AppError("這一話沒有圖片")
         Perf.since("漫畫一話的圖片清單", t0)
         f.writeSafely(t)
@@ -213,7 +213,7 @@ object ChapterStore {
     }.ifEmpty { null }
   }
   private fun parse(t: String): List<ImageRef> { val l = t.split('\n').filter { it.isNotBlank() }; val r = l.mapNotNull(ImageRef::of); return if (r.size * 2 < l.size) emptyList() else r }
-  private fun kept(r: ImageRef, b: Book) = File(dir(b), "img-" + r.url.md5)
+  private fun kept(r: ImageRef, b: Book) = File(dir(b), "img-" + (r.url + (r.process ?: "")).md5)
   suspend fun keep(r: ImageRef, b: Book) { val f = kept(r, b); if (!f.exists() && r.url.startsWith("http")) { val d = Pictures.data(r, b); withContext(Dispatchers.IO) { f.writeSafely { it.writeBytes(d) } } } }
   suspend fun page(r: ImageRef, b: Book): ByteArray = kept(r, b).let { f -> if (f.exists()) withContext(Dispatchers.IO) { f.readBytes() } else Pictures.data(r, b) }
 
@@ -230,9 +230,10 @@ object ChapterStore {
   /** 插圖：抓過就存在書的資料夾 */
   suspend fun picture(b: Book, name: String): ByteArray? {
     val r = ImageRef.of(name) ?: return null
+    if (r.url.startsWith("bookfile:")) return runCatching { Pictures.data(r, b) }.getOrNull()
     val f = File(dir(b), "img-" + r.url.md5)
     if (f.exists()) return f.readBytes()
-    val h = if (r.headers.isEmpty() && b.origin.startsWith("http")) mapOf("Referer" to b.origin) else r.headers
+    val h = r.headers.ifEmpty { (Aidoku.source(b.origin)?.urls?.firstOrNull() ?: b.origin.takeIf { it.startsWith("http") })?.let { mapOf("Referer" to it) } ?: emptyMap() }
     val d = Http.data(UrlText.full(r.url), headers = mapOf("User-Agent" to Http.userAgent) + h)
     if (d.code >= 400 || Images.size(d.body) == null) return null
     f.writeSafely { it.writeBytes(d.body) }

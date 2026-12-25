@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -96,22 +97,33 @@ fun refreshExplore() = ExploreState.load(true)
 fun ExploreView() {
   AppState.tick
   val m = ExploreState
+  val aid = Aidoku.installed.filter { it.enabled }
+  val none = AppState.exploreSources.isEmpty()
+  val a = aid.firstOrNull { it.origin == m.url } ?: if (none) aid.firstOrNull() else null
+  fun choose(u: String) { KvStore.put(if (Aidoku.isAidoku(u)) "exploreAidoku" else "exploreLegado", u.removePrefix(Aidoku.PREFIX)); m.url = u; if (!Aidoku.isAidoku(u)) m.load(false) }
+  // 一般書源／Aidoku 切換，各自回到上次看的
+  val modes: @Composable () -> Unit = { if (!none && aid.isNotEmpty()) Row(Modifier.padding(end = 6.dp).background(cs.deep, CircleShape).padding(3.dp)) {
+    for (v in listOf(false, true)) { val on = (a != null) == v; Box(Modifier.height(34.dp).clip(CircleShape).background(if (on) cs.card else Color.Transparent).tap { if (!on) choose(if (v) (aid.firstOrNull { it.id == KvStore.get("exploreAidoku") } ?: aid[0]).origin else KvStore.get("exploreLegado")?.takeIf { u -> AppState.exploreSources.any { it.url == u } } ?: AppState.exploreSources[0].url) }.padding(horizontal = 14.dp), Alignment.Center) { T(if (v) "Aidoku" else "一般書源", 13f, if (on) 700 else 400, if (on) cs.ink else cs.soft, lines = 1) } }
+  } }
+  if (a != null) return key(a.id) {
+    var ask by remember { mutableIntStateOf(0) }
+    Page("發現", back = false, big = true, actions = modes) {
+      Row(Modifier.padding(16.dp, 0.dp, 16.dp, 10.dp), Arrangement.spacedBy(8.dp)) {
+        Picker(a.name, if (a.novel) "小說" else "漫畫", false, Modifier.weight(1f)) { pickSource(emptyList(), aid, a.origin, ::choose) }
+        RoundButton("search", "搜尋", 48.dp) { ask++ }
+      }
+      AidokuExplore(a, ask)
+    }
+  }
   val s = m.source
   if (s == null) { Box(Modifier.fillMaxSize().padding(bottom = 90.dp), Alignment.Center) { EmptyHint("explore_off_outlined", "沒有可用的發現頁", "匯入有「發現」的書源後，這裡會出現書單。") }; return }
   LaunchedEffect(s.url, AppState.tab == Tabs.EXPLORE) { if (AppState.tab == Tabs.EXPLORE && (m.url != s.url || m.kinds.isEmpty() && m.error == null && !m.loadingKinds)) m.load(false) }
   val listed = Prefs.string("exploreLayout") == "list"
-  Page("發現", back = false, big = true, actions = { IconButton("refresh", "重新整理", 22f, cs.soft) { m.load(true) } }) {
+  Page("發現", back = false, big = true, actions = { modes(); IconButton("refresh", "重新整理", 22f, cs.soft) { m.load(true) } }) {
     LazyVerticalGrid(if (listed) GridCells.Fixed(1) else GridCells.Adaptive(94.dp), Modifier.fillMaxSize(), contentPadding = WindowInsets.navigationBars.asPaddingValues().let { PaddingValues(13.dp, 0.dp, 13.dp, it.calculateBottomPadding() + 96.dp) }) {
       val whole: LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxLineSpan) }
       item(span = whole) { Row(Modifier.padding(3.dp, 0.dp, 3.dp, 10.dp), Arrangement.spacedBy(8.dp)) {
-        Row(Modifier.weight(1f).height(48.dp).clip(RoundedCornerShape(14.dp)).background(cs.card).press { pickSource(s.url) { m.url = it; m.load(false) } }.padding(horizontal = 12.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-          val hue = s.name.fold(0) { a, c -> (a * 31 + c.code) % 360 }.toFloat()
-          Box(Modifier.size(26.dp).background(Color.hsl(hue, 0.32f, 0.36f), RoundedCornerShape(7.dp)), Alignment.Center) { T(s.name.take(1), 13f, 600, Color.White) }
-          T(s.name, 14.5f, 600, modifier = Modifier.weight(1f), lines = 1)
-          if (m.loadingKinds) Spinner(16.dp, 2.dp)
-          T(s.groups.firstOrNull() ?: "", 11.5f, color = cs.soft, lines = 1, modifier = Modifier.widthIn(max = 80.dp))
-          Icon("expand_more", 20f, cs.soft)
-        }
+        Picker(s.name, s.groups.firstOrNull() ?: "", m.loadingKinds, Modifier.weight(1f)) { pickSource(AppState.exploreSources, emptyList(), s.url, ::choose) }
         RoundButton(if (listed) "grid_view_outlined" else "view_agenda_outlined", "切換版面", 48.dp) { Prefs.set("exploreLayout", if (listed) "grid" else "list") }
         RoundButton("search", "搜尋", 48.dp) { Nav.push { SearchView() } }
       } }
@@ -148,6 +160,15 @@ fun ExploreView() {
       }
     }
   }
+}
+@Composable
+private fun Picker(name: String, kind: String, busy: Boolean, modifier: Modifier, tap: () -> Unit) = Row(modifier.height(48.dp).clip(RoundedCornerShape(14.dp)).background(cs.card).press(f = tap).padding(horizontal = 12.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+  val hue = name.fold(0) { a, c -> (a * 31 + c.code) % 360 }.toFloat()
+  Box(Modifier.size(26.dp).background(Color.hsl(hue, 0.32f, 0.36f), RoundedCornerShape(7.dp)), Alignment.Center) { T(name.take(1), 13f, 600, Color.White) }
+  T(name, 14.5f, 600, modifier = Modifier.weight(1f), lines = 1)
+  if (busy) Spinner(16.dp, 2.dp)
+  T(kind, 11.5f, color = cs.soft, lines = 1, modifier = Modifier.widthIn(max = 80.dp))
+  Icon("expand_more", 20f, cs.soft)
 }
 /** 0 依文字寬度，其餘是一行幾欄（書源可以指定比例，同 Legado） */
 private fun columns(k: ExploreKind) = if (k.basis >= 1) 1 else if (k.basis > 0) (1 / k.basis).toInt().coerceIn(1, 5) else if (k.type == "select" || k.type == "text") 1 else if (k.type == "button" || k.type == "toggle" || k.isScriptLink) 2 else if (k.isCategory) 0 else 1
@@ -194,17 +215,18 @@ fun Kinds(kind: String, n: Int, color: Color? = null) {
 }
 
 /** 挑書源：可打字、可依類型篩選 */
-private fun pickSource(current: String, f: (String) -> Unit) = Sheet.show(0.75f) {
-  val all = AppState.exploreSources
+private fun pickSource(all: List<BookSource>, aid: List<AidokuSource>, current: String, f: (String) -> Unit) = Sheet.show(0.75f) {
+  class Item(val id: String, val name: String, val note: String, val type: Int, val find: String)
+  val l = all.map { Item(it.url, it.name, it.group, if (it.type == 3) 0 else it.type, it.name + "\n" + it.group + "\n" + it.url) } + aid.map { Item(it.origin, it.name, (listOf(if (it.novel) "小說" else "漫畫") + it.languages.map(::langName)).joinToString(" · "), if (it.novel) 0 else 2, it.name + "\n" + it.id) }
   var q by remember { mutableStateOf("") }
   var type by remember { mutableIntStateOf(KvStore.get("explorePickType")?.toIntOrNull() ?: -1) }
-  val have = all.map { if (it.type == 3) 0 else it.type }.toSet()
+  val have = l.map { it.type }.toSet()
   val t = if (type in have) type else -1
-  Box(Modifier.padding(16.dp, 0.dp, 16.dp, 8.dp)) { InputBox(q, "搜尋 ${all.size} 個書源", icon = "search") { q = it } }
+  Box(Modifier.padding(16.dp, 0.dp, 16.dp, 8.dp)) { InputBox(q, "搜尋 ${l.size} 個書源", icon = "search") { q = it } }
   if (have.size > 1) ChipRow(Modifier.padding(bottom = 6.dp)) { for ((k, n) in listOf(-1 to "全部", 0 to "小說", 1 to "聽書", 2 to "漫畫", 4 to "影片")) if (k < 0 || k in have) Chip(n, t == k) { type = k; KvStore.put("explorePickType", "$k") } }
   LazyColumn(Modifier.fillMaxSize()) {
-    items(all.filter { s -> (t < 0 || (if (s.type == 3) 0 else s.type) == t) && (q.isBlank() || listOf(s.name, s.group, s.url).any { it.contains(q.trim(), true) }) }, key = { it.url }) { s ->
-      ListRow(s.name, s.group, if (s.url == current) "radio_button_checked" else "radio_button_unchecked", if (s.url == current) cs.accent else null, lines = 1) { Nav.close { f(s.url) } }
+    items(l.filter { s -> (t < 0 || s.type == t) && (q.isBlank() || s.find.contains(q.trim(), true)) }, key = { it.id }) { s ->
+      ListRow(s.name, s.note, if (s.id == current) "radio_button_checked" else "radio_button_unchecked", if (s.id == current) cs.accent else null, lines = 1) { Nav.close { f(s.id) } }
     }
   }
 }

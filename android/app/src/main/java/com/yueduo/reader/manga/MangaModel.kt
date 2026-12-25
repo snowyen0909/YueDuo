@@ -58,7 +58,7 @@ object PictureCache {
   /** 解過一次就記得比例，捲動時不用再等 */
   val aspects = HashMap<String, Float>()
   var soft = false; set(v) { if (v != field) { field = v; cache.evictAll() } }
-  fun key(r: ImageRef, b: Book) = if (r.url.startsWith("http")) r.url else b.id + r.url
+  fun key(r: ImageRef, b: Book) = if (r.url.startsWith("http")) r.url + (r.process ?: "") else b.id + r.url
   fun cached(r: ImageRef, b: Book): Picture? = cache[key(r, b)]
   fun clear() = cache.evictAll()
   suspend fun load(r: ImageRef, b: Book): Picture {
@@ -146,6 +146,8 @@ class MangaModel(b: Book) {
       book = book.copy(totalChapters = l.size)
       current = current.copy(chapter = current.chapter.coerceIn(0, l.size - 1))
       load(current.chapter)
+      // 其他裝置讀得比較後面就跳過去；已經開始翻頁就不打擾
+      AppState.pull(book)?.let { n -> if (!closed && !moved && n.durChapterIndex in l.indices) { jump(n.durChapterIndex, n.durChapterPos); Toast.show("已跳到其他裝置的進度") } }
     }
   }
   fun verify() { val c = check ?: return; scope.launch { if (Web.challenge(c.url, c.userAgent)) if (fatal != null) begin() else retry(current.chapter) } }

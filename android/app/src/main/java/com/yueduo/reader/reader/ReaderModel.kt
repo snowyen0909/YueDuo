@@ -147,6 +147,8 @@ class ReaderModel(start: Book, private var appDark: Boolean, private val density
       current = current.copy(chapter = current.chapter.coerceIn(0, l.size - 1))
       load(current.chapter)
       hear()
+      // 其他裝置讀得比較後面就跳過去；已經開始翻頁就不打擾
+      if (!book.isLocal) { val at = current; AppState.pull(book)?.let { n -> if (!closed && current.chapter == at.chapter && current.page == at.page && !speaking && n.durChapterIndex in chapters.indices) { open(n.durChapterIndex, n.durChapterPos); Toast.show("已跳到其他裝置的進度") } } }
     }
   }
   private val source get() = AppState.source(book.origin)
@@ -202,7 +204,8 @@ class ReaderModel(start: Book, private var appDark: Boolean, private val density
 
   // MARK: 載入與排版
 
-  fun title(i: Int) = chapters.getOrNull(i)?.let { ChineseConvert.convert(it.title, convert) } ?: ""
+  fun title(i: Int) = chapters.getOrNull(i)?.let { ChineseConvert.convert(name(it), convert) } ?: ""
+  private fun name(c: Chapter) = if (book.origin == WebReader.ORIGIN) WebReader.displayTitle(c.title) else c.title
 
   fun load(i: Int) {
     val ch = chapters.getOrNull(i) ?: return
@@ -234,7 +237,7 @@ class ReaderModel(start: Book, private var appDark: Boolean, private val density
           val data = HashMap<String, ByteArray?>(net?.second ?: emptyMap())
           val (body, skipped) = ChapterStore.withoutTitle(net?.first ?: ChapterStore.content(b, ch), ch.title, r)
           val text = if (cv.isEmpty()) body else body.map { if (it is Block.Text) Block.Text(ChineseConvert.convert(it.s, cv)) else it }
-          val l = Typesetter.layout(ChineseConvert.convert(ch.title, cv), text, s, p, skipped, r) { n -> data.getOrPut(n) { epub?.data(n) }?.let { Images.size(it) } }
+          val l = Typesetter.layout(ChineseConvert.convert(name(ch), cv), text, s, p, skipped, r) { n -> data.getOrPut(n) { epub?.data(n) }?.let { Images.size(it) } }
           val names = l.pages.flatMap { it.pics }.map { it.name }.toSet()
           l to names.mapNotNull { n -> data[n]?.let { d -> runCatching { Covers.decode(d, 2200) }.getOrNull() }?.let { n to it } }
         }
@@ -275,9 +278,29 @@ class ReaderModel(start: Book, private var appDark: Boolean, private val density
     val n = Prefs.int("preloadChapters").coerceIn(0, 50)
     if (book.isLocal || n > 0) { load(i + 1); load(i - 1) }
     ahead(i, n)
+    if (i == chapters.size - 1 && book.origin == WebReader.ORIGIN && book.tocUrl.isEmpty()) extend()
     layouts.keys.removeAll { kotlin.math.abs(it - i) > 2 }
     val keep = layouts.values.flatMap { l -> l.pages.flatMap { it.pics } }.map { it.name }.toSet()
     images.keys.retainAll(keep)
+  }
+  private var extending = false
+  /** 沒有目錄的網頁書：沿著「下一章」接下去 */
+  private fun extend() {
+    if (extending) return
+    extending = true
+    val l = chapters
+    val b = book
+    scope.launch {
+      val c = withContext(Dispatchers.Default) { WebReader.extend(l) }
+      if (c != null && chapters === l) {
+        chapters = l + c
+        book = book.copy(totalChapters = chapters.size, lastChapter = c.title)
+        val now = chapters
+        withContext(Dispatchers.IO) { ChapterStore.saveToc(b, now) }
+        load(c.index)
+      }
+      extending = false
+    }
   }
   /** 再後面幾章只抓下來存著，不排版 */
   private fun ahead(i: Int, n: Int) {

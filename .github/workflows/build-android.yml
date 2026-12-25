@@ -18,7 +18,9 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 21 }
       - uses: gradle/actions/setup-gradle@v4
-      - run: bash android/vendor.sh
+      - run: bash android/vendor.sh && rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+      - uses: actions/cache@v4
+        with: { path: "android/native/target\n~/.cargo/registry", key: "rust-${{ hashFiles('android/native/Cargo.lock', 'android/native/src/**') }}" }
       - name: 核心測試與打包
         working-directory: android
         run: ./gradlew testDebugUnitTest assembleRelease --stacktrace
@@ -38,7 +40,9 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 21 }
       - uses: gradle/actions/setup-gradle@v4
-      - run: bash android/vendor.sh
+      - run: bash android/vendor.sh && rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+      - uses: actions/cache@v4
+        with: { path: "android/native/target\n~/.cargo/registry", key: "rust-${{ hashFiles('android/native/Cargo.lock', 'android/native/src/**') }}" }
       - name: 開啟硬體加速
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules

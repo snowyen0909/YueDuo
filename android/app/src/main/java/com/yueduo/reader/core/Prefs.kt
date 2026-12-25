@@ -8,6 +8,7 @@ object Prefs {
     "themeMode" to "system", "appLanguage" to "system", "appFont" to "", "readerFont" to "", "shelfLayout" to "grid",
     "ttsRate" to 0.5, "ttsPitch" to 1.0, "ttsVolume" to 1.0, "ttsVolumeFollowSystem" to true, "ttsHighlightStyle" to "text", "ttsHighlightColor" to 0, "ttsPronunciation" to "[]",
     "mangaMode" to "scroll", "mangaChapterMode" to "auto", "mangaSpread" to true, "mangaAutoSpeed" to 80.0,
+    "webdavUrl" to "", "webdavUser" to "", "webdavPass" to "", "syncProgress" to true, "backupFiles" to true, "adBlock" to true, "adUpdate" to "wifi",
   )
   private val file = JsonFile("settings.json")
   private var state: MutableMap<String, Any?> = mutableMapOf()
@@ -16,6 +17,7 @@ object Prefs {
 
   fun load() = synchronized(this) { state = file.load().asMap().toMutableMap() }
 
+  val all: Map<String, Any?> @Synchronized get() = state.toMap()
   @Synchronized fun value(k: String): Any? = state[k] ?: defaults[k]
   fun string(k: String) = Json.text(value(k))
   fun bool(k: String) = value(k) as? Boolean ?: false

@@ -150,7 +150,7 @@ fun DetailView(start: Book) {
         val on = i == b.durChapterIndex && b.durChapterTitle.isNotEmpty()
         Row(Modifier.padding(horizontal = 16.dp).fillMaxWidth().press { open(i) }.padding(8.dp, 12.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
           T("${i + 1}", 12f, color = cs.soft.copy(alpha = 0.7f), modifier = Modifier.width(38.dp))
-          T(l[i].title, 14.5f, if (on) 800 else 500, if (on) cs.accent else null, Modifier.weight(1f), lines = 1)
+          T(if (b.origin == WebReader.ORIGIN) WebReader.displayTitle(l[i].title) else l[i].title, 14.5f, if (on) 800 else 500, if (on) cs.accent else null, Modifier.weight(1f), lines = 1)
           if (!b.isLocal && l[i].url.md5 in saved) Icon("offline_pin", 15f, cs.soft.copy(alpha = 0.6f))
         }
       }
@@ -188,7 +188,7 @@ fun startDownload(b: Book, c: List<Chapter>, from: Int = 0, count: Int? = null, 
   }
 }
 fun downloadSheet(b: Book, chapters: List<Chapter>, from: Int, changed: () -> Unit) {
-  if (AppState.source(b.origin) == null) return Toast.show("這本書沒有可用的書源，無法下載")
+  if (!AppState.reachable(b)) return Toast.show("這本書沒有可用的書源，無法下載")
   if (chapters.isEmpty()) return Toast.show("目錄還沒載入")
   val n = ChapterStore.cached(b).let { have -> chapters.count { it.url.md5 in have } }
   val cur = from.coerceIn(0, chapters.size - 1)
@@ -230,6 +230,8 @@ fun changeSource(b: Book, f: (Book) -> Unit) {
   var list by mutableStateOf<List<Pair<Int, Book>>>(emptyList())
   var done by mutableIntStateOf(0)
   val src = AppState.sources.filter { it.enabled && it.searchUrl.isNotEmpty() && it.type == b.type }.sortedBy { SearchHealth.cost(it.url) }
+  val aid = if (b.type == 0 || b.type == 2) Aidoku.installed.filter { it.enabled && it.novel == (b.type == 0) } else emptyList()
+  val total = src.size + aid.size
   Sheet.show(0.75f) {
     LaunchedEffect(Unit) {
       if (done > 0) return@LaunchedEffect
@@ -238,8 +240,8 @@ fun changeSource(b: Book, f: (Book) -> Unit) {
         launch {
           while (true) {
             val i = next.getAndIncrement()
-            val s = src.getOrNull(i) ?: break
-            val d = AppState.scope.async(Dispatchers.Default) { runCatching { WebBook(s, ScriptWorker.search[i % ScriptWorker.search.size]).search(b.name.trim()) }.getOrDefault(emptyList()).map { ChangeSource.score(b, it) to it }.filter { it.first > 0 } }
+            if (i >= total) break
+            val d = AppState.scope.async(Dispatchers.Default) { runCatching { if (i < src.size) WebBook(src[i], ScriptWorker.search[i % ScriptWorker.search.size]).search(b.name.trim()) else Quiet.run { Aidoku.find(aid[i - src.size], b.name.trim()) } }.getOrDefault(emptyList()).map { ChangeSource.score(b, it) to it }.filter { it.first > 0 } }
             val l = withTimeoutOrNull(25_000) { d.await() } ?: emptyList<Pair<Int, Book>>().also { d.cancel() }
             done++
             val have = list.map { it.second.id }.toHashSet()
@@ -248,9 +250,9 @@ fun changeSource(b: Book, f: (Book) -> Unit) {
         }
       }
     }
-    Row(Modifier.padding(20.dp, 0.dp, 20.dp, 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) { T("換源", 22f, 800); T("$done/${src.size}", color = cs.soft, modifier = Modifier.weight(1f)); if (done < src.size) Spinner(18.dp, 2.dp) }
+    Row(Modifier.padding(20.dp, 0.dp, 20.dp, 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) { T("換源", 22f, 800); T("$done/$total", color = cs.soft, modifier = Modifier.weight(1f)); if (done < total) Spinner(18.dp, 2.dp) }
     Line()
-    if (list.isEmpty() && done >= src.size) EmptyHint("swap_horiz", "沒有找到其他來源") else LazyColumn(Modifier.fillMaxSize()) {
+    if (list.isEmpty() && done >= total) EmptyHint("swap_horiz", "沒有找到其他來源") else LazyColumn(Modifier.fillMaxSize()) {
       items(list, key = { it.second.id }) { (_, x) ->
         val now = x.origin == b.origin && x.bookUrl == b.bookUrl
         Row(Modifier.fillMaxWidth().press(!now) { Nav.close { f(x) } }.padding(16.dp, 10.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {

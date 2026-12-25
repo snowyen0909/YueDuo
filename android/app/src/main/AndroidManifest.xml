@@ -47,6 +47,7 @@
         <data android:scheme="legado" />
         <data android:scheme="yuedu" />
         <data android:scheme="yueduo" />
+        <data android:scheme="aidoku" />
       </intent-filter>
     </activity>
     <service

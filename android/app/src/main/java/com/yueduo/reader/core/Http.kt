@@ -102,7 +102,8 @@ object Http {
     })
   }
 
-  suspend fun data(url: String, method: String = "GET", body: String? = null, headers: Map<String, String> = emptyMap(), seconds: Int = 20): RawResponse {
+  suspend fun data(url: String, method: String = "GET", body: String? = null, headers: Map<String, String> = emptyMap(), seconds: Int = 20, bytes: ByteArray? = null): RawResponse {
+    var raw = bytes
     var u = url
     var m = method
     var b = body
@@ -114,9 +115,9 @@ object Http {
       for ((k, v) in hs) if (k.lowercase() !in setOf("cookie", "accept-encoding", "content-length", "host")) runCatching { h.addUnsafeNonAscii(k.trim(), v.trim()) }
       val cookie = CookieStore.merge(CookieStore.get(u), hs.entries.firstOrNull { it.key.equals("cookie", true) }?.value ?: "")
       if (cookie.isNotEmpty()) h.addUnsafeNonAscii("Cookie", cookie)
-      val send = if (m == "GET" || m == "HEAD") null else (b ?: "").let { t ->
+      val send = if (m == "GET" || m == "HEAD") null else (raw?.let { String(it) } ?: b ?: "").let { t ->
         if (h["Content-Type"] == null) h.add("Content-Type", if (t.trim().let { it.startsWith("{") || it.startsWith("[") }) "application/json" else "application/x-www-form-urlencoded")
-        t.toByteArray().toRequestBody(null)
+        (raw ?: t.toByteArray()).toRequestBody(null)
       }
       val r = once(Request.Builder().url(at).headers(h.build()).method(m, send).build(), seconds)
       val d = r.use { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { it.body?.bytes() ?: ByteArray(0) } }
@@ -127,7 +128,7 @@ object Http {
         val next = UrlText.absolute(u, UrlText.full(loc))
         if (!sameOrigin(u, next)) hs = hs.filterKeys { it.lowercase() !in auth }
         u = next
-        if (r.code <= 303 && m != "GET" && m != "HEAD") { m = "GET"; b = null }
+        if (r.code <= 303 && m != "GET" && m != "HEAD") { m = "GET"; b = null; raw = null }
         return@repeat
       }
       return RawResponse(u, d, r.code, got)
@@ -295,9 +296,9 @@ class AnalyzedUrl private constructor() {
 }
 
 /** 一張網路圖片；存成一行「網址⇥標頭」 */
-data class ImageRef(val url: String, val headers: Map<String, String> = emptyMap()) {
-  val line get() = if (headers.isEmpty()) url else "$url\t${Json.string(headers)}"
+data class ImageRef(val url: String, val headers: Map<String, String> = emptyMap(), /** Aidoku 書源要自己重組的圖：null 不用；"null" 沒有參數 */ val process: String? = null) {
+  val line get() = if (process != null) "$url\t${Json.string(headers)}\tP:$process" else if (headers.isEmpty()) url else "$url\t${Json.string(headers)}"
   companion object {
-    fun of(line: String): ImageRef? { val p = line.trim().split('\t'); return if (p[0].startsWith("http") || p[0].startsWith("epubfile:")) ImageRef(p[0], p.getOrNull(1)?.let { Json.parse(it) }.asMap().mapValues { Json.text(it.value) }) else null }
+    fun of(line: String): ImageRef? { val p = line.trim().split('\t'); return if (p[0].startsWith("http") || p[0].startsWith("epubfile:") || p[0].startsWith("bookfile:")) ImageRef(p[0], p.getOrNull(1)?.let { Json.parse(it) }.asMap().mapValues { Json.text(it.value) }, p.getOrNull(2)?.takeIf { it.startsWith("P:") }?.drop(2)) else null }
   }
 }
