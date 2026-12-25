@@ -299,6 +299,6 @@ class AnalyzedUrl private constructor() {
 data class ImageRef(val url: String, val headers: Map<String, String> = emptyMap(), /** Aidoku 書源要自己重組的圖：null 不用；"null" 沒有參數 */ val process: String? = null) {
   val line get() = if (process != null) "$url\t${Json.string(headers)}\tP:$process" else if (headers.isEmpty()) url else "$url\t${Json.string(headers)}"
   companion object {
-    fun of(line: String): ImageRef? { val p = line.trim().split('\t'); return if (p[0].startsWith("http") || p[0].startsWith("epubfile:") || p[0].startsWith("bookfile:")) ImageRef(p[0], p.getOrNull(1)?.let { Json.parse(it) }.asMap().mapValues { Json.text(it.value) }, p.getOrNull(2)?.takeIf { it.startsWith("P:") }?.drop(2)) else null }
+    fun of(line: String): ImageRef? { val p = line.trim().split('\t'); return if (p[0].startsWith("http") || p[0].startsWith("epubfile:") || p[0].startsWith("bookfile:") || p[0].startsWith("pdfpage:")) ImageRef(p[0], p.getOrNull(1)?.let { Json.parse(it) }.asMap().mapValues { Json.text(it.value) }, p.getOrNull(2)?.takeIf { it.startsWith("P:") }?.drop(2)) else null }
   }
 }

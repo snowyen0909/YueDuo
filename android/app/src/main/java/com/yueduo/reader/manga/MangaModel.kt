@@ -270,7 +270,7 @@ class MangaModel(b: Book) {
   private fun save() {
     val c = chapters.getOrNull(current.chapter) ?: return
     if (current.page == PageRef.LAST) return
-    book = book.copy(durChapterIndex = current.chapter, durChapterPos = current.page, durChapterTitle = c.title, lastReadTime = System.currentTimeMillis())
+    book = book.copy(durChapterIndex = current.chapter, durChapterPos = current.page, durChapterTitle = if (book.isPdf) "第 ${current.page + 1} 頁" else c.title, lastReadTime = System.currentTimeMillis())
     saveJob?.cancel()
     saveJob = scope.launch { delay(800); AppState.saveProgress(book) }
   }

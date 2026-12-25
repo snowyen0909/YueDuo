@@ -77,7 +77,8 @@ object Pictures {
   private val single = Single<ByteArray>()
   suspend fun data(r: ImageRef, b: Book): ByteArray {
     if (r.url.startsWith("epubfile:")) return withContext(Dispatchers.IO) { ChapterStore.epub(b).data(r.url.drop(9)) } ?: throw AppError("書裡找不到這張圖")
-    if (r.url.startsWith("bookfile:")) return withContext(Dispatchers.IO) { File(ChapterStore.dir(b), r.url.drop(9)).takeIf { '/' !in it.name && it.exists() }?.readBytes() } ?: throw AppError("這張圖不見了，請重新載入這一話")
+    if (r.url.startsWith("pdfpage:")) return withContext(Dispatchers.IO) { PdfPages.jpeg(ChapterStore.pdfFile(b), r.url.drop(8).toIntOrNull() ?: 0, 1600) }
+    if (r.url.startsWith("bookfile:")) return withContext(Dispatchers.IO) { File(ChapterStore.dir(b), r.url.drop(9)).takeIf { ".." !in r.url && it.exists() }?.readBytes() } ?: throw AppError("這張圖不見了，請重新載入這一話")
     val key = if (r.process == null) r.url else r.url + "|" + r.process
     val f = File(folder, key.md5)
     return single.run(key) {

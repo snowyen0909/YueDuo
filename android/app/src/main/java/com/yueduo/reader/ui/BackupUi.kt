@@ -7,6 +7,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.yueduo.reader.App
 import com.yueduo.reader.AppState
+import com.yueduo.reader.AutoBackup
 import com.yueduo.reader.MainActivity
 import com.yueduo.reader.core.*
 import kotlinx.coroutines.*
@@ -53,6 +54,8 @@ fun BackupView() {
       GroupCard(
         { ListRow("完整備份成檔案", "含書源、書架、登入資訊、Cookie 與設定，請勿公開分享", "save_outlined") { work { val f = AppState.backupFile(tell); Files.save(Backup.fileName) { o -> f.inputStream().use { it.copyTo(o) }; f.delete() }; null } } },
         { ListRow("從檔案還原", "iOS 版的備份也可以，與目前資料合併", "settings_backup_restore") { Files.pick(listOf("*/*")) { l -> l.firstOrNull()?.let { u -> work { fetch { t -> withContext(Dispatchers.IO) { AppState.copy(u, t) } } } } } } })
+      SectionTitle("自動備份")
+      GroupCard({ SwitchRow("自動備份", if (AutoBackup.on) "存到「${AutoBackup.place}」，不含匯入的檔案" else "書架或書源有變動時，存到你選的資料夾", "save_outlined", on = AutoBackup.on) { v -> if (v) MainActivity.now?.pickFolder { AutoBackup.use(it) } else AutoBackup.stop() } })
       SectionTitle("WebDAV 同步")
       GroupCard(
         { ListRow("伺服器", Prefs.string("webdavUrl").ifEmpty { "尚未設定（堅果雲、Nextcloud…）" }, "cloud_outlined", lines = 1, trailing = { Icon("chevron_right", color = cs.soft) }) { server() } },

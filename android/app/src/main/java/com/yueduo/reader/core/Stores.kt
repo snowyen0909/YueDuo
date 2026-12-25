@@ -146,5 +146,5 @@ object BookKind {
   fun of(b: Book, s: BookSource?): Int = if (b.type != 0 || "type" in b.customFields || b.isLocal) b.type else guess(b) ?: (s?.type?.takeIf { it in setOf(1, 2, 4) } ?: 0)
   /** 腳本寫進 book.type 的值：舊版 0 文字 1 有聲 2 圖片 3／4 影片；新版位元旗標 8 文字 32 有聲 64 圖片 */
   fun script(t: Int): Int = if (t and 32 != 0) 1 else if (t and 64 != 0) 2 else if (t == 1 || t == 2) t else if (t == 3 || t and 4 != 0) 4 else 0
-  val names = mapOf(0 to "小說", 1 to "有聲", 2 to "漫畫", 4 to "影片")
+  val names = mapOf(0 to "小說", 1 to "有聲", 2 to "漫畫", 4 to "影片", LocalBook.PDF to "PDF")
 }

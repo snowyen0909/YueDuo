@@ -7,9 +7,21 @@ import java.io.File
 
 /** 匯入本機書：拆好章節存進書的資料夾，存法與 iOS 版相同 */
 object LocalBook {
-  val extensions = listOf("txt", "epub")
+  val extensions = listOf("txt", "epub", "pdf", "mobi", "azw", "azw3", "prc", "umd")
 
-  class Parsed(val name: String, val author: String, val chapters: MutableList<Pair<String, String>> = mutableListOf())
+  class Parsed(val name: String, val author: String, val chapters: MutableList<Pair<String, String>> = mutableListOf()) {
+    var intro = ""
+    var cover: ByteArray? = null
+    val images = ArrayList<Pair<String, ByteArray>>()
+    var comic = false
+  }
+  /** 插圖自成一行，存法和 iOS 版相同 */
+  fun imageLine(n: String) = "<img src=\"localfile:img/$n\">"
+  fun imageOf(l: String): String? = if ("<img" in l) l.rx("^\\s*<img\\s+src=\"([^\"]+)\"[^>]*>\\s*$")?.get(1) else null
+  fun imageExt(b: ByteArray): String {
+    fun at(i: Int) = if (i < b.size) b[i].toInt() and 255 else -1
+    return if (at(0) == 0x89 && at(1) == 0x50) "png" else if (at(0) == 0x47 && at(1) == 0x49) "gif" else if (at(8) == 0x57 && at(9) == 0x45 && at(10) == 0x42) "webp" else if (at(0) == 0xFF && at(1) == 0xD8) "jpg" else ""
+  }
 
   /** 檔名裡的書名與作者 */
   fun names(file: String): Pair<String, String> {
@@ -19,7 +31,38 @@ object LocalBook {
     return (n.ifEmpty { base }) to author
   }
 
-  fun import(f: File, file: String): Book = if (file.lowercase().endsWith(".epub")) epub(f, file) else txt(f, file)
+  fun import(f: File, file: String): Book = when (file.substringAfterLast('.').lowercase()) {
+    "epub" -> epub(f, file)
+    "pdf" -> pdf(f, file)
+    "mobi", "azw", "azw3", "prc" -> packed(f, file, Mobi::parse)
+    "umd" -> packed(f, file, Umd::parse)
+    else -> txt(f, file)
+  }
+  private fun packed(f: File, file: String, parse: (ByteArray, String) -> Parsed): Book {
+    val d = f.readBytes()
+    val p = parse(d, file)
+    if (p.chapters.isEmpty()) throw AppError("讀不到內容")
+    val b = Book(name = p.name, author = p.author, intro = p.intro, origin = "local", originName = "本機 " + file.substringAfterLast('.').uppercase(), bookUrl = "local://" + "$file|${d.size}|${p.name}".md5 + "/" + file, type = if (p.comic) 2 else 0)
+    val dir = ChapterStore.dir(b)
+    for ((n, x) in p.images) File(dir, "img/$n").apply { parentFile!!.mkdirs() }.writeBytes(x)
+    val cover = p.cover ?: if (p.comic) p.images.firstOrNull()?.second else null
+    cover?.let { File(dir, "cover").writeBytes(it) }
+    // 漫畫只留圖的位址，一行一張
+    return write(if (cover == null) b else b.copy(coverUrl = "cover:local"), if (!p.comic) p.chapters else p.chapters.map { c -> c.first to c.second.split('\n').mapNotNull(::imageOf).joinToString("\n") })
+  }
+  private fun pdf(f: File, file: String): Book {
+    if (f.inputStream().use { s -> ByteArray(5).also { s.read(it) } }.let { String(it, Charsets.ISO_8859_1) } != "%PDF-") throw AppError("不是 PDF 檔")
+    val (n, a) = names(file)
+    val b = Book(name = n, author = a, origin = "local", originName = "本機 PDF", bookUrl = "local://" + "$file|${f.length()}".md5 + "/" + file, type = PDF, totalChapters = 1, lastChapter = "全文")
+    // 先確定打得開，再存進書架
+    val cover = PdfPages.jpeg(f, 0, 600)
+    PdfPages.close()
+    ChapterStore.pdfFile(b).writeSafely { f.copyTo(it, true) }
+    ChapterStore.saveToc(b, listOf(Chapter("全文", b.bookUrl + "#0", 0)))
+    File(ChapterStore.dir(b), "cover").writeBytes(cover)
+    return b.copy(coverUrl = "cover:local")
+  }
+  const val PDF = 5
 
   private fun txt(f: File, file: String): Book {
     val d = f.readBytes()
@@ -108,8 +151,11 @@ object ChapterStore {
 
   fun dir(b: Book) = Paths.dir("books/${b.id.md5}")
   fun epubFile(b: Book) = File(Paths.dir("epub"), b.bookUrl.md5 + ".epub")
+  fun pdfFile(b: Book) = File(dir(b), "book.pdf")
+  /** 本機書附的圖 */
+  fun localImage(b: Book, n: String): ByteArray? = if (n.has("^localfile:img/[\\w.]+$")) File(dir(b), n.drop(10)).takeIf { it.exists() }?.readBytes() else null
   /** 本機書的檔案不在了，要重新匯入 */
-  fun missing(b: Book): Boolean = b.isLocal && if (b.isEpub) !epubFile(b).exists() else stored(b)?.firstOrNull()?.let { File(dir(b), it.url.md5 + ".txt").exists() } != true
+  fun missing(b: Book): Boolean = b.isLocal && if (b.isPdf) !pdfFile(b).exists() else if (b.isEpub) !epubFile(b).exists() else stored(b)?.firstOrNull()?.let { File(dir(b), it.url.md5 + ".txt").exists() } != true
 
   @Synchronized fun epub(b: Book): Epub {
     open?.let { if (it.first == b.id) return it.second }
@@ -130,7 +176,7 @@ object ChapterStore {
       val f = File(dir(b), c.url.md5 + ".txt")
       if (!f.exists()) throw AppError("本機書籍的這一章不見了，請重新匯入")
       // 本機檔保留空行與縮排，位置才對得上 iOS 版
-      f.readText().split('\n').map { Block.Text(it) }
+      f.readText().split('\n').map { l -> LocalBook.imageOf(l)?.let { Block.Image(it) } ?: Block.Text(l) }
     }
     synchronized(memory) { memory[k] = v }
     return v
@@ -184,6 +230,7 @@ object ChapterStore {
   /** 漫畫的一話；書源給的其實是文字時回傳 null */
   suspend fun manga(b: Book, s: BookSource?, chapters: List<Chapter>, i: Int, w: ScriptWorker): List<ImageRef>? {
     val c = chapters[i]
+    if (b.isPdf) return withContext(Dispatchers.IO) { List(PdfPages.count(pdfFile(b))) { ImageRef("pdfpage:$it") } }
     if (b.isEpub) return withContext(Dispatchers.IO) { epub(b).content(c.url).first.filterIsInstance<Block.Image>().map { ImageRef("epubfile:" + it.name) } }.ifEmpty { null }
     return pictures.run("${b.id}|${c.url}") {
       val f = file(b, c)
@@ -198,7 +245,7 @@ object ChapterStore {
       })
     }.ifEmpty { null }
   }
-  private fun parse(t: String): List<ImageRef> { val l = t.split('\n').filter { it.isNotBlank() }; val r = l.mapNotNull(ImageRef::of); return if (r.size * 2 < l.size) emptyList() else r }
+  private fun parse(t: String): List<ImageRef> { val l = t.split('\n').filter { it.isNotBlank() }.map { if (it.startsWith("localfile:")) "bookfile:" + it.drop(10) else it }; val r = l.mapNotNull(ImageRef::of); return if (r.size * 2 < l.size) emptyList() else r }
   private fun kept(r: ImageRef, b: Book) = File(dir(b), "img-" + (r.url + (r.process ?: "")).md5)
   suspend fun keep(r: ImageRef, b: Book) { val f = kept(r, b); if (!f.exists() && r.url.startsWith("http")) { val d = Pictures.data(r, b); withContext(Dispatchers.IO) { f.writeSafely { it.writeBytes(d) } } } }
   suspend fun page(r: ImageRef, b: Book): ByteArray = kept(r, b).let { f -> if (f.exists()) withContext(Dispatchers.IO) { f.readBytes() } else Pictures.data(r, b) }

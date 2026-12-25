@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -48,13 +49,13 @@ fun Root() {
 
 private class Tab(val id: Int, val icon: String, val on: String, val name: String)
 /** 做好一頁才放上來 */
-private val tabs = listOf(Tab(0, "auto_stories_outlined", "auto_stories", "書架"), Tab(1, "explore_outlined", "explore", "發現"), Tab(6, "travel_explore_outlined", "travel_explore", "瀏覽"), Tab(3, "hub_outlined", "hub", "書源"), Tab(5, "person_outline", "person", "我的"))
+private val tabs = listOf(Tab(0, "auto_stories_outlined", "auto_stories", "書架"), Tab(1, "explore_outlined", "explore", "發現"), Tab(6, "travel_explore_outlined", "travel_explore", "瀏覽"), Tab(3, "hub_outlined", "hub", "書源"), Tab(2, "rss_feed", "rss_feed", "訂閱"), Tab(5, "person_outline", "person", "我的"))
 /** 編號、設定鍵和 iOS 版相同 */
 object Tabs {
   const val EXPLORE = 1
   const val SOURCES = 3
   const val BROWSER = 6
-  private val ids = listOf(0, 1, 6, 3, 5)
+  private val ids = listOf(0, 1, 6, 3, 2, 5)
   private fun ints(k: String) = Prefs.list(k)?.mapNotNull { (it as? Number)?.toInt() } ?: emptyList()
   fun required(i: Int) = i == 0 || i == 5
   val order get() = (ints("tabOrder").filter { it in ids } + ids).distinct()
@@ -66,7 +67,7 @@ object Tabs {
 }
 private fun tab(i: Int) = tabs.first { it.id == i }
 @Composable
-private fun TabPage(i: Int) = when (i) { 0 -> ShelfView(); Tabs.EXPLORE -> ExploreView(); Tabs.SOURCES -> SourcesView(); Tabs.BROWSER -> com.yueduo.reader.browser.BrowserTab(); else -> SettingsView() }
+private fun TabPage(i: Int) = when (i) { 0 -> ShelfView(); Tabs.EXPLORE -> ExploreView(); Tabs.SOURCES -> SourcesView(); 2 -> RssView(); Tabs.BROWSER -> com.yueduo.reader.browser.BrowserTab(); else -> SettingsView() }
 
 @Composable
 private fun Home() {
@@ -165,7 +166,7 @@ private fun SettingsView() {
         { Row1("cookie_outlined", "Cookie 管理", "") { Nav.push { CookieView() } } },
         { Row1("format_list_numbered", "TXT 目錄規則", "") { Nav.push { TocRulesView() } } },
         { Row1("space_dashboard_outlined", "調整導覽列", "") { Nav.push { NavTabsView() } } }, modifier = gap)
-      GroupCard({ Row1("cloud_outlined", "備份與同步", "") { Nav.push { BackupView() } } }, { Row1("info_outline", "關於・日誌", "v${BuildConfig.VERSION_NAME}") { Nav.push { AboutView() } } })
+      GroupCard({ Row1("cloud_outlined", "備份與同步", if (com.yueduo.reader.AutoBackup.on) "自動備份" else "") { Nav.push { BackupView() } } }, { Row1("info_outline", "關於・日誌", "v${BuildConfig.VERSION_NAME}") { Nav.push { AboutView() } } })
       val off = Tabs.order.filter { it !in Tabs.visible }
       if (off.isNotEmpty()) { SectionTitle("已從導覽列隱藏"); GroupCard(*off.map { i -> @Composable { Row1(tab(i).icon, tab(i).name, "") { Nav.push { HiddenTab(i) } } } }.toTypedArray()) }
     }
@@ -231,18 +232,25 @@ private fun AppearanceView() {
   Page("外觀與配色") {
     ListPage {
       SectionTitle("配色")
-      Row(Modifier.padding(horizontal = 16.dp), Arrangement.spacedBy(12.dp)) {
-        for ((k, p) in listOf("paper" to Palette.paper, "plain" to Palette.plain)) {
+      val mine = Prefs.map("customPalette")
+      Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 2.dp), Arrangement.spacedBy(12.dp)) {
+        @Composable fun Swatch(p: Palette, on: Boolean, f: () -> Unit) {
           val s = if (cs.dark) p.night else p.day
-          val on = p === Palette.current
-          Column(Modifier.tap { Prefs.set("basePalette", k) }, Arrangement.spacedBy(6.dp), Alignment.CenterHorizontally) {
-            Column(Modifier.size(64.dp, 60.dp).background(s.bg, RoundedCornerShape(16.dp)).border(if (on) 2.dp else 1.dp, if (on) cs.accent else cs.line, RoundedCornerShape(16.dp)).padding(12.dp), Arrangement.spacedBy(5.dp)) {
+          Column(Modifier.tap(f), Arrangement.spacedBy(6.dp), Alignment.CenterHorizontally) {
+            Column(Modifier.size(64.dp, 60.dp).background(s.bg, RoundedCornerShape(16.dp)).border(if (on) 2.5.dp else 1.dp, if (on) cs.accent else cs.line, RoundedCornerShape(16.dp)).padding(12.dp), Arrangement.spacedBy(5.dp)) {
               Box(Modifier.size(34.dp, 8.dp).background(s.ink, CircleShape))
               Box(Modifier.size(24.dp, 8.dp).background(s.soft, CircleShape))
               Box(Modifier.size(18.dp, 8.dp).background(s.accent, CircleShape))
             }
             T(p.name, 12f, if (on) 700 else 400)
           }
+        }
+        val own = Palette.usesCustom
+        for ((k, p) in listOf("paper" to Palette.paper, "plain" to Palette.plain)) Swatch(p, !own && p === Palette.base) { Prefs.merge(mapOf("basePalette" to k, "useCustomPalette" to false)) }
+        if (mine.isNotEmpty()) Swatch(Palette.custom(mine), own) { if (own) Nav.push { PaletteEditor() } else Prefs.set("useCustomPalette", true) }
+        Column(Modifier.tap { Nav.push { PaletteEditor() } }, Arrangement.spacedBy(6.dp), Alignment.CenterHorizontally) {
+          Box(Modifier.size(64.dp, 60.dp).border(1.dp, cs.line, RoundedCornerShape(16.dp)), Alignment.Center) { Icon(if (mine.isEmpty()) "add" else "palette_outlined", color = cs.soft) }
+          T(if (mine.isEmpty()) "自訂" else "編輯自訂", 12f)
         }
       }
       Segmented(listOf("system" to "跟隨系統", "light" to "日間", "dark" to "夜間"), Prefs.string("themeMode"), Modifier.padding(16.dp)) { Prefs.set("themeMode", it) }

@@ -89,13 +89,13 @@ private object ShelfKind { var now by mutableStateOf<Int?>(null) }
 fun ShelfView() {
   AppState.tick
   val books = AppState.books
-  val kinds = listOf(0, 2, 1, 4).filter { k -> books.any { it.type == k } }
+  val kinds = listOf(0, 2, 1, 4, LocalBook.PDF).filter { k -> books.any { it.type == k } }
   val kind = ShelfKind.now?.takeIf { it in kinds && kinds.size > 1 }
   Column(Modifier.fillMaxSize().statusBarsPadding().displayCutoutPadding()) {
     if (ShelfSelect.active) SelectHeader(books, "全部書籍")
     if (books.isEmpty()) {
       Hello()
-      Box(Modifier.fillMaxWidth().weight(1f).padding(bottom = 90.dp), Alignment.Center) { EmptyHint("menu_book_outlined", "書架還是空的", "匯入書源後就能搜尋找書，\n也可以匯入 TXT／EPUB。") { Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) { YDButton("搜尋書籍", icon = "search") { Nav.push { SearchView() } }; ImportButton() } } }
+      Box(Modifier.fillMaxWidth().weight(1f).padding(bottom = 90.dp), Alignment.Center) { EmptyHint("menu_book_outlined", "書架還是空的", "匯入書源後就能搜尋找書，\n也可以匯入 TXT、EPUB、PDF、MOBI。") { Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) { YDButton("搜尋書籍", icon = "search") { Nav.push { SearchView() } }; ImportButton() } } }
     } else BookGrid(if (kind == null) AppState.folders else emptyList(), books.filter { if (kind == null) it.group.isEmpty() else it.type == kind }) {
       if (!ShelfSelect.active) {
         item(span = { GridItemSpan(maxLineSpan) }) {
@@ -191,7 +191,7 @@ private fun Cell(id: String, on: Boolean, dim: Float, tap: () -> Unit, content: 
   }
 }
 private fun unit(b: Book) = when (b.type) { 2 -> "話"; 4 -> "集"; else -> "章" }
-private fun status(b: Book) = AppState.newChapters[b.id]?.let { "$it ${unit(b)}更新" } ?: if (b.durChapterTitle.isEmpty()) "未開始" else "讀到 ${b.durChapterIndex + 1} / ${b.totalChapters} ${unit(b)}"
+private fun status(b: Book) = AppState.newChapters[b.id]?.let { "$it ${unit(b)}更新" } ?: if (b.durChapterTitle.isEmpty()) "未開始" else if (b.isPdf) b.durChapterTitle else "讀到 ${b.durChapterIndex + 1} / ${b.totalChapters} ${unit(b)}"
 
 private val UPDATE = Color(0xFFB4532A)
 @Composable private fun Badge(n: Int, modifier: Modifier = Modifier) = Box(modifier.heightIn(min = 22.dp).widthIn(min = 22.dp).background(UPDATE, CircleShape).border(1.5.dp, cs.bg, CircleShape).padding(horizontal = 6.dp), Alignment.Center) { T("$n", 11f, 800, Color.White) }

@@ -238,7 +238,7 @@ class ReaderModel(start: Book, private var appDark: Boolean, private val density
           val data = HashMap<String, ByteArray?>(net?.second ?: emptyMap())
           val (body, skipped) = ChapterStore.withoutTitle(ReplaceRules.content(b, net?.first ?: ChapterStore.content(b, ch), r), ReplaceRules.title(b, ch.title), r)
           val text = if (cv.isEmpty()) body else body.map { if (it is Block.Text) Block.Text(ChineseConvert.convert(it.s, cv)) else it }
-          val l = Typesetter.layout(ChineseConvert.convert(name(ch), cv), text, s, p, skipped, r) { n -> data.getOrPut(n) { epub?.data(n) }?.let { Images.size(it) } }
+          val l = Typesetter.layout(ChineseConvert.convert(name(ch), cv), text, s, p, skipped, r) { n -> data.getOrPut(n) { epub?.data(n) ?: ChapterStore.localImage(b, n) }?.let { Images.size(it) } }
           val names = l.pages.flatMap { it.pics }.map { it.name }.toSet()
           l to names.mapNotNull { n -> data[n]?.let { d -> runCatching { Covers.decode(d, 2200) }.getOrNull() }?.let { n to it } }
         }

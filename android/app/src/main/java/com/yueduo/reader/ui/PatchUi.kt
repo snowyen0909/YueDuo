@@ -50,7 +50,7 @@ fun patchSheet(b: Book, chapters: List<Chapter>, current: Int, done: () -> Unit)
     }
   }
   reload()
-  Sheet.show(0.8f, onGone = { if (changed) done() }) {
+  Sheet.show(0.8f, onGone = { if (changed) { AppState.changed(); done() } }) {
     Row(Modifier.padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) { T("替換章節", 22f, 800, modifier = Modifier.weight(1f)); if (busy) Spinner(18.dp, 2.dp); IconButton("close", "關閉") { Nav.close() } }
     FlowRow(Modifier.padding(16.dp, 0.dp, 16.dp, 10.dp), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) {
       YDButton("選單檔／多檔", icon = "upload_file_outlined", height = 40, enabled = !busy) { pick(false, false) }

@@ -38,6 +38,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import com.yueduo.reader.AppState
 import com.yueduo.reader.MainActivity
 import com.yueduo.reader.core.*
+import com.yueduo.reader.manga.PdfMode
 import com.yueduo.reader.play.ListenPage
 import com.yueduo.reader.play.MiniPlayer
 import com.yueduo.reader.ui.*
@@ -57,6 +58,14 @@ fun BookScreen(b: Book, from: () -> Rect?) {
   val n = novel
   when {
     n != null -> ReaderScreen(n, from)
+    b.isPdf -> {
+      var now by remember { mutableStateOf(b) }
+      AppState.tick
+      val manga = PdfMode.manga(b)
+      // 換模式時接著同一頁
+      val at = remember(manga) { AppState.books.firstOrNull { it.id == b.id && it.lastReadTime > now.lastReadTime } ?: now }
+      if (manga) com.yueduo.reader.manga.MangaScreen(at) {} else com.yueduo.reader.manga.PdfScreen(at) { now = it }
+    }
     b.type == 1 -> com.yueduo.reader.play.AudioScreen(b)
     b.type == 4 -> com.yueduo.reader.play.VideoScreen(b)
     b.type == 2 -> com.yueduo.reader.manga.MangaScreen(b) { AppState.updateType(it); novel = it }
@@ -260,11 +269,11 @@ private fun Panel(m: ReaderModel) {
     Row(verticalAlignment = Alignment.CenterVertically) {
       Label(if (m.dark) "夜間" else "日間")
       Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(horizontal = 2.dp), Arrangement.spacedBy(10.dp)) {
-        for (i in if (m.dark) ReaderTheme.night else ReaderTheme.day) {
+        for (i in if (m.dark) ReaderTheme.night + (if (Prefs.value("readerNightCustomBg") == null) emptyList() else listOf(ReaderTheme.NIGHT)) else ReaderTheme.day + (if (Prefs.value("readerCustomBg") == null) emptyList() else listOf(ReaderTheme.DAY))) {
           val t = ReaderTheme.of(i)
           val on = i == m.theme.id
           Box(Modifier.size(44.dp).clip(CircleShape).background(t.bg).border(if (on) 2.5.dp else 1.dp, if (on) cs.accent else cs.line, CircleShape).press(label = t.name) { ReaderTheme.pick(i, m.dark) }, Alignment.Center) {
-            if (on) Icon("check", 20f, t.fg) else T("文", 13f, 700, t.fg)
+            if (on) Icon("check", 20f, t.fg) else T(if (i >= 100) "自" else "文", 13f, 700, t.fg)
           }
         }
       }
@@ -365,6 +374,7 @@ private fun more(m: ReaderModel) = Sheet.show {
     ListRow("淨化規則", "已啟用 ${ReplaceRules.all.count { it.enabled }} 條", "cleaning_services_outlined", side = 0.dp, trailing = more) { Nav.close { Nav.push({ m.refilter() }) { ReplaceRulesView() } } }
     val n2 = ChapterPatches.of(m.book).size
     ListRow("替換章節（匯入未刪減）", if (n2 == 0) "支援單檔、多檔、ZIP 匯入或貼上正文" else "已套用 $n2 章", "auto_fix_high_outlined", side = 0.dp, trailing = more) { Nav.close { patches(m) } }
+    ListRow("自訂背景與文字顏色", icon = "palette_outlined", side = 0.dp, trailing = more) { val d = m.dark; Nav.close { readerColors(d) } }
     if (m.book.isTxt) ListRow("目錄規則", "章節拆錯時換一條規則", "format_list_numbered", side = 0.dp, trailing = { Icon("chevron_right", color = cs.soft) }) { Nav.close { rules(m) } }
   }
 }

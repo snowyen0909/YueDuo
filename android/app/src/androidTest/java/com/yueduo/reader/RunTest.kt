@@ -270,6 +270,7 @@ class RunTest {
           p.startsWith("/b/") -> html("<h1>霧中</h1><i>作者2</i><p>完整的簡介。</p><ul>" + (1..chapters).joinToString("") { "<li><a href='/c/$it'>第${it}章 標題$it</a></li>" } + "</ul>")
           p.startsWith("/c/") -> { val n = p.substringAfterLast('/'); html("<div id='t'>" + (if (n == "1") "<img src='/cover.png?pic'>" else "") + (1..40).joinToString("") { "<p>$host 第${n}章的第${it}段，他推開窗，聽見遠處傳來鐘聲，一共七下。</p>" } + "</div>") }
           p == "/cover.png" -> MockResponse().setHeader("Content-Type", "image/png").setBody(okio.Buffer().write(cover))
+          p == "/feed" -> MockResponse().setHeader("Content-Type", "application/rss+xml").setBody("<?xml version='1.0'?><rss><channel><title>測試訂閱站</title>" + (1..12).joinToString("") { "<item><title>第 $it 篇文章：鐘聲與霧</title><link>http://127.0.0.1:$port/c/$it</link><pubDate>12 月 $it 日</pubDate><description><![CDATA[<img src='http://127.0.0.1:$port/cover.png?r$it'><p>這是摘要，寫了一點內容，讓清單看起來像真的。</p>]]></description></item>" } + "</channel></rss>")
           p == "/login" -> html("<h1>登入頁</h1><script>document.cookie='token=abc; path=/'</script>")
           else -> html("ok")
         }
@@ -606,6 +607,87 @@ class RunTest {
       }
     }
     start(java.net.InetAddress.getByName("0.0.0.0"), 0)
+  }
+
+  @Test fun c_formats() {
+    main { Prefs.merge(mapOf("disclaimerAcceptedVersion" to "v1.0", "splashOn" to false, "themeMode" to "light", "shelfLayout" to "grid", "mangaMode" to "scroll")); AppState.remove(AppState.books); while (Nav.layers.isNotEmpty()) Nav.layers.removeAt(0); AppState.tab = 0 }
+    ctx.startActivity(Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    rest(1500)
+    // PDF：六頁，每頁一個大數字
+    val pdf = android.graphics.pdf.PdfDocument()
+    for (n in 1..6) pdf.startPage(android.graphics.pdf.PdfDocument.PageInfo.Builder(420, 594, n).create()).let { p ->
+      p.canvas.drawText("$n", 160f, 260f, Paint().apply { textSize = 180f; color = Color.rgb(47, 74, 158) })
+      for (k in 0..11) p.canvas.drawText("第 $n 頁的第 ${k + 1} 行文字，測試清不清楚。", 40f, 330f + k * 20, Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 13f })
+      pdf.finishPage(p)
+    }
+    put("《PDF 測試》作者：閱多.pdf", ByteArrayOutputStream().also { pdf.writeTo(it) }.toByteArray())
+    val b = main { AppState.books.first { it.isPdf } }
+    assertEquals("PDF 測試" to "閱多", b.name to b.author)
+    rest(900); shot("p1-shelf")
+    main { com.yueduo.reader.reader.openBook(b) }; rest(2500)
+    text("1 / 6"); shot("p2-pdf")
+    for (i in 0..1) { dev.swipe(w / 2, h * 8 / 10, w / 2, h * 2 / 10, 20); rest(900) }
+    rest(900); shot("p3-pdf-scrolled")
+    val at = main { AppState.books.first { it.isPdf } }.durChapterPos
+    dev.click(w / 3, h / 2); SystemClock.sleep(60); dev.click(w / 3, h / 2); rest(1800)
+    shot("p4-pdf-zoomed")
+    desc("切換為漫畫模式").click(); rest(2500)
+    val page = main { AppState.books.first { it.isPdf } }.durChapterPos
+    note("PDF $at → $page")
+    assertTrue("換模式前要存進度", page >= 1)
+    shot("p5-pdf-manga")
+    dev.click(w / 2, h / 2); rest(900); text("下一頁"); shot("p6-pdf-manga-menu")
+    tap("下一頁"); rest(1500)
+    desc("切換為文件模式").click(); rest(2200)
+    text("${page + 2} / 6"); shot("p7-pdf-back")
+    desc("返回").click(); rest(1200)
+    assertEquals(page + 1, main { AppState.books.first { it.isPdf } }.durChapterPos)
+    note("PDF OK")
+
+    // 訂閱
+    val web = site()
+    main { Nav.push { com.yueduo.reader.ui.RssView() }; com.yueduo.reader.ui.importRss() }; rest(1200)
+    look(By.clazz("android.widget.EditText"))!!.text = "http://127.0.0.1:${web.port}/feed"; rest(400)
+    tap("匯入"); text("測試訂閱站"); rest(1200); shot("p8-rss")
+    tap("測試訂閱站"); text("第 1 篇文章：鐘聲與霧"); rest(1500); shot("p9-rss-list")
+    tap("第 1 篇文章：鐘聲與霧"); rest(2500); shot("pa-rss-article")
+    main { while (Nav.layers.isNotEmpty()) Nav.layers.removeAt(0); RssSource.save(emptyList()) }; rest(500)
+    web.shutdown()
+    note("RSS OK")
+
+    // 自訂配色、閱讀頁顏色
+    main { Nav.push { com.yueduo.reader.ui.PaletteEditor() } }; rest(1000)
+    tap("櫻粉"); rest(600); shot("pb-palette")
+    tap("主色"); rest(900); shot("pc-color")
+    look(By.clazz("android.widget.EditText"))!!.text = "#2E7D5B"; rest(500)
+    tap("確定"); rest(700); tap("套用"); rest(1200)
+    assertEquals(0xFF2E7D5B.toInt(), main { (Prefs.map("customPalette")["accent"] as Number).toInt() })
+    shot("pd-custom-shelf")
+    main { Prefs.merge(mapOf("useCustomPalette" to false, "customPalette" to null)); com.yueduo.reader.ui.readerColors(false) }; rest(1000)
+    shot("pe-reader-colors")
+    main { while (Nav.layers.isNotEmpty()) Nav.layers.removeAt(0); Prefs.merge(mapOf("readerDayTheme" to 0, "readerCustomBg" to null, "readerCustomFg" to null)) }
+
+    // 自動備份：選資料夾要走系統的畫面，各版本長得不同
+    main { MainActivity.now!!.pickFolder { AutoBackup.use(it) } }; rest(3500)
+    shot("pf-folder")
+    fun hit(r: String) = dev.findObject(By.text(java.util.regex.Pattern.compile(r, java.util.regex.Pattern.CASE_INSENSITIVE)))?.also { it.click(); rest(1800) } != null
+    if (dev.findObject(By.desc(java.util.regex.Pattern.compile("new folder|create new folder", java.util.regex.Pattern.CASE_INSENSITIVE)))?.also { it.click(); rest(1500) } != null || hit("new folder|create new folder")) {
+      dev.findObject(By.clazz("android.widget.EditText"))?.text = "yd${SystemClock.uptimeMillis() % 100000}"; rest(500)
+      hit("ok|create"); rest(1500)
+    }
+    hit("use this folder|select|allow access.*")
+    hit("allow")
+    rest(4000); shot("pg-folder-done")
+    if (main { AutoBackup.on }) {
+      wait("自動備份要寫好", 20_000) { Log.all.any { "自動備份完成" in it } }
+      main { AutoBackup.changed(true) }; rest(3000)
+      note("AUTOBACKUP OK ${Log.all.count { "自動備份完成" in it }} 次，${main { AutoBackup.place }}")
+      main { AutoBackup.stop() }
+    } else { note("AUTOBACKUP 系統畫面沒選到資料夾"); dev.pressBack(); rest(800) }
+    ctx.startActivity(Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); rest(1200)
+    main { while (Nav.layers.isNotEmpty()) Nav.layers.removeAt(0); AppState.remove(AppState.books) }; rest(500)
+    for (l in Log.all.takeLast(20)) note("LOG $l")
+    note("DONE FORMATS")
   }
 
   /** 等背景工作做完再拿結果 */

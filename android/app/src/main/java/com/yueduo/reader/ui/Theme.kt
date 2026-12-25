@@ -39,7 +39,27 @@ class Palette(val name: String, val day: Set, val night: Set) {
     val paper = Palette("紙本", s(0xF4F2ED, 0xFFFFFF, 0xEAE6DE, 0x1A1A1C, 0x6B6A66, 0x2F4A9E, nav = 0xFFFFFF, hero = 0x1F2A44),
       s(0x111214, 0x1B1C20, 0x26282D, 0xE9E7E2, 0x9C9A94, 0x8FA6E8, nav = 0x22242A, hero = 0x1F2A44))
     val plain = Palette("簡白", s(0xF7F8FA, 0xFFFFFF, 0xECEEF2, 0x15181E, 0x6B7280, 0x2F6FED), s(0x0E1014, 0x181B21, 0x23272F, 0xE8EAED, 0x9AA0A8, 0x6C9CFF))
-    val current get() = if (Prefs.string("basePalette") == "plain") plain else paper
+    /** 第一個「簡白」是可選的外觀，其餘是自訂配色的範本 */
+    val samples = listOf(plain,
+      Palette("松綠", s(0xF4F6F2, 0xFFFFFF, 0xE5EBE2, 0x18221C, 0x5F6B5F, 0x2E7D5B), s(0x0D120F, 0x161D18, 0x212A23, 0xE3EBE4, 0x93A397, 0x5CC293)),
+      Palette("櫻粉", s(0xFFF6F7, 0xFFFFFF, 0xF7E6EA, 0x2A1E21, 0x86696F, 0xDC5A7A), s(0x140E10, 0x1F171A, 0x2B2024, 0xF1E3E6, 0xAE9298, 0xF08AA3)),
+      Palette("暮紫", s(0xF6F4FB, 0xFFFFFF, 0xEAE6F4, 0x1D1928, 0x6C6680, 0x6E56CF), s(0x0F0D15, 0x18151F, 0x231F2D, 0xE7E3F2, 0x9E97B4, 0x9F8AF0)),
+      Palette("墨與紙", s(0xF3EEE5, 0xFBF8F2, 0xE9E2D6, 0x1F1B17, 0x6F665B, 0xB5452F), s(0x121110, 0x1C1A17, 0x26231F, 0xECE4D6, 0xA0968A, 0xE07A5F)))
+    /** 自訂配色：只要日間的主色、背景、卡片、文字，其餘自動推算 */
+    fun custom(m: Map<String, Any?>): Palette {
+      fun c(k: String, d: Long) = rgb(m[k]) ?: Color(0xFF000000 or d)
+      val accent = c("accent", 0x2F6FED)
+      val bg = c("bg", 0xF7F8FA)
+      val ink = c("ink", 0x15181E)
+      val h = bg.hsl
+      val nb = rgb(m["nBg"]) ?: hsl(h.first, (h.second * 0.6f).coerceIn(0f, 0.3f), 0.055f)
+      val ni = rgb(m["nInk"]) ?: mix(nb, Color.White, 0.9f)
+      return Palette("自訂", Set(bg, c("card", 0xFFFFFF), mix(bg, ink, 0.07f), ink, mix(ink, bg, 0.45f), accent, rgb(m["nav"]), rgb(m["hero"])),
+        Set(nb, rgb(m["nCard"]) ?: mix(nb, Color.White, 0.05f), mix(nb, Color.White, 0.1f), ni, mix(ni, nb, 0.4f), rgb(m["nAccent"]) ?: if (accent.hsl.third < 0.6f) mix(accent, Color.White, 0.28f) else accent, rgb(m["nNav"]), rgb(m["nHero"])))
+    }
+    val usesCustom get() = Prefs.bool("useCustomPalette") && Prefs.map("customPalette").isNotEmpty()
+    val base get() = if (Prefs.string("basePalette") == "plain") plain else paper
+    val current get() = if (usesCustom) custom(Prefs.map("customPalette")) else base
   }
 }
 

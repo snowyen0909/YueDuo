@@ -310,6 +310,11 @@ object Covers {
     f.writeSafely { it.writeBytes(r.body) }
     return r.body
   }
+  /** 訂閱源圖示、文章縮圖 */
+  fun net(u: String): Bitmap? = cache["net|$u"]
+  suspend fun net(u: String, from: String): Bitmap? = net(u) ?: withContext(Dispatchers.IO) {
+    try { Http.data(UrlText.full(u), headers = mapOf("User-Agent" to Http.userAgent) + if (from.startsWith("http")) mapOf("Referer" to from) else emptyMap()).takeIf { it.code < 400 }?.let { decode(it.body, 400) } } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null }
+  }?.also { cache.put("net|$u", it) }
   /** 解碼並縮到長邊不超過 [max] */
   fun decode(d: ByteArray, max: Int): Bitmap? {
     val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }

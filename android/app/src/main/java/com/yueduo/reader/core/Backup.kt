@@ -91,7 +91,7 @@ object Backup {
     union("openaiTtsClonedProfiles", "id")
     Prefs.merge(s)
     // 網頁元件的識別每支手機不同，不能用別人的
-    KvStore.restore(c.json["kv"].asMap(), setOf("aidoku.installed", "aidoku.repos", "webUserAgent"))
+    KvStore.restore(c.json["kv"].asMap(), setOf("aidoku.installed", "aidoku.repos", "webUserAgent", "autoBackupDir"))
     CookieStore.restore(c.json["cookies"].asMap())
     for ((n, d) in c.files) {
       val f = File(filesDir, n)
@@ -128,7 +128,7 @@ object Backup {
     return Content(b + mapOf(
       "app" to "legado_flutter", "version" to 3, "time" to System.currentTimeMillis(),
       "sources" to sources.map { it.raw }, "shelf" to books.map { it.json() },
-      "kv" to kv + mapOf("data" to (kv["data"].asMap() + mine["data"].asMap() - "webUserAgent"), "expire" to kv["expire"].asMap() + mine["expire"].asMap()),
+      "kv" to kv + mapOf("data" to (kv["data"].asMap() + mine["data"].asMap() - setOf("webUserAgent", "autoBackupDir")), "expire" to kv["expire"].asMap() + mine["expire"].asMap()),
       "cookies" to CookieStore.export(), "aidoku" to Aidoku.backup(), "settings" to Prefs.all, "readingStats" to stats, "bookmarks" to Bookmarks.all.map { it.json() }), files)
   }
   val fileName get() = "閱多備份_${java.text.SimpleDateFormat("yyyyMMdd_HHmm", java.util.Locale.US).format(java.util.Date())}.zip"

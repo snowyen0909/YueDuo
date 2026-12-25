@@ -94,7 +94,9 @@ object AppState {
 
   // MARK: 書架
 
-  private fun change(l: List<Book>) { books = l; file.save { books.map { it.json() } } }
+  /** 資料變了，畫面要重讀 */
+  fun changed() { poke(); AutoBackup.changed() }
+  private fun change(l: List<Book>) { AutoBackup.changed(); books = l; file.save { books.map { it.json() } } }
   fun add(b: Book) = change(listOf(b) + books.filter { it.id != b.id })
   /** 換源：放回原本的位置 */
   fun replace(old: Book, n: Book) = change(books.filter { it.id != n.id || it.id == old.id }.map { if (it.id == old.id) n else it })
@@ -148,7 +150,7 @@ object AppState {
   fun reachable(b: Book) = source(b.origin) != null || Aidoku.source(b.origin) != null || b.origin == WebReader.ORIGIN
   val groups get() = sources.flatMap { it.groups }.distinct().sorted()
   val exploreSources get() = sources.filter { it.enabled && it.enabledExplore && it.exploreUrl.isNotBlank() }
-  private fun put(l: List<BookSource>) { sources = l; sourceFile.save { l.map { it.raw } } }
+  private fun put(l: List<BookSource>) { AutoBackup.changed(); sources = l; sourceFile.save { l.map { it.raw } } }
   fun editSources(u: Set<String>, f: (BookSource) -> BookSource) = put(sources.map { if (it.url in u) f(it) else it })
   fun deleteSources(u: Set<String>) = put(sources.filter { it.url !in u })
   fun pickSources() = Files.pick(listOf("*/*"), true) { l -> scope.launch { importFiles(l) } }
@@ -224,7 +226,7 @@ object AppState {
 
   /** 從檔案管理「用閱多開啟」 */
   fun open(u: Uri) { scope.launch { if (withContext(Dispatchers.IO) { nameOf(u) }.lowercase().let { it.endsWith(".json") || it.endsWith(".aix") }) importFiles(listOf(u)) else importBooks(listOf(u)) } }
-  fun pickBooks() = Files.pick(listOf("application/epub+zip", "text/plain", "application/octet-stream"), true) { importBooks(it) }
+  fun pickBooks() = Files.pick(listOf("*/*"), true) { importBooks(it) }
   fun importBooks(l: List<Uri>) {
     if (l.isEmpty() || importing) return
     scope.launch {
@@ -237,7 +239,7 @@ object AppState {
           val t0 = System.nanoTime()
           val b = withContext(Dispatchers.IO) {
             val type = App.me.contentResolver.getType(u) ?: ""
-            val name = if (LocalBook.extensions.any { n.lowercase().endsWith(".$it") }) n else if ("epub" in type) "$n.epub" else if (type == "text/plain") "$n.txt" else throw AppError("這版只支援 TXT、EPUB")
+            val name = if (LocalBook.extensions.any { n.lowercase().endsWith(".$it") }) n else if ("epub" in type) "$n.epub" else if (type == "application/pdf") "$n.pdf" else if ("mobipocket" in type) "$n.mobi" else if (type == "text/plain") "$n.txt" else throw AppError("只支援 TXT、EPUB、PDF、MOBI、AZW3、UMD")
             val f = File(App.me.cacheDir, "import-${System.nanoTime()}")
             try { copy(u, f); LocalBook.import(f, name) } finally { f.delete() }
           }
@@ -258,14 +260,13 @@ object AppState {
 
   // MARK: 備份
 
+  suspend fun snapshot(): Backup.Content { ready.await(); val s = sources; val b = books; val st = ReadingStats.json(); return withContext(Dispatchers.IO) { Backup.content(s, b, st) } }
   /** 完整備份寫成暫存檔，依設定帶上匯入的檔案 */
   suspend fun backupFile(tell: (Double) -> Unit = {}): File {
-    ready.await()
-    val s = sources
+    val c = snapshot()
     val b = books
-    val st = ReadingStats.json()
     val f = File(App.me.cacheDir, "backup.zip")
-    withContext(Dispatchers.IO) { Backup.write(Backup.content(s, b, st), if (Prefs.bool("backupFiles")) UserFiles.imported(b) else emptyList(), f, tell) }
+    withContext(Dispatchers.IO) { Backup.write(c, if (Prefs.bool("backupFiles")) UserFiles.imported(b) else emptyList(), f, tell) }
     return f
   }
   /** 先放回使用者檔案，再套用資料，與目前的合併 */

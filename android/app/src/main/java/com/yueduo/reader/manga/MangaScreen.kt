@@ -66,18 +66,19 @@ fun MangaScreen(book: Book, toNovel: (Book) -> Unit) {
   fun title(i: Int) = m.chapters.getOrNull(i)?.title ?: ""
   Box(Modifier.fillMaxSize().background(bg)) {
     AndroidView({ view }, Modifier.fillMaxSize())
-    m.fatal?.let { f -> Box(Modifier.fillMaxSize().background(bg), Alignment.Center) { EmptyHint("cloud_off_outlined", "打不開這本書", f, fg) { Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { if (m.check != null) YDButton("去驗證") { m.verify() } else YDButton("重試") { m.begin() }; YDButton("換源", ButtonKind.OUTLINE) { changeSource(m.book, m::changeSource) } } } } }
+    m.fatal?.let { f -> Box(Modifier.fillMaxSize().background(bg), Alignment.Center) { EmptyHint("cloud_off_outlined", "打不開這本書", f, fg) { Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { if (m.check != null) YDButton("去驗證") { m.verify() } else YDButton("重試") { m.begin() }; if (!m.book.isLocal) YDButton("換源", ButtonKind.OUTLINE) { changeSource(m.book, m::changeSource) } } } } }
     if (m.fatal == null && m.check != null) Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 90.dp)) { YDButton("去驗證") { m.verify() } }
     if (m.busy) Box(Modifier.align(Alignment.Center).background(cs.card, RoundedCornerShape(18.dp)).padding(24.dp)) { Spinner() }
-    if (!m.menu && count > 0) Box(Modifier.align(Alignment.BottomStart).padding(14.dp, 0.dp, 60.dp, 8.dp).background(bg.copy(alpha = 0.72f), RoundedCornerShape(10.dp)).padding(10.dp, 4.dp)) { T("${title(ch)}：${minOf(m.current.page, count - 1) + 1}/$count", 13f, color = fg.copy(alpha = 0.85f), lines = 1) }
+    if (!m.menu && count > 0) Box(Modifier.align(Alignment.BottomStart).padding(14.dp, 0.dp, 60.dp, 8.dp).background(bg.copy(alpha = 0.72f), RoundedCornerShape(10.dp)).padding(10.dp, 4.dp)) { T((if (m.book.isPdf) "" else title(ch) + "：") + "${minOf(m.current.page, count - 1) + 1}/$count", 13f, color = fg.copy(alpha = 0.85f), lines = 1) }
     val a by animateFloatAsState(if (m.menu) 1f else 0f, tween(180), label = "")
     if (a > 0f) {
       Row(Modifier.align(Alignment.TopCenter).graphicsLayer { translationY = (a - 1) * size.height }.background(cs.card).block().statusBarsPadding().displayCutoutPadding().fillMaxWidth().height(52.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         val b = m.book
         val on = AppState.books.any { it.id == b.id }
         IconButton("arrow_back_ios_new", "返回", 20f) { leave() }
-        T("${b.name} · ${title(ch)}", 14f, lines = 1, modifier = Modifier.weight(1f).tap { if (m.chapters.isNotEmpty()) chapterSheet(m.chapters, ch) { m.menu = false; m.jump(it) } })
+        T(if (b.isPdf) b.name else "${b.name} · ${title(ch)}", 14f, lines = 1, modifier = Modifier.weight(1f).tap { if (m.chapters.isNotEmpty() && !b.isPdf) chapterSheet(m.chapters, ch) { m.menu = false; m.jump(it) } })
         IconButton(if (on) "library_add_check" else "library_add_outlined", if (on) "移出書架" else "加入書架", color = if (on) cs.accent else cs.ink, width = 40.dp) { toggleShelf(b) }
+        if (b.isPdf) IconButton("article_outlined", "切換為文件模式", width = 40.dp) { m.menu = false; m.close(); PdfMode.set(b, false) }
         if (!b.isLocal) {
           IconButton("download_outlined", "下載章節", color = if (Downloader.progress[b.id] != null) cs.accent else cs.ink, width = 40.dp) { downloadSheet(b, m.chapters, ch) {} }
           IconButton("swap_horiz", "換源", width = 40.dp) { changeSource(b, m::changeSource) }
@@ -106,7 +107,7 @@ private fun Bottom(m: MangaModel, modifier: Modifier) {
         if (m.wide && !scroll) Toggle("橫放雙頁", Prefs.bool("mangaSpread")) { Prefs.set("mangaSpread", it); m.screen?.rebuild() }
         if (!scroll) YDButton("點擊翻閱區", ButtonKind.TEXT, icon = "touch_app_outlined", height = 40) { m.menu = false; Nav.push { TapZoneView(Color(0xFF111110), Color(0xFFD0CEC8), TapZones.MANGA) } }
       }
-      Line1("換話") { Segmented(listOf(true to "自動接續", false to "手動點下一話"), MangaModel.autoNext, Modifier.weight(1f).padding(end = 6.dp)) { Prefs.set("mangaChapterMode", if (it) "auto" else "manual"); m.screen?.rebuild() } }
+      if (!m.book.isPdf) Line1("換話") { Segmented(listOf(true to "自動接續", false to "手動點下一話"), MangaModel.autoNext, Modifier.weight(1f).padding(end = 6.dp)) { Prefs.set("mangaChapterMode", if (it) "auto" else "manual"); m.screen?.rebuild() } }
       if (scroll) Row(Modifier.padding(4.dp, 4.dp, 14.dp, 0.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
         YDButton("自動捲動", ButtonKind.TEXT, icon = if (m.auto) "pause" else "play_arrow", height = 40) { m.toggleAuto() }
         Icon("slow_motion_video", 18f)
@@ -114,13 +115,15 @@ private fun Bottom(m: MangaModel, modifier: Modifier) {
         Icon("speed", 18f)
       }
       var seek by remember { mutableStateOf<Int?>(null) }
-      val i = m.current.chapter
-      val n = m.chapters.size
-      seek?.let { T(m.chapters.getOrNull(it)?.title ?: "", 12f, color = cs.soft, lines = 1, modifier = Modifier.padding(horizontal = 16.dp)) }
+      val pdf = m.book.isPdf
+      val i = if (pdf) m.current.page else m.current.chapter
+      val n = if (pdf) m.pages[0]?.size ?: 0 else m.chapters.size
+      fun go(k: Int) = if (pdf) m.jump(0, k) else m.jump(k)
+      seek?.let { T(if (pdf) "第 ${it + 1} 頁" else m.chapters.getOrNull(it)?.title ?: "", 12f, color = cs.soft, lines = 1, modifier = Modifier.padding(horizontal = 16.dp)) }
       Row(Modifier.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        YDButton("上一話", ButtonKind.TEXT, enabled = i > 0) { m.jump(i - 1) }
-        YDSlider((seek ?: i).toDouble(), 0.0..maxOf(n - 1, 1).toDouble(), Modifier.weight(1f), 1.0, { seek?.let { if (it != i && it < n) m.jump(it) }; seek = null }) { seek = it.toInt() }
-        YDButton("下一話", ButtonKind.TEXT, enabled = i + 1 < n) { m.jump(i + 1) }
+        YDButton(if (pdf) "上一頁" else "上一話", ButtonKind.TEXT, enabled = i > 0) { go(i - 1) }
+        YDSlider((seek ?: i).toDouble(), 0.0..maxOf(n - 1, 1).toDouble(), Modifier.weight(1f), 1.0, { seek?.let { if (it != i && it < n) go(it) }; seek = null }) { seek = it.toInt() }
+        YDButton(if (pdf) "下一頁" else "下一話", ButtonKind.TEXT, enabled = i + 1 < n) { go(i + 1) }
       }
     }
   }

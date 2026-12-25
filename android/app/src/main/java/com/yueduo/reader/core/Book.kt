@@ -17,6 +17,7 @@ data class Book(
   val id get() = "$origin|$bookUrl"
   val isLocal get() = origin == "local"
   val isEpub get() = isLocal && bookUrl.lowercase().endsWith(".epub")
+  val isPdf get() = isLocal && (type == LocalBook.PDF || bookUrl.lowercase().endsWith(".pdf"))
   val isTxt get() = isLocal && originName.uppercase().endsWith("TXT")
   val percent get() = if (totalChapters > 0) minOf((durChapterIndex + 1).toDouble() / totalChapters, 1.0) else 0.0
 

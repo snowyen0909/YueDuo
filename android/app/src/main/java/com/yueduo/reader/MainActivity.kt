@@ -35,6 +35,9 @@ class MainActivity : ComponentActivity() {
   private val many = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { l -> picked?.invoke(l); picked = null }
   private val single = registerForActivityResult(ActivityResultContracts.OpenDocument()) { u -> picked?.invoke(listOfNotNull(u)); picked = null }
 
+  private var tree: ((Uri) -> Unit)? = null
+  private val folder = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { u -> val f = tree; tree = null; if (u != null) f?.invoke(u) }
+  fun pickFolder(f: (Uri) -> Unit) { tree = f; runCatching { folder.launch(null) }.onFailure { tree = null; Toast.show("打不開檔案挑選器") } }
   private var write: ((java.io.OutputStream) -> Unit)? = null
   private val create = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { u ->
     val f = write
@@ -58,7 +61,7 @@ class MainActivity : ComponentActivity() {
     setContent {
       AppState.tick
       val dark = when (Prefs.string("themeMode")) { "light" -> false; "dark" -> true; else -> isSystemInDarkTheme() }
-      val key = Prefs.string("basePalette")
+      val key = if (Palette.usesCustom) Prefs.map("customPalette").toString() else Prefs.string("basePalette")
       val colors = remember(dark, key) { CS(Palette.current, dark) }
       val face = CustomFonts.face(Prefs.string("appFont"))
       val font = remember(face) { face?.let { FontFamily(it) } }
@@ -105,6 +108,7 @@ class MainActivity : ComponentActivity() {
     ReadingStats.tick()
     ReadingStats.foreground = false
     onStopHook?.invoke()
+    AutoBackup.flush()
     JsonFile.flushAll()
   }
   companion object {

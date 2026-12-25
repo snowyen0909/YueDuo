@@ -58,8 +58,8 @@ fun editBook(book: Book, done: (Book, Boolean) -> Unit) {
         Chip("無資料夾", b.group.isBlank()) { b = b.copy(group = "") }
         for (f in folders) Chip(f, b.group.trim() == f) { b = b.copy(group = f) }
       }
-      T("書籍類型", 13f, 600, cs.soft)
-      FlowRow(Modifier, Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) { for ((v, t) in BookKind.names) Chip(t, b.type == v) { b = b.copy(type = v) } }
+      if (!book.isPdf) T("書籍類型", 13f, 600, cs.soft)
+      if (!book.isPdf) FlowRow(Modifier, Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) { for ((v, t) in BookKind.names) if (v != LocalBook.PDF) Chip(t, b.type == v) { b = b.copy(type = v) } }
       LabeledArea("簡介", b.intro, max = 8, min = 3) { b = b.copy(intro = it) }
       if (!book.isLocal && book.customFields.isNotEmpty()) YDButton("還原書源預設資訊", ButtonKind.OUTLINE, Modifier.fillMaxWidth(), "restore") {
         Dialog.confirm("還原書源預設資訊？", "會解除自訂欄位的鎖定，並重新從書源載入。", "還原") { Nav.close { done(book.copy(customFields = emptyList(), coverUrl = if (book.coverUrl.startsWith("localfile:custom_cover_")) "" else book.coverUrl), true) } }
