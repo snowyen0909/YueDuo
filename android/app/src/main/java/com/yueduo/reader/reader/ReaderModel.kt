@@ -178,6 +178,7 @@ class ReaderModel(start: Book, private var appDark: Boolean, private val density
       restyle(n)
       if (m != old) screen?.restyled(true)
     } else if (recolor) screen?.restyled(false)
+    if (speaking) screen?.spoken()
     onSize()
     remark()
   }

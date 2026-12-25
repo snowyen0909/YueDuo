@@ -1,6 +1,7 @@
 package com.yueduo.reader.play
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -12,12 +13,14 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.contentDescription
@@ -91,9 +94,10 @@ private fun Page(fromReader: Boolean) {
   val base = Color(0xFF2B3544)
   fun text() { if (fromReader) Nav.close() else Nav.close { a.book?.let(::openBook) } }
   BoxWithConstraints(Modifier.fillMaxSize().background(base).clip(RoundedCornerShape(0.dp)), Alignment.TopCenter) {
-    val big = maxOf(maxWidth / 300.dp, maxHeight / 414.dp) * 1.2f
-    // 舊系統沒有模糊效果，只用底色
-    if (android.os.Build.VERSION.SDK_INT >= 31) Box(Modifier.fillMaxSize(), Alignment.Center) { BookCover(b, 300.dp, Modifier.scale(big).blur(40.dp), 0.dp, false) }
+    // 把封面縮到很小再放大，效果像模糊，但不用每一格都重算
+    var tiny by remember(b.id, b.coverUrl) { mutableStateOf<android.graphics.Bitmap?>(null) }
+    LaunchedEffect(b.id, b.coverUrl) { tiny = Covers.load(b)?.let { c -> kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { android.graphics.Bitmap.createScaledBitmap(android.graphics.Bitmap.createScaledBitmap(c, 48, 66, true), 6, 8, true) } } }
+    tiny?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, filterQuality = FilterQuality.High) }
     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.45f), base.copy(alpha = 0.82f), Color(0xFF1C232E)))))
     val w = minOf(maxWidth * 0.52f, maxHeight * 0.3f, 260.dp).coerceAtLeast(120.dp)
     Column(Modifier.fillMaxSize().widthIn(max = 560.dp).systemBarsPadding().displayCutoutPadding().padding(bottom = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {

@@ -476,9 +476,9 @@ class RunTest {
     rest(4500)
     val p2 = main { AppState.books.first { it.type == 1 }.durChapterPos }
     assertTrue("切到背景要繼續播：$p1 → $p2", p2 > p1)
-    dev.openNotification(); rest(2000)
+    shell("cmd statusbar expand-notifications"); rest(3000)
     shot("81-notification")
-    dev.pressBack(); rest(600)
+    shell("cmd statusbar collapse"); rest(1000)
     ctx.startActivity(Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); rest(1500)
     wait("播完自動下一章", 25_000) { AppState.books.first { it.type == 1 }.durChapterIndex == 1 }
     dev.pressBack(); rest(1500)
@@ -518,7 +518,7 @@ class RunTest {
     dev.pressHome(); rest(5000)
     assertTrue("背景要繼續唸：$i1 → ${main { aloud.index }}", main { aloud.index } > i1)
     ctx.startActivity(Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); rest(1500)
-    main { com.yueduo.reader.play.ListenPage.open(false) }; rest(1200)
+    main { com.yueduo.reader.play.ListenPage.open(false) }; rest(2500)
     shot("88-listen")
     desc("聽書設定").click(); rest(900)
     shot("89-listen-sheet")

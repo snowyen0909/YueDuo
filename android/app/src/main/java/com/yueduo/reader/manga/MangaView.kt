@@ -95,7 +95,7 @@ private class Ink(private val v: View, private val m: MangaModel, private val da
       val h = b.height * k
       // 接縫多畫半點，不會露出底色
       src.set(x, t, x + w, t + h + 0.5f)
-      if (!c.quickReject(src)) c.drawBitmap(b, null, src, smooth)
+      if (src.bottom > c.clipBounds.top && src.top < c.clipBounds.bottom) c.drawBitmap(b, null, src, smooth)
       t += h
     }
     m.shown()
