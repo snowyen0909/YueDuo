@@ -488,7 +488,10 @@ class RunTest {
     main { com.yueduo.reader.reader.openBook(AppState.books.first { it.type == 4 }) }
     wait("影片開始播") { AppState.books.first { it.type == 4 }.durChapterPos > 1500 }
     shot("82-video")
-    desc("全螢幕").click(); rest(2500)
+    // 控制列四秒會自己收起來：收了就點一下畫面叫出來
+    for (i in 0..5) { val k = dev.findObject(By.desc("全螢幕")); if (k != null && runCatching { k.click() }.isSuccess) break; dev.click(w / 2, (h * 0.2f).toInt()); rest(700) }
+    rest(2500)
+    assertEquals("要進全螢幕", 2, main { Nav.layers.size })
     shot("83-video-full")
     dev.pressBack(); rest(2500)
     shot("84-video-back")
