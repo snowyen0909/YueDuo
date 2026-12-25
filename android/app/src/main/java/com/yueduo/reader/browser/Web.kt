@@ -40,11 +40,13 @@ object Web {
   suspend fun await(url: String, title: String, html: String? = null, ua: String = Http.userAgent, challenge: Boolean = false, script: String = "document.documentElement.outerHTML", scheme: String? = null): String? = withContext(Dispatchers.Main) {
     suspendCancellableCoroutine { c -> open(WebRequest(url, title, html, ua, challenge, script, scheme) { if (c.isActive) c.resume(it) }) }
   }
+  /** 測試用：0 正式做法、1 舊的做法（還沒放到畫面上就載入） */
+  @androidx.annotation.VisibleForTesting var early = false
   private val gates = HashMap<String, Deferred<Boolean>>()
   /** 同一個網站同時只開一個驗證頁，其他請求等它的結果 */
   suspend fun challenge(url: String, ua: String): Boolean = withContext(Dispatchers.Main) {
     val k = CookieStore.domain(url)
-    (gates[k] ?: AppState.scope.async { (await(url, "請完成網站的驗證", ua = ua, challenge = true) != null).also { if (it) VerifiedHosts.set(url, ua) } }.also { g -> gates[k] = g; g.invokeOnCompletion { gates.remove(k) } }).await()
+    (gates[k] ?: AppState.scope.async { (await(url, "請完成網站的驗證", challenge = true) != null).also { if (it) VerifiedHosts.set(url, Http.userAgent) } }.also { g -> gates[k] = g; g.invokeOnCompletion { gates.remove(k) } }).await()
   }
 
   /** 網頁裡的 Cookie 收回來給書源用 */
@@ -57,9 +59,9 @@ object Web {
   fun load(url: String) { if (url.startsWith("http")) CookieStore.parse(CookieStore.get(url)).filterKeys { !guard(it) }.forEach { (k, v) -> CookieManager.getInstance().setCookie(url, "$k=$v; path=/") } }
 
   @SuppressLint("SetJavaScriptEnabled")
-  fun make(c: Context, ua: String): WebView = WebView(c).also { setup(it, ua) }
+  fun make(c: Context, ua: String?): WebView = WebView(c).also { setup(it, ua) }
   @SuppressLint("SetJavaScriptEnabled")
-  fun setup(w: WebView, ua: String) = w.run {
+  fun setup(w: WebView, ua: String?) = w.run {
     settings.run {
       javaScriptEnabled = true
       domStorageEnabled = true
@@ -71,7 +73,7 @@ object Web {
       allowFileAccess = false
       allowContentAccess = false
       // 和原本的一樣就不要動：指定過識別的網頁，會少送瀏覽器版本資訊，驗證頁就一直轉
-      if (ua != userAgentString) userAgentString = ua
+      if (ua != null && ua != userAgentString) userAgentString = ua
     }
     CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
     Unit
@@ -145,10 +147,12 @@ private fun WebPage(r: WebRequest) {
   val scope = rememberCoroutineScope()
   val layer = LocalLayer.current
   val web = remember {
-    Web.make(ctx, r.userAgent).apply {
+    // 驗證頁完全照手機網頁元件原本的識別，並記下來給之後的連線用
+    (if (r.challenge) Web.make(ctx, null).also { Http.userAgent = it.settings.userAgentString } else Web.make(ctx, r.userAgent)).apply {
       webChromeClient = object : WebChromeClient() {
         override fun onProgressChanged(v: WebView, p: Int) { progress = p }
-        override fun onReceivedTitle(v: WebView, t: String?) { title = t ?: "" }
+        override fun onReceivedTitle(v: WebView, t: String?) { title = t ?: ""; if (r.challenge) Log.add("驗證頁：標題 ${title.take(40)}") }
+        override fun onConsoleMessage(m: ConsoleMessage): Boolean { if (r.challenge && m.messageLevel() == ConsoleMessage.MessageLevel.ERROR) Log.add("驗證頁：${m.message().take(160)}"); return true }
       }
       webViewClient = object : WebViewClient() {
         override fun shouldOverrideUrlLoading(v: WebView, q: WebResourceRequest): Boolean {
@@ -157,10 +161,12 @@ private fun WebPage(r: WebRequest) {
           if (DeepLink.handles(u)) { Nav.close { DeepLink.open(u) }; return true }
           return u.scheme !in setOf("http", "https", "about", "data", "blob")
         }
-        override fun onPageStarted(v: WebView, u: String?, i: Bitmap?) { host = u?.let { Uri.parse(it).host } ?: "" }
+        override fun onPageStarted(v: WebView, u: String?, i: Bitmap?) { host = u?.let { Uri.parse(it).host } ?: ""; if (r.challenge) Log.add("驗證頁：開始載入 $host，畫面 ${v.width}×${v.height}") }
+        override fun onReceivedHttpError(v: WebView, q: WebResourceRequest, e: WebResourceResponse) { if (r.challenge) Log.add("驗證頁：HTTP ${e.statusCode} ${q.url.host}${q.url.path?.take(60)}") }
+        override fun onReceivedError(v: WebView, q: WebResourceRequest, e: WebResourceError) { if (r.challenge) Log.add("驗證頁：連不上 ${q.url.host}（${e.description}）") }
         override fun onPageFinished(v: WebView, u: String?) { Web.save(u); Web.save(r.url) }
       }
-      if (r.html != null) loadDataWithBaseURL(r.url.takeIf { it.startsWith("http") }, r.html, "text/html", "utf-8", null) else { if (r.challenge) Web.unguard(r.url); Web.load(r.url); loadUrl(UrlText.full(r.url)) }
+      if (r.html != null) loadDataWithBaseURL(r.url.takeIf { it.startsWith("http") }, r.html, "text/html", "utf-8", null) else { if (r.challenge) Web.unguard(r.url); Web.load(r.url); if (!r.challenge || Web.early) loadUrl(UrlText.full(r.url)) }
     }
   }
   DisposableEffect(Unit) { onDispose { web.stopLoading(); web.destroy() } }
@@ -169,6 +175,12 @@ private fun WebPage(r: WebRequest) {
     val h = with(Web) { web.js(r.script) }
     r.finish(h ?: "")
     Nav.close()
+  }
+  if (r.challenge && r.html == null && !Web.early) LaunchedEffect(Unit) {
+    // 等頁面滑進來、有了大小才載入；不然驗證程式會看到一個 0×0、看不見的瀏覽器
+    while (web.width == 0 || (layer?.shown?.value ?: 1f) < 1f) delay(16)
+    web.requestFocus()
+    web.loadUrl(UrlText.full(r.url))
   }
   if (r.challenge) LaunchedEffect(Unit) { while (true) { delay(1000); if (with(Web) { web.js(CHECK) } == "10") { done(); break } } }
   layer?.back = { if (web.canGoBack()) web.goBack() else Nav.close() }
