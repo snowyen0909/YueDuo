@@ -249,6 +249,7 @@ class RunTest {
 
   private fun wait(what: String, ms: Long = 15_000, f: () -> Boolean) { val t = SystemClock.uptimeMillis(); while (!main(f)) { if (SystemClock.uptimeMillis() - t > ms) { shot("missing"); for (l in Log.all) note("LOG $l"); fail("等不到：$what") }; SystemClock.sleep(150) } }
   private var chapters = 60
+  private var strict = false
   private val hits = java.util.Collections.synchronizedList(ArrayList<String>())
   /** 假網站：三個網域其實是同一台，內容依網域不同 */
   private fun site() = MockWebServer().apply {
@@ -260,6 +261,9 @@ class RunTest {
         val host = r.getHeader("Host")!!.substringBefore(':')
         hits += "$host $p"
         fun html(s: String) = MockResponse().setHeader("Content-Type", "text/html; charset=utf-8").setBody("<html><head><title>測試站</title><meta name='viewport' content='width=device-width'></head><body>$s</body></html>")
+        // 只認通過驗證的網頁，不認 App 自己的連線（App 不會送語言）
+        if (strict && host == "127.0.0.2" && r.getHeader("Accept-Language") == null) return html("<title>Just a moment...</title>").setResponseCode(403).setHeader("cf-mitigated", "challenge")
+        if (p == "/echo") return html(r.method + "|" + r.getHeader("X-Own") + "|" + r.body.readUtf8())
         // 第三個網站要先過驗證
         if (host == "127.0.0.2" && "pass=1" !in (r.getHeader("Cookie") ?: "")) return html("<button style='font-size:40px;padding:40px' onclick=\"document.cookie='pass=1; path=/';location.reload()\">VERIFYME</button><script>document.title='Just a moment...'</script>").setResponseCode(403).setHeader("cf-mitigated", "challenge")
         val key = u.queryParameter("q") ?: ""
@@ -716,6 +720,26 @@ class RunTest {
       assertEquals(if (go) "a7k9" else null, r!!.getOrThrow())
     }
     note("CAPTCHA OK")
+
+    // 通過驗證後網站仍不認 App 的連線：改由那個網頁抓
+    strict = true
+    val hard = "http://127.0.0.2:${web.port}"
+    main { android.webkit.CookieManager.getInstance().removeAllCookies(null); CookieStore.remove(hard) }
+    later { Http.data("$hard/b/2") }.let { assertTrue(Http.isChallenge(it.code, it.headers, it.body)) }
+    var passed: Boolean? = null
+    main { AppState.scope.launch { passed = com.yueduo.reader.browser.Web.challenge("$hard/b/2", Http.userAgent) } }
+    rest(2500)
+    val btn = look(By.text("VERIFYME"), 8000)
+    if (btn != null) btn.click() else dev.click(w / 5, (h * 0.22f).toInt())
+    wait("驗證要通過", 20_000) { passed != null }
+    assertEquals(true, passed)
+    assertTrue(com.yueduo.reader.browser.PageFetch.wants(hard))
+    later { Http.data("$hard/b/2") }.let { assertEquals(200, it.code); assertTrue(String(it.body).contains("完整的簡介。")) }
+    later { Http.data("$hard/echo", "POST", "k=中文", mapOf("X-Own" to "我".hashCode().toString(), "Content-Type" to "text/plain")) }.let { assertTrue(String(it.body), String(it.body).contains("POST|${"我".hashCode()}|k=中文")) }
+    later { Http.data("$hard/cover.png") }.let { assertEquals("image/png", it.headers["content-type"]); assertNotNull(Images.size(it.body)) }
+    KvStore.put("pageFetchHosts", null)
+    strict = false
+    note("PAGEFETCH OK")
 
     // 編輯書源、實際跑一次
     main { Nav.push { com.yueduo.reader.ui.SourceEditor(src) } }; rest(1000)

@@ -19,7 +19,8 @@ data class Book(
   val isEpub get() = isLocal && bookUrl.lowercase().endsWith(".epub")
   val isPdf get() = isLocal && (type == LocalBook.PDF || bookUrl.lowercase().endsWith(".pdf"))
   val isTxt get() = isLocal && originName.uppercase().endsWith("TXT")
-  val percent get() = if (totalChapters > 0) minOf((durChapterIndex + 1).toDouble() / totalChapters, 1.0) else 0.0
+  /** PDF 只有一章，用章數算不出來，不顯示 */
+  val percent get() = if (isPdf) 0.0 else if (totalChapters > 0) minOf((durChapterIndex + 1).toDouble() / totalChapters, 1.0) else 0.0
 
   fun json(): Map<String, Any?> = buildMap {
     put("name", name); put("author", author); put("bookUrl", bookUrl); put("tocUrl", tocUrl); put("coverUrl", coverUrl); put("intro", intro); put("kind", kind)

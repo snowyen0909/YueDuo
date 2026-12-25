@@ -103,6 +103,7 @@ object Http {
   }
 
   suspend fun data(url: String, method: String = "GET", body: String? = null, headers: Map<String, String> = emptyMap(), seconds: Int = 20, bytes: ByteArray? = null): RawResponse {
+    if (Host.pageWants(url)) return Host.pageFetch(url, method, headers, bytes ?: body?.toByteArray(), seconds)
     var raw = bytes
     var u = url
     var m = method

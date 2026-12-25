@@ -91,7 +91,7 @@ object Backup {
     union("openaiTtsClonedProfiles", "id")
     Prefs.merge(s)
     // 網頁元件的識別每支手機不同，不能用別人的
-    KvStore.restore(c.json["kv"].asMap(), setOf("aidoku.installed", "aidoku.repos", "webUserAgent", "autoBackupDir"))
+    KvStore.restore(c.json["kv"].asMap(), setOf("aidoku.installed", "aidoku.repos", "webUserAgent", "autoBackupDir", "pageFetchHosts"))
     CookieStore.restore(c.json["cookies"].asMap())
     for ((n, d) in c.files) {
       val f = File(filesDir, n)

@@ -79,6 +79,8 @@ object AppState {
     Host.searchBook = { k -> ui { Nav.push { SearchView(k) } } }
     Host.inShelf = { u -> books.any { it.bookUrl == u } }
     Host.solveChallenge = Web::challenge
+    Host.pageWants = com.yueduo.reader.browser.PageFetch::wants
+    Host.pageFetch = com.yueduo.reader.browser.PageFetch::data
     if (android.os.Build.VERSION.SDK_INT >= 29) {
       val t by lazy { android.icu.text.Transliterator.getInstance("Han-Latin; Latin-ASCII; Lower") }
       Host.pinyin = { s -> synchronized(this) { t.transliterate(s) } }

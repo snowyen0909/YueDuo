@@ -21,6 +21,9 @@ object Host {
   var searchBook: (String) -> Unit = {}
   var inShelf: (String) -> Boolean = { false }
   /** 開網頁讓使用者自己通過真人驗證；通過回傳 true */
+  /** 只認使用者驗證過的網頁的網站，由那個網頁去抓 */
+  var pageWants: (String) -> Boolean = { false }
+  var pageFetch: suspend (url: String, method: String, headers: Map<String, String>, body: ByteArray?, seconds: Int) -> RawResponse = { _, _, _, _, _ -> throw AppError("沒有網頁元件") }
   var solveChallenge: suspend (url: String, userAgent: String) -> Boolean = { _, _ -> false }
   /** 漢字 → 不帶聲調的拼音 */
   var pinyin: (String) -> String? = { null }

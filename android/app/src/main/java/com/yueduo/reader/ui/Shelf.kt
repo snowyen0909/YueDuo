@@ -151,8 +151,8 @@ private fun ContinueCard(b: Book) {
       T(b.name, 21f, 800, cs.heroFg, Modifier.padding(top = 8.dp), lines = 2)
       T(b.durChapterTitle.ifEmpty { b.author.ifEmpty { "尚未開始" } }, 13f, color = cs.heroFg.copy(alpha = 0.65f), modifier = Modifier.padding(top = 4.dp), lines = 1)
       Row(Modifier.padding(top = 16.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-        ThinProgress(b.percent, Modifier.weight(1f), cs.heroFg.copy(alpha = 0.15f))
-        T(percent(b.percent), 12f, 700, cs.heroFg.copy(alpha = 0.8f))
+        if (!b.isPdf) ThinProgress(b.percent, Modifier.weight(1f), cs.heroFg.copy(alpha = 0.15f))
+        if (!b.isPdf) T(percent(b.percent), 12f, 700, cs.heroFg.copy(alpha = 0.8f))
       }
     }
     Box(Modifier.size(46.dp).background(cs.accent, CircleShape), Alignment.Center) { Icon("play_arrow_rounded", 26f, Color.White) }
@@ -215,7 +215,7 @@ private fun BookCell(b: Book, grid: Boolean) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { T(b.name, 16f, 700, lines = 1, modifier = Modifier.weight(1f)); if (n > 0 && !ShelfSelect.active) Badge(n) }
         T(b.author, 12.5f, color = cs.soft, modifier = Modifier.padding(top = 3.dp), lines = 1)
         T(b.durChapterTitle.ifEmpty { "尚未開始" }, 12.5f, modifier = Modifier.padding(top = 10.dp), lines = 1)
-        ThinProgress(b.percent, Modifier.padding(top = 6.dp))
+        if (!b.isPdf) ThinProgress(b.percent, Modifier.padding(top = 6.dp))
       }
     }
   }
