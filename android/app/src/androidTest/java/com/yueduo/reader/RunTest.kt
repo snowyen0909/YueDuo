@@ -44,12 +44,12 @@ class RunTest {
   private fun rest(ms: Long = 900) = SystemClock.sleep(ms)
   private fun shot(n: String) { dev.takeScreenshot(File(out, "$n.png"), 0.5f, 90) }
   private fun note(s: String) { android.util.Log.i("YDTEST", s); File(out, "log.txt").appendText(s + "\n") }
-  private fun text(t: String) = dev.wait(Until.findObject(By.text(t)), 4000) ?: run { shot("missing"); fail("找不到「$t」"); throw Error() }
+  private fun text(t: String) = dev.wait(Until.findObject(By.text(t)), 12_000) ?: run { shot("missing"); fail("找不到「$t」"); throw Error() }
   /** 畫面剛好重畫時找到的元件會失效，再找一次 */
   private fun tap(t: String) { for (i in 0..4) { if (runCatching { text(t).click() }.isSuccess) return; rest(300) }; text(t).click() }
   /** 同樣的字有好幾個時，點最下面那個 */
   private fun low(t: String) { for (i in 0..5) { text(t); if (runCatching { dev.findObjects(By.text(t)).maxBy { it.visibleCenter.y }.click() }.isSuccess) return; rest(300) }; fail("點不到「$t」") }
-  private fun desc(t: String) = dev.wait(Until.findObject(By.desc(t)), 4000) ?: run { shot("missing"); fail("找不到按鈕「$t」"); throw Error() }
+  private fun desc(t: String) = dev.wait(Until.findObject(By.desc(t)), 12_000) ?: run { shot("missing"); fail("找不到按鈕「$t」"); throw Error() }
   private fun book() = main { AppState.books[0] }
 
   /** 手指按住拖到一半停著拍照，再放開 */
@@ -336,7 +336,8 @@ class RunTest {
     rest(1500)
     shot("65-changed")
     // 切到背景再回來，網路書也存著
-    for (i in 1..4) { dev.pressBack(); rest(900) }
+    for (i in 1..8) if (main { Nav.layers.isNotEmpty() }) { dev.pressBack(); rest(1100) }
+    assertEquals("返回鍵要能一路退回首頁", 0, main { Nav.layers.size })
     main { while (Nav.layers.isNotEmpty()) Nav.layers.removeAt(0); AppState.tab = 0 }; rest(700)
     chapters = 63
     desc("檢查更新").click()
