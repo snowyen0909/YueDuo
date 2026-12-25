@@ -66,7 +66,14 @@ final class AdBlocker: ObservableObject {
     do {
       if let r = try? await store.contentRuleList(forIdentifier: name) { ready[l.id] = r } else {
         let t0 = Date(), c = await Task.detached(priority: .utility) { AdRules.convert(text) }.value, t1 = Date()
-        guard let r = try await store.compileContentRuleList(forIdentifier: name, encodedContentRuleList: c.json) else { throw AppError("系統沒有接受這份規則") }
+        var got = try? await store.compileContentRuleList(forIdentifier: name, encodedContentRuleList: c.json)
+        if got == nil {
+          Log.add("去廣告「\(l.name)」有系統不接受的規則，正在挑掉")
+          let fixed = await AdRules.salvage(c.json) { j in (try? await store.compileContentRuleList(forIdentifier: "yd-test", encodedContentRuleList: j)) != nil }
+          try? await store.removeContentRuleList(forIdentifier: "yd-test")
+          if let fixed { got = try await store.compileContentRuleList(forIdentifier: name, encodedContentRuleList: fixed) }
+        }
+        guard let r = got else { throw AppError("系統沒有接受這份規則") }
         ready[l.id] = r
         AdList.change(l.id) { $0.count = c.count }
         Log.add(String(format: "去廣告「%@」：%d 條，轉換 %.1f 秒、載入 %.1f 秒%@", l.name, c.count, t1.timeIntervalSince(t0), Date().timeIntervalSince(t1), c.dropped > 0 ? "，超過上限略過 \(c.dropped) 條" : ""))

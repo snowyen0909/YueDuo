@@ -1300,6 +1300,14 @@ final class CoreTests: XCTestCase {
     XCTAssertNotNil(list)
     print("ADBLOCK \(r.count) 條 dropped \(r.dropped) json \(r.json.utf8.count) convert \(t1.timeIntervalSince(t0)) compile \(Date().timeIntervalSince(t1))")
 
+    XCTAssertEqual(AdRules.lines("A.com,b.com##.Ad\n!x\n##.B"), ["a.com,b.com##.Ad", "##.B"])
+    // 混進壞規則時只丟掉壞的
+    func rule(_ d: String) -> [String: Any] { ["trigger": ["url-filter": ".*", "if-domain": [d]], "action": ["type": "block"]] }
+    let mixed = JSON.string((0..<20).map { rule("s\($0).test") } + [rule("BAD.test")] + (20..<30).map { rule("s\($0).test") })
+    let kept = await AdRules.salvage(mixed) { j in (try? await store?.compileContentRuleList(forIdentifier: "t", encodedContentRuleList: j)) != nil }
+    XCTAssertEqual((kept.flatMap(JSON.parse) as? [Any])?.count, 30)
+    XCTAssertFalse(kept?.contains("BAD") ?? true)
+
     XCTAssertThrowsError(try AdRules.check("<!DOCTYPE html><html>404</html>", "c-1"))
     XCTAssertThrowsError(try AdRules.check("||a.test^\n", "auto"), "綜合規則不會只有一條")
     XCTAssertNoThrow(try AdRules.check("! Title: 甲\n||a.test^\n", "c-1"))

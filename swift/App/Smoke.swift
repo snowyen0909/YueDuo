@@ -510,8 +510,8 @@
         if mode == "ads" {
           await Task { @MainActor in
             let t0 = Date(), ads = AdBlocker.shared, tab = WebTab(), page = "http://127.0.0.1:8765/ads.html"
-            func wait(_ s: Double, _ f: () -> Bool) async { for _ in 0..<Int(s * 5) where !f() { try? await Task.sleep(nanoseconds: 200_000_000) } }
-            func look() async -> String {
+            @MainActor func wait(_ s: Double, _ f: () -> Bool) async { for _ in 0..<Int(s * 5) where !f() { try? await Task.sleep(nanoseconds: 200_000_000) } }
+            @MainActor func look() async -> String {
               tab.open(page)
               try? await Task.sleep(nanoseconds: 2_500_000_000)
               return (try? await tab.web.evaluateJavaScript("['ok','box','mine'].map(function(x){return getComputedStyle(document.getElementById(x)).display}).join()+','+window.adjs") as? String) ?? "?"

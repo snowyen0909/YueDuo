@@ -68,7 +68,30 @@ struct AdList: Identifiable, Equatable, Sendable {
 }
 
 enum AdRules {
-  static func lines(_ t: String) -> [String] { t.components(separatedBy: .newlines).filter { !$0.isEmpty && !$0.hasPrefix("!") && !$0.hasPrefix("[Adblock") } }
+  static func lines(_ t: String) -> [String] { t.components(separatedBy: .newlines).filter { !$0.isEmpty && !$0.hasPrefix("!") && !$0.hasPrefix("[Adblock") }.map(lower) }
+  /// 「A.com,b.com##.ad」的網域改成小寫；系統遇到一個大寫就會整份拒收
+  private static func lower(_ s: String) -> String {
+    guard let i = s.firstIndex(of: "#"), i > s.startIndex, s[i...].hasPrefix("##") || s[i...].hasPrefix("#@#") || s[i...].hasPrefix("#?#") else { return s }
+    let d = s[..<i]
+    if d.contains("/") || d.contains("$") || !d.contains(where: \.isUppercase) { return s }
+    return d.lowercased() + s[i...]
+  }
+
+  /// 系統拒收時，找出有問題的幾條拿掉，其餘照用
+  static func salvage(_ json: String, _ ok: (String) async -> Bool) async -> String? {
+    guard let all = JSON.parse(json) as? [Any], !all.isEmpty else { return nil }
+    var tries = 0
+    func good(_ r: Range<Int>) async -> [Range<Int>] {
+      tries += 1
+      if tries > 400 || Task.isCancelled { return [] }
+      if await ok(JSON.string(Array(all[r]))) { return [r] }
+      if r.count == 1 { return [] }
+      let m = r.lowerBound + r.count / 2
+      return await good(r.lowerBound..<m) + good(m..<r.upperBound)
+    }
+    let l = await good(0..<all.count).flatMap { all[$0] }
+    return l.isEmpty ? nil : JSON.string(l)
+  }
   /// 抓回來的真的是規則，不是錯誤網頁；綜合規則突然變很少時也不採用
   static func check(_ t: String, _ id: String) throws {
     let head = t.prefix(300).lowercased().trimmed

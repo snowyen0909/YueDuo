@@ -120,8 +120,8 @@ class S(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path.startswith('/junk'):
             return self.html(200, BK([('無敵贅婿 %d' % i, '乙', '熱門') for i in range(6)] + [('鬥羅大陸同人', '', '有封面')] + [('鬥羅之%s' % n, '戊%s' % n, t) for n, t in (('一', '小舞、比比東登場'), ('二', '比比東跟千仞雪'), ('三', '遇見比比東，再訪小舞'))] + [('穿越日記', '丙', '主角來到斗罗的世界'), ('鬥羅', '丁', '書名完全相同')] if 'p=1' in self.path else []))
-        if self.path == '/ads.html': return self.html(200, '<body><p id="ok">正文</p><div id="box" class="adsbygoogle" style="display:block">廣告</div><div id="mine" class="yd-test-ad">廣告二</div><script src="/pagead/js/adsbygoogle.js"></script></body>')
-        if self.path.endswith('/adsbygoogle.js'): return self.html(200, 'window.adjs=1')
+        if self.path == '/ads.html': return self.html(200, '<body><p id="ok">正文</p><div id="box" class="bottom-ad">廣告</div><div id="mine" class="yd-test-ad">廣告二</div><script src="/ad/banner.js"></script></body>')
+        if self.path == '/ad/banner.js': return self.html(200, 'window.adjs=1')
         if self.path == '/ads.txt': return self.html(200, '! Title: 測試規則\n##.yd-test-ad\n')
         if self.path == '/dl.txt':
             b = '第1章 起\n內容一\n\n第2章 承\n內容二\n'.encode('gb18030')
