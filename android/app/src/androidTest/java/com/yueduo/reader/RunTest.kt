@@ -361,7 +361,8 @@ class RunTest {
     main { Prefs.set("themeMode", "dark"); AppState.tab = 1 }; rest(1500)
     shot("68-explore-dark")
     main { AppState.tab = 0; Prefs.set("themeMode", "light") }; rest(600)
-    main { JsonFile.flushAll() }
+    // 清掉存著的分類：接著測壓縮版時要自己再跑一次書源腳本
+    main { for (s in AppState.sources) KvStore.put("exploreKinds_${s.url}", null); JsonFile.flushAll() }
     assertEquals(4, Json.parse(File(Paths.root, "sources.json").readText()).asList().size)
     note("PERF2 " + Perf.all.joinToString { "${it.name} 平均${it.average.toInt()}ms 最慢${it.worst.toInt()}ms ${it.count}次" })
     for (l in Log.all) note("LOG $l")

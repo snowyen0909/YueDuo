@@ -19,6 +19,12 @@ adb shell input tap $((X/2)) $((Y*28/100)); sleep 4
 adb shell input tap $((X*85/100)) $((Y/2)); sleep 2
 adb exec-out screencap -p > shots/41-release-page.png
 adb shell pidof $P > /dev/null && echo "RELEASE OK" >> result.txt
+# 壓縮版的書源腳本：發現頁的分類是用 JS 產生的
+adb shell input keyevent 4; sleep 3
+B=$(adb shell uiautomator dump /sdcard/u.xml > /dev/null; adb shell cat /sdcard/u.xml | tr '>' '\n' | grep 'text="發現"' | grep -oE '[0-9]+,[0-9]+' | tr ',\n' '  ')
+set -- $B; adb shell input tap $((($1+$3)/2)) $((($2+$4)/2)); sleep 6
+adb exec-out screencap -p > shots/42-release-explore.png
+adb shell uiautomator dump /sdcard/u.xml > /dev/null; adb shell cat /sdcard/u.xml | grep -q '懸疑' && echo "RELEASE JS OK" >> result.txt
 adb logcat -d -v time > shots/logcat.txt
 cp result.txt shots/
-grep -q "OK (2 tests)" result.txt && grep -q "RELEASE OK" result.txt
+grep -q "OK (2 tests)" result.txt && grep -q "RELEASE OK" result.txt && grep -q "RELEASE JS OK" result.txt
