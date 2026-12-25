@@ -504,7 +504,7 @@ class RunTest {
     // 控制列四秒會自己收起來：收了就點一下畫面叫出來
     for (i in 0..7) {
       if (main { Nav.layers.size } == 2) break
-      val k = dev.findObject(By.desc("全螢幕"))
+      val k = look(By.desc("全螢幕"), 300)
       if (k != null) runCatching { k.click() } else dev.click(w / 2, (h * 0.2f).toInt())
       note("FULL $i ${if (k == null) "叫出控制列" else "點全螢幕"} → ${main { Nav.layers.size }} 層")
       rest(1200)
@@ -685,7 +685,7 @@ class RunTest {
     main { WebData.setBlocks("$at/n/3", emptyList()) }
     tap("閱讀模式"); rest(3500)
     shot("115-browser-reader")
-    dev.pressBack(); rest(1500)
+    dev.pressBack(); rest(1500); tap("不用"); rest(700)
     desc("加入書架").click(); rest(2500)
     val b = main { AppState.books.first { it.origin == WebReader.ORIGIN } }
     assertEquals(listOf("某書", 8, 2), listOf(b.name, b.totalChapters, b.durChapterIndex))
