@@ -1,7 +1,7 @@
 # 交接文件：閱多（YueDuo）iOS 移植專案
 
 > 給接手這個專案的人或 AI（Claude、Gemini Antigravity…）。先讀完「一、二、三」再動手。
-> 2026-12-24 更新至 **v2.0.0**。iOS 正式版採用 Swift，保留 Flutter 1.1.3 原始碼與歷史。
+> 2026-12-25 更新至 **v2.1.0**。iOS 正式版採用 Swift，保留 Flutter 1.1.3 原始碼與歷史。
 
 ---
 
