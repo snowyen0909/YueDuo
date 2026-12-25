@@ -659,6 +659,7 @@ class RunTest {
     shot("t85-detail-export")
     desc("編輯書籍").click(); rest(1000)
     shot("t86-book-editor")
+    look(By.clazz("android.widget.EditText"))
     dev.findObjects(By.clazz("android.widget.EditText"))[1].text = "霧中・自訂"
     rest(400)
     tap("儲存"); rest(900)
