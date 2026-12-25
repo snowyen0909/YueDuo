@@ -267,7 +267,7 @@ class InteropTest {
     File(ChapterStore.dir(local), "source.txt").writeText("內容".repeat(1000))
     val zip = File(Paths.root, "a.zip")
     var last = 0.0
-    Backup.write(Backup.Content(old, mapOf(cover to byteArrayOf(9), "chapter_patches/k/index.json" to """[{"id":"p","at":5}]""".toByteArray())), UserFiles.imported(listOf(local)), zip) { last = it }
+    Backup.write(Backup.Content(old, mapOf(cover to byteArrayOf(9), "chapter_patches/k/index.json" to """[{"id":"p","updatedAt":5}]""".toByteArray())), UserFiles.imported(listOf(local)), zip) { last = it }
     assertEquals(1.0, last, 0.0)
     val keep = File.createTempFile("bak", ".zip").also { zip.copyTo(it, true) }
 
@@ -276,7 +276,7 @@ class InteropTest {
     Prefs.merge(mapOf("webdavUrl" to "https://dav.test", "customFonts" to listOf(mapOf("family" to "f2", "name" to "乙", "file" to "2.ttf"))))
     WebData.addShortcut("我的", "https://me.com")
     File(Backup.filesDir, "chapter_patches/k").mkdirs()
-    File(Backup.filesDir, "chapter_patches/k/index.json").writeText("""[{"id":"p","at":9},{"id":"q","at":1}]""")
+    File(Backup.filesDir, "chapter_patches/k/index.json").writeText("""[{"id":"p","updatedAt":9},{"id":"q","updatedAt":1}]""")
     val c = Backup.read(keep)
     assertEquals(2, UserFiles.install(keep))
     Backup.apply(c)
@@ -293,7 +293,7 @@ class InteropTest {
     assertEquals(99, ReadingStats.days["2026-01-01"]?.seconds)
     assertEquals(7L, Bookmarks.all.single().id)
     assertEquals(listOf("站", "我的"), WebData.list(WebData.SHORTCUTS).map { it.title })
-    assertEquals(listOf(9L, 1L), Json.parse(File(Backup.filesDir, "chapter_patches/k/index.json").readText()).asList().map { it.asMap()["at"] })
+    assertEquals(listOf(9L, 1L), Json.parse(File(Backup.filesDir, "chapter_patches/k/index.json").readText()).asList().map { it.asMap()["updatedAt"] })
     assertArrayEquals(byteArrayOf(9), Backup.customCover(c.books[1])!!.readBytes())
 
     // 再匯出：還用不到的部分原樣留著

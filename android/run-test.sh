@@ -32,4 +32,4 @@ see | grep -q '懸疑' && echo "RELEASE JS OK" >> result.txt
 adb exec-out screencap -p > shots/43-release-explore.png
 adb logcat -d -v time > shots/logcat.txt
 cp result.txt shots/
-grep -q "OK (4 tests)" result.txt && grep -q "RELEASE OK" result.txt && grep -q "RELEASE JS OK" result.txt && grep -q "RELEASE WASM OK" result.txt
+grep -q "OK (5 tests)" result.txt && grep -q "RELEASE OK" result.txt && grep -q "RELEASE JS OK" result.txt && grep -q "RELEASE WASM OK" result.txt

@@ -60,8 +60,16 @@ object Backup {
   /** 備份裡的其他部分（瀏覽器資料、淨化規則） */
   fun part(k: String): Any? = base()[k]
   @Synchronized fun setPart(k: String, v: Any?) = put(base() + (k to v))
-  @Synchronized internal fun forget() { base = null }
+  @Synchronized internal fun forget() { base = null; ReplaceRules.reload(); ChapterPatches.reload() }
 
+  fun saveCover(b: Book, d: ByteArray, ext: String): String {
+    if (Images.size(d) == null) throw AppError("不是圖片")
+    val dir = File(filesDir, "custom_covers/${b.bookUrl.md5}")
+    dir.deleteRecursively()
+    val n = "custom_cover_${System.currentTimeMillis()}.${ext.lowercase().cut("[^a-z0-9]").ifEmpty { "jpg" }}"
+    File(dir, n).writeSafely { it.writeBytes(d) }
+    return "localfile:$n"
+  }
   /** 自訂封面存在備份檔案區，跟著備份走 */
   fun customCover(b: Book): File? = if (b.coverUrl.startsWith("localfile:custom_cover_")) File(filesDir, "custom_covers/${b.bookUrl.md5}/${b.coverUrl.drop(10)}") else null
 
@@ -88,20 +96,15 @@ object Backup {
     for ((n, d) in c.files) {
       val f = File(filesDir, n)
       // 已匯入的替換章節合併，不蓋掉
-      val x = if (n.startsWith("chapter_patches/") && n.endsWith("/index.json") && f.exists()) patches(f.readBytes(), d) else d
+      val x = if (n.startsWith("chapter_patches/") && n.endsWith("/index.json") && f.exists()) ChapterPatches.merge(f.readText(), String(d)).toByteArray() else d
       f.writeSafely { it.writeBytes(x) }
     }
+    ChapterPatches.reload()
+    ReplaceRules.reload()
     return Aidoku.restore(c.json["aidoku"].asMap())
   }
   /** 統計和書籤只能在主執行緒改 */
   fun applyMarks(c: Content) { ReadingStats.merge(c.json["readingStats"].asMap()); Bookmarks.merge(c.json["bookmarks"].asList()) }
-  /** 同一筆取比較新的 */
-  private fun patches(mine: ByteArray, theirs: ByteArray): ByteArray {
-    val o = LinkedHashMap<String, Map<String, Any?>>()
-    fun at(m: Map<String, Any?>) = (m["at"] as? Number)?.toLong() ?: 0
-    for (m in Json.parse(String(mine)).asList() + Json.parse(String(theirs)).asList()) { val x = m.asMap(); val k = Json.text(x["id"]); o[k].let { if (it == null || at(x) >= at(it)) o[k] = x } }
-    return Json.string(o.values).toByteArray()
-  }
   /** 收藏和導航兩邊都留著 */
   private fun mergeWeb(a: Map<String, Any?>, b: Map<String, Any?>): Map<String, Any?> {
     if (a.isEmpty() || b.isEmpty()) return b.ifEmpty { a }

@@ -187,6 +187,7 @@ private fun BoxScope.Menu(m: ReaderModel, leave: () -> Unit) {
         T(m.title(i).let { if (it.isEmpty()) "" else "$it · " } + m.book.originName, 12f, color = cs.soft, lines = 1)
       }
       AppState.tick
+      if (seek == null && m.patched(i)) Box(Modifier.padding(end = 2.dp).height(28.dp).clip(RoundedCornerShape(8.dp)).background(if (m.original) cs.deep else cs.tint).tap { m.toggleOriginal() }.padding(horizontal = 8.dp), Alignment.Center) { T(if (m.original) "原版" else "替換版", 11.5f, 600, if (m.original) cs.soft else cs.accent) }
       for (b in topButtons) if (b.key in shownButtons()) TopButton(m, b.key)
     }
     Spacer(Modifier.weight(1f))
@@ -360,15 +361,20 @@ private fun more(m: ReaderModel) = Sheet.show {
       val c = ChineseConvert.mode
       Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { for ((k, t) in listOf("s2tw" to "繁體", "t2s" to "簡體")) Chip(t, c == k) { Prefs.set("chineseConvert", if (c == k) "" else k) } }
     })
+    val more: @Composable () -> Unit = { Icon("chevron_right", color = cs.soft) }
+    ListRow("淨化規則", "已啟用 ${ReplaceRules.all.count { it.enabled }} 條", "cleaning_services_outlined", side = 0.dp, trailing = more) { Nav.close { Nav.push({ m.refilter() }) { ReplaceRulesView() } } }
+    val n2 = ChapterPatches.of(m.book).size
+    ListRow("替換章節（匯入未刪減）", if (n2 == 0) "支援單檔、多檔、ZIP 匯入或貼上正文" else "已套用 $n2 章", "auto_fix_high_outlined", side = 0.dp, trailing = more) { Nav.close { patches(m) } }
     if (m.book.isTxt) ListRow("目錄規則", "章節拆錯時換一條規則", "format_list_numbered", side = 0.dp, trailing = { Icon("chevron_right", color = cs.soft) }) { Nav.close { rules(m) } }
   }
 }
+private fun patches(m: ReaderModel) = patchSheet(m.book, m.chapters, m.current.chapter) { m.retoc() }
 /** 換目錄規則：先看每條能拆出幾章 */
 private fun rules(m: ReaderModel) = Sheet.show(0.75f) {
   Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 12.dp)) {
     Box(Modifier.padding(18.dp, 0.dp, 18.dp, 8.dp)) { T("目錄規則", 16f, 700) }
     ListRow("自動", "挑找到最多章的那條") { Nav.close { m.resplit(null) } }
-    for (r in TocRules.all) ListRow(r.name, r.example.replace('\n', '　'), lines = 1) { Nav.close { m.resplit(r) } }
+    for (r in TocRules.all) if (r.valid) ListRow(r.name, if (r.bySize) "按長度分段" else r.example.replace('\n', '　'), lines = 1) { Nav.close { m.resplit(r) } }
   }
 }
 
@@ -383,10 +389,15 @@ private fun toc(m: ReaderModel) = Sheet.show(0.78f) {
   Row { Head("目錄（${m.chapters.size}）", 0); Head("書籤（${marks.size}）", 1) }
   Line()
   if (tab == 0) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), Arrangement.End) {
+      YDButton("替換章節", ButtonKind.TEXT, icon = "auto_fix_high_outlined", height = 40) { Nav.close { patches(m) } }
+      if (m.book.isTxt) YDButton("目錄規則", ButtonKind.TEXT, icon = "format_list_numbered", height = 40) { Nav.close { rules(m) } }
+    }
+    val patched = remember(m.chapters) { if (ChapterPatches.of(m.book).isEmpty()) emptyMap() else m.chapters.withIndex().mapNotNull { (i, c) -> if (ChapterPatches.inserted(c)) i to "已插入" else if (ChapterPatches.replacement(m.book, c) != null) i to "已替換" else null }.toMap() }
     val now = m.current.chapter
     val state = rememberLazyListState(maxOf(now - 5, 0))
     LazyColumn(Modifier.fillMaxSize(), state) {
-      itemsIndexed(m.chapters) { i, _ -> Box(Modifier.fillMaxWidth().height(48.dp).press { Nav.close { m.menu = false; m.open(i) } }.padding(horizontal = 18.dp), Alignment.CenterStart) { T(m.title(i), 14f, if (i == now) 700 else 400, if (i == now) cs.accent else null, lines = 1) } }
+      itemsIndexed(m.chapters) { i, _ -> Box(Modifier.fillMaxWidth().height(48.dp).press { Nav.close { m.menu = false; m.open(i) } }.padding(horizontal = 18.dp), Alignment.CenterStart) { Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) { T(m.title(i), 14f, if (i == now) 700 else 400, if (i == now) cs.accent else null, Modifier.weight(1f), lines = 1); patched[i]?.let { Tag(it, cs.tint) } } } }
     }
   } else if (marks.isEmpty()) T("還沒有書籤\n下拉頁面或點上方書籤圖示就能加", 14f, color = cs.soft, modifier = Modifier.fillMaxWidth().padding(32.dp), align = TextAlign.Center, lineHeight = 1.7f)
   else LazyColumn(Modifier.fillMaxSize()) {

@@ -12,6 +12,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.horizontalDrag
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
@@ -37,6 +41,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
@@ -66,6 +72,7 @@ import androidx.compose.ui.unit.sp
 import com.yueduo.reader.AppState
 import com.yueduo.reader.core.*
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -353,3 +360,67 @@ private fun Bound(b: Book, w: Float, h: Float) {
     }
   }
 }
+
+// MARK: 多行輸入、左滑刪除、拖曳排序
+
+/** 沒有底色的輸入區，可多行 */
+@Composable
+fun TextArea(value: String, hint: String, modifier: Modifier = Modifier, max: Int = 1, min: Int = 1, size: Float = 15f, mono: Boolean = false, end: Boolean = false, number: Boolean = false, change: (String) -> Unit) {
+  var v by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
+  if (v.text != value) v = TextFieldValue(value, TextRange(value.length))
+  val st = textStyle(size, lineHeight = 1.45f).let { if (mono) it.copy(fontFamily = FontFamily.Monospace) else it }.let { if (end) it.copy(textAlign = androidx.compose.ui.text.style.TextAlign.End) else it }
+  BasicTextField(v, { val t = it.text != v.text; v = it; if (t) change(it.text) }, modifier.fillMaxWidth().semantics { contentDescription = tr(hint) }, singleLine = max == 1, minLines = min, maxLines = max, textStyle = st, cursorBrush = SolidColor(cs.accent),
+    keyboardOptions = KeyboardOptions(keyboardType = if (number) KeyboardType.Number else KeyboardType.Text, autoCorrectEnabled = false),
+    decorationBox = { f -> Box(Modifier.fillMaxWidth(), if (end) Alignment.CenterEnd else Alignment.TopStart) { if (value.isEmpty()) T(hint, size, color = cs.soft.copy(alpha = 0.6f), lines = max); f() } })
+}
+/** 有標題、可多行的輸入框 */
+@Composable
+fun LabeledArea(label: String, value: String, hint: String = "", max: Int = 1, min: Int = 1, change: (String) -> Unit) = Column(Modifier.fillMaxWidth().background(cs.deep, RoundedCornerShape(12.dp)).padding(14.dp, 9.dp), Arrangement.spacedBy(4.dp)) {
+  T(label, 12f, color = cs.soft)
+  TextArea(value, hint, max = max, min = min, change = change)
+}
+
+/** 往左滑出刪除鈕 */
+@Composable
+fun SwipeDelete(del: () -> Unit, content: @Composable () -> Unit) {
+  val x = remember { Animatable(0f) }
+  val scope = rememberCoroutineScope()
+  val w = with(androidx.compose.ui.platform.LocalDensity.current) { 76.dp.toPx() }
+  Box {
+    if (x.value < 0) Box(Modifier.matchParentSize(), Alignment.CenterEnd) { Box(Modifier.width(76.dp).fillMaxHeight().background(cs.error).press(label = "刪除", f = del), Alignment.Center) { Icon("delete_outline", color = cs.error.on) } }
+    Box(Modifier.offset { androidx.compose.ui.unit.IntOffset(x.value.toInt(), 0) }.background(cs.card).draggable(rememberDraggableState { d -> scope.launch { x.snapTo((x.value + d).coerceIn(-w, 0f)) } }, Orientation.Horizontal, onDragStopped = { x.animateTo(if (x.value < -w / 2) -w else 0f, tween(160)) })) { content() }
+  }
+}
+
+/** 按住把手上下拖曳排序；放開才回報新順序 */
+@Composable
+fun <V> Reorder(items: List<V>, id: (V) -> Any, height: Dp, done: (List<V>) -> Unit, row: @Composable (V, @Composable () -> Unit) -> Unit) {
+  var list by remember { mutableStateOf(items) }
+  var held by remember { mutableStateOf<Any?>(null) }
+  var off by remember { mutableFloatStateOf(0f) }
+  LaunchedEffect(items) { if (held == null) list = items }
+  val now by rememberUpdatedState(done)
+  Column {
+    for (v in list) key(id(v)) {
+      val k = id(v)
+      val on = held == k
+      Box(Modifier.fillMaxWidth().height(height).zIndex(if (on) 1f else 0f).graphicsLayer { translationY = if (on) off else 0f }.background(if (on) cs.deep else Color.Transparent), Alignment.CenterStart) {
+        row(v) {
+          Box(Modifier.size(44.dp).semantics { contentDescription = tr("拖曳排序") }.pointerInput(k) {
+            detectVerticalDragGestures({ held = k; off = 0f }, { held = null; off = 0f; now(list) }, { held = null; off = 0f; now(list) }) { c, d ->
+              c.consume()
+              off += d
+              val h = height.toPx()
+              val i = list.indexOfFirst { id(it) == k }
+              val to = i + if (off > h / 2) 1 else if (off < -h / 2) -1 else 0
+              if (to != i && to in list.indices) { list = list.toMutableList().apply { add(to, removeAt(i)) }; off -= (to - i) * h }
+            }
+          }, Alignment.Center) { Icon("drag_handle", color = cs.soft) }
+        }
+      }
+    }
+  }
+}
+/** 右下角的長條按鈕 */
+@Composable
+fun BoxScope.Fab(icon: String, text: String, f: () -> Unit) = Row(Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(16.dp).shadow(6.dp, RoundedCornerShape(18.dp)).background(cs.ink, RoundedCornerShape(18.dp)).tap(f).height(56.dp).padding(horizontal = 20.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) { Icon(icon, 18f, cs.bg); T(text, 14f, 700, cs.bg) }

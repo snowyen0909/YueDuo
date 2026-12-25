@@ -336,12 +336,15 @@ class AidokuRuntime private constructor(val id: String, private val wasm: ByteAr
     val g = r.reply ?: return
     if (!Http.isChallenge(g.code, g.headers, g.body)) return
     val u = r.url!!
-    val ua = VerifiedHosts.ua(u) ?: r.headers.entries.firstOrNull { it.key.equals("user-agent", true) }?.value ?: Http.userAgent
+    // 驗證頁會核對瀏覽器的真實版本，所以用手機網頁元件自己的識別，不用書源寫的
+    val ua = Http.userAgent
     log("網站要求真人驗證：${u.take(160)}")
     if (challenge == null && !quiet && runBlocking { Host.solveChallenge(u, ua) }) {
       VerifiedHosts.set(u, ua)
       runBlocking { fetch(r) }
       if (r.reply?.let { Http.isChallenge(it.code, it.headers, it.body) } != true) return
+      log("驗證頁通過了，但網站仍然擋 App 的連線（HTTP ${r.reply?.code}，Cookie：${CookieStore.parse(CookieStore.get(u)).keys.joinToString(",")}）")
+      throw AppError("驗證通過了，但網站仍然擋下 App 的連線，請稍後再試")
     }
     challenge = SiteCheck(u, ua)
   }

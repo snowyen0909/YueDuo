@@ -138,7 +138,7 @@ class ReaderModel(start: Book, private var appDark: Boolean, private val density
           val (n, c) = BookLoader.update(book, source, ScriptWorker.reader)
           withContext(Dispatchers.IO) { ChapterStore.saveToc(book, c) }
           book = book.copy(tocUrl = n.tocUrl)
-          c
+          ChapterPatches.toc(book, c)
         }
       } catch (e: CancellationException) { throw e } catch (e: Exception) { fatal = e.say; check = e as? SiteCheck; return@launch }
       if (closed) return@launch
@@ -205,7 +205,8 @@ class ReaderModel(start: Book, private var appDark: Boolean, private val density
   // MARK: 載入與排版
 
   fun title(i: Int) = chapters.getOrNull(i)?.let { ChineseConvert.convert(name(it), convert) } ?: ""
-  private fun name(c: Chapter) = if (book.origin == WebReader.ORIGIN) WebReader.displayTitle(c.title) else c.title
+  private fun name(c: Chapter) = ReplaceRules.title(book, plain(c))
+  private fun plain(c: Chapter) = if (book.origin == WebReader.ORIGIN) WebReader.displayTitle(c.title) else c.title
 
   fun load(i: Int) {
     val ch = chapters.getOrNull(i) ?: return
@@ -235,7 +236,7 @@ class ReaderModel(start: Book, private var appDark: Boolean, private val density
         val (l, pics) = withContext(worker) {
           val epub = if (b.isEpub) ChapterStore.epub(b) else null
           val data = HashMap<String, ByteArray?>(net?.second ?: emptyMap())
-          val (body, skipped) = ChapterStore.withoutTitle(net?.first ?: ChapterStore.content(b, ch), ch.title, r)
+          val (body, skipped) = ChapterStore.withoutTitle(ReplaceRules.content(b, net?.first ?: ChapterStore.content(b, ch), r), ReplaceRules.title(b, ch.title), r)
           val text = if (cv.isEmpty()) body else body.map { if (it is Block.Text) Block.Text(ChineseConvert.convert(it.s, cv)) else it }
           val l = Typesetter.layout(ChineseConvert.convert(name(ch), cv), text, s, p, skipped, r) { n -> data.getOrPut(n) { epub?.data(n) }?.let { Images.size(it) } }
           val names = l.pages.flatMap { it.pics }.map { it.name }.toSet()
@@ -436,6 +437,7 @@ class ReaderModel(start: Book, private var appDark: Boolean, private val density
   fun close() {
     if (closed) return
     closed = true
+    ChapterStore.original = ""
     generation++
     stopAuto()
     ReadAloud.listeners -= ear
@@ -447,6 +449,35 @@ class ReaderModel(start: Book, private var appDark: Boolean, private val density
     if (moved) AppState.saveProgress(book)
     scope.cancel()
   }
+
+  // MARK: 替換章節
+
+  /** 正在看書源原版 */
+  var original by mutableStateOf(false); private set
+  fun patched(i: Int) = chapters.getOrNull(i)?.let { ChapterPatches.replacement(book, it) } != null
+  fun toggleOriginal() {
+    original = !original
+    ChapterStore.original = if (original) book.id else ""
+    drop()
+    anchor = 0
+    pendingPos = 0
+    load(current.chapter)
+    screen?.restyled(false)
+    Toast.show(if (original) "已切回書源原版" else "已切回替換版")
+  }
+  /** 目錄變了（插入章節）：盡量回到同一章 */
+  fun retoc() {
+    val l = ChapterPatches.toc(book, chapters)
+    val c = chapters.getOrNull(current.chapter)
+    chapters = l
+    book = book.copy(totalChapters = l.size)
+    original = false
+    ChapterStore.original = ""
+    drop()
+    open(l.indexOfFirst { it.url == c?.url }.takeIf { it >= 0 } ?: l.indexOfFirst { it.title == c?.title }.takeIf { it >= 0 } ?: minOf(current.chapter, l.size - 1))
+  }
+  /** 淨化規則改了：重排目前這章，不重抓 */
+  fun refilter() { pendingPos = pos ?: pendingPos; drop(); load(current.chapter); screen?.restyled(false) }
 
   fun resplit(rule: TocRule?) = scope.launch {
     try {

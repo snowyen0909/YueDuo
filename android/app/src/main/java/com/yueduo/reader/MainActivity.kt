@@ -54,6 +54,7 @@ class MainActivity : ComponentActivity() {
       runCatching { if (multiple) many.launch(types) else single.launch(types) }.onFailure { picked = null; Toast.show("打不開檔案挑選器") }
     }
     Files.saver = { name, f -> write = f; runCatching { create.launch(name) }.onFailure { Toast.show("打不開檔案挑選器") } }
+    if (s == null && Prefs.string("disclaimerAcceptedVersion") == DISCLAIMER) Splash.start()
     setContent {
       AppState.tick
       val dark = when (Prefs.string("themeMode")) { "light" -> false; "dark" -> true; else -> isSystemInDarkTheme() }

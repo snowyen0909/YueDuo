@@ -309,7 +309,7 @@ fun AidokuForm(s: AidokuSource) {
             else -> ListRow(t)
           }
         }
-        s.urls.firstOrNull { it.startsWith("http") }?.let { u -> ListRow("通過網站的真人驗證", icon = "verified_user_outlined") { AppState.scope.launch { Web.challenge(u, VerifiedHosts.ua(u) ?: Http.userAgent) } } }
+        s.urls.firstOrNull { it.startsWith("http") }?.let { u -> ListRow("通過網站的真人驗證", icon = "verified_user_outlined") { AppState.scope.launch { Web.challenge(u, Http.userAgent) } } }
       }
     }
     if (busy) Box(Modifier.matchParentSize(), Alignment.Center) { Spinner() }

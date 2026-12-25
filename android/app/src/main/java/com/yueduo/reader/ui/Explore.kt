@@ -117,7 +117,7 @@ fun ExploreView() {
   }
   val s = m.source
   if (s == null) { Box(Modifier.fillMaxSize().padding(bottom = 90.dp), Alignment.Center) { EmptyHint("explore_off_outlined", "沒有可用的發現頁", "匯入有「發現」的書源後，這裡會出現書單。") }; return }
-  LaunchedEffect(s.url, AppState.tab == Tabs.EXPLORE) { if (AppState.tab == Tabs.EXPLORE && (m.url != s.url || m.kinds.isEmpty() && m.error == null && !m.loadingKinds)) m.load(false) }
+  LaunchedEffect(s.url, Tabs.shown(Tabs.EXPLORE)) { if (Tabs.shown(Tabs.EXPLORE) && (m.url != s.url || m.kinds.isEmpty() && m.error == null && !m.loadingKinds)) m.load(false) }
   val listed = Prefs.string("exploreLayout") == "list"
   Page("發現", back = false, big = true, actions = { modes(); IconButton("refresh", "重新整理", 22f, cs.soft) { m.load(true) } }) {
     LazyVerticalGrid(if (listed) GridCells.Fixed(1) else GridCells.Adaptive(94.dp), Modifier.fillMaxSize(), contentPadding = WindowInsets.navigationBars.asPaddingValues().let { PaddingValues(13.dp, 0.dp, 13.dp, it.calculateBottomPadding() + 96.dp) }) {

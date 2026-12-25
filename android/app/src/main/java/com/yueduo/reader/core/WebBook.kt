@@ -337,8 +337,11 @@ object ChangeSource {
   suspend fun move(old: Book, p: Book, s: BookSource?): Pair<Book, List<Chapter>> {
     fun keep(k: String, a: String, o: String) = if (k in old.customFields || a.isEmpty()) o else a
     val b = p.copy(group = old.group, lastReadTime = old.lastReadTime, customFields = old.customFields, name = keep("name", p.name, old.name), author = keep("author", p.author, old.author), kind = keep("kind", p.kind, old.kind), intro = keep("intro", p.intro, old.intro),
-      coverUrl = keep("coverUrl", p.coverUrl, old.coverUrl.takeIf { it.startsWith("http") } ?: ""), type = if ("type" in old.customFields) old.type else p.type)
-    val (n, toc) = BookLoader.update(b, s, ScriptWorker.reader)
+      coverUrl = keep("coverUrl", p.coverUrl, old.coverUrl.takeIf { it.startsWith("http") || "coverUrl" in old.customFields } ?: ""), type = if ("type" in old.customFields) old.type else p.type)
+    Backup.customCover(old)?.let { c -> Backup.customCover(b)?.let { d -> if (c != d && c.exists()) c.copyTo(d, true) } }
+    ChapterPatches.move(old, b)
+    val (n, raw) = BookLoader.update(b, s, ScriptWorker.reader)
+    val toc = ChapterPatches.toc(n, raw)
     if (toc.isEmpty()) throw AppError("新書源的目錄是空的")
     val i = match(old.durChapterTitle, old.durChapterIndex, toc)
     ChapterStore.saveToc(n, toc)
@@ -363,7 +366,7 @@ object Downloader {
   suspend fun run(b: Book, s: BookSource?, chapters: List<Chapter>, from: Int = 0, count: Int? = null): Pair<String, String>? {
     val end = minOf(if (count == null) chapters.size else from + count, chapters.size)
     val have = ChapterStore.cached(b)
-    val todo = (from until end).filter { chapters[it].url.md5 !in have }
+    val todo = (from until end).filter { !ChapterPatches.inserted(chapters[it]) && chapters[it].url.md5 !in have }
     if (todo.isEmpty()) return "《${b.name}》" to "選的章節都已經下載過了"
     if (state.putIfAbsent(b.id, Progress(0, todo.size)) != null) return null
     onChange()

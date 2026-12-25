@@ -11,7 +11,7 @@ object ReadingStats {
   private val file = JsonFile("stats.json")
   val days = mutableMapOf<String, Day>()
   /** 書的網址 → 書名、作者、封面、書源 */
-  private val names = mutableMapOf<String, List<String>>()
+  val names = mutableMapOf<String, List<String>>()
   private val last = mutableMapOf<String, Long>()
   private var book: String? = null
   private var tickAt = 0L
@@ -74,6 +74,26 @@ object ReadingStats {
     today().let { it.seconds += s; it.books[b] = (it.books[b] ?: 0) + s }
     save()
   }
+  class Entry(val url: String, val seconds: Int, val last: Long)
+  var onChange: () -> Unit = {}
+  /** 最近讀的在前 */
+  fun history(): List<Entry> {
+    val t = HashMap<String, Int>()
+    for (d in days.values) for ((k, v) in d.books) t[k] = (t[k] ?: 0) + v
+    return last.map { Entry(it.key, t[it.key] ?: 0, it.value) }.sortedByDescending { it.last }
+  }
+  fun removeHistory(u: String) { last.remove(u); save(); onChange() }
+  fun clearHistory() { last.clear(); save(); onChange() }
+  fun clearStats() { days.clear(); save(); onChange() }
+  val longest: Int
+    get() {
+      val f = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }
+      var best = 0
+      var n = 0
+      var prev = 0L
+      for (d in days.filter { it.value.active }.keys.mapNotNull { runCatching { f.parse(it)!!.time / 86_400_000 }.getOrNull() }.sorted()) { n = if (n > 0 && d == prev + 1) n + 1 else 1; best = maxOf(best, n); prev = d }
+      return best
+    }
   val streak: Int
     get() {
       val c = Calendar.getInstance()

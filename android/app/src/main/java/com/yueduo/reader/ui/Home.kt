@@ -16,7 +16,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -40,42 +43,99 @@ import java.util.Calendar
 @Composable
 fun Root() {
   AppState.tick
-  Stage { if (Prefs.string("disclaimerAcceptedVersion") == DISCLAIMER) Home() else Disclaimer(true) }
+  Box { Stage { if (Prefs.string("disclaimerAcceptedVersion") == DISCLAIMER) Home() else Disclaimer(true) }; SplashLayer() }
 }
 
-/** 做好一頁才放上導覽列 */
 private class Tab(val id: Int, val icon: String, val on: String, val name: String)
+/** 做好一頁才放上來 */
 private val tabs = listOf(Tab(0, "auto_stories_outlined", "auto_stories", "書架"), Tab(1, "explore_outlined", "explore", "發現"), Tab(6, "travel_explore_outlined", "travel_explore", "瀏覽"), Tab(3, "hub_outlined", "hub", "書源"), Tab(5, "person_outline", "person", "我的"))
-/** 編號和 iOS 版相同 */
-object Tabs { const val EXPLORE = 1; const val SOURCES = 3; const val BROWSER = 6 }
+/** 編號、設定鍵和 iOS 版相同 */
+object Tabs {
+  const val EXPLORE = 1
+  const val SOURCES = 3
+  const val BROWSER = 6
+  private val ids = listOf(0, 1, 6, 3, 5)
+  private fun ints(k: String) = Prefs.list(k)?.mapNotNull { (it as? Number)?.toInt() } ?: emptyList()
+  fun required(i: Int) = i == 0 || i == 5
+  val order get() = (ints("tabOrder").filter { it in ids } + ids).distinct()
+  val hidden get() = ints("hiddenTabs").toSet()
+  val visible get() = order.filter { required(it) || it !in hidden }
+  /** 從「我的」打開的隱藏分頁 */
+  var opened by mutableIntStateOf(-1)
+  fun shown(i: Int) = AppState.tab == i || opened == i
+}
+private fun tab(i: Int) = tabs.first { it.id == i }
+@Composable
+private fun TabPage(i: Int) = when (i) { 0 -> ShelfView(); Tabs.EXPLORE -> ExploreView(); Tabs.SOURCES -> SourcesView(); Tabs.BROWSER -> com.yueduo.reader.browser.BrowserTab(); else -> SettingsView() }
 
 @Composable
 private fun Home() {
+  AppState.tick
+  val items = Tabs.visible
+  if (AppState.tab !in items) LaunchedEffect(items) { AppState.tab = 0 }
   Box(Modifier.fillMaxSize().background(cs.bg)) {
     var opened by remember { mutableStateOf(setOf(0)) }
     LaunchedEffect(AppState.tab) { opened = opened + AppState.tab }
-    for (i in opened + AppState.tab) key(i) {
+    for (i in (opened + AppState.tab).filter { it in items }) key(i) {
       val on = AppState.tab == i
-      Box(Modifier.fillMaxSize().drawWithContent { if (on) drawContent() }.let { if (on) it else it.offset(x = 5000.dp) }) { when (i) { 0 -> ShelfView(); Tabs.EXPLORE -> ExploreView(); Tabs.SOURCES -> SourcesView(); Tabs.BROWSER -> com.yueduo.reader.browser.BrowserTab(); else -> SettingsView() } }
+      Box(Modifier.fillMaxSize().drawWithContent { if (on) drawContent() }.let { if (on) it else it.offset(x = 5000.dp) }) { TabPage(i) }
     }
     if (!ShelfSelect.active) MiniPlayer(Modifier.align(Alignment.BottomStart).navigationBarsPadding().padding(start = 16.dp, bottom = 84.dp))
-    if (ShelfSelect.active) ShelfActionBar(Modifier.align(Alignment.BottomCenter)) else NavPill(Modifier.align(Alignment.BottomCenter))
+    if (ShelfSelect.active) ShelfActionBar(Modifier.align(Alignment.BottomCenter)) else NavPill(Modifier.align(Alignment.BottomCenter), items)
   }
 }
 /** 浮在底部的膠囊導覽列 */
 @Composable
-private fun NavPill(modifier: Modifier) {
-  Row(modifier.navigationBarsPadding().padding(20.dp, 0.dp, 20.dp, 10.dp).widthIn(max = 520.dp).fillMaxWidth().height(64.dp).shadow(12.dp, CircleShape).background(cs.navBg, CircleShape).block().padding(6.dp)) {
-    for (t in tabs) {
+private fun NavPill(modifier: Modifier, items: List<Int>) {
+  val mode = Prefs.string("navLabels").ifEmpty { "all" }
+  Row(modifier.navigationBarsPadding().padding(20.dp, 0.dp, 20.dp, 10.dp).widthIn(max = 520.dp).fillMaxWidth().height(64.dp).shadow(12.dp, CircleShape).background(cs.navBg, CircleShape).block().padding(if (mode == "all") 6.dp else 8.dp)) {
+    for (t in items.map(::tab)) {
       val i = t.id
       val on = AppState.tab == i
-      val c = if (on) cs.navFg else cs.navFg.copy(alpha = 0.6f)
-      Column(Modifier.weight(1f).fillMaxHeight().clip(CircleShape).background(cs.navFg.copy(alpha = if (on) 0.14f else 0f)).tap { AppState.tab = i }, Arrangement.spacedBy(2.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
-        Icon(if (on) t.on else t.icon, 22f, c)
-        T(t.name, 11f, if (on) 700 else 500, c, lines = 1)
+      if (mode == "all") {
+        val c = if (on) cs.navFg else cs.navFg.copy(alpha = 0.6f)
+        Column(Modifier.weight(1f).fillMaxHeight().clip(CircleShape).background(cs.navFg.copy(alpha = if (on) 0.14f else 0f)).tap { AppState.tab = i }, Arrangement.spacedBy(2.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
+          Icon(if (on) t.on else t.icon, 22f, c)
+          T(t.name, 11f, if (on) 700 else 500, c, lines = 1)
+        }
+      } else {
+        // 淺色導覽列選中的是淡主色底，深色反白
+        val light = cs.navBg.luminance() > 0.5f
+        val c = if (on) (if (light) cs.accent else cs.navBg) else if (light) cs.soft else cs.navFg.copy(alpha = 0.7f)
+        Row(Modifier.weight(if (on && mode == "selected") 1.6f else 1f).fillMaxHeight().clip(CircleShape).background(if (!on) androidx.compose.ui.graphics.Color.Transparent else if (light) mix(cs.navBg, cs.accent, 0.12f) else cs.navFg).tap { AppState.tab = i }.semantics { contentDescription = tr(t.name) }, Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally), Alignment.CenterVertically) {
+          Icon(if (on) t.on else t.icon, 22f, c)
+          if (on && mode == "selected") T(t.name, 14f, 700, c, lines = 1)
+        }
       }
     }
   }
+}
+@Composable
+private fun NavTabsView() {
+  AppState.tick
+  Page("調整導覽列", actions = { YDButton("恢復預設", ButtonKind.TEXT) { Prefs.merge(mapOf("tabOrder" to null, "navLabels" to null, "hiddenTabs" to null)) } }) {
+    ListPage {
+      SectionTitle("導覽列文字")
+      Segmented(listOf("selected" to "選中時", "all" to "全部", "none" to "不顯示"), Prefs.string("navLabels").ifEmpty { "all" }, Modifier.padding(horizontal = 16.dp)) { Prefs.set("navLabels", it) }
+      SectionTitle("分頁")
+      Reorder(Tabs.order, { it }, 60.dp, { Prefs.set("tabOrder", it) }) { i, handle ->
+        val must = Tabs.required(i)
+        val on = must || i !in Tabs.hidden
+        Row(Modifier.fillMaxSize().padding(start = 8.dp, end = 20.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+          handle()
+          Icon(tab(i).icon, color = if (on) cs.soft else cs.soft.copy(alpha = 0.5f))
+          Column(Modifier.weight(1f)) { T(tab(i).name, 16f, 600, if (on) null else cs.soft); if (must) T("一定會顯示", 12f, color = cs.soft) }
+          if (!must) YDSwitch(on) { v -> Prefs.set("hiddenTabs", Tabs.hidden.let { if (v) it - i else it + i }.sorted()) }
+        }
+      }
+    }
+  }
+}
+/** 從「我的」打開隱藏的分頁時補一個返回鍵 */
+@Composable
+private fun HiddenTab(i: Int) {
+  DisposableEffect(Unit) { Tabs.opened = i; onDispose { Tabs.opened = -1 } }
+  Box(Modifier.fillMaxSize().background(cs.bg)) { Box(Modifier.fillMaxSize().padding(top = 44.dp)) { TabPage(i) }; Box(Modifier.statusBarsPadding().padding(horizontal = 6.dp)) { IconButton("arrow_back_ios_new", "返回", 20f) { Nav.pop() } } }
 }
 
 // MARK: 我的
@@ -86,18 +146,28 @@ private fun SettingsView() {
   Page("我的", back = false, big = true) {
     ListPage(96.dp) {
       WeekCard()
+      val gap = Modifier.padding(bottom = 14.dp)
       GroupCard(
+        { Row1("schedule", "閱讀紀錄", "${ReadingStats.history().size} 本") { Nav.push { HistoryView() } } },
         { Row1("bookmark_border", "書籤與劃線", "${Bookmarks.all.size}") { Nav.push { MarksView() } } },
+        { Row1("download_outlined", "下載管理", "") { Nav.push { DownloadsView() } } }, modifier = gap)
+      GroupCard(
         { Row1("contrast", "外觀與配色", mapOf("light" to "日間", "dark" to "夜間")[Prefs.string("themeMode")] ?: "跟隨系統") { Nav.push { AppearanceView() } } },
         { Row1("font_download_outlined", "字體設定", CustomFonts.all.firstOrNull { it.family == Prefs.string("readerFont") }?.name ?: "系統字體") { Nav.push { FontView() } } },
-        { Row1("headphones_outlined", "朗讀聲音", Voice.name(Voice.current)) { Nav.push { VoicesView() } } },
-        { Row1("travel_explore_outlined", "瀏覽器", if (com.yueduo.reader.browser.AdBlocker.on) "去廣告" else "") { Nav.push { com.yueduo.reader.browser.BrowserSettings() } } },
+        { Row1("photo_library_outlined", "開屏圖片", if (Prefs.bool("splashOn")) "" else "關閉") { Nav.push { SplashSettings() } } },
         { Row1("translate_outlined", "介面語言", AppLocale.label) {
           val l = listOf("system" to "跟隨系統", "zh_Hant" to "繁體中文", "zh_Hans" to "簡體中文")
           Sheet.pick(l.map { null to it.second }, l.indexOfFirst { it.first == AppLocale.code }) { Prefs.set("appLanguage", l[it].first) }
         } },
-        modifier = Modifier.padding(bottom = 14.dp))
+        { Row1("headphones_outlined", "朗讀聲音", Voice.name(Voice.current)) { Nav.push { VoicesView() } } },
+        { Row1("notes", "淨化規則", "${ReplaceRules.all.count { it.enabled }} 條") { Nav.push { ReplaceRulesView() } } },
+        { Row1("travel_explore_outlined", "瀏覽器", if (com.yueduo.reader.browser.AdBlocker.on) "去廣告" else "") { Nav.push { com.yueduo.reader.browser.BrowserSettings() } } },
+        { Row1("cookie_outlined", "Cookie 管理", "") { Nav.push { CookieView() } } },
+        { Row1("format_list_numbered", "TXT 目錄規則", "") { Nav.push { TocRulesView() } } },
+        { Row1("space_dashboard_outlined", "調整導覽列", "") { Nav.push { NavTabsView() } } }, modifier = gap)
       GroupCard({ Row1("cloud_outlined", "備份與同步", "") { Nav.push { BackupView() } } }, { Row1("info_outline", "關於・日誌", "v${BuildConfig.VERSION_NAME}") { Nav.push { AboutView() } } })
+      val off = Tabs.order.filter { it !in Tabs.visible }
+      if (off.isNotEmpty()) { SectionTitle("已從導覽列隱藏"); GroupCard(*off.map { i -> @Composable { Row1(tab(i).icon, tab(i).name, "") { Nav.push { HiddenTab(i) } } } }.toTypedArray()) }
     }
   }
 }
@@ -118,7 +188,7 @@ private fun WeekCard() {
   c.add(Calendar.DAY_OF_MONTH, -today)
   val week = List(7) { (ReadingStats.days[ReadingStats.key(c)]?.seconds ?: 0).also { c.add(Calendar.DAY_OF_MONTH, 1) } }
   val total = week.sum() / 60
-  Column(Modifier.padding(16.dp, 8.dp, 16.dp, 14.dp).fillMaxWidth().background(cs.heroBg, RoundedCornerShape(20.dp)).padding(18.dp, 14.dp)) {
+  Column(Modifier.padding(16.dp, 8.dp, 16.dp, 14.dp).fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(cs.heroBg).press(label = "閱讀統計") { Nav.push { StatsView() } }.padding(18.dp, 14.dp)) {
     Row {
       Column(Modifier.weight(1f)) {
         T("本週閱讀", 12f, color = cs.heroFg.copy(alpha = 0.7f), spacing = 1.5f)

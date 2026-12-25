@@ -49,8 +49,12 @@ object Web {
 
   /** 網頁裡的 Cookie 收回來給書源用 */
   fun save(url: String?) { if (url?.startsWith("http") == true) CookieManager.getInstance().getCookie(url)?.takeIf { it.isNotBlank() }?.let { CookieStore.set(url, it) } }
+  /** 網站防護自己發的 Cookie：只能用網頁元件自己拿到的，塞舊的進去會讓驗證一直重來 */
+  private fun guard(k: String) = k.startsWith("cf_") || k.startsWith("__cf") || k == "_cfuvid" || k.startsWith("__ddg")
+  /** 舊版塞進網頁的防護 Cookie（只綁單一主機的那份）清掉，網站自己給的不受影響 */
+  fun unguard(url: String) { val m = CookieManager.getInstance(); CookieStore.parse(m.getCookie(url) ?: "").keys.filter(::guard).forEach { m.setCookie(url, "$it=; Max-Age=0; path=/") } }
   /** 書源登入過的 Cookie 帶進網頁 */
-  fun load(url: String) { if (url.startsWith("http")) CookieStore.parse(CookieStore.get(url)).forEach { (k, v) -> CookieManager.getInstance().setCookie(url, "$k=$v; path=/") } }
+  fun load(url: String) { if (url.startsWith("http")) CookieStore.parse(CookieStore.get(url)).filterKeys { !guard(it) }.forEach { (k, v) -> CookieManager.getInstance().setCookie(url, "$k=$v; path=/") } }
 
   @SuppressLint("SetJavaScriptEnabled")
   fun make(c: Context, ua: String): WebView = WebView(c).also { setup(it, ua) }
@@ -66,7 +70,8 @@ object Web {
       mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
       allowFileAccess = false
       allowContentAccess = false
-      userAgentString = ua
+      // 和原本的一樣就不要動：指定過識別的網頁，會少送瀏覽器版本資訊，驗證頁就一直轉
+      if (ua != userAgentString) userAgentString = ua
     }
     CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
     Unit
@@ -155,7 +160,7 @@ private fun WebPage(r: WebRequest) {
         override fun onPageStarted(v: WebView, u: String?, i: Bitmap?) { host = u?.let { Uri.parse(it).host } ?: "" }
         override fun onPageFinished(v: WebView, u: String?) { Web.save(u); Web.save(r.url) }
       }
-      if (r.html != null) loadDataWithBaseURL(r.url.takeIf { it.startsWith("http") }, r.html, "text/html", "utf-8", null) else { Web.load(r.url); loadUrl(UrlText.full(r.url)) }
+      if (r.html != null) loadDataWithBaseURL(r.url.takeIf { it.startsWith("http") }, r.html, "text/html", "utf-8", null) else { if (r.challenge) Web.unguard(r.url); Web.load(r.url); loadUrl(UrlText.full(r.url)) }
     }
   }
   DisposableEffect(Unit) { onDispose { web.stopLoading(); web.destroy() } }

@@ -78,7 +78,7 @@ val LocalLayer = compositionLocalOf<Layer?> { null }
 
 object Sheet {
   /** [height] 是佔螢幕的比例；null 依內容高度 */
-  fun show(height: Float? = null, content: @Composable ColumnScope.() -> Unit) = Nav.sheet(Layer(Layer.Kind.SHEET, height = height) { Column(if (height == null) Modifier else Modifier.fillMaxSize(), content = content) })
+  fun show(height: Float? = null, onGone: () -> Unit = {}, content: @Composable ColumnScope.() -> Unit) = Nav.sheet(Layer(Layer.Kind.SHEET, height = height, gone = onGone) { Column(if (height == null) Modifier else Modifier.fillMaxSize(), content = content) })
   /** 選一項 */
   fun pick(items: List<Pair<String?, String>>, on: Int = -1, f: (Int) -> Unit) = show {
     Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 8.dp)) {
@@ -148,8 +148,8 @@ fun Stage(home: @Composable () -> Unit) {
           if (l.closing) {
             l.shown.animateTo(0f, tween(if (l.kind == Layer.Kind.DIALOG) 120 else if (l.plain) 340 else 220, easing = easeOut))
             layers.remove(l)
-            l.gone()
-            l.then?.invoke()
+            // 對話框先做按下的那個動作，才算關掉；不然會被當成取消
+            if (l.kind == Layer.Kind.DIALOG) { l.then?.invoke(); l.gone() } else { l.gone(); l.then?.invoke() }
           } else l.shown.animateTo(1f, tween(if (l.kind == Layer.Kind.DIALOG) 160 else if (l.plain) 460 else 300, easing = easeOut))
         }
         CompositionLocalProvider(LocalLayer provides l) {

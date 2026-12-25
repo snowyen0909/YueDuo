@@ -20,6 +20,8 @@ import com.yueduo.reader.core.tr
 import com.yueduo.reader.play.ReadAloud
 import com.yueduo.reader.ui.CS
 import com.yueduo.reader.ui.Palette
+import com.yueduo.reader.ui.Nav
+import com.yueduo.reader.ui.RuleEditor
 import com.yueduo.reader.ui.Toast
 import com.yueduo.reader.ui.argb
 import java.util.Locale
@@ -252,7 +254,7 @@ class ReaderView(c: Context, private val m: ReaderModel) : FrameLayout(c), Reade
     val old = mode
     if (old != null) { old.invalidateContentRect(); old.hide(0); return }
     mode = startActionMode(object : ActionMode.Callback2() {
-      private val items = listOf("複製", "書籤", "從這裡唸", "分享", "網路搜尋")
+      private val items = listOf("複製", "書籤", "從這裡唸", "淨化", "分享", "網路搜尋")
       override fun onCreateActionMode(a: ActionMode, n: Menu): Boolean { items.forEachIndexed { i, t -> n.add(0, i, i, tr(t)) }; return true }
       override fun onPrepareActionMode(a: ActionMode, n: Menu) = false
       override fun onDestroyActionMode(a: ActionMode) { mode = null }
@@ -270,8 +272,13 @@ class ReaderView(c: Context, private val m: ReaderModel) : FrameLayout(c), Reade
           0 -> { context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("", t)); Toast.show("已複製") }
           1 -> m.addMark(s.first, t)
           2 -> m.speak(s.first)
-          3 -> open(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, t), null))
-          4 -> open(Intent(Intent.ACTION_WEB_SEARCH).putExtra(android.app.SearchManager.QUERY, t))
+          3 -> {
+            val all = layout?.text ?: ""
+            val para = all.substring(all.lastIndexOf('\n', maxOf(s.first - 1, 0)) + 1, all.indexOf('\n', s.first).let { if (it < 0) all.length else it }).replace("\uFFFC", "").trim()
+            Nav.push { RuleEditor(pattern = t, book = m.book, sample = para) { n -> m.refilter(); Toast.show("已套用淨化規則「$n」") } }
+          }
+          4 -> open(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, t), null))
+          5 -> open(Intent(Intent.ACTION_WEB_SEARCH).putExtra(android.app.SearchManager.QUERY, t))
         }
         return true
       }

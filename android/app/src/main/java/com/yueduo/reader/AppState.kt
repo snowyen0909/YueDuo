@@ -55,6 +55,7 @@ object AppState {
     books = file.load().asList().map { Book.of(it.asMap()) }
     Bookmarks.load()
     ReadingStats.load()
+    ReadingStats.onChange = ::poke
     Prefs.onChange = ::poke
     WebData.onChange = ::poke
     Aidoku.onChange = ::poke
@@ -99,6 +100,14 @@ object AppState {
   fun replace(old: Book, n: Book) = change(books.filter { it.id != n.id || it.id == old.id }.map { if (it.id == old.id) n else it })
   /** 重新抓到詳情；進度與資料夾用書架上那份 */
   fun updated(old: Book, n: Book) { if (books.any { it.id == old.id }) change(books.map { if (it.id == old.id) n.copy(durChapterIndex = it.durChapterIndex, durChapterTitle = it.durChapterTitle, durChapterPos = it.durChapterPos, lastReadTime = it.lastReadTime, group = it.group) else it }) }
+  /** 使用者編輯過的書籍資訊 */
+  fun edited(n: Book) { if (books.any { it.id == n.id }) change(books.map { if (it.id == n.id) n.copy(durChapterIndex = it.durChapterIndex, durChapterTitle = it.durChapterTitle, durChapterPos = it.durChapterPos, lastReadTime = it.lastReadTime) else it }) }
+  /** 新增或更新一個書源；[old] 是原本的網址 */
+  fun saveSource(s: BookSource, old: String?) {
+    val l = sources.filter { it.url != s.url || it.url == (old ?: s.url) }
+    val k = old ?: s.url
+    put(if (l.any { it.url == k }) l.map { if (it.url == k) s else it } else listOf(s) + l)
+  }
   fun updateType(b: Book) { if (books.any { it.id == b.id && it.type != b.type }) change(books.map { if (it.id == b.id) it.copy(type = b.type) else it }) }
   fun clearCache(l: List<Book>) = scope.launch { withContext(Dispatchers.IO) { l.forEach { ChapterStore.clear(it) } }; Toast.show("已清除 ${l.size} 本書的離線快取") }
 
@@ -207,7 +216,8 @@ object AppState {
 
   // MARK: 匯入
 
-  private fun nameOf(u: Uri): String = runCatching {
+  fun bytes(u: Uri): ByteArray = (App.me.contentResolver.openInputStream(u) ?: throw AppError("打不開檔案")).use { it.readBytes() }
+  fun nameOf(u: Uri): String = runCatching {
     App.me.contentResolver.query(u, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
   }.getOrNull() ?: u.lastPathSegment?.substringAfterLast('/') ?: "檔案"
   fun copy(u: Uri, to: File) { (App.me.contentResolver.openInputStream(u) ?: throw AppError("打不開檔案")).use { i -> to.outputStream().use { i.copyTo(it) } } }

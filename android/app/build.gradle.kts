@@ -16,8 +16,8 @@ android {
     applicationId = "com.yueduo.reader.test"
     minSdk = 26
     targetSdk = 36
-    versionCode = 4
-    versionName = "0.4.0"
+    versionCode = 5
+    versionName = "0.5.0"
     ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -43,7 +43,6 @@ android {
   // 簡繁字典、目錄規則、圖示字型和 iOS 版共用同一份
   sourceSets["androidTest"].assets.srcDirs("../../test/fixtures/aidoku")
   sourceSets["main"].assets.srcDirs("../../swift/Core/Resources", "../../swift/App/Resources")
-  androidResources { ignoreAssetsPattern = "!splash1.jpg:!splash2.jpg" }
 
   compileOptions {
     sourceCompatibility = JavaVersion.VERSION_17

@@ -5,33 +5,6 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 
-/** TXT 目錄規則（相容 Legado 的 txtTocRule）：用正則找出章節標題來拆章 */
-data class TocRule(val name: String, val rule: String, val replacement: String = "", val example: String = "", val enabled: Boolean = true) {
-  val regex: Regex? get() = if (rule.isBlank()) null else Rx.make(rule, RegexOption.MULTILINE)
-
-  fun titles(text: String): List<Pair<IntRange, String>> = (regex?.findAll(text) ?: emptySequence()).mapNotNull { m ->
-    val t = m.value.trim()
-    if (t.isEmpty()) null else m.range to if (replacement.isEmpty()) t else replacement.replace(Regex("\\$(\\d)")) { d -> m.groupValues.getOrElse(d.groupValues[1].toInt()) { "" } }.trim()
-  }.toList()
-}
-
-object TocRules {
-  private val builtin = TocRule("內建（繁簡通用）",
-    "^[ \\t　]*(?:第[0-9０-９零〇一二两兩三四五六七八九十百千万萬]+[章节節回卷集部篇話话幕][^\\n]{0,30}|(?:chapter|Chapter|CHAPTER)\\s*\\d+[^\\n]{0,30}|(?:序章|序言|序|楔子|引子|前言|尾声|尾聲|后记|後記|終章|终章|番外)[^\\n]{0,24})[ \\t　]*$",
-    example = "第一章 起點\n第十二回　終局\nChapter 3 Home")
-  val all: List<TocRule> by lazy {
-    val t = runCatching { Res.open("txt_toc_rules.json").bufferedReader().readText() }.getOrDefault("[]")
-    listOf(builtin) + Json.parse(t).asList().map { it.asMap() }.filter { it["rule"] != null }.map {
-      TocRule(Json.text(it["name"]), Json.text(it["rule"]), Json.text(it["replacement"]), Json.text(it["example"]), it["enable"] as? Boolean ?: true)
-    }
-  }
-  /** 在書的前段找到最多標題的那條（至少 2 個） */
-  fun pick(text: String): TocRule? {
-    val s = text.take(300_000)
-    return all.filter { it.enabled }.map { it to (it.regex?.findAll(s)?.count() ?: 0) }.filter { it.second > 1 }.maxByOrNull { it.second }?.first
-  }
-}
-
 /** 匯入本機書：拆好章節存進書的資料夾，存法與 iOS 版相同 */
 object LocalBook {
   val extensions = listOf("txt", "epub")
@@ -136,7 +109,7 @@ object ChapterStore {
   fun dir(b: Book) = Paths.dir("books/${b.id.md5}")
   fun epubFile(b: Book) = File(Paths.dir("epub"), b.bookUrl.md5 + ".epub")
   /** 本機書的檔案不在了，要重新匯入 */
-  fun missing(b: Book): Boolean = b.isLocal && if (b.isEpub) !epubFile(b).exists() else loadToc(b)?.firstOrNull()?.let { File(dir(b), it.url.md5 + ".txt").exists() } != true
+  fun missing(b: Book): Boolean = b.isLocal && if (b.isEpub) !epubFile(b).exists() else stored(b)?.firstOrNull()?.let { File(dir(b), it.url.md5 + ".txt").exists() } != true
 
   @Synchronized fun epub(b: Book): Epub {
     open?.let { if (it.first == b.id) return it.second }
@@ -150,6 +123,7 @@ object ChapterStore {
 
   /** 本機書的一章 */
   fun content(b: Book, c: Chapter): List<Block> {
+    patched(b, c)?.let { return it }
     val k = "${b.id}|${c.url}"
     synchronized(memory) { memory[k] }?.let { return it }
     val v = if (b.isEpub) epub(b).content(c.url).first else {
@@ -171,11 +145,23 @@ object ChapterStore {
     if (l.length > 700 || '\n' in l) return null
     return l.takeIf { listOf("❌ 正文获取失败", "❌ 正文獲取失敗", "❌ 本章内容为空", "❌ 被站点反爬校验拦截", "🔒 本章需要登录", "🔒 本章为付费", "⚠ 登录续期时网络异常", "✅ 登录已续期").any(l::startsWith) }
   }
+  /** 正在看書源原版、暫時不用替換章節的那本 */
+  @Volatile var original = ""
+  /** 使用者匯入的內容優先 */
+  private fun patched(b: Book, c: Chapter): List<Block>? {
+    val ins = ChapterPatches.inserted(c)
+    if (!ins && original == b.id) return null
+    ChapterPatches.content(b, c)?.let { return blocks(HtmlText.lines(it)) }
+    if (ins) throw AppError("找不到已匯入的自訂章節內容")
+    return null
+  }
+  private fun next(l: List<Chapter>, i: Int) = (i + 1 until l.size).firstOrNull { !ChapterPatches.inserted(l[it]) }?.let { l[it].url }
   private fun file(b: Book, c: Chapter) = File(dir(b), c.url.md5 + ".txt")
   /** 記憶體 → 磁碟 → 網路；同一章同時只抓一次 */
   suspend fun load(b: Book, s: BookSource?, chapters: List<Chapter>, i: Int, w: ScriptWorker): List<Block> {
     val c = chapters[i]
     if (b.isLocal) return content(b, c)
+    withContext(Dispatchers.IO) { patched(b, c) }?.let { return it }
     val k = "${b.id}|${c.url}"
     synchronized(memory) { memory[k] }?.let { return it }
     return single.run(k) {
@@ -183,7 +169,7 @@ object ChapterStore {
       val old = if (f.exists()) f.readText() else ""
       val t = if (old.isNotEmpty() && notice(old) == null) old else {
         val t0 = System.nanoTime()
-        val n = if (Aidoku.isAidoku(b.origin)) Aidoku.content(b, c) else if (b.origin == WebReader.ORIGIN) WebReader.chapterText(c) else WebBook(s ?: throw AppError("找不到這本書的書源"), w).content(c, b, chapters.getOrNull(i + 1)?.url)
+        val n = if (Aidoku.isAidoku(b.origin)) Aidoku.content(b, c) else if (b.origin == WebReader.ORIGIN) WebReader.chapterText(c) else WebBook(s ?: throw AppError("找不到這本書的書源"), w).content(c, b, next(chapters, i))
         Perf.since("下載一章", t0)
         notice(n)?.let { throw AppError(it) }
         if (n.isBlank()) throw AppError("這一章沒有內容")
@@ -226,6 +212,12 @@ object ChapterStore {
   fun cached(b: Book): Set<String> = dir(b).list()?.filter { it.endsWith(".txt") }?.map { it.dropLast(4) }?.toSet() ?: emptySet()
   fun forget(b: Book, c: Chapter) { synchronized(memory) { memory.remove("${b.id}|${c.url}") }; if (!b.isLocal) file(b, c).delete() }
   /** 清掉下載的章節（目錄和封面留著） */
+  class Stat(val chapters: Int, val total: Int, val bytes: Long)
+  fun stat(b: Book): Stat? {
+    val l = dir(b).listFiles() ?: return null
+    val n = l.count { it.name.endsWith(".txt") }
+    return if (n == 0) null else Stat(n, stored(b)?.size ?: n, l.sumOf { it.length() })
+  }
   fun clear(b: Book) { if (b.isLocal) return; drop(b); dir(b).listFiles()?.forEach { if (it.name.endsWith(".txt") || it.name.startsWith("img-")) it.delete() } }
   /** 插圖：抓過就存在書的資料夾 */
   suspend fun picture(b: Book, name: String): ByteArray? {
@@ -240,10 +232,11 @@ object ChapterStore {
     return d.body
   }
 
-  fun loadToc(b: Book): List<Chapter>? = runCatching {
+  fun loadToc(b: Book): List<Chapter>? = stored(b)?.let { ChapterPatches.toc(b, it) }
+  private fun stored(b: Book): List<Chapter>? = runCatching {
     Json.parse(File(dir(b), "toc.json").readText()).asList().map { it.asMap() }.map { Chapter(Json.text(it["title"]), Json.text(it["url"]), (it["index"] as Number).toInt()) }
   }.getOrNull()?.ifEmpty { null }
-  fun saveToc(b: Book, l: List<Chapter>) = File(dir(b), "toc.json").writeSafely(toJson(l.map { mapOf("title" to it.title, "url" to it.url, "index" to it.index) }))
+  fun saveToc(b: Book, l: List<Chapter>) = File(dir(b), "toc.json").writeSafely(toJson(l.filter { !ChapterPatches.inserted(it) }.map { mapOf("title" to it.title, "url" to it.url, "index" to it.index) }))
   fun remove(b: Book) {
     drop(b)
     dir(b).deleteRecursively()

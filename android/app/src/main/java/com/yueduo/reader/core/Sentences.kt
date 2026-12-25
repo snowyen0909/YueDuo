@@ -89,7 +89,7 @@ object ChapterText {
     val blocks = ChapterStore.load(b, s, l, i, ScriptWorker.preload)
     val raw = b.isLocal && !b.isEpub
     val cv = ChineseConvert.mode
-    val (body, skipped) = ChapterStore.withoutTitle(blocks, l[i].title, raw)
+    val (body, skipped) = ChapterStore.withoutTitle(ReplaceRules.content(b, blocks, raw), ReplaceRules.title(b, l[i].title), raw)
     return spoken(if (cv.isEmpty()) body else body.map { if (it is Block.Text) Block.Text(ChineseConvert.convert(it.s, cv)) else it }, skipped, raw)
   }
   fun spoken(blocks: List<Block>, extBase: Int = 0, raw: Boolean = false): String = buildString {

@@ -65,8 +65,8 @@ fun DetailView(start: Book) {
       val x = n.copy(totalChapters = c.size, lastChapter = c.last().title)
       withContext(Dispatchers.IO) { ChapterStore.saveToc(x, c) }
       AppState.updated(k, x)
-      book = x
-      chapters = c
+      book = AppState.books.firstOrNull { it.id == x.id } ?: x
+      chapters = ChapterPatches.toc(x, c)
     } catch (e: CancellationException) { throw e } catch (e: Exception) {
       if (chapters == null) chapters = withContext(Dispatchers.IO) { ChapterStore.loadToc(k) }
       error = e.say
@@ -93,6 +93,12 @@ fun DetailView(start: Book) {
       } catch (e: CancellationException) { throw e } catch (e: Exception) { Toast.show("換源失敗：${e.say}"); load(true) }
     }
   }
+  fun edit() = editBook(b) { n, reset ->
+    book = n
+    AppState.edited(n)
+    Toast.show(if (reset) "已還原，重新整理中…" else "已儲存書籍資訊")
+    if (reset) scope.launch { load(false) }
+  }
   fun open(i: Int? = null) = openBook(if (i == null || i == b.durChapterIndex) b else b.copy(durChapterIndex = i, durChapterPos = 0))
   val total = chapters?.size ?: 0
   val done = chapters?.count { it.url.md5 in saved } ?: 0
@@ -103,12 +109,13 @@ fun DetailView(start: Book) {
       IconButton("arrow_back_ios_new", "返回", 20f) { Nav.pop() }
       T(b.name, 16f, 700, modifier = Modifier.weight(1f).padding(start = 4.dp), lines = 1)
       if (b.bookUrl.startsWith("http")) IconButton("open_in_new", "開啟網頁", 22f) { Web.open(WebRequest(AnalyzedUrl.options(b.bookUrl)?.first ?: b.bookUrl, b.name)) }
+      IconButton("edit_outlined", "編輯書籍") { edit() }
       IconButton("refresh", "重新整理") { scope.launch { load(false) } }
     }
     LazyColumn(Modifier.weight(1f)) {
       item {
         Row(Modifier.fillMaxWidth().background(cs.deep).padding(20.dp, 4.dp, 20.dp, 22.dp), Arrangement.spacedBy(18.dp), Alignment.Bottom) {
-          BookCover(b, 112.dp, radius = 8.dp)
+          BookCover(b, 112.dp, Modifier.tap { edit() }, 8.dp)
           Column(Modifier.weight(1f)) {
             T(b.name, 24f, 700, lines = 3, serif = true)
             T(b.author.ifEmpty { "佚名" }, 14f, 600, cs.accent, Modifier.padding(top = 6.dp).tap { if (b.author.isNotEmpty()) Nav.push { SearchView(b.author) } })
@@ -122,6 +129,24 @@ fun DetailView(start: Book) {
           Stat(if (chapters == null) "—" else "$total", if (b.type == 2) "話" else "章節"); Bar()
           Stat(if (b.durChapterTitle.isEmpty() || total == 0) "未讀" else "${((b.durChapterIndex + 1.0) / total * 100).roundToInt()}%", "已讀"); Bar()
           Stat(if (b.isLocal) "本機" else "$done", if (b.isLocal) "來源" else "已下載")
+        }
+        if (!b.isLocal || b.type == 0) Column(Modifier.padding(20.dp, 12.dp, 20.dp, 0.dp).fillMaxWidth().background(cs.card, RoundedCornerShape(16.dp)).padding(16.dp, 12.dp, 8.dp, 12.dp), Arrangement.spacedBy(10.dp)) {
+          if (!b.isLocal) Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon("download_for_offline_outlined", color = cs.accent)
+            Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
+              T("離線快取", 14f, 700)
+              T(if (p != null) "正在快取 ${p.done}/${p.total} 章" else if (total == 0) "目錄載入中…" else if (done == 0) "未快取" else if (done >= total) "已快取全部 $total 章" else "已快取 $done/$total 章", 12f, color = cs.soft, lines = 1)
+              if (p != null) ThinProgress(p.done.toDouble() / maxOf(p.total, 1), Modifier.padding(top = 4.dp))
+            }
+            if (p != null) YDButton("取消", ButtonKind.TEXT, height = 40) { Downloader.cancel(b) } else {
+              YDButton("快取全書", ButtonKind.TEXT, height = 40, enabled = total > 0 && done < total) { startDownload(b, chapters ?: emptyList()) { scope.launch { recount() } } }
+              IconButton("more_horiz", "更多") { downloadSheet(b, chapters ?: emptyList(), b.durChapterIndex) { scope.launch { recount() } } }
+            }
+          }
+          if (b.type == 0) Row(Modifier.padding(end = 8.dp), Arrangement.spacedBy(10.dp)) {
+            YDButton("匯出 EPUB", ButtonKind.OUTLINE, Modifier.weight(1f), "menu_book_outlined", enabled = total > 0) { exportBook(b, chapters ?: emptyList(), "epub") }
+            YDButton("匯出 TXT", ButtonKind.OUTLINE, Modifier.weight(1f), "description_outlined", enabled = total > 0) { exportBook(b, chapters ?: emptyList(), "txt") }
+          }
         }
         if (b.intro.isNotBlank()) Column(Modifier.fillMaxWidth().tap { intro = !intro }.padding(20.dp, 18.dp, 20.dp, 0.dp), Arrangement.spacedBy(6.dp)) {
           T("簡介", 17f, 700, serif = true)

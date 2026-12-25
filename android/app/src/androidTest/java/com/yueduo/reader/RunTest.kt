@@ -102,7 +102,7 @@ class RunTest {
   }
 
   @Test fun a_local() {
-    main { Prefs.merge(mapOf("disclaimerAcceptedVersion" to "v1.0", "themeMode" to "light")) }
+    main { Prefs.merge(mapOf("disclaimerAcceptedVersion" to "v1.0", "splashOn" to false, "themeMode" to "light")) }
     ctx.startActivity(Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     for (i in 0..5) if (look(By.text("書架還是空的"), 8000) == null) unblock()
     text("書架還是空的")
@@ -285,7 +285,7 @@ class RunTest {
   @Test fun b_sources() {
     val web = site()
     val port = web.port
-    main { Prefs.merge(mapOf("disclaimerAcceptedVersion" to "v1.0", "themeMode" to "light", "shelfLayout" to "grid", "pageMode" to "slide")); AppState.remove(AppState.books); while (Nav.layers.isNotEmpty()) Nav.layers.removeAt(0) }
+    main { Prefs.merge(mapOf("disclaimerAcceptedVersion" to "v1.0", "splashOn" to false, "themeMode" to "light", "shelfLayout" to "grid", "pageMode" to "slide")); AppState.remove(AppState.books); while (Nav.layers.isNotEmpty()) Nav.layers.removeAt(0) }
     ctx.startActivity(Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     rest(1500)
     val json = Json.string(listOf(source("127.0.0.1", "甲站", port), source("localhost", "乙站", port), source("127.0.0.2", "要驗證的站", port)))
@@ -433,7 +433,7 @@ class RunTest {
   @Test fun c_media() {
     val web = mediaSite()
     val port = web.port
-    main { Prefs.merge(mapOf("disclaimerAcceptedVersion" to "v1.0", "themeMode" to "light", "shelfLayout" to "grid", "pageMode" to "slide", "mangaMode" to "scroll")); AppState.remove(AppState.books); while (Nav.layers.isNotEmpty()) Nav.layers.removeAt(0); AppState.tab = 0 }
+    main { Prefs.merge(mapOf("disclaimerAcceptedVersion" to "v1.0", "splashOn" to false, "themeMode" to "light", "shelfLayout" to "grid", "pageMode" to "slide", "mangaMode" to "scroll")); AppState.remove(AppState.books); while (Nav.layers.isNotEmpty()) Nav.layers.removeAt(0); AppState.tab = 0 }
     ctx.startActivity(Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     rest(1500)
     val src = listOf(media(port, 2, "comic"), media(port, 1, "audio"), media(port, 4, "video"))
@@ -606,10 +606,127 @@ class RunTest {
     start(java.net.InetAddress.getByName("0.0.0.0"), 0)
   }
 
+  /** 等背景工作做完再拿結果 */
+  private fun <T> later(f: suspend () -> T): T { var r: Result<T>? = null; main { AppState.scope.launch { r = runCatching { f() } } }; val t = SystemClock.uptimeMillis(); while (r == null && SystemClock.uptimeMillis() - t < 60_000) rest(100); return r!!.getOrThrow() }
+  private fun clean() = main { while (Nav.layers.isNotEmpty()) Nav.layers.removeAt(0) }
+
+  @Test fun c_tools() {
+    val web = site()
+    val src = BookSource(source("127.0.0.1", "工具站", web.port))
+    main { Prefs.merge(mapOf("disclaimerAcceptedVersion" to "v1.0", "splashOn" to false, "themeMode" to "light", "shelfLayout" to "grid", "pageMode" to "slide")); AppState.remove(AppState.books); AppState.saveSource(src, null) }
+    clean()
+    ctx.startActivity(Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    rest(1500)
+
+    // 書源要驗證碼：送出要拿到字，取消才是取消
+    val img = "data:image/png;base64," + android.util.Base64.encodeToString(jpg(Bitmap.createBitmap(120, 40, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.GRAY) }, Bitmap.CompressFormat.PNG), android.util.Base64.NO_WRAP)
+    for (go in listOf(true, false)) {
+      var r: Result<String?>? = null
+      main { AppState.scope.launch { r = runCatching { com.yueduo.reader.browser.askCaptcha(img) } } }
+      text("送出"); rest(800)
+      look(By.clazz("android.widget.EditText"))!!.text = "a7k9"
+      rest(400)
+      if (go) shot("80-captcha")
+      tap(if (go) "送出" else "取消")
+      wait("驗證碼要有結果") { r != null }
+      assertEquals(if (go) "a7k9" else null, r!!.getOrThrow())
+    }
+    note("CAPTCHA OK")
+
+    // 編輯書源、實際跑一次
+    main { Nav.push { com.yueduo.reader.ui.SourceEditor(src) } }; rest(1000)
+    shot("81-source-editor")
+    tap("搜尋"); rest(500)
+    shot("82-source-search-rules")
+    tap("JSON"); rest(700)
+    shot("83-source-json")
+    desc("除錯").click(); rest(900)
+    look(By.clazz("android.widget.EditText"))
+    dev.findObjects(By.clazz("android.widget.EditText")).minBy { it.visibleBounds.height() }.text = "霧中"
+    rest(400)
+    tap("開始"); rest(2500)
+    text("✓ 完成，書源可以正常使用")
+    shot("84-source-debug")
+    clean(); rest(400)
+
+    // 詳情、編輯書籍
+    val b = later { WebBook(src, ScriptWorker.detail).search("霧中") }.first { it.name == "霧中" }
+    main { Nav.push { com.yueduo.reader.ui.DetailView(b) } }; rest(2500)
+    text("匯出 EPUB")
+    tap("加入書架"); rest(500)
+    shot("85-detail-export")
+    desc("編輯書籍").click(); rest(1000)
+    shot("86-book-editor")
+    dev.findObjects(By.clazz("android.widget.EditText"))[1].text = "霧中・自訂"
+    rest(400)
+    tap("儲存"); rest(900)
+    assertEquals("霧中・自訂" to listOf("name"), main { AppState.books.first { it.bookUrl == b.bookUrl }.let { it.name to it.customFields } })
+    desc("重新整理").click(); rest(2000)
+    assertEquals("重新整理不能蓋掉自訂的書名", "霧中・自訂", main { AppState.books.first { it.bookUrl == b.bookUrl }.name })
+
+    // 下載、匯出、淨化、替換章節
+    tap("快取全書")
+    wait("要下載完", 60_000) { AppState.books.first { it.bookUrl == b.bookUrl }.let { k -> ChapterStore.cached(k).size == chapters && Downloader.progress.isEmpty() } }
+    val k = main { AppState.books.first { it.bookUrl == b.bookUrl } }
+    val toc = ChapterStore.loadToc(k)!!
+    val ep = File(ctx.cacheDir, "e.epub")
+    val (items, miss) = BookExport.collect(k, toc)
+    assertEquals(chapters to 0, items.size to miss)
+    ep.outputStream().use { BookExport.epub(k, items, it) }
+    LocalBook.import(ep, "e.epub").let { e -> assertEquals(chapters, e.totalChapters); ChapterStore.remove(e) }
+    note("EXPORT OK")
+    clean(); rest(400)
+    main { ReplaceRules.save(listOf(ReplaceRule(1, "鐘換鼓", pattern = "鐘聲", replacement = "鼓聲", group = "測試"), ReplaceRule(2, "停用的", pattern = "x", enabled = false))) }
+    ChapterPatches.apply(k, ChapterPatches.plan(ChapterDoc.read("第2章 新.txt", (1..30).joinToString("\n") { "這是替換進去的第 $it 段正文。" }.toByteArray()) + ChapterDoc.read("番外 小故事.txt", "番外的正文。".toByteArray()), toc), toc)
+    main { com.yueduo.reader.reader.openBook(k.copy(durChapterIndex = 1, durChapterPos = 0)) }; rest(2500)
+    shot("87-patched-chapter")
+    dev.click(w / 2, h / 2); rest(900)
+    text("替換版")
+    shot("88-patched-menu")
+    tap("替換版"); rest(1500)
+    shot("89-original")
+    text("原版")
+    tap("目錄"); rest(1000)
+    text("已替換"); text("替換章節")
+    shot("90-toc-tags")
+    tap("替換章節"); rest(1000)
+    text("已套用 2 章")
+    shot("91-patch-sheet")
+    dev.pressBack(); rest(800)
+    main { Nav.push { com.yueduo.reader.ui.ReplaceRulesView() } }; rest(900)
+    shot("92-rules")
+    tap("鐘換鼓"); rest(900)
+    shot("93-rule-editor")
+    clean(); rest(600)
+    main { ChapterPatches.clear(k); ReplaceRules.save(emptyList()) }
+
+    // 紀錄、統計、下載管理、Cookie、目錄規則、導覽列、開屏圖片
+    main { CookieStore.set("https://cookie.test", "a=1; b=2"); AppState.tab = 5 }; rest(700)
+    shot("94-me")
+    tap("閱讀紀錄"); rest(900); text("霧中・自訂"); shot("95-history"); dev.pressBack(); rest(700)
+    tap("下載管理"); rest(1200); text("$chapters / $chapters 章"); shot("96-downloads"); dev.pressBack(); rest(700)
+    tap("TXT 目錄規則"); rest(1000); shot("97-toc-rules"); dev.pressBack(); rest(700)
+    main { Nav.push { com.yueduo.reader.ui.CookieView() } }; rest(900); text("cookie.test"); shot("98-cookies"); clean(); rest(400)
+    main { Nav.push { com.yueduo.reader.ui.StatsView() } }; rest(1000); shot("99a-stats"); clean(); rest(400)
+    main { CookieStore.remove("https://cookie.test"); Prefs.merge(mapOf("navLabels" to "selected", "hiddenTabs" to listOf(1, 2))) }; rest(900)
+    shot("99b-nav-hidden")
+    main { Prefs.merge(mapOf("navLabels" to null, "hiddenTabs" to null)); Nav.push { com.yueduo.reader.ui.SplashSettings() } }; rest(1800)
+    shot("99c-splash-settings")
+    main { com.yueduo.reader.ui.Splash.showing = "splash1" }; rest(900)
+    shot("99d-splash"); rest(2200)
+    assertNull(main { com.yueduo.reader.ui.Splash.showing })
+    clean()
+    main { AppState.deleteSources(setOf(src.url)); AppState.remove(AppState.books) }
+    rest(500)
+    for (l in Log.all.takeLast(30)) note("LOG $l")
+    note("DONE TOOLS")
+    web.shutdown()
+  }
+
   @Test fun d_interop() {
     val old = Http.base
     Http.base = Http.base.newBuilder().addInterceptor(fakeBaozi()).build()
-    main { Prefs.merge(mapOf("disclaimerAcceptedVersion" to "v1.0", "themeMode" to "light", "mangaMode" to "scroll", "webdavUrl" to "")); AppState.remove(AppState.books); while (Nav.layers.isNotEmpty()) Nav.layers.removeAt(0); AppState.tab = 0 }
+    main { Prefs.merge(mapOf("disclaimerAcceptedVersion" to "v1.0", "splashOn" to false, "themeMode" to "light", "mangaMode" to "scroll", "webdavUrl" to "")); AppState.remove(AppState.books); while (Nav.layers.isNotEmpty()) Nav.layers.removeAt(0); AppState.tab = 0 }
     ctx.startActivity(Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     rest(1500)
     fun asset(n: String) = ins.context.assets.open(n).use { it.readBytes() }
@@ -709,7 +826,6 @@ class RunTest {
     shot("118-backup")
     val n = main { AppState.books.size }
     val names = main { AppState.books.map { it.name }.toSet() }
-    fun <T> later(f: suspend () -> T): T { var r: Result<T>? = null; main { AppState.scope.launch { r = runCatching { f() } } }; val t = SystemClock.uptimeMillis(); while (r == null && SystemClock.uptimeMillis() - t < 60_000) rest(100); return r!!.getOrThrow() }
     val f = later { AppState.backupFile() }
     note("BACKUP ${f.length()} bytes")
     main { AppState.remove(AppState.books); Aidoku.uninstall(s) }; rest(1200)

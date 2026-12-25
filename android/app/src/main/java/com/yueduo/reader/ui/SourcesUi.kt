@@ -125,6 +125,7 @@ private fun menu(s: BookSource) = Sheet.show {
     Line()
     if (s.canLogin) ListRow("登入", icon = "login") { Nav.close { openLogin(s) } }
     if (s.searchUrl.isNotEmpty()) ListRow("只在這個書源搜尋", icon = "search") { Nav.close { Nav.push { SearchView("", s.url) } } }
+    ListRow("編輯書源", icon = "edit_outlined") { Nav.close { Nav.push { SourceEditor(now) } } }
     ListRow("編輯 Cookie", icon = "cookie_outlined") { Nav.close { Dialog.prompt("Cookie", CookieStore.get(s.url), hint = "a=1; b=2", empty = true) { CookieStore.replace(s.url, it); Toast.show("已儲存") } } }
     if (s.exploreUrl.isNotEmpty()) SwitchRow("顯示在發現頁", null, "explore_outlined", on = now.enabledExplore) { v -> AppState.editSources(setOf(s.url)) { it.with("enabledExplore", v) } }
     ListRow("複製書源 JSON", icon = "copy") { Nav.close { copyText(Json.pretty(now.raw)); Toast.show("已複製") } }
@@ -136,6 +137,7 @@ fun importMenu() = Sheet.show {
   Column(Modifier.padding(bottom = 8.dp)) {
     ListRow("本機檔案", "選擇 .json／.txt 書源檔（可多選）", "folder_open_outlined") { Nav.close { AppState.pickSources() } }
     ListRow("網址", "書源訂閱網址或 legado:// 匯入連結", "link") { Nav.close { Dialog.prompt("從網址匯入", hint = "https://… 或 legado://import/…", ok = "下一步") { t -> AppState.scope.launch { AppState.importText(t) } } } }
+    ListRow("新建書源", "自己寫規則", "edit_outlined") { Nav.close { Nav.push { SourceEditor() } } }
     ListRow("Aidoku 漫畫源", "安裝 Aidoku 社群書源（.aix）", "extension_outlined") { Nav.close { Nav.push { AidokuSourcesView() } } }
     ListRow("剪貼簿", "已複製的書源 JSON 或網址", "content_paste") {
       Nav.close {
