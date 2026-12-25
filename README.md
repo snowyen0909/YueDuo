@@ -87,7 +87,7 @@ iOS 原始碼位於 [swift](swift/)，由 XcodeGen 讀取 `swift/project.yml`。
 - **書源管理**：支援檔案、網址、剪貼簿與 `yueduo://`／`yuedu://`／`legado://`／`aidoku://` 一鍵導入（導入前皆會跳出預覽確認），支援分組、隱藏、批次管理、書源編輯與內建規則除錯。
 - **搜尋**：依相關性排序、繁簡互通、書名篩選、排除書源、各書源結果數量，並從結果與使用習慣整理相關詞。
 - **規則引擎**：支援預設語法、CSS、JSONPath、XPath、正則、`{{}}`、`@js:`／`<js>`／`jsLib`、`java.*` 與 Rhino 相容層、背景 WebView 媒體嗅探與 Cookie 管理。
-- **訂閱與閱讀瀏覽器**：支援 Legado 訂閱源與標準 RSS／Atom；內建閱讀瀏覽器提供網頁閱讀模式、一鍵加入書架／下載整本、點選遮蔽廣告與無痕模式。
+- **訂閱與閱讀瀏覽器**：支援 Legado 訂閱源與標準 RSS／Atom；內建閱讀瀏覽器提供網頁閱讀模式、一鍵加入書架／下載整本、系統級去廣告規則訂閱（含白名單與自動更新）、點選遮蔽廣告、獨立瀏覽器設定與無痕模式。
 - **完整備份與統計**：離線下載管理、閱讀紀錄與熱力圖統計；iCloud 雲碟／檔案、自動備份與 WebDAV 同步皆採用**完整備份（`.zip`）**，一併保存書源、書架、登入資訊、書源變數、Cookie、Aidoku 憑證、未刪減章節、自訂本機封面與完整設定；手動與 WebDAV 備份另含本機書、字體、複刻聲音與開屏圖片（離線模型除外）（向下相容舊版 `.json` 備份）。
 
 ---
@@ -107,6 +107,7 @@ iOS 原始碼位於 [swift](swift/)，由 XcodeGen 讀取 `swift/project.yml`。
   - [Sherpa-ONNX](https://github.com/k2-fsa/sherpa-onnx)（Apache-2.0）— 離線神經語音合成
   - [ONNX Runtime](https://github.com/microsoft/onnxruntime)（MIT）— 本機漫畫 OCR 推論引擎
   - [llama.cpp](https://github.com/ggml-org/llama.cpp) / [llamadart](https://pub.dev/packages/llamadart)（MIT）— 本機離線翻譯小模型推論引擎
+  - [SafariConverterLib](https://github.com/AdguardTeam/SafariConverterLib)（MIT）& [adblock_auto](https://github.com/lingeringsound/adblock_auto)（GPL-3.0）— 閱讀瀏覽器原生去廣告規則轉換與內建精簡規則清單
   - [flutter_page_curl](https://github.com/Nghi-NV/flutter_page_curl)（MIT）— 早期仿真翻頁著色器靈感來源
   - Flutter 及 `pubspec.yaml` 中所列之各開源套件
 
