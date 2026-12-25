@@ -1,0 +1,91 @@
+package com.yueduo.reader
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.view.KeyEvent
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.*
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.Density
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import com.yueduo.reader.core.JsonFile
+import com.yueduo.reader.core.Prefs
+import com.yueduo.reader.core.ReadingStats
+import com.yueduo.reader.ui.*
+
+class MainActivity : ComponentActivity() {
+  /** 閱讀頁開著時接手音量鍵 */
+  var keys: ((KeyEvent) -> Boolean)? = null
+  var onStopHook: (() -> Unit)? = null
+  private var picked: ((List<Uri>) -> Unit)? = null
+  private val many = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { l -> picked?.invoke(l); picked = null }
+  private val single = registerForActivityResult(ActivityResultContracts.OpenDocument()) { u -> picked?.invoke(listOfNotNull(u)); picked = null }
+
+  override fun onCreate(s: Bundle?) {
+    super.onCreate(s)
+    enableEdgeToEdge()
+    if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
+    fastest()
+    Files.picker = { types, multiple, f ->
+      picked = f
+      runCatching { if (multiple) many.launch(types) else single.launch(types) }.onFailure { picked = null; Toast.show("打不開檔案挑選器") }
+    }
+    setContent {
+      AppState.tick
+      val dark = when (Prefs.string("themeMode")) { "light" -> false; "dark" -> true; else -> isSystemInDarkTheme() }
+      val key = Prefs.string("basePalette")
+      val colors = remember(dark, key) { CS(Palette.current, dark) }
+      val face = CustomFonts.face(Prefs.string("appFont"))
+      val font = remember(face) { face?.let { FontFamily(it) } }
+      LaunchedEffect(dark) {
+        WindowCompat.getInsetsController(window, window.decorView).run { isAppearanceLightStatusBars = !dark; isAppearanceLightNavigationBars = !dark }
+        window.decorView.setBackgroundColor(colors.bg.argb)
+      }
+      val d = LocalDensity.current
+      CompositionLocalProvider(LocalCS provides colors, LocalAppFont provides font, LocalDensity provides Density(d.density, 1f)) { Root() }
+    }
+    take(intent)
+  }
+  override fun onNewIntent(i: Intent) { super.onNewIntent(i); take(i) }
+  /** 從檔案管理「用閱多開啟」 */
+  private fun take(i: Intent?) {
+    if (i?.action != Intent.ACTION_VIEW) return
+    i.data?.let { AppState.importBooks(listOf(it)) }
+    i.action = null
+  }
+
+  /** 有些手機預設只給 60Hz，主動要求螢幕能跑到的最高更新率 */
+  private fun fastest() {
+    @Suppress("DEPRECATION") val now = (if (Build.VERSION.SDK_INT >= 30) display else windowManager.defaultDisplay) ?: return
+    val m = now.supportedModes.filter { it.physicalWidth == now.mode.physicalWidth && it.physicalHeight == now.mode.physicalHeight }.maxByOrNull { it.refreshRate } ?: return
+    window.attributes = window.attributes.also { it.preferredDisplayModeId = m.modeId }
+  }
+  fun fullscreen(on: Boolean) {
+    WindowCompat.getInsetsController(window, window.decorView).run {
+      systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+      if (on) hide(WindowInsetsCompat.Type.systemBars()) else show(WindowInsetsCompat.Type.systemBars())
+    }
+    if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+  }
+  fun brightness(v: Float?) { window.attributes = window.attributes.also { it.screenBrightness = v?.coerceIn(0.01f, 1f) ?: WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE } }
+
+  override fun dispatchKeyEvent(e: KeyEvent): Boolean = keys?.takeIf { Nav.layers.lastOrNull { l -> !l.closing }?.kind == Layer.Kind.PAGE }?.invoke(e) == true || super.dispatchKeyEvent(e)
+  override fun onStart() { super.onStart(); ReadingStats.foreground = true }
+  override fun onStop() {
+    super.onStop()
+    ReadingStats.tick()
+    ReadingStats.foreground = false
+    onStopHook?.invoke()
+    JsonFile.flushAll()
+  }
+}

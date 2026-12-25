@@ -1,0 +1,28 @@
+package com.yueduo.reader
+
+import android.app.Application
+import com.yueduo.reader.core.*
+import com.yueduo.reader.ui.CustomFonts
+import java.io.File
+import kotlin.concurrent.thread
+
+class App : Application() {
+  override fun onCreate() {
+    super.onCreate()
+    me = this
+    Paths.root = File(filesDir, "yueduo").also { it.mkdirs() }
+    Res.open = { assets.open(it) }
+    val old = Thread.getDefaultUncaughtExceptionHandler()
+    // 閃退原因寫下來，下次在「關於・日誌」看得到
+    Thread.setDefaultUncaughtExceptionHandler { t, e ->
+      runCatching { File(Paths.root, "crash.txt").writeText(java.util.Date().toString() + "\n" + android.util.Log.getStackTraceString(e)); JsonFile.flushAll() }
+      old?.uncaughtException(t, e)
+    }
+    Prefs.load()
+    CustomFonts.loadAll()
+    AppState.load()
+    // 簡繁字典讀起來要一下，會用到就先在背景準備
+    if (ChineseConvert.mode.isNotEmpty() || AppLocale.simplified) thread(isDaemon = true) { ChineseConvert.convert("预热", if (ChineseConvert.mode.isEmpty()) "t2s" else ChineseConvert.mode) }
+  }
+  companion object { lateinit var me: App }
+}

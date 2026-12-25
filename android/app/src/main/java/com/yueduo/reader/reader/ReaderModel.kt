@@ -1,0 +1,401 @@
+package com.yueduo.reader.reader
+
+import android.graphics.Bitmap
+import android.graphics.Typeface
+import android.os.Build
+import android.text.TextPaint
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.yueduo.reader.App
+import com.yueduo.reader.AppState
+import com.yueduo.reader.core.*
+import com.yueduo.reader.ui.Covers
+import com.yueduo.reader.ui.CustomFonts
+import com.yueduo.reader.ui.ReaderTheme
+import com.yueduo.reader.ui.Toast
+import com.yueduo.reader.ui.argb
+import kotlinx.coroutines.*
+import java.util.Locale
+
+/** page == LAST 代表那一章的最後一頁（往回翻、還不知道有幾頁時） */
+data class PageRef(val chapter: Int, val page: Int) { companion object { const val LAST = Int.MAX_VALUE } }
+
+/** 畫字和量字用同一組筆，量到多寬畫出來就是多寬 */
+class Pens(s: PageStyle) : Meter {
+  private fun pen(size: Float, face: Typeface, fake: Boolean) = TextPaint(TextPaint.ANTI_ALIAS_FLAG or TextPaint.SUBPIXEL_TEXT_FLAG).apply {
+    textSize = size
+    typeface = face
+    isFakeBoldText = fake
+    textLocale = Locale.TAIWAN
+    hinting = TextPaint.HINTING_OFF
+  }
+  private val custom = CustomFonts.face(s.font)
+  val body = pen(s.fontSize, custom ?: Typeface.DEFAULT, false)
+  val title = pen(s.big, custom ?: Typeface.DEFAULT_BOLD, custom != null)
+  private fun of(b: Boolean) = if (b) title else body
+  override fun widths(s: String, bold: Boolean) = FloatArray(s.length).also { if (s.isNotEmpty()) of(bold).getTextWidths(s, it) }
+  override fun ascent(bold: Boolean) = -of(bold).fontMetrics.ascent
+  override fun descent(bold: Boolean) = of(bold).fontMetrics.descent
+}
+
+/** 閱讀頁的資料：載入、排版、位置、書籤；畫面由 ReaderView 負責 */
+class ReaderModel(start: Book, private var appDark: Boolean, private val density: Float) {
+  enum class Mode(val key: String) { SLIDE("slide"), COVER("cover"), CURL("curl"), SCROLL("scroll"), NONE("none") }
+  /** 畫面要做的事 */
+  interface Screen {
+    fun ready(chapter: Int)
+    /** 外觀變了；[rebuild] 表示翻頁方式也變了 */
+    fun restyled(rebuild: Boolean)
+    fun jump(r: PageRef)
+    fun turn(forward: Boolean)
+    fun autoScroll(px: Float): Boolean
+    fun marked()
+  }
+  var screen: Screen? = null
+
+  var book by mutableStateOf(start); private set
+  var chapters by mutableStateOf<List<Chapter>>(emptyList()); private set
+  var current by mutableStateOf(PageRef(start.durChapterIndex, 0)); private set
+  var fatal by mutableStateOf<String?>(null); private set
+  /** 目前這章載入失敗的原因 */
+  var failure by mutableStateOf<String?>(null); private set
+  var menu by mutableStateOf(false)
+  var panel by mutableStateOf(false)
+  var auto by mutableStateOf(false); private set
+  var dark by mutableStateOf(ReaderTheme.isDark(appDark)); private set
+  var theme by mutableStateOf(nowTheme()); private set
+  var mode by mutableStateOf(nowMode()); private set
+  /** 目前這頁的書籤 */
+  var mark by mutableStateOf<Bookmark?>(null); private set
+
+  private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+  /** 排版一次只做一章，正在看的優先 */
+  private val worker = Dispatchers.Default.limitedParallelism(2)
+  val layouts = HashMap<Int, ChapterLayout>()
+  val errors = HashMap<Int, String>()
+  private val loading = HashSet<Int>()
+  private val images = HashMap<String, Bitmap>()
+  private var generation = 0
+  var style = PageStyle(); private set
+  var pens = Pens(style); private set
+  private var opened: Long? = System.nanoTime()
+  private var waiting: Long? = null
+  /** 等這章排好後要回到的位置（共用算法） */
+  private var pendingPos: Int? = start.durChapterPos
+  /** 捲動模式目前最上面的字 */
+  private var scrollAt: Int? = null
+  private var convert = ChineseConvert.mode
+  private var saveJob: Job? = null
+  private var autoJob: Job? = null
+  private var moved = false
+  var closed = false; private set
+  /** 本機 TXT 的原文自己帶縮排：照原樣，只有打開段首縮排才補 */
+  private val raw get() = book.isLocal && !book.isEpub
+  private val listener: () -> Unit = { sync() }
+
+  init {
+    style = look(style)
+    AppState.listeners += listener
+    ReadingStats.start(start)
+    scope.launch {
+      val l = withContext(Dispatchers.IO) { ChapterStore.loadToc(start) }
+      if (closed) return@launch
+      if (l == null) { fatal = "沒有目錄，請重新匯入這本書"; return@launch }
+      chapters = l
+      book = book.copy(totalChapters = l.size)
+      current = current.copy(chapter = current.chapter.coerceIn(0, l.size - 1))
+      load(current.chapter)
+    }
+    scope.launch { while (true) { delay(15_000); ReadingStats.tick() } }
+  }
+
+  // MARK: 設定
+
+  private fun nowTheme() = ReaderTheme.isDark(appDark).let { ReaderTheme.of(if (it) ReaderTheme.nightId else ReaderTheme.dayId) }
+  private fun nowMode() = Prefs.string("pageMode").let { k -> Mode.entries.firstOrNull { it.key == k } ?: Mode.SLIDE }
+  private fun look(s: PageStyle) = s.copy(
+    fontSize = Prefs.num("fontSize").toFloat() * density, lineHeight = Prefs.num("lineHeight").toFloat(), paraSpacing = Prefs.num("paraSpacing").toFloat(), kern = 0.4f * density,
+    indent = !raw || indented(book), font = CustomFonts.usable(Prefs.string("readerFont")) ?: CustomFonts.usable(Prefs.string("appFont")), scroll = mode == Mode.SCROLL)
+  val pad get() = Prefs.num("padding").toFloat() * density
+
+  private fun sync() {
+    if (closed) return
+    dark = ReaderTheme.isDark(appDark)
+    val t = nowTheme()
+    val recolor = t != theme
+    theme = t
+    val m = nowMode()
+    val old = mode
+    if (m != old) { stopAuto(); mode = m }
+    val n = look(style)
+    val c = ChineseConvert.mode
+    if (n != style || c != convert || m != old) {
+      convert = c
+      restyle(n)
+      if (m != old) screen?.restyled(true)
+    } else if (recolor) screen?.restyled(false)
+    onSize()
+    remark()
+  }
+  /** 邊距改了要重算文字區 */
+  var onSize: () -> Unit = {}
+  fun appearance(d: Boolean) { if (d != appDark) { appDark = d; sync() } }
+  fun setSize(w: Float, h: Float) { if (w > 0 && h > 0 && (style.width != w || style.height != h)) restyle(style.copy(width = w, height = h)) }
+
+  private fun restyle(n: PageStyle) {
+    pendingPos = pendingPos ?: pos
+    style = n
+    pens = Pens(n)
+    drop()
+    load(current.chapter)
+  }
+  private fun drop() { generation++; layouts.clear(); loading.clear(); errors.clear() }
+
+  /** 夜間按鈕：跟隨 App 時切換整個 App */
+  fun toggleNight() = if (Prefs.bool("readerFollowApp")) Prefs.set("themeMode", if (dark) "light" else "dark") else Prefs.set("readerNightMode", !dark)
+
+  // MARK: 載入與排版
+
+  fun title(i: Int) = chapters.getOrNull(i)?.let { ChineseConvert.convert(it.title, convert) } ?: ""
+
+  fun load(i: Int) {
+    val ch = chapters.getOrNull(i) ?: return
+    if (closed || i in layouts || i in loading || style.width <= 0) return
+    loading += i
+    errors -= i
+    if (i == current.chapter) { failure = null; if (waiting == null) waiting = System.nanoTime() }
+    val g = generation
+    val s = style
+    val p = pens
+    val b = book
+    val cv = convert
+    val r = raw
+    scope.launch {
+      try {
+        val (l, pics) = withContext(worker) {
+          val epub = if (b.isEpub) ChapterStore.epub(b) else null
+          val data = HashMap<String, ByteArray?>()
+          val (body, skipped) = ChapterStore.withoutTitle(ChapterStore.content(b, ch), ch.title, r)
+          val text = if (cv.isEmpty()) body else body.map { if (it is Block.Text) Block.Text(ChineseConvert.convert(it.s, cv)) else it }
+          val l = Typesetter.layout(ChineseConvert.convert(ch.title, cv), text, s, p, skipped, r) { n -> data.getOrPut(n) { epub?.data(n) }?.let { Images.size(it) } }
+          val names = l.pages.flatMap { it.pics }.map { it.name }.toSet()
+          l to names.mapNotNull { n -> data[n]?.let { d -> runCatching { Covers.decode(d, 2200) }.getOrNull() }?.let { n to it } }
+        }
+        if (g != generation) return@launch
+        images += pics
+        layouts[i] = l
+      } catch (e: CancellationException) { throw e } catch (e: Throwable) {
+        if (g != generation) return@launch
+        Log.add("載入第 ${i + 1} 章失敗：${e.say}")
+        errors[i] = e.say
+        if (i == current.chapter) failure = e.say
+      }
+      loading -= i
+      ready(i)
+    }
+  }
+  fun image(n: String) = images[n]
+
+  private fun ready(i: Int) {
+    val l = layouts[i]
+    if (i == current.chapter && l != null) {
+      val p = pendingPos
+      if (p != null) {
+        val at = l.pos(p)
+        current = current.copy(page = l.page(at))
+        scrollAt = at
+        pendingPos = null
+      } else if (current.page >= l.pages.size) current = current.copy(page = l.pages.size - 1)
+      failure = null
+    }
+    screen?.ready(i)
+    if (i == current.chapter && l != null) { around(); remark() }
+  }
+  /** 前後章先排好，翻到交界時就是真正的頁面 */
+  private fun around() {
+    val i = current.chapter
+    load(i + 1)
+    load(i - 1)
+    layouts.keys.removeAll { kotlin.math.abs(it - i) > 2 }
+    val keep = layouts.values.flatMap { l -> l.pages.flatMap { it.pics } }.map { it.name }.toSet()
+    images.keys.retainAll(keep)
+  }
+  fun retry() { errors -= current.chapter; failure = null; load(current.chapter); screen?.ready(current.chapter) }
+
+  /** 第一次把字畫到螢幕上時呼叫 */
+  fun drew() {
+    val o = opened
+    if (o != null) { Perf.since("開書到看到字", o); opened = null } else waiting?.let { Perf.since("換章等待", it) }
+    waiting = null
+  }
+
+  // MARK: 翻頁
+
+  fun after(r: PageRef): PageRef? {
+    val l = layouts[r.chapter]
+    if (l != null && r.page != PageRef.LAST && r.page + 1 < l.pages.size) return r.copy(page = r.page + 1)
+    if (l == null && r.chapter !in errors) return null
+    return if (r.chapter + 1 < chapters.size) PageRef(r.chapter + 1, 0) else null
+  }
+  fun before(r: PageRef): PageRef? {
+    if (r.page > 0 && r.page != PageRef.LAST) return r.copy(page = r.page - 1)
+    if (r.chapter !in layouts && r.chapter !in errors) return null
+    if (r.chapter <= 0) return null
+    return PageRef(r.chapter - 1, layouts[r.chapter - 1]?.let { it.pages.size - 1 } ?: PageRef.LAST)
+  }
+  /** 翻不動了：到書的頭或尾就說一聲 */
+  fun edge(forward: Boolean) { if (current.chapter in layouts) Toast.show(if (forward) "已經是最後一章" else "已經是第一章") }
+
+  fun commit(r: PageRef, scroll: Int? = null) {
+    val changed = r.chapter != current.chapter
+    moved = true
+    if (changed) { if (r.chapter == current.chapter + 1) ReadingStats.chapter() } else if (r != current) ReadingStats.page()
+    current = r
+    scrollAt = scroll
+    if (changed || r.chapter !in layouts) {
+      pendingPos = null
+      failure = errors[r.chapter]
+      load(r.chapter)
+      if (r.chapter in layouts) around()
+    }
+    save()
+    remark()
+  }
+  /** 換到某章；[ext] 是共用算法的位置 */
+  fun open(chapter: Int, ext: Int = 0, last: Boolean = false) {
+    if (chapter !in chapters.indices) return
+    moved = true
+    if (chapter == current.chapter + 1) ReadingStats.chapter()
+    failure = null
+    val l = layouts[chapter]
+    if (l != null) {
+      val at = if (last) maxOf(l.length - 1, 0) else l.pos(ext)
+      current = PageRef(chapter, l.page(at))
+      scrollAt = at
+      pendingPos = null
+      around()
+    } else {
+      current = PageRef(chapter, if (last) PageRef.LAST else 0)
+      scrollAt = null
+      pendingPos = if (last) null else ext
+      load(chapter)
+    }
+    screen?.jump(current)
+    save()
+    remark()
+  }
+
+  /** 目前位置在排版字串裡的起點 */
+  val at: Int?
+    get() {
+      val l = layouts[current.chapter] ?: return null
+      if (mode == Mode.SCROLL) scrollAt?.let { return minOf(it, l.length) }
+      return l.pages[minOf(current.page, l.pages.size - 1)].start
+    }
+  private val pos: Int? get() = at?.let { layouts[current.chapter]?.ext(it) }
+
+  private fun save() {
+    val c = chapters.getOrNull(current.chapter) ?: return
+    val p = pos ?: pendingPos ?: return
+    book = book.copy(durChapterIndex = current.chapter, durChapterPos = p, durChapterTitle = c.title, lastReadTime = System.currentTimeMillis())
+    saveJob?.cancel()
+    saveJob = scope.launch { delay(800); AppState.saveProgress(book) }
+  }
+  /** 切到背景前馬上存 */
+  fun flush() { if (!closed && moved) { saveJob?.cancel(); AppState.saveProgress(book) }; JsonFile.flushAll() }
+  fun close() {
+    if (closed) return
+    closed = true
+    generation++
+    stopAuto()
+    AppState.listeners -= listener
+    ReadingStats.stop()
+    if (moved) AppState.saveProgress(book)
+    scope.cancel()
+  }
+
+  fun resplit(rule: TocRule?) = scope.launch {
+    try {
+      val (n, l) = withContext(Dispatchers.IO) { LocalBook.resplit(book, rule).let { it to ChapterStore.loadToc(it)!! } }
+      ChapterStore.drop(n)
+      val old = chapters.getOrNull(current.chapter)?.title
+      book = n
+      chapters = l
+      drop()
+      open(l.indexOfFirst { it.title == old }.let { if (it >= 0) it else minOf(current.chapter, l.size - 1) })
+      Toast.show("已重新拆成 ${l.size} 章")
+    } catch (e: CancellationException) { throw e } catch (e: Exception) { Toast.show("重新拆章失敗：${e.say}") }
+  }
+
+  // MARK: 書籤
+
+  private fun range(): IntRange? {
+    val l = layouts[current.chapter] ?: return null
+    val from = l.ext(at ?: return null)
+    if (mode == Mode.SCROLL) return from until from + 300
+    return from until maxOf(l.pages.getOrNull(current.page + 1)?.let { l.ext(it.start) } ?: Int.MAX_VALUE, from + 1)
+  }
+  private fun remark() {
+    mark = range()?.let { Bookmarks.inRange(book.bookUrl, current.chapter, it) }
+    screen?.marked()
+  }
+  fun toggleMark() {
+    val m = mark
+    if (m != null) { Bookmarks.remove(m.id); Toast.show("已移除書籤") } else {
+      val l = layouts[current.chapter] ?: return
+      val a = at ?: return
+      addMark(a, l.string(a, if (mode == Mode.SCROLL) a + 300 else l.pages.getOrNull(current.page + 1)?.start ?: l.length))
+    }
+    remark()
+  }
+  fun addMark(at: Int, text: String) {
+    val l = layouts[current.chapter] ?: return
+    Bookmarks.add(book, current.chapter, title(current.chapter), l.ext(at), text)
+    Toast.show("已加書籤")
+    remark()
+  }
+
+  // MARK: 自動閱讀
+
+  /** 上面蓋著面板或別頁時先停 */
+  var covered: () -> Boolean = { false }
+  fun toggleAuto() = if (auto) stopAuto() else startAuto()
+  fun startAuto() {
+    autoJob?.cancel()
+    auto = true
+    menu = false
+    autoJob = scope.launch {
+      if (mode == Mode.SCROLL) {
+        val clock = AutoClock()
+        while (isActive) {
+          val dt = clock.frame()
+          if (menu || current.chapter !in layouts || covered()) continue
+          if (screen?.autoScroll(Prefs.num("autoScrollSpeed").toFloat() * density * dt) == false) { stopAuto(); Toast.show("已經是最後一章") }
+        }
+      } else while (isActive) {
+        delay((Prefs.num("autoReadSec").coerceIn(3.0, 60.0) * 1000).toLong())
+        if (menu || current.chapter !in layouts || covered()) continue
+        if (after(current) == null) stopAuto() else screen?.turn(true)
+      }
+    }
+  }
+  fun stopAuto() { autoJob?.cancel(); autoJob = null; auto = false }
+
+  /** 跟著螢幕更新的節拍 */
+  private class AutoClock {
+    private var last = 0L
+    suspend fun frame(): Float = suspendCancellableCoroutine { c ->
+      android.view.Choreographer.getInstance().postFrameCallback { t ->
+        val dt = if (last == 0L) 0f else minOf((t - last) / 1e9f, 0.1f)
+        last = t
+        c.resumeWith(Result.success(dt))
+      }
+    }
+  }
+
+  companion object {
+    /** 段首縮排：單本設定優先，沒設過跟著全域 */
+    fun indented(b: Book): Boolean = Prefs.map("bookParaIndentMap")[b.bookUrl] as? Boolean ?: (b.bookUrl in Prefs.strings("bookParaIndent") || Prefs.bool("globalParaIndent"))
+  }
+}
