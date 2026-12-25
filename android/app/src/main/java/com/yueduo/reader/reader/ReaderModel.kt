@@ -29,6 +29,8 @@ class Pens(s: PageStyle) : Meter {
     isFakeBoldText = fake
     textLocale = Locale.TAIWAN
     hinting = TextPaint.HINTING_OFF
+    // 新版系統會自動壓縮連在一起的標點；我們逐字擺位置，要關掉量出來才準
+    fontFeatureSettings = "'chws' 0"
   }
   private val custom = CustomFonts.face(s.font)
   val body = pen(s.fontSize, custom ?: Typeface.DEFAULT, false)

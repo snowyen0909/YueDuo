@@ -88,13 +88,15 @@ object Breaks {
 
   /** 西文單字的一部分：中間不斷開也不撐開 */
   fun word(c: Char): Boolean = c.code < 0x2E80 && (c.isLetterOrDigit() || c == '\'' || c == '_' || c == '’') || c.code in 0x0300..0x036F
+  /** 這兩個字要黏在一起：西文單字、破折號、刪節號 */
+  fun glue(p: Char, n: Char) = (word(p) && word(n)) || (p == n && (p == '—' || p == '…' || p == '─'))
   /** [b] 前面能不能斷行 */
   fun ok(s: CharSequence, b: Int): Boolean {
     val p = s[b - 1]
     val n = s[b]
     if (n == ' ') return false  // 空白留在上一行尾
     if (start[n.code] || end[p.code]) return false
-    return !(word(p) && word(n))
+    return !glue(p, n)
   }
 }
 
@@ -139,7 +141,7 @@ object Typesetter {
           val add = w[j]
           if (x + add > avail + 0.5f && j > i) break
           x += add
-          if (add > 0 && !(j + 1 < n && Breaks.word(p[j]) && Breaks.word(p[j + 1]))) x += s.kern
+          if (add > 0 && !(j + 1 < n && Breaks.glue(p[j], p[j + 1]))) x += s.kern
           j++
         }
         val done = j >= n
@@ -160,7 +162,7 @@ object Typesetter {
         var used = 0f
         for (k in i until e) {
           used += w[k]
-          if (k > i && w[k] > 0 && !(Breaks.word(p[k - 1]) && Breaks.word(p[k]))) gaps++
+          if (k > i && w[k] > 0 && !Breaks.glue(p[k - 1], p[k])) gaps++
         }
         val rest = avail - used
         val each = when {
@@ -173,7 +175,7 @@ object Typesetter {
         val cuts = ArrayList<Int>()
         x = x0
         for (k in i until j) {
-          val word = k > i && Breaks.word(p[k - 1]) && Breaks.word(p[k])
+          val word = k > i && Breaks.glue(p[k - 1], p[k])
           if (k in (i + 1) until e && w[k] > 0 && !word) x += each
           if (k == i || (w[k] > 0 && !word && k < e)) cuts += k - i
           xs[k - i] = x

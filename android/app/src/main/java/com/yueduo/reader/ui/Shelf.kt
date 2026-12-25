@@ -21,10 +21,12 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.yueduo.reader.AppState
@@ -89,7 +91,7 @@ fun ShelfView() {
     } else BookGrid(AppState.folders, books.filter { it.group.isEmpty() }) {
       if (!ShelfSelect.active) {
         item(span = { GridItemSpan(maxLineSpan) }) {
-          Column {
+          Column(if (Prefs.string("shelfLayout") == "grid") Modifier.wide(13.dp) else Modifier) {
             Hello()
             if (Prefs.bool("showContinueCard")) ContinueCard(books[0])
             Row(Modifier.padding(20.dp, 14.dp, 8.dp, 0.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -103,6 +105,12 @@ fun ShelfView() {
       }
     }
   }
+}
+/** 格子左右有留白，最上面的卡片要撐回整個寬度 */
+private fun Modifier.wide(d: Dp) = layout { m, c ->
+  val x = d.roundToPx()
+  val p = m.measure(c.copy(minWidth = c.maxWidth + 2 * x, maxWidth = c.maxWidth + 2 * x))
+  layout(c.maxWidth, p.height) { p.place(-x, 0) }
 }
 @Composable private fun ImportButton() = if (AppState.importing) Spinner() else YDButton("匯入本機書籍", icon = "note_add_outlined") { AppState.pickBooks() }
 @Composable
@@ -148,7 +156,7 @@ private fun BookGrid(folders: List<String>, books: List<Book>, header: LazyGridS
       fun p(o: Offset) = o + (me?.positionInWindow() ?: Offset.Zero)
       var on = false
       detectDragGesturesAfterLongPress({ o -> on = Drag.start(p(o)); if (on) view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS) }, { if (on) Drag.end(slop) }, { Drag.cancel() }) { c, _ -> if (on) { c.consume(); Drag.move(p(c.position)) } }
-    }, contentPadding = WindowInsets.navigationBars.asPaddingValues().let { PaddingValues(bottom = it.calculateBottomPadding() + 96.dp) }) {
+    }, contentPadding = WindowInsets.navigationBars.asPaddingValues().let { PaddingValues(if (grid) 13.dp else 0.dp, 0.dp, if (grid) 13.dp else 0.dp, it.calculateBottomPadding() + 96.dp) }) {
       header()
       items(folders, { "folder|$it" }) { f -> FolderCell(f, grid) }
       items(books, { it.id }) { b -> BookCell(b, grid) }

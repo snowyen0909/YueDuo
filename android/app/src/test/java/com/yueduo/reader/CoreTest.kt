@@ -23,7 +23,7 @@ class CoreTest {
 
   /** 全形 20、半形 10；代理對算在第一個 */
   private class Fake(val s: PageStyle) : Meter {
-    override fun widths(s: String, bold: Boolean) = FloatArray(s.length) { val c = s[it]; if (c.isLowSurrogate()) 0f else (if (c.code < 0x2E80) 0.5f else 1f) * (if (bold) this.s.big else this.s.fontSize) }
+    override fun widths(s: String, bold: Boolean) = FloatArray(s.length) { val c = s[it]; if (c.isLowSurrogate()) 0f else (if (c.code < 0x2E80 && c !in "—…") 0.5f else 1f) * (if (bold) this.s.big else this.s.fontSize) }
     override fun ascent(bold: Boolean) = (if (bold) s.big else s.fontSize) * 0.88f
     override fun descent(bold: Boolean) = (if (bold) s.big else s.fontSize) * 0.12f
   }
@@ -143,6 +143,13 @@ class CoreTest {
     assertTrue(l.pages.size > 5)
     assertTrue(lay("", emptyList(), PageStyle(width = 100f, height = 200f)).pages.size == 1)
     assertTrue(lay("很長的章名".repeat(30), emptyList(), PageStyle(width = 5f, height = 5f)).pages.isNotEmpty())
+  }
+
+  @Test fun dashesStayTogether() {
+    val s = PageStyle(width = 200f, height = 900f, kern = 1f)
+    val l = lay("", listOf(Block.Text("一二三四五六七——八九十甲乙丙丁戊己庚辛壬——癸……子丑寅卯辰巳午未申酉戌亥")), s)
+    for (n in l.pages[0].lines) for (k in 1 until n.end - n.start) if (l.text[n.start + k] == '—' && l.text[n.start + k - 1] == '—') assertEquals(20f, n.xs[k] - n.xs[k - 1], 0.01f)
+    assertTrue(l.pages[0].lines.none { it.start > 0 && l.text[it.start] in "—…" })
   }
 
   @Test fun curlGeometry() {
