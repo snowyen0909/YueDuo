@@ -40,6 +40,8 @@ class RunTest {
   private fun shot(n: String) { dev.takeScreenshot(File(out, "$n.png"), 0.5f, 90) }
   private fun note(s: String) { android.util.Log.i("YDTEST", s); File(out, "log.txt").appendText(s + "\n") }
   private fun text(t: String) = dev.wait(Until.findObject(By.text(t)), 4000) ?: run { shot("missing"); fail("找不到「$t」"); throw Error() }
+  /** 畫面剛好重畫時找到的元件會失效，再找一次 */
+  private fun tap(t: String) { for (i in 0..4) { if (runCatching { text(t).click() }.isSuccess) return; rest(300) }; text(t).click() }
   private fun desc(t: String) = dev.wait(Until.findObject(By.desc(t)), 4000) ?: run { shot("missing"); fail("找不到按鈕「$t」"); throw Error() }
   private fun book() = main { AppState.books[0] }
 
@@ -92,7 +94,7 @@ class RunTest {
     shot("02-shelf")
 
     // 開書、點擊翻頁、滑動
-    text("繼續閱讀").click()
+    tap("繼續閱讀")
     rest(2500)
     shot("04-page")
     val p0 = Perf.all.joinToString { "${it.name} ${it.last.toInt()}ms" }
@@ -107,11 +109,11 @@ class RunTest {
     // 選單、設定面板、面板
     dev.click(w / 2, h / 2); rest(600)
     shot("07-menu")
-    text("設定").click(); rest(500)
+    tap("設定"); rest(500)
     shot("08-panel")
-    text("翻頁設定").click(); rest(700)
+    tap("翻頁設定"); rest(700)
     shot("09-pagesheet")
-    text("覆蓋").click(); rest(500)
+    tap("覆蓋"); rest(500)
     dev.pressBack(); rest(600)
     dev.pressBack(); rest(600)
     hold(w * 0.8f, h * 0.5f, w * 0.4f, h * 0.5f, "10-cover-half")
@@ -147,7 +149,7 @@ class RunTest {
 
     // 目錄跳章、字級變大後位置不跑掉
     dev.click(w / 2, h / 2); rest(600)
-    text("目錄").click(); rest(700)
+    tap("目錄"); rest(700)
     shot("20-toc")
     dev.pressBack(); rest(500); dev.pressBack(); rest(500)
     val d = book()
@@ -199,15 +201,15 @@ class RunTest {
     dev.pressBack(); rest(500)
     main { Prefs.merge(mapOf("shelfLayout" to "list", "themeMode" to "dark")) }; rest(700)
     shot("27-list-dark")
-    text("我的").click(); rest(700)
+    tap("我的"); rest(700)
     shot("28-me")
-    text("外觀與配色").click(); rest(700)
+    tap("外觀與配色"); rest(700)
     shot("29-look")
     dev.pressBack(); rest(500)
-    text("字體設定").click(); rest(600)
+    tap("字體設定"); rest(600)
     shot("30-font")
     dev.pressBack(); rest(500)
-    text("關於・日誌").click(); rest(600)
+    tap("關於・日誌"); rest(600)
     shot("31-about")
     dev.pressBack(); rest(400)
 

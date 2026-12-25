@@ -7,6 +7,7 @@ import android.os.Bundle
 import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -48,7 +49,10 @@ class MainActivity : ComponentActivity() {
       val face = CustomFonts.face(Prefs.string("appFont"))
       val font = remember(face) { face?.let { FontFamily(it) } }
       LaunchedEffect(dark) {
-        WindowCompat.getInsetsController(window, window.decorView).run { isAppearanceLightStatusBars = !dark; isAppearanceLightNavigationBars = !dark }
+        // 日夜跟著 App 的設定，不是系統的
+        val clear = android.graphics.Color.TRANSPARENT
+        enableEdgeToEdge(SystemBarStyle.auto(clear, clear) { dark }, SystemBarStyle.auto(clear, clear) { dark })
+        if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
         window.decorView.setBackgroundColor(colors.bg.argb)
       }
       val d = LocalDensity.current

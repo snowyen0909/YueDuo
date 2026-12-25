@@ -9,6 +9,15 @@ adb logcat -c
 adb shell am instrument -w $P.test/androidx.test.runner.AndroidJUnitRunner | tee result.txt
 mkdir -p shots
 adb pull /sdcard/Android/data/$P/files/shots/. shots
+# 真正要給人裝的是壓縮過的版本：蓋上去，開 App、開書、翻頁，看有沒有閃退
+adb install -r $A/release/app-release.apk || echo "正式版裝不上" >> result.txt
+adb shell am start -W -n $P/com.yueduo.reader.MainActivity | grep -E "Status|TotalTime" | tee -a shots/log.txt
+sleep 4; adb exec-out screencap -p > shots/40-release-shelf.png
+W=$(adb shell wm size | grep -oE '[0-9]+x[0-9]+' | tail -1); X=${W%x*}; Y=${W#*x}
+adb shell input tap $((X/2)) $((Y*28/100)); sleep 4
+adb shell input tap $((X*85/100)) $((Y/2)); sleep 2
+adb exec-out screencap -p > shots/41-release-page.png
+adb shell pidof $P > /dev/null && echo "RELEASE OK" >> result.txt
 adb logcat -d -v time > shots/logcat.txt
 cp result.txt shots/
-grep -q "OK (1 test)" result.txt
+grep -q "OK (1 test)" result.txt && grep -q "RELEASE OK" result.txt
