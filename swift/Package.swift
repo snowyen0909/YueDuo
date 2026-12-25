@@ -14,9 +14,11 @@ let package = Package(
     .package(url: "https://github.com/swiftwasm/WasmKit.git", .upToNextMinor(from: "0.2.2")),
     // WasmKit 0.2 跟 swift-system 1.6 之後的 Stat 撞名
     .package(url: "https://github.com/apple/swift-system.git", exact: "1.5.0"),
+    // vendor.sh 準備
+    .package(path: "Vendor/AdRules"),
   ],
   targets: [
-    .target(name: "YueduoCore", dependencies: ["SwiftSoup", "ZIPFoundation", "Kanna", "WasmKit", .product(name: "SystemPackage", package: "swift-system")], path: "Core", resources: [.process("Resources")]),
+    .target(name: "YueduoCore", dependencies: ["SwiftSoup", "ZIPFoundation", "Kanna", "WasmKit", .product(name: "SystemPackage", package: "swift-system"), .product(name: "ContentBlockerConverter", package: "AdRules")], path: "Core", resources: [.process("Resources")]),
     .testTarget(name: "CoreTests", dependencies: ["YueduoCore", "ZIPFoundation"], path: "Tests/CoreTests"),
   ]
 )

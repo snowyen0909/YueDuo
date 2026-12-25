@@ -24,6 +24,7 @@ struct SettingsView: View {
           row("auto_fix_high_outlined", "漫畫翻譯", MangaTrans.summary) { Nav.push { MangaTranslateView() } }
           row("headphones_outlined", "朗讀聲音", Voice.name(Voice.current)) { Nav.push { VoicesView() } }
           row("notes", "淨化規則", "\(ReplaceRules.all.filter(\.enabled).count) 條") { Nav.push { ReplaceRulesView() } }
+          row("travel_explore_outlined", "瀏覽器", AdBlocker.on ? "去廣告" : "") { Nav.push { BrowserSettings() } }
           row("format_list_numbered", "TXT 目錄規則", "") { Nav.push { TxtTocRulesView() } }
           row("space_dashboard_outlined", "調整導覽列", "") { Nav.push { NavTabsView() } }
         }

@@ -212,7 +212,13 @@ final class WebTab: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelega
     web = WKWebView()
     super.init()
     build()
+    AdBlocker.shared.prepare()
+    // 規則準備好時換上；已經開著的網頁下次載入才生效
+    ads = AdBlocker.shared.$version.dropFirst().receive(on: DispatchQueue.main).sink { [weak self] _ in
+      if let self { AdBlocker.shared.apply(self.web.configuration.userContentController, self.url) }
+    }
   }
+  private var ads: AnyCancellable?
   private func build() {
     hidden = browserIncognito
     let c = WKWebViewConfiguration(), w = Weak()
@@ -303,6 +309,7 @@ final class WebTab: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelega
       d(.cancel, p)
       return DeepLink.open(u)
     }
+    if a.targetFrame?.isMainFrame ?? true, let u = a.request.url { AdBlocker.shared.apply(w.configuration.userContentController, u.absoluteString) }
     if a.shouldPerformDownload { return d(.download, p) }
     d(["http", "https", "about", "blob", "data"].contains(a.request.url?.scheme?.lowercased() ?? "") ? .allow : .cancel, p)
   }
@@ -479,6 +486,13 @@ struct WebBrowserView: View {
     let u = tab.url, t = filled(tab.title) ?? WebData.host(u), marked = WebData.marked(u), n = WebData.blocks(u).count, desk = browserDesktop
     Sheet.show {
       VStack(spacing: 0) {
+        if !home, AdBlocker.on {
+          let off = WebData.allowsAds(u)
+          ListRow(icon: off ? "visibility_off_outlined" : "verified_user_outlined", title: off ? "恢復去廣告" : "這個網站不擋廣告") { Nav.close {
+            WebData.setAds(u, allowed: !off)
+            tab.web.reload()
+          } }
+        }
         if !home {
           ListRow(icon: marked ? "star" : "star_border", title: marked ? "取消收藏" : "收藏這個網頁") { Nav.close {
             WebData.toggleMark(t, u)
@@ -501,6 +515,7 @@ struct WebBrowserView: View {
           } }
         }
         ListRow(icon: "home_outlined", title: "瀏覽器首頁") { Nav.close { tab.home() } }
+        ListRow(icon: "tune", title: "瀏覽器設定") { Nav.close { Nav.push { BrowserSettings() } } }
       }.padding(.bottom, 8)
     }
   }

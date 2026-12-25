@@ -27,6 +27,9 @@ packages:
   onnxruntime:
     url: https://github.com/masicai/onnxruntime-swift-package-manager
     exactVersion: 1.28.1
+  # AdGuard 規則轉換，vendor.sh 準備
+  AdRules:
+    path: Vendor/AdRules
 targets:
   YueduoUITests:
     type: bundle.ui-testing
@@ -58,6 +61,8 @@ targets:
         product: SystemPackage
       - package: onnxruntime
         product: onnxruntime
+      - package: AdRules
+        product: ContentBlockerConverter
       # vendor.sh 下載
       - framework: Vendor/SherpaOnnxC.xcframework
         embed: true
@@ -71,7 +76,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.yueduo.reader
         PRODUCT_NAME: YueduoSwift
-        MARKETING_VERSION: "2.1.0"
+        MARKETING_VERSION: "2.2.0"
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon

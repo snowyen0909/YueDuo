@@ -340,6 +340,22 @@ enum WebData {
     m[host(url)] = l.isEmpty ? nil : l
     save("blocks", m)
   }
+  /// 手動遮蔽過的網站 → 區塊數
+  static var blockedHosts: [(host: String, count: Int)] { (raw["blocks"] as? [String: Any] ?? [:]).map { ($0.key, ($0.value as? [Any])?.count ?? 0) }.sorted { $0.0 < $1.0 } }
+
+  /// 不擋廣告的網站，含子網域
+  static var noAds: [String] { (raw["noAds"] as? [Any] ?? []).map { JSON.text($0) } }
+  private static func site(_ u: String) -> String { host(u).lowercased().removing("^(www|m|wap)\\.") }
+  static func allowsAds(_ url: String) -> Bool {
+    let h = host(url).lowercased()
+    return !h.isEmpty && noAds.contains { h == $0 || h.hasSuffix("." + $0) }
+  }
+  static func setAds(_ url: String, allowed: Bool) {
+    let h = host(url).lowercased(), rest = noAds.filter { h != $0 && !h.hasSuffix("." + $0) }
+    save("noAds", allowed ? rest + [site(url)] : rest)
+  }
+  static func removeNoAds(_ h: String) { save("noAds", noAds.filter { $0 != h }) }
+
   static func visit(_ t: String, _ u: String) {
     if u.hasPrefix("http") { set(.history, Array(([Link(title: t, url: u, time: now)] + list(.history).filter { $0.url != u }).prefix(300))) }
   }

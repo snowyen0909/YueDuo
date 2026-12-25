@@ -1,5 +1,6 @@
 import CoreText
 import Network
+import WebKit
 import XCTest
 import ZIPFoundation
 
@@ -1284,5 +1285,46 @@ final class CoreTests: XCTestCase {
     XCTAssertEqual(LocalBook.fileName("café.txt"), "café.txt")
     XCTAssertEqual(LocalBook.fileName("%E6%9B%B8.txt"), "書.txt")
     XCTAssertEqual(LocalBook.fileName("a/b.txt"), "a_b.txt")
+  }
+
+  /// 內建規則要能轉換、系統也要接受
+  func testAdRules() async throws {
+    let l = AdList.builtin[0], t = try XCTUnwrap(l.text)
+    try AdRules.check(t, l.id)
+    let t0 = Date(), r = AdRules.convert(t), t1 = Date()
+    XCTAssertGreaterThan(r.count, 40000)
+    let d = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: d) }
+    let store = await MainActor.run { WKContentRuleListStore(url: d) }
+    let list = try await XCTUnwrap(store).compileContentRuleList(forIdentifier: "a", encodedContentRuleList: r.json)
+    XCTAssertNotNil(list)
+    print("ADBLOCK \(r.count) 條 dropped \(r.dropped) json \(r.json.utf8.count) convert \(t1.timeIntervalSince(t0)) compile \(Date().timeIntervalSince(t1))")
+
+    XCTAssertThrowsError(try AdRules.check("<!DOCTYPE html><html>404</html>", "c-1"))
+    XCTAssertThrowsError(try AdRules.check("||a.test^\n", "auto"), "綜合規則不會只有一條")
+    XCTAssertNoThrow(try AdRules.check("! Title: 甲\n||a.test^\n", "c-1"))
+    XCTAssertEqual(AdList.title("[Adblock Plus 2.0]\n! Title: 甲 \n||a.test^"), "甲")
+  }
+
+  func testAdListsAndSites() throws {
+    Prefs.shared.set("adLists", [])
+    XCTAssertEqual(AdList.all.filter(\.on).map(\.id), ["auto"])
+    let x = try AdList.add(" https://rules.test/a.txt ")
+    XCTAssertThrowsError(try AdList.add("https://rules.test/a.txt"))
+    XCTAssertThrowsError(try AdList.add("rules"))
+    AdList.change(x.id) { $0.name = "自訂"; $0.count = 9 }
+    AdList.change("auto") { $0.on = false }
+    XCTAssertEqual(AdList.all.last?.name, "自訂")
+    XCTAssertEqual(AdList.all.filter(\.on).map(\.id), [x.id])
+    AdList.remove(x.id)
+    XCTAssertEqual(AdList.all.count, AdList.builtin.count)
+    Prefs.shared.set("adLists", [])
+
+    WebData.setAds("https://www.ad-site.test/1", allowed: true)
+    XCTAssertTrue(WebData.allowsAds("https://m.ad-site.test/2"))
+    XCTAssertFalse(WebData.allowsAds("https://bad-site.test/2"))
+    XCTAssertFalse(WebData.allowsAds("https://notad-site.test"))
+    WebData.setAds("https://m.ad-site.test/2", allowed: false)
+    XCTAssertFalse(WebData.allowsAds("https://www.ad-site.test/1"))
   }
 }

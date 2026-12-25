@@ -53,6 +53,7 @@ run aidokuread; sleep 14; shot I-aidoku-read
 run aidokuhome; sleep 9; shot J-aidoku-home; sleep 26; shot K-aidoku-novel; sleep 5
 run sniff; sleep 24
 run txtdl; sleep 22
+run ads; sleep 40; shot Z-ads-a; sleep 4; shot Z-ads-b; sleep 14
 run search; sleep 10; shot Y-search1; sleep 5; shot Y-search2; sleep 3
 run font; sleep 9; shot W-font-read; sleep 4; shot W-font-set; sleep 4; shot W-history; sleep 6
 run curlback; sleep 11; for i in 1 2 3; do shot V-curl$i; sleep 1; done; sleep 9
@@ -73,4 +74,4 @@ DATA=$(xcrun simctl get_app_container "$UDID" $ID data)
 cp "$DATA/Documents/smoke.txt" shots/ ; cat shots/uifail.txt >> shots/smoke.txt 2>/dev/null; cat shots/smoke.txt
 ls -la ~/Library/Logs/DiagnosticReports/ 2>/dev/null | grep -i yueduo && cp ~/Library/Logs/DiagnosticReports/Yueduo* shots/ && echo "FAIL 閃退" >> shots/smoke.txt
 kill $SERVER
-! grep FAIL shots/smoke.txt && [ $(grep -c DONE shots/smoke.txt) -ge 47 ]
+! grep FAIL shots/smoke.txt && [ $(grep -c DONE shots/smoke.txt) -ge 48 ]

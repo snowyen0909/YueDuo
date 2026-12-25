@@ -507,6 +507,35 @@
           Smoke.report()
           return Smoke.note("DONE \(mode)")
         }
+        if mode == "ads" {
+          await Task { @MainActor in
+            let t0 = Date(), ads = AdBlocker.shared, tab = WebTab(), page = "http://127.0.0.1:8765/ads.html"
+            func wait(_ s: Double, _ f: () -> Bool) async { for _ in 0..<Int(s * 5) where !f() { try? await Task.sleep(nanoseconds: 200_000_000) } }
+            func look() async -> String {
+              tab.open(page)
+              try? await Task.sleep(nanoseconds: 2_500_000_000)
+              return (try? await tab.web.evaluateJavaScript("['ok','box','mine'].map(function(x){return getComputedStyle(document.getElementById(x)).display}).join()+','+window.adjs") as? String) ?? "?"
+            }
+            Overlay.window?.insertSubview(tab.web, at: 0)
+            tab.web.frame = CGRect(x: 0, y: 0, width: 300, height: 500)
+            await wait(60) { !ads.rules.isEmpty }
+            Smoke.note(String(format: "ADS 內建 %d 條，%.1f 秒", AdList.all[0].count, Date().timeIntervalSince(t0)))
+            let a = await look()
+            if let x = try? AdList.add("http://127.0.0.1:8765/ads.txt") { ads.update([x.id]) }
+            await wait(20) { ads.rules.count == 2 }
+            let b = await look()
+            WebData.setAds(page, allowed: true)
+            let c = await look()
+            WebData.setAds(page, allowed: false)
+            Smoke.note("ADS \(a) | \(b) | \(c)")
+            if a != "block,none,block,undefined" || b != "block,none,none,undefined" || c != "block,block,block,1" { Smoke.note("FAIL 去廣告結果不對") }
+            tab.web.removeFromSuperview()
+            Nav.push { BrowserSettings() }
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            if let x = AdList.all.first(where: \.custom) { ads.remove(x.id) }
+          }.value
+          return Smoke.note("DONE ads")
+        }
         if mode == "txtdl" {
           Nav.push { WebBrowserView(url: "http://127.0.0.1:8765/dl.txt") }
           // 開新頁面會取消這個工作，等待要放在外面的 Task

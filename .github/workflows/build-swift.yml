@@ -21,8 +21,9 @@ jobs:
       - name: swift test
         working-directory: swift
         run: |
+          bash vendor.sh rules
           set -o pipefail
-          swift test 2>&1 | tee /tmp/test.log | grep -E "error:|warning: unre|Test Case.*(passed|failed)|Executed|LAYOUT_MS|Compiling|fatal" || (tail -60 /tmp/test.log; exit 1)
+          swift test 2>&1 | tee /tmp/test.log | grep -E "error:|warning: unre|Test Case.*(passed|failed)|Executed|LAYOUT_MS|ADBLOCK|Compiling|fatal" || (tail -60 /tmp/test.log; exit 1)
 
   app:
     name: 打包 IPA
