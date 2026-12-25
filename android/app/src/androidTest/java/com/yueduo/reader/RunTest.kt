@@ -59,6 +59,8 @@ class RunTest {
   }
   private fun find(t: String) = look(By.text(t)) ?: run { shot("missing"); fail("找不到「$t」"); throw Error() }
   /** 畫面剛好重畫時找到的元件會失效，再找一次 */
+  /** 頁面比較長時往下捲著找 */
+  private fun reveal(t: String) { for (i in 0..5) { if (look(By.text(t), if (i == 0) 4000 else 1200) != null) return; dev.swipe(w / 2, h * 6 / 10, w / 2, h * 3 / 10, 24); rest(700) } }
   private fun tap(t: String) { for (i in 0..4) { if (runCatching { text(t).click() }.isSuccess) return; rest(300) }; text(t).click() }
   /** 同樣的字有好幾個時，點最下面那個 */
   private fun low(t: String) { for (i in 0..5) { text(t); if (runCatching { dev.findObjects(By.text(t)).maxBy { it.visibleCenter.y }.click() }.isSuccess) return; rest(300) }; fail("點不到「$t」") }
@@ -230,7 +232,7 @@ class RunTest {
     tap("字體設定"); rest(600)
     shot("30-font")
     dev.pressBack(); rest(500)
-    tap("關於・日誌"); rest(600)
+    reveal("關於・日誌"); tap("關於・日誌"); rest(600)
     shot("31-about")
     dev.pressBack(); rest(400)
 
@@ -322,7 +324,7 @@ class RunTest {
     shot("58-verified")
 
     // 詳情、下載
-    low("霧中"); text("第3章 標題3"); rest(1200)
+    low("霧中"); reveal("第3章 標題3"); text("第3章 標題3"); rest(1200)
     shot("59-detail")
     tap("下載"); rest(700)
     shot("60-download")
@@ -626,7 +628,7 @@ class RunTest {
       text("送出"); rest(800)
       look(By.clazz("android.widget.EditText"))!!.text = "a7k9"
       rest(400)
-      if (go) shot("80-captcha")
+      if (go) shot("t80-captcha")
       tap(if (go) "送出" else "取消")
       wait("驗證碼要有結果") { r != null }
       assertEquals(if (go) "a7k9" else null, r!!.getOrThrow())
@@ -635,18 +637,18 @@ class RunTest {
 
     // 編輯書源、實際跑一次
     main { Nav.push { com.yueduo.reader.ui.SourceEditor(src) } }; rest(1000)
-    shot("81-source-editor")
+    shot("t81-source-editor")
     tap("搜尋"); rest(500)
-    shot("82-source-search-rules")
+    shot("t82-source-search-rules")
     tap("JSON"); rest(700)
-    shot("83-source-json")
+    shot("t83-source-json")
     desc("除錯").click(); rest(900)
     look(By.clazz("android.widget.EditText"))
     dev.findObjects(By.clazz("android.widget.EditText")).minBy { it.visibleBounds.height() }.text = "霧中"
     rest(400)
     tap("開始"); rest(2500)
     text("✓ 完成，書源可以正常使用")
-    shot("84-source-debug")
+    shot("t84-source-debug")
     clean(); rest(400)
 
     // 詳情、編輯書籍
@@ -654,9 +656,9 @@ class RunTest {
     main { Nav.push { com.yueduo.reader.ui.DetailView(b) } }; rest(2500)
     text("匯出 EPUB")
     tap("加入書架"); rest(500)
-    shot("85-detail-export")
+    shot("t85-detail-export")
     desc("編輯書籍").click(); rest(1000)
-    shot("86-book-editor")
+    shot("t86-book-editor")
     dev.findObjects(By.clazz("android.widget.EditText"))[1].text = "霧中・自訂"
     rest(400)
     tap("儲存"); rest(900)
@@ -679,41 +681,41 @@ class RunTest {
     main { ReplaceRules.save(listOf(ReplaceRule(1, "鐘換鼓", pattern = "鐘聲", replacement = "鼓聲", group = "測試"), ReplaceRule(2, "停用的", pattern = "x", enabled = false))) }
     ChapterPatches.apply(k, ChapterPatches.plan(ChapterDoc.read("第2章 新.txt", (1..30).joinToString("\n") { "這是替換進去的第 $it 段正文。" }.toByteArray()) + ChapterDoc.read("番外 小故事.txt", "番外的正文。".toByteArray()), toc), toc)
     main { com.yueduo.reader.reader.openBook(k.copy(durChapterIndex = 1, durChapterPos = 0)) }; rest(2500)
-    shot("87-patched-chapter")
+    shot("t87-patched-chapter")
     dev.click(w / 2, h / 2); rest(900)
     text("替換版")
-    shot("88-patched-menu")
+    shot("t88-patched-menu")
     tap("替換版"); rest(1500)
-    shot("89-original")
+    shot("t89-original")
     text("原版")
     tap("目錄"); rest(1000)
     text("已替換"); text("替換章節")
-    shot("90-toc-tags")
+    shot("t90-toc-tags")
     tap("替換章節"); rest(1000)
     text("已套用 2 章")
-    shot("91-patch-sheet")
+    shot("t91-patch-sheet")
     dev.pressBack(); rest(800)
     main { Nav.push { com.yueduo.reader.ui.ReplaceRulesView() } }; rest(900)
-    shot("92-rules")
+    shot("t92-rules")
     tap("鐘換鼓"); rest(900)
-    shot("93-rule-editor")
+    shot("t93-rule-editor")
     clean(); rest(600)
     main { ChapterPatches.clear(k); ReplaceRules.save(emptyList()) }
 
     // 紀錄、統計、下載管理、Cookie、目錄規則、導覽列、開屏圖片
     main { CookieStore.set("https://cookie.test", "a=1; b=2"); AppState.tab = 5 }; rest(700)
-    shot("94-me")
-    tap("閱讀紀錄"); rest(900); text("霧中・自訂"); shot("95-history"); dev.pressBack(); rest(700)
-    tap("下載管理"); rest(1200); text("$chapters / $chapters 章"); shot("96-downloads"); dev.pressBack(); rest(700)
-    tap("TXT 目錄規則"); rest(1000); shot("97-toc-rules"); dev.pressBack(); rest(700)
-    main { Nav.push { com.yueduo.reader.ui.CookieView() } }; rest(900); text("cookie.test"); shot("98-cookies"); clean(); rest(400)
-    main { Nav.push { com.yueduo.reader.ui.StatsView() } }; rest(1000); shot("99a-stats"); clean(); rest(400)
+    shot("t94-me")
+    tap("閱讀紀錄"); rest(900); text("霧中・自訂"); shot("t95-history"); dev.pressBack(); rest(700)
+    tap("下載管理"); rest(1200); text("$chapters / $chapters 章"); shot("t96-downloads"); dev.pressBack(); rest(700)
+    reveal("TXT 目錄規則"); tap("TXT 目錄規則"); rest(1000); shot("t97-toc-rules"); dev.pressBack(); rest(700)
+    main { Nav.push { com.yueduo.reader.ui.CookieView() } }; rest(900); text("cookie.test"); shot("t98-cookies"); clean(); rest(400)
+    main { Nav.push { com.yueduo.reader.ui.StatsView() } }; rest(1000); shot("t99a-stats"); clean(); rest(400)
     main { CookieStore.remove("https://cookie.test"); Prefs.merge(mapOf("navLabels" to "selected", "hiddenTabs" to listOf(1, 2))) }; rest(900)
-    shot("99b-nav-hidden")
+    shot("t99b-nav-hidden")
     main { Prefs.merge(mapOf("navLabels" to null, "hiddenTabs" to null)); Nav.push { com.yueduo.reader.ui.SplashSettings() } }; rest(1800)
-    shot("99c-splash-settings")
+    shot("t99c-splash-settings")
     main { com.yueduo.reader.ui.Splash.showing = "splash1" }; rest(900)
-    shot("99d-splash"); rest(2200)
+    shot("t99d-splash"); rest(2200)
     assertNull(main { com.yueduo.reader.ui.Splash.showing })
     clean()
     main { AppState.deleteSources(setOf(src.url)); AppState.remove(AppState.books) }
@@ -822,7 +824,7 @@ class RunTest {
 
     // 備份 → 清空 → 還原
     main { AppState.tab = 5 }; rest(600)
-    tap("備份與同步"); rest(1200)
+    reveal("備份與同步"); tap("備份與同步"); rest(1200)
     shot("118-backup")
     val n = main { AppState.books.size }
     val names = main { AppState.books.map { it.name }.toSet() }
