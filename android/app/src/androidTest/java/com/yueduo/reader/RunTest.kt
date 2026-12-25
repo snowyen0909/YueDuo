@@ -44,7 +44,10 @@ class RunTest {
   private fun rest(ms: Long = 900) = SystemClock.sleep(ms)
   private fun shot(n: String) { dev.takeScreenshot(File(out, "$n.png"), 0.5f, 90) }
   private fun note(s: String) { android.util.Log.i("YDTEST", s); File(out, "log.txt").appendText(s + "\n") }
-  private fun text(t: String) = dev.wait(Until.findObject(By.text(t)), 12_000) ?: run { shot("missing"); fail("找不到「$t」"); throw Error() }
+  /** 模擬器的桌面有時會沒反應，跳出來的對話框會蓋住我們 */
+  private fun unblock() { if (android.os.Build.VERSION.SDK_INT >= 30) dev.findObject(By.res("android:id/aerr_wait"))?.let { note("模擬器的系統對話框，按等待"); it.click(); rest(800) } }
+  private fun text(t: String): androidx.test.uiautomator.UiObject2 { if (!dev.hasObject(By.text(t))) unblock(); return find(t) }
+  private fun find(t: String) = dev.wait(Until.findObject(By.text(t)), 12_000) ?: run { shot("missing"); fail("找不到「$t」"); throw Error() }
   /** 畫面剛好重畫時找到的元件會失效，再找一次 */
   private fun tap(t: String) { for (i in 0..4) { if (runCatching { text(t).click() }.isSuccess) return; rest(300) }; text(t).click() }
   /** 同樣的字有好幾個時，點最下面那個 */
@@ -91,7 +94,7 @@ class RunTest {
   @Test fun a_local() {
     main { Prefs.merge(mapOf("disclaimerAcceptedVersion" to "v1.0", "themeMode" to "light")) }
     ctx.startActivity(Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-    dev.wait(Until.findObject(By.text("書架還是空的")), 30_000)
+    for (i in 0..5) if (dev.wait(Until.findObject(By.text("書架還是空的")), 8000) == null) unblock()
     text("書架還是空的")
     shot("01-empty")
     put("《霧中鐘聲》作者：測試.txt", sample().toByteArray())
@@ -489,9 +492,15 @@ class RunTest {
     wait("影片開始播") { AppState.books.first { it.type == 4 }.durChapterPos > 1500 }
     shot("82-video")
     // 控制列四秒會自己收起來：收了就點一下畫面叫出來
-    for (i in 0..5) { val k = dev.findObject(By.desc("全螢幕")); if (k != null && runCatching { k.click() }.isSuccess) break; dev.click(w / 2, (h * 0.2f).toInt()); rest(700) }
-    rest(2500)
-    assertEquals("要進全螢幕", 2, main { Nav.layers.size })
+    for (i in 0..7) {
+      if (main { Nav.layers.size } == 2) break
+      val k = dev.findObject(By.desc("全螢幕"))
+      if (k != null) runCatching { k.click() } else dev.click(w / 2, (h * 0.2f).toInt())
+      note("FULL $i ${if (k == null) "叫出控制列" else "點全螢幕"} → ${main { Nav.layers.size }} 層")
+      rest(1200)
+    }
+    if (main { Nav.layers.size } != 2) { shot("missing"); fail("進不了全螢幕") }
+    rest(1500)
     shot("83-video-full")
     dev.pressBack(); rest(2500)
     shot("84-video-back")
