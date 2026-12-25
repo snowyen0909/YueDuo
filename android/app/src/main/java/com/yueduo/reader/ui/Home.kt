@@ -43,7 +43,8 @@ fun Root() {
 
 /** 做好一頁才放上導覽列 */
 private class Tab(val icon: String, val on: String, val name: String)
-private val tabs = listOf(Tab("auto_stories_outlined", "auto_stories", "書架"), Tab("person_outline", "person", "我的"))
+private val tabs = listOf(Tab("auto_stories_outlined", "auto_stories", "書架"), Tab("explore_outlined", "explore", "發現"), Tab("hub_outlined", "hub", "書源"), Tab("person_outline", "person", "我的"))
+object Tabs { const val EXPLORE = 1; const val SOURCES = 2 }
 
 @Composable
 private fun Home() {
@@ -52,7 +53,7 @@ private fun Home() {
     LaunchedEffect(AppState.tab) { opened = opened + AppState.tab }
     for (i in opened + AppState.tab) key(i) {
       val on = AppState.tab == i
-      Box(Modifier.fillMaxSize().drawWithContent { if (on) drawContent() }.let { if (on) it else it.offset(x = 5000.dp) }) { if (i == 0) ShelfView() else SettingsView() }
+      Box(Modifier.fillMaxSize().drawWithContent { if (on) drawContent() }.let { if (on) it else it.offset(x = 5000.dp) }) { when (i) { 0 -> ShelfView(); 1 -> ExploreView(); 2 -> SourcesView(); else -> SettingsView() } }
     }
     if (ShelfSelect.active) ShelfActionBar(Modifier.align(Alignment.BottomCenter)) else NavPill(Modifier.align(Alignment.BottomCenter))
   }

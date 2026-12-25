@@ -1,8 +1,5 @@
 package com.yueduo.reader.core
 
-import org.json.JSONArray
-import org.json.JSONObject
-import org.json.JSONTokener
 import java.io.File
 import java.io.InputStream
 import java.nio.ByteBuffer
@@ -29,36 +26,13 @@ object Rx {
   private val cache = HashMap<String, Regex?>()
   /** 使用者寫的規則可能不合法：不合法回傳 null */
   fun make(p: String, vararg o: RegexOption): Regex? = synchronized(cache) {
+    if (cache.size > 800) cache.clear()
     cache.getOrPut(p + o.joinToString()) { runCatching { Regex(p, o.toSet()) }.getOrNull() }
   }
 }
 
 // MARK: JSON
 
-fun jsonMap(o: JSONObject): Map<String, Any?> = o.keys().asSequence().associateWith { plain(o.opt(it)) }
-private fun plain(v: Any?): Any? = when (v) {
-  is JSONObject -> jsonMap(v)
-  is JSONArray -> List(v.length()) { plain(v.opt(it)) }
-  JSONObject.NULL -> null
-  else -> v
-}
-fun toJson(v: Any?): Any = when (v) {
-  null -> JSONObject.NULL
-  is Map<*, *> -> JSONObject().also { o -> v.forEach { (k, x) -> o.put(k.toString(), toJson(x)) } }
-  is Iterable<*> -> JSONArray().also { a -> v.forEach { a.put(toJson(it)) } }
-  else -> v
-}
-object Json {
-  fun parse(s: String): Any? = runCatching { plain(JSONTokener(s).nextValue()) }.getOrNull()
-  /** 數字不留多餘的 .0 */
-  fun text(v: Any?): String = when (v) {
-    null -> ""
-    is String -> v
-    is Double -> if (v == Math.rint(v) && Math.abs(v) < 1e15) v.toLong().toString() else v.toString()
-    is Map<*, *>, is List<*> -> toJson(v).toString()
-    else -> v.toString()
-  }
-}
 @Suppress("UNCHECKED_CAST")
 fun Any?.asMap(): Map<String, Any?> = this as? Map<String, Any?> ?: emptyMap()
 fun Any?.asList(): List<Any?> = this as? List<Any?> ?: emptyList()
@@ -108,7 +82,7 @@ class JsonFile(private val name: String) {
   @Synchronized fun flush() {
     if (!pending.compareAndSet(true, false)) return
     val s = snapshot ?: return
-    runCatching { File(Paths.root, name).writeSafely(toJson(s()).toString()) }.onFailure { Log.add("寫入 $name 失敗：${it.say}") }
+    runCatching { File(Paths.root, name).writeSafely(toJson(s())) }.onFailure { Log.add("寫入 $name 失敗：${it.say}") }
   }
 }
 
@@ -116,6 +90,10 @@ class JsonFile(private val name: String) {
 
 object Charsets2 {
   val gb18030: Charset = Charset.forName("GB18030")
+  /** 書源寫的編碼名稱；認不得就 UTF-8 */
+  fun of(n: String?): Charset = (n ?: "").lowercase().let { if ("gb" in it) gb18030 else if ("big5" in it) Charset.forName("Big5") else Charsets.UTF_8 }
+  /** 照指定的編碼解，壞字元略過 */
+  fun loose(b: ByteArray, n: String?) = String(b, of(n))
   private fun strict(b: ByteArray, off: Int, c: Charset): String? =
     runCatching { c.newDecoder().onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(b, off, b.size - off)).toString() }.getOrNull()
 

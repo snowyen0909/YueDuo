@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.yueduo.reader.App
 import com.yueduo.reader.AppState
+import com.yueduo.reader.browser.Web
 import com.yueduo.reader.core.*
 import com.yueduo.reader.ui.Covers
 import com.yueduo.reader.ui.CustomFonts
@@ -62,6 +63,10 @@ class ReaderModel(start: Book, private var appDark: Boolean, private val density
   var fatal by mutableStateOf<String?>(null); private set
   /** 目前這章載入失敗的原因 */
   var failure by mutableStateOf<String?>(null); private set
+  /** 失敗是因為網站要真人驗證 */
+  var check by mutableStateOf<SiteCheck?>(null); private set
+  /** 換源中 */
+  var busy by mutableStateOf(false); private set
   var menu by mutableStateOf(false)
   var panel by mutableStateOf(false)
   var auto by mutableStateOf(false); private set
@@ -102,17 +107,33 @@ class ReaderModel(start: Book, private var appDark: Boolean, private val density
     style = look(style)
     AppState.listeners += listener
     ReadingStats.start(start)
+    begin()
+    scope.launch { while (true) { delay(15_000); ReadingStats.tick() } }
+  }
+
+  fun begin() {
+    fatal = null
+    check = null
     scope.launch {
-      val l = withContext(Dispatchers.IO) { ChapterStore.loadToc(start) }
+      val l = try {
+        withContext(Dispatchers.IO) { ChapterStore.loadToc(book) } ?: if (book.isLocal) throw AppError("沒有目錄，請重新匯入這本書") else {
+          AppState.ready.await()
+          val (n, c) = BookLoader.update(book, source, ScriptWorker.reader)
+          withContext(Dispatchers.IO) { ChapterStore.saveToc(book, c) }
+          book = book.copy(tocUrl = n.tocUrl)
+          c
+        }
+      } catch (e: CancellationException) { throw e } catch (e: Exception) { fatal = e.say; check = e as? SiteCheck; return@launch }
       if (closed) return@launch
-      if (l == null) { fatal = "沒有目錄，請重新匯入這本書"; return@launch }
       chapters = l
-      book = book.copy(totalChapters = l.size)
+      book = book.copy(totalChapters = l.size, lastChapter = l.last().title)
       current = current.copy(chapter = current.chapter.coerceIn(0, l.size - 1))
       load(current.chapter)
     }
-    scope.launch { while (true) { delay(15_000); ReadingStats.tick() } }
   }
+  private val source get() = AppState.source(book.origin)
+  /** 使用者自己在網頁裡通過驗證後再試一次 */
+  fun verify() { val c = check ?: return; scope.launch { if (Web.challenge(c.url, c.userAgent)) if (fatal != null) begin() else retry() } }
 
   // MARK: 設定
 
@@ -169,19 +190,30 @@ class ReaderModel(start: Book, private var appDark: Boolean, private val density
     if (closed || i in layouts || i in loading || style.width <= 0) return
     loading += i
     errors -= i
-    if (i == current.chapter) { failure = null; if (waiting == null) waiting = System.nanoTime() }
+    if (i == current.chapter) { failure = null; check = null; if (waiting == null) waiting = System.nanoTime() }
     val g = generation
     val s = style
     val p = pens
     val b = book
     val cv = convert
     val r = raw
+    val list = chapters
     scope.launch {
       try {
+        // 網路書先在外面抓好，排版的執行緒不等網路
+        val net = if (b.isLocal) null else {
+          AppState.ready.await()
+          withContext(Dispatchers.IO) {
+            val t = ChapterStore.load(b, source, list, i, if (i == current.chapter) ScriptWorker.reader else ScriptWorker.preload)
+            // 圖抓不到就先略過，不讓整章打不開
+            val p = coroutineScope { t.filterIsInstance<Block.Image>().map { it.name }.distinct().map { n -> async { n to withTimeoutOrNull(20_000) { runCatching { ChapterStore.picture(b, n) }.getOrNull() } } }.awaitAll() }
+            t to p.toMap()
+          }
+        }
         val (l, pics) = withContext(worker) {
           val epub = if (b.isEpub) ChapterStore.epub(b) else null
-          val data = HashMap<String, ByteArray?>()
-          val (body, skipped) = ChapterStore.withoutTitle(ChapterStore.content(b, ch), ch.title, r)
+          val data = HashMap<String, ByteArray?>(net?.second ?: emptyMap())
+          val (body, skipped) = ChapterStore.withoutTitle(net?.first ?: ChapterStore.content(b, ch), ch.title, r)
           val text = if (cv.isEmpty()) body else body.map { if (it is Block.Text) Block.Text(ChineseConvert.convert(it.s, cv)) else it }
           val l = Typesetter.layout(ChineseConvert.convert(ch.title, cv), text, s, p, skipped, r) { n -> data.getOrPut(n) { epub?.data(n) }?.let { Images.size(it) } }
           val names = l.pages.flatMap { it.pics }.map { it.name }.toSet()
@@ -194,7 +226,7 @@ class ReaderModel(start: Book, private var appDark: Boolean, private val density
         if (g != generation) return@launch
         Log.add("載入第 ${i + 1} 章失敗：${e.say}")
         errors[i] = e.say
-        if (i == current.chapter) failure = e.say
+        if (i == current.chapter) { failure = e.say; check = e as? SiteCheck }
       }
       loading -= i
       ready(i)
@@ -220,11 +252,57 @@ class ReaderModel(start: Book, private var appDark: Boolean, private val density
   /** 前後章先排好，翻到交界時就是真正的頁面 */
   private fun around() {
     val i = current.chapter
-    load(i + 1)
-    load(i - 1)
+    val n = Prefs.int("preloadChapters").coerceIn(0, 50)
+    if (book.isLocal || n > 0) { load(i + 1); load(i - 1) }
+    ahead(i, n)
     layouts.keys.removeAll { kotlin.math.abs(it - i) > 2 }
     val keep = layouts.values.flatMap { l -> l.pages.flatMap { it.pics } }.map { it.name }.toSet()
     images.keys.retainAll(keep)
+  }
+  /** 再後面幾章只抓下來存著，不排版 */
+  private fun ahead(i: Int, n: Int) {
+    if (book.isLocal || i == aheadAt && aheadJob?.isActive == true) return
+    aheadAt = i
+    aheadJob?.cancel()
+    val b = book
+    val l = chapters
+    if (n > 1) aheadJob = scope.launch(Dispatchers.IO) { for (k in i + 2..minOf(i + n, l.size - 1)) try { ChapterStore.load(b, source, l, k, ScriptWorker.preload) } catch (e: CancellationException) { throw e } catch (_: Exception) {} }
+  }
+  private var aheadJob: Job? = null
+  private var aheadAt = -1
+
+  /** 丟掉存著的內容，重新抓這章 */
+  fun reload() {
+    val i = current.chapter
+    val c = chapters.getOrNull(i) ?: return begin()
+    pendingPos = pos ?: pendingPos
+    scope.launch {
+      withContext(Dispatchers.IO) { ChapterStore.forget(book, c) }
+      drop()
+      load(i)
+      screen?.restyled(false)
+    }
+  }
+  fun changeSource(p: Book) {
+    menu = false
+    busy = true
+    scope.launch {
+      try {
+        val old = book
+        val o = old.copy(durChapterIndex = current.chapter, durChapterTitle = chapters.getOrNull(current.chapter)?.title ?: old.durChapterTitle)
+        val (n, toc) = ChangeSource.move(o, p, AppState.source(p.origin))
+        saveJob?.cancel()
+        AppState.replace(old, n)
+        book = n
+        chapters = toc
+        fatal = null
+        check = null
+        drop()
+        open(n.durChapterIndex, n.durChapterPos)
+        Toast.show("已換到「${n.originName}」")
+      } catch (e: CancellationException) { throw e } catch (e: Exception) { Toast.show("換源失敗：${e.say}") }
+      busy = false
+    }
   }
   fun retry() { errors -= current.chapter; failure = null; load(current.chapter); screen?.ready(current.chapter) }
 

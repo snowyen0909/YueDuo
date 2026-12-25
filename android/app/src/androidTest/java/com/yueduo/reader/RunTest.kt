@@ -17,6 +17,10 @@ import com.yueduo.reader.core.*
 import com.yueduo.reader.ui.CustomFonts
 import com.yueduo.reader.ui.Nav
 import kotlinx.coroutines.launch
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -27,11 +31,12 @@ import java.util.zip.ZipOutputStream
 
 /** 在模擬器上真的操作一遍，每一步留截圖 */
 @RunWith(AndroidJUnit4::class)
+@org.junit.FixMethodOrder(org.junit.runners.MethodSorters.NAME_ASCENDING)
 class RunTest {
   private val ins = InstrumentationRegistry.getInstrumentation()
   private val ctx = ins.targetContext
   private val dev = UiDevice.getInstance(ins)
-  private val out = ctx.getExternalFilesDir("shots")!!.also { it.deleteRecursively(); it.mkdirs() }
+  private val out = ctx.getExternalFilesDir("shots")!!.also { it.mkdirs() }
   private val w get() = dev.displayWidth
   private val h get() = dev.displayHeight
 
@@ -81,7 +86,7 @@ class RunTest {
     return o.toByteArray()
   }
 
-  @Test fun everything() {
+  @Test fun a_local() {
     main { Prefs.merge(mapOf("disclaimerAcceptedVersion" to "v1.0", "themeMode" to "light")) }
     ctx.startActivity(Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     text("書架還是空的")
@@ -220,5 +225,143 @@ class RunTest {
     note("PERF " + Perf.all.joinToString { "${it.name} 平均${it.average.toInt()}ms 最慢${it.worst.toInt()}ms ${it.count}次" })
     for (l in Log.all) note("LOG $l")
     note("DONE")
+  }
+
+  // MARK: 書源
+
+  private fun wait(what: String, ms: Long = 15_000, f: () -> Boolean) { val t = SystemClock.uptimeMillis(); while (!main(f)) { if (SystemClock.uptimeMillis() - t > ms) { shot("missing"); for (l in Log.all) note("LOG $l"); fail("等不到：$what") }; SystemClock.sleep(150) } }
+  private var chapters = 60
+  private val hits = java.util.Collections.synchronizedList(ArrayList<String>())
+  /** 假網站：三個網域其實是同一台，內容依網域不同 */
+  private fun site() = MockWebServer().apply {
+    val cover = ByteArrayOutputStream().also { o -> Bitmap.createBitmap(300, 420, Bitmap.Config.ARGB_8888).apply { Canvas(this).drawColor(0xFF2F6E5B.toInt()) }.compress(Bitmap.CompressFormat.PNG, 90, o) }.toByteArray()
+    dispatcher = object : Dispatcher() {
+      override fun dispatch(r: RecordedRequest): MockResponse {
+        val u = r.requestUrl!!
+        val p = u.encodedPath
+        val host = r.getHeader("Host")!!.substringBefore(':')
+        hits += "$host $p"
+        fun html(s: String) = MockResponse().setHeader("Content-Type", "text/html; charset=utf-8").setBody("<html><head><title>測試站</title><meta name='viewport' content='width=device-width'></head><body>$s</body></html>")
+        // 第三個網站要先過驗證
+        if (host == "127.0.0.2" && "pass=1" !in (r.getHeader("Cookie") ?: "")) return html("<button style='font-size:40px;padding:40px' onclick=\"document.cookie='pass=1; path=/';location.reload()\">VERIFYME</button><script>document.title='Just a moment...'</script>").setResponseCode(403).setHeader("cf-mitigated", "challenge")
+        val key = u.queryParameter("q") ?: ""
+        fun row(i: Int, n: String) = "<div class='b'><a class='n' href='/b/$i'>$n</a><i>作者${i % 4}</i><img src='/cover.png?$i'><p>這是《$n》的簡介，寫了一些故事開頭。</p><s>玄幻,連載</s><u>第${chapters}章 終點</u></div>"
+        return when {
+          p == "/s" -> html((if (key == "霧中") row(1, "霧中鐘聲外傳") + row(2, "霧中") else "") + (3..12).joinToString("") { row(it, "別的書$it") })
+          p.startsWith("/k/") -> html((1..18).joinToString("") { row(it + 18 * ((u.queryParameter("p") ?: "1").toInt() - 1), "書單$it 號 ${p.last()}") })
+          p.startsWith("/b/") -> html("<h1>霧中</h1><i>作者2</i><p>完整的簡介。</p><ul>" + (1..chapters).joinToString("") { "<li><a href='/c/$it'>第${it}章 標題$it</a></li>" } + "</ul>")
+          p.startsWith("/c/") -> { val n = p.substringAfterLast('/'); html("<div id='t'>" + (if (n == "1") "<img src='/cover.png?pic'>" else "") + (1..40).joinToString("") { "<p>$host 第${n}章的第${it}段，他推開窗，聽見遠處傳來鐘聲，一共七下。</p>" } + "</div>") }
+          p == "/cover.png" -> MockResponse().setHeader("Content-Type", "image/png").setBody(okio.Buffer().write(cover))
+          p == "/login" -> html("<h1>登入頁</h1><script>document.cookie='token=abc; path=/'</script>")
+          else -> html("ok")
+        }
+      }
+    }
+    start(java.net.InetAddress.getByName("0.0.0.0"), 0)
+  }
+  private fun source(host: String, name: String, port: Int): Map<String, Any?> {
+    val list = mapOf("bookList" to "class.b", "name" to "class.n@text", "author" to "tag.i@text", "bookUrl" to "class.n@href", "coverUrl" to "tag.img@src", "intro" to "tag.p@text", "kind" to "tag.s@text", "lastChapter" to "tag.u@text")
+    return mapOf("bookSourceUrl" to "http://$host:$port", "bookSourceName" to name, "bookSourceGroup" to "測試", "bookSourceType" to 0, "enabled" to true, "enabledExplore" to true, "searchUrl" to "/s?q={{key}}&p={{page}}",
+      "exploreUrl" to "@js:JSON.stringify(['玄幻','都市','歷史','科幻','武俠','懸疑'].map((t,i)=>({title:t,url:'/k/'+i+'?p={{page}}'})).concat([{title:'排序',type:'select',chars:['最新','最熱'],action:'java.toast(1)'}]))",
+      "loginUrl" to "http://$host:$port/login", "ruleSearch" to list, "ruleBookInfo" to mapOf("intro" to "tag.p.0@text"), "ruleToc" to mapOf("chapterList" to "tag.li", "chapterName" to "tag.a@text", "chapterUrl" to "tag.a@href"), "ruleContent" to mapOf("content" to "id.t@html"))
+  }
+
+  @Test fun b_sources() {
+    val web = site()
+    val port = web.port
+    main { Prefs.merge(mapOf("disclaimerAcceptedVersion" to "v1.0", "themeMode" to "light", "shelfLayout" to "grid", "pageMode" to "slide")); AppState.remove(AppState.books); while (Nav.layers.isNotEmpty()) Nav.layers.removeAt(0) }
+    ctx.startActivity(Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    rest(1500)
+    val json = Json.string(listOf(source("127.0.0.1", "甲站", port), source("localhost", "乙站", port), source("127.0.0.2", "要驗證的站", port)))
+    main { AppState.tab = 2 }; rest(700)
+    shot("50-no-source")
+    main { AppState.scope.launch { AppState.importText(json) } }
+    text("導入"); rest(700)
+    shot("51-import")
+    tap("導入"); rest(900)
+    assertEquals(3, main { AppState.sources.size })
+    shot("52-sources")
+
+    // 發現
+    tap("發現")
+    text("書單1 號 0"); rest(1500)
+    shot("53-explore")
+    dev.swipe(w / 2, (h * 0.75f).toInt(), w / 2, (h * 0.25f).toInt(), 8); rest(800)
+    shot("54-explore-down")
+
+    // 搜尋：同名合成一筆、要驗證的站由使用者自己按過
+    main { Nav.push { com.yueduo.reader.ui.SearchView() } }; rest(900)
+    dev.findObject(By.clazz("android.widget.EditText")).text = "霧中"
+    rest(400)
+    dev.pressEnter()
+    text("2 個來源"); rest(1800)
+    shot("55-search")
+    dev.findObject(By.textStartsWith("3/3 個書源")).click(); rest(800)
+    shot("56-rows")
+    tap("去驗證"); rest(3500)
+    shot("57-verify")
+    val v = dev.wait(Until.findObject(By.text("VERIFYME")), 8000)
+    if (v != null) v.click() else dev.click(w / 5, (h * 0.22f).toInt())
+    text("3 個來源"); rest(800)
+    shot("58-verified")
+
+    // 詳情、下載
+    tap("霧中"); text("第3章 標題3"); rest(1200)
+    shot("59-detail")
+    tap("下載"); rest(700)
+    shot("60-download")
+    tap("從目前章節往後 50 章")
+    wait("下載完成", 40_000) { AppState.books.any { it.name == "霧中" && ChapterStore.cached(it).size >= 50 } && Downloader.progress.isEmpty() }
+    rest(1200)
+    shot("61-downloaded")
+    tap("開始閱讀"); rest(2500)
+    shot("62-reader")
+    assertTrue("第一章的圖要抓下來", hits.any { it.endsWith("/cover.png") })
+    dev.click(w / 2, h / 2); rest(700)
+    shot("63-menu")
+
+    // 換源：接回同一章
+    main { val l = Nav.layers.size; assertEquals(3, l) }
+    dev.click((w * 0.85f).toInt(), h / 2); rest(500)
+    val from = main { AppState.books.first { it.name == "霧中" }.origin }
+    if (dev.findObject(By.desc("換源")) == null) { dev.click(w / 2, h / 2); rest(700) }
+    desc("換源").click(); rest(3500)
+    shot("64-change")
+    val to = main { AppState.sources.first { it.url != from }.name }
+    dev.findObjects(By.text(to)).last().click()
+    wait("換源") { AppState.books.first { it.name == "霧中" }.origin != from }
+    rest(1500)
+    shot("65-changed")
+    // 切到背景再回來，網路書也存著
+    for (i in 1..4) { dev.pressBack(); rest(900) }
+    main { while (Nav.layers.isNotEmpty()) Nav.layers.removeAt(0); AppState.tab = 0 }; rest(700)
+    chapters = 63
+    desc("檢查更新").click()
+    wait("更新") { AppState.newChapters.values.sum() == 3 }
+    rest(700)
+    shot("66-updated")
+
+    // 用網頁登入：Cookie 要收回來
+    main { com.yueduo.reader.ui.openLogin(AppState.sources[0]) }; rest(3000)
+    shot("67-login")
+    tap("完成"); rest(900)
+    assertEquals("abc", CookieStore.key("http://127.0.0.1:$port", "token"))
+    assertTrue("要用手機網頁元件自己的識別：${Http.userAgent}", "Chrome/" in Http.userAgent)
+    // 背景網頁：跑完網頁 JS 再取內容
+    val job = kotlinx.coroutines.runBlocking { com.yueduo.reader.browser.Web.hidden(null, "http://127.0.0.1:$port/login", emptyMap(), "document.cookie", null) }
+    assertTrue("背景網頁：$job", job?.contains("token=abc") == true)
+    // 連結匯入
+    ctx.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("legado://import/bookSource?src=" + android.net.Uri.encode(Json.string(listOf(source("a.test", "連結來的", port)))))).setPackage(ctx.packageName).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    tap("導入"); rest(800)
+    assertEquals(4, main { AppState.sources.size })
+    main { Prefs.set("themeMode", "dark"); AppState.tab = 1 }; rest(1500)
+    shot("68-explore-dark")
+    main { AppState.tab = 0; Prefs.set("themeMode", "light") }; rest(600)
+    main { JsonFile.flushAll() }
+    assertEquals(4, Json.parse(File(Paths.root, "sources.json").readText()).asList().size)
+    note("PERF2 " + Perf.all.joinToString { "${it.name} 平均${it.average.toInt()}ms 最慢${it.worst.toInt()}ms ${it.count}次" })
+    for (l in Log.all) note("LOG $l")
+    note("DONE2")
+    web.shutdown()
   }
 }

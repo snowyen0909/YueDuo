@@ -42,6 +42,7 @@ import com.yueduo.reader.ui.*
 
 /** 打開書：檔案不在的先請使用者重選 */
 fun openBook(b: Book) {
+  if (b.type != 0) { Toast.show("${BookKind.names[b.type] ?: "這種書"}會在下一個測試版加入"); return }
   if (ChapterStore.missing(b)) { Toast.show("重新選這本書的檔案，會接回原本的進度"); AppState.pickBooks(); return }
   Nav.open(b)
 }
@@ -56,7 +57,7 @@ fun ReaderScreen(book: Book, from: () -> Rect?) {
   val m = remember { ReaderModel(book, appDark, density).also { it.covered = { Nav.covered(layer) } } }
   val view = remember { ReaderView(ctx, m) }
   LaunchedEffect(appDark) { m.appearance(appDark) }
-  fun leave() { m.menu = false; m.close(); Nav.close() }
+  fun leave() { m.menu = false; m.close(); Nav.close { askAddToShelf(m.book) } }
   layer?.back = { if (!view.clear()) { if (m.menu) m.menu = false else leave() } }
 
   // 全螢幕、螢幕不熄滅、亮度；離開時都還原
@@ -91,7 +92,12 @@ fun ReaderScreen(book: Book, from: () -> Rect?) {
       AndroidView({ view }, Modifier.fillMaxSize())
       (m.fatal ?: m.failure)?.let { f ->
         Box(Modifier.fillMaxSize().background(m.theme.bg).tap { m.menu = !m.menu }, Alignment.Center) {
-          EmptyHint("cloud_off_outlined", if (m.fatal == null) "這章載入失敗" else "打不開這本書", f, m.theme.fg) { if (m.fatal == null) YDButton("重試") { m.retry() } else YDButton("返回") { leave() } }
+          EmptyHint("cloud_off_outlined", if (m.fatal == null) "這章載入失敗" else "打不開這本書", f, m.theme.fg) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+              if (m.check != null) YDButton("去驗證") { m.verify() } else if (m.fatal == null) YDButton("重試") { m.retry() } else if (m.book.isLocal) YDButton("返回") { leave() } else YDButton("重試") { m.begin() }
+              if (!m.book.isLocal) YDButton("換源", ButtonKind.OUTLINE) { changeSource(m.book, m::changeSource) }
+            }
+          }
         }
       }
       if (Prefs.bool("eyeCare")) Box(Modifier.fillMaxSize().background(Color(0x2EFF9A3C)))
@@ -111,8 +117,31 @@ fun ReaderScreen(book: Book, from: () -> Rect?) {
         alpha = if (p > 0.8f) (1 - p) / 0.2f else 1f
       }) { BookCover(m.book, w, anchor = false) }
     }
+    if (m.busy || m.chapters.isEmpty() && m.fatal == null && p >= 1f && !m.book.isLocal) Box(Modifier.fillMaxSize(), Alignment.Center) { Spinner(color = m.theme.fg.copy(alpha = 0.5f)) }
     if (m.auto && !m.menu) Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 40.dp)) { AutoPill(m) }
     Menu(m, ::leave)
+  }
+}
+
+private class TopItem(val key: String, val name: String, val icon: String)
+private val topButtons = listOf(TopItem("shelf", "加入書架", "library_add_outlined"), TopItem("bookmark", "書籤", "bookmark_add_outlined"), TopItem("download", "下載", "download_outlined"), TopItem("source", "換源", "swap_horiz"), TopItem("refresh", "重新載入", "refresh"))
+private fun shownButtons() = Prefs.list("readerTopButtons")?.map { Json.text(it) } ?: topButtons.map { it.key }
+@Composable
+private fun TopButton(m: ReaderModel, k: String) {
+  val b = m.book
+  @Composable fun Small(i: String, t: String, on: Boolean = false, f: () -> Unit) = IconButton(i, t, color = if (on) cs.accent else cs.ink, width = 40.dp, tap = f)
+  if (b.isLocal && k != "bookmark") return
+  when (k) {
+    "shelf" -> {
+      val on = AppState.books.any { it.id == b.id }
+      Small(if (on) "library_add_check" else "library_add_outlined", if (on) "移出書架" else "加入書架", on) {
+        if (on) Dialog.confirm("把《${b.name}》移出書架？", "閱讀進度會一起刪除。", "移出", true) { AppState.remove(listOf(b)) } else { AppState.add(b.copy(lastReadTime = System.currentTimeMillis())); Toast.show("已加入書架") }
+      }
+    }
+    "bookmark" -> (m.mark != null).let { on -> Small(if (on) "bookmark" else "bookmark_add_outlined", if (on) "移除這頁的書籤" else "加書籤", on) { m.toggleMark() } }
+    "download" -> Small("download_outlined", "下載章節", Downloader.progress[b.id] != null) { downloadSheet(b, m.chapters, m.current.chapter) {} }
+    "source" -> Small("swap_horiz", "換源") { changeSource(b, m::changeSource) }
+    else -> Small("refresh", "重新載入本章") { m.reload() }
   }
 }
 
@@ -131,8 +160,8 @@ private fun BoxScope.Menu(m: ReaderModel, leave: () -> Unit) {
         T(m.book.name, 14f, 700, lines = 1)
         T(m.title(i).let { if (it.isEmpty()) "" else "$it · " } + m.book.originName, 12f, color = cs.soft, lines = 1)
       }
-      val on = m.mark != null
-      IconButton(if (on) "bookmark" else "bookmark_add_outlined", if (on) "移除這頁的書籤" else "加書籤", color = if (on) cs.accent else cs.ink, width = 40.dp) { m.toggleMark() }
+      AppState.tick
+      for (b in topButtons) if (b.key in shownButtons()) TopButton(m, b.key)
     }
     Spacer(Modifier.weight(1f))
     val low = RoundedCornerShape(26.dp)
@@ -280,9 +309,25 @@ private fun pageSettings(m: ReaderModel) = Sheet.show {
     if (m.mode == ReaderModel.Mode.SCROLL) NumRow("自動捲動", "autoScrollSpeed", 10.0..200.0, 10.0) { "${it.toInt()}" } else NumRow("自動翻頁", "autoReadSec", 3.0..60.0, 1.0) { "${it.toInt()} 秒" }
   }
 }
+@OptIn(ExperimentalLayoutApi::class)
 private fun more(m: ReaderModel) = Sheet.show {
   AppState.tick
   PanelBody("更多設定") {
+    if (!m.book.isLocal) {
+      ListRow("上方按鈕", "選要放在閱讀頁上方的按鈕", "view_week_outlined", side = 0.dp)
+      val on = shownButtons()
+      FlowRow(Modifier, Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) { for (b in topButtons) Chip(b.name, b.key in on, b.icon) { Prefs.set("readerTopButtons", topButtons.map { it.key }.filter { (it in on) != (it == b.key) }) } }
+      val steps = listOf(0, 1, 2, 3, 5, 10, 20)
+      val n = Prefs.int("preloadChapters")
+      val k = steps.indexOfFirst { it >= n }.let { if (it < 0) steps.size - 1 else it }
+      ListRow("預先載入", if (n == 0) "關閉；讀到哪章才抓哪章" else "先抓好後面 $n 章", "downloading_outlined", side = 0.dp, trailing = {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+          IconButton("remove_circle_outline", "少一點", enabled = k > 0) { Prefs.set("preloadChapters", steps[k - 1]) }
+          T(if (n == 0) "關" else "$n 章", 14f, 600, modifier = Modifier.width(44.dp), align = TextAlign.Center)
+          IconButton("add_circle_outline", "多一點", enabled = k < steps.size - 1) { Prefs.set("preloadChapters", steps[k + 1]) }
+        }
+      })
+    }
     PrefSwitch("跟隨 App 的日夜模式", "和 App 一起切換日夜", "brightness_6_outlined", "readerFollowApp", 0.dp)
     ListRow("簡繁轉換", "再點一次取消", "translate", side = 0.dp, trailing = {
       val c = ChineseConvert.mode

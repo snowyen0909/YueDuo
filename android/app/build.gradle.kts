@@ -13,8 +13,9 @@ android {
     applicationId = "com.yueduo.reader.test"
     minSdk = 26
     targetSdk = 36
-    versionCode = 1
-    versionName = "0.1.0"
+    versionCode = 2
+    versionName = "0.2.0"
+    ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 
@@ -44,9 +45,38 @@ android {
     sourceCompatibility = JavaVersion.VERSION_17
     targetCompatibility = JavaVersion.VERSION_17
   }
+  externalNativeBuild { cmake { path = file("src/main/cpp/CMakeLists.txt"); version = "3.22.1" } }
+  ndkVersion = "27.2.12479018"
   buildFeatures { compose = true; buildConfig = true }
   testOptions { unitTests.isReturnDefaultValues = true }
   packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
+}
+// 書源相容層和 iOS 版共用同一份：打包時從 Prelude.swift 取出引號裡的 JS
+abstract class PreludeTask : DefaultTask() {
+  @get:InputFile abstract val swift: RegularFileProperty
+  @get:OutputDirectory abstract val out: DirectoryProperty
+  @TaskAction fun run() {
+    val t = swift.get().asFile.readText()
+    val q = "#" + "\"".repeat(3)
+    val e = "\"".repeat(3) + "#"
+    out.get().file("prelude.js").asFile.writeText(t.substring(t.indexOf(q) + q.length, t.lastIndexOf(e)))
+  }
+}
+val prelude = tasks.register<PreludeTask>("prelude") { swift.set(file("../../swift/Core/Prelude.swift")) }
+androidComponents { onVariants { v -> v.sources.assets?.addGeneratedSourceDirectory(prelude, PreludeTask::out) } }
+
+// 測試在電腦上跑，腳本引擎也要有一份電腦版
+val hostJs = tasks.register<Exec>("hostJs") {
+  val dir = layout.buildDirectory.dir("host").get().asFile
+  val home = System.getProperty("java.home")
+  inputs.files("src/main/cpp/bridge.c", "src/main/cpp/quickjs/quickjs-amalgam.c")
+  outputs.file("$dir/libydjs.so")
+  doFirst { dir.mkdirs() }
+  commandLine("cc", "-shared", "-fPIC", "-O1", "-w", "-D_GNU_SOURCE", "-DCONFIG_VERSION=\"yd\"", "-I$home/include", "-I$home/include/linux", "src/main/cpp/bridge.c", "src/main/cpp/quickjs/quickjs-amalgam.c", "-lm", "-lpthread", "-o", "$dir/libydjs.so")
+}
+tasks.withType<Test>().configureEach {
+  dependsOn(hostJs, prelude)
+  jvmArgs("-Djava.library.path=${layout.buildDirectory.dir("host").get().asFile}", "-Dprelude=${file("../../swift/Core/Prelude.swift")}")
 }
 kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
 
@@ -59,9 +89,11 @@ dependencies {
   implementation("androidx.profileinstaller:profileinstaller:1.4.1")
   implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
   implementation("org.jsoup:jsoup:1.21.2")
+  implementation("com.squareup.okhttp3:okhttp:4.12.0")
 
   testImplementation("junit:junit:4.13.2")
-  testImplementation("org.json:json:20250517")
+  testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
+  androidTestImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
   androidTestImplementation("androidx.test:runner:1.7.0")
   androidTestImplementation("androidx.test.ext:junit:1.3.0")
   androidTestImplementation("androidx.test.uiautomator:uiautomator:2.3.0")

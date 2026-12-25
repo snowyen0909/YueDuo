@@ -6,6 +6,7 @@ adb shell settings put global hide_error_dialogs 1
 adb shell settings put secure immersive_mode_confirmations confirmed
 adb install -r -g $A/debug/app-debug.apk && adb install -r $A/androidTest/debug/app-debug-androidTest.apk || exit 1
 adb logcat -c
+adb shell rm -rf /sdcard/Android/data/$P/files/shots
 adb shell am instrument -w $P.test/androidx.test.runner.AndroidJUnitRunner | tee result.txt
 mkdir -p shots
 adb pull /sdcard/Android/data/$P/files/shots/. shots
@@ -20,4 +21,4 @@ adb exec-out screencap -p > shots/41-release-page.png
 adb shell pidof $P > /dev/null && echo "RELEASE OK" >> result.txt
 adb logcat -d -v time > shots/logcat.txt
 cp result.txt shots/
-grep -q "OK (1 test)" result.txt && grep -q "RELEASE OK" result.txt
+grep -q "OK (2 tests)" result.txt && grep -q "RELEASE OK" result.txt

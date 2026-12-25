@@ -2,11 +2,6 @@ package com.yueduo.reader.core
 
 import java.io.File
 
-object HtmlText {
-  /** 去頭尾空白、去空行；一行一段 */
-  fun lines(s: String): String = s.split('\n').map { it.trim() }.filter { it.isNotEmpty() }.joinToString("\n")
-  fun clean(s: String) = s.replace(Regex("\\s+"), " ").trim()
-}
 
 /** TXT 目錄規則（相容 Legado 的 txtTocRule）：用正則找出章節標題來拆章 */
 data class TocRule(val name: String, val rule: String, val replacement: String = "", val example: String = "", val enabled: Boolean = true) {
@@ -151,6 +146,7 @@ object ChapterStore {
     if (open?.first == b.id) { runCatching { open?.second?.close() }; open = null }
   }
 
+  /** 本機書的一章 */
   fun content(b: Book, c: Chapter): List<Block> {
     val k = "${b.id}|${c.url}"
     synchronized(memory) { memory[k] }?.let { return it }
@@ -164,10 +160,64 @@ object ChapterStore {
     return v
   }
 
+  // MARK: 網路書
+
+  private val single = Single<List<Block>>()
+  /** 部分 JS 規則將 API 錯誤當成一小段正文傳回。只辨認明確的單行提示 */
+  fun notice(t: String): String? {
+    val l = t.trim()
+    if (l.length > 700 || '\n' in l) return null
+    return l.takeIf { listOf("❌ 正文获取失败", "❌ 正文獲取失敗", "❌ 本章内容为空", "❌ 被站点反爬校验拦截", "🔒 本章需要登录", "🔒 本章为付费", "⚠ 登录续期时网络异常", "✅ 登录已续期").any(l::startsWith) }
+  }
+  private fun file(b: Book, c: Chapter) = File(dir(b), c.url.md5 + ".txt")
+  /** 記憶體 → 磁碟 → 網路；同一章同時只抓一次 */
+  suspend fun load(b: Book, s: BookSource?, chapters: List<Chapter>, i: Int, w: ScriptWorker): List<Block> {
+    val c = chapters[i]
+    if (b.isLocal) return content(b, c)
+    val k = "${b.id}|${c.url}"
+    synchronized(memory) { memory[k] }?.let { return it }
+    return single.run(k) {
+      val f = file(b, c)
+      val old = if (f.exists()) f.readText() else ""
+      val t = if (old.isNotEmpty() && notice(old) == null) old else {
+        val t0 = System.nanoTime()
+        val n = WebBook(s ?: throw AppError("找不到這本書的書源"), w).content(c, b, chapters.getOrNull(i + 1)?.url)
+        Perf.since("下載一章", t0)
+        notice(n)?.let { throw AppError(it) }
+        if (n.isBlank()) throw AppError("這一章沒有內容")
+        if ('\n' !in n && n.has("^(https?|data):\\S+$")) throw AppError("這是有聲或影片內容，下一版才支援")
+        f.writeSafely(n)
+        n
+      }
+      blocks(t).also { synchronized(memory) { memory[k] = it } }
+    }
+  }
+  /** 一行一段；`<img src="…">` 和圖片網址行是圖 */
+  fun blocks(t: String): List<Block> = t.split('\n').filter { it.isNotEmpty() }.map { l ->
+    if (l.startsWith("<img src=\"") && l.endsWith("\">")) Block.Image(l.substring(10, l.length - 2))
+    else if (l.startsWith("http") && ("\t{" in l || l.has("^https?://\\S+\\.(jpe?g|png|webp|gif|avif)(\\?\\S*)?$", true))) Block.Image(l) else Block.Text(l)
+  }
+  /** 已存章節網址的 md5 */
+  fun cached(b: Book): Set<String> = dir(b).list()?.filter { it.endsWith(".txt") }?.map { it.dropLast(4) }?.toSet() ?: emptySet()
+  fun forget(b: Book, c: Chapter) { synchronized(memory) { memory.remove("${b.id}|${c.url}") }; if (!b.isLocal) file(b, c).delete() }
+  /** 清掉下載的章節（目錄和封面留著） */
+  fun clear(b: Book) { if (b.isLocal) return; drop(b); dir(b).listFiles()?.forEach { if (it.name.endsWith(".txt") || it.name.startsWith("img-")) it.delete() } }
+  /** 插圖：抓過就存在書的資料夾 */
+  suspend fun picture(b: Book, name: String): ByteArray? {
+    val r = ImageRef.of(name) ?: return null
+    val f = File(dir(b), "img-" + r.url.md5)
+    if (f.exists()) return f.readBytes()
+    val h = if (r.headers.isEmpty() && b.origin.startsWith("http")) mapOf("Referer" to b.origin) else r.headers
+    val d = Http.data(UrlText.full(r.url), headers = mapOf("User-Agent" to Http.userAgent) + h)
+    if (d.code >= 400 || Images.size(d.body) == null) return null
+    f.writeSafely { it.writeBytes(d.body) }
+    return d.body
+  }
+
   fun loadToc(b: Book): List<Chapter>? = runCatching {
     Json.parse(File(dir(b), "toc.json").readText()).asList().map { it.asMap() }.map { Chapter(Json.text(it["title"]), Json.text(it["url"]), (it["index"] as Number).toInt()) }
   }.getOrNull()?.ifEmpty { null }
-  fun saveToc(b: Book, l: List<Chapter>) = File(dir(b), "toc.json").writeSafely(toJson(l.map { mapOf("title" to it.title, "url" to it.url, "index" to it.index) }).toString())
+  fun saveToc(b: Book, l: List<Chapter>) = File(dir(b), "toc.json").writeSafely(toJson(l.map { mapOf("title" to it.title, "url" to it.url, "index" to it.index) }))
   fun remove(b: Book) {
     drop(b)
     dir(b).deleteRecursively()

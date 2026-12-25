@@ -198,7 +198,9 @@ object Typesetter {
         val t = b.s
         if (raw && t.isBlank()) { ext += t.length + 1; continue }
         val lead = if (raw) t.indexOfFirst { it !in " \t\u3000\u00A0" }.coerceAtLeast(0) else 2
-        val clean = if (raw) t.substring(lead).trimEnd() else t
+        // 段評、評論卡片：這版先不顯示，位置照算才對得上 iOS 版
+        if (ParaComments.card(t) != null) { ext += t.length + if (raw) 1 else 3; continue }
+        val clean = if (raw) t.substring(lead).trimEnd() else ParaComments.split(t).first
         paras += ChapterLayout.Para(text.length, ext, lead, clean.length)
         para(clean, if (raw && lead == 0 && !s.indent) 0f else s.fontSize * 2, lineH, s.gap, false)
         ext += t.length + if (raw) 1 else 3

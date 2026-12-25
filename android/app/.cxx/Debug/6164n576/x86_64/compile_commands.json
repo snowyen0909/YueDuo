@@ -1,0 +1,12 @@
+[
+{
+  "directory": "/home/claude/yueduo/android/app/.cxx/Debug/6164n576/x86_64",
+  "command": "/opt/android/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/clang --target=x86_64-none-linux-android26 --sysroot=/opt/android/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/sysroot -Dydjs_EXPORTS -g -DANDROID -fdata-sections -ffunction-sections -funwind-tables -fstack-protector-strong -no-canonical-prefixes -D_FORTIFY_SOURCE=2 -Wformat -Werror=format-security  -fno-limit-debug-info  -fPIC -O2 -D_GNU_SOURCE -DCONFIG_VERSION=\\\"yd\\\" -fvisibility=hidden -Wno-everything -o CMakeFiles/ydjs.dir/bridge.c.o -c /home/claude/yueduo/android/app/src/main/cpp/bridge.c",
+  "file": "/home/claude/yueduo/android/app/src/main/cpp/bridge.c"
+},
+{
+  "directory": "/home/claude/yueduo/android/app/.cxx/Debug/6164n576/x86_64",
+  "command": "/opt/android/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/clang --target=x86_64-none-linux-android26 --sysroot=/opt/android/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/sysroot -Dydjs_EXPORTS -g -DANDROID -fdata-sections -ffunction-sections -funwind-tables -fstack-protector-strong -no-canonical-prefixes -D_FORTIFY_SOURCE=2 -Wformat -Werror=format-security  -fno-limit-debug-info  -fPIC -O2 -D_GNU_SOURCE -DCONFIG_VERSION=\\\"yd\\\" -fvisibility=hidden -Wno-everything -o CMakeFiles/ydjs.dir/quickjs/quickjs-amalgam.c.o -c /home/claude/yueduo/android/app/src/main/cpp/quickjs/quickjs-amalgam.c",
+  "file": "/home/claude/yueduo/android/app/src/main/cpp/quickjs/quickjs-amalgam.c"
+}
+]

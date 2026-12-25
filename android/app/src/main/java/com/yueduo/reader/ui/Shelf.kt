@@ -5,6 +5,8 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.shape.CircleShape
@@ -80,26 +82,36 @@ private object Drag {
 
 private fun percent(p: Double) = if (p > 0 && p < 0.1) "%.1f%%".format(p * 100) else "${(p * 100).roundToInt()}%"
 
+/** 書架只看某一類 */
+private object ShelfKind { var now by mutableStateOf<Int?>(null) }
+
 @Composable
 fun ShelfView() {
   AppState.tick
   val books = AppState.books
+  val kinds = listOf(0, 2, 1, 4).filter { k -> books.any { it.type == k } }
+  val kind = ShelfKind.now?.takeIf { it in kinds && kinds.size > 1 }
   Column(Modifier.fillMaxSize().statusBarsPadding().displayCutoutPadding()) {
     if (ShelfSelect.active) SelectHeader(books, "全部書籍")
     if (books.isEmpty()) {
       Hello()
-      Box(Modifier.fillMaxWidth().weight(1f).padding(bottom = 90.dp), Alignment.Center) { EmptyHint("menu_book_outlined", "書架還是空的", "先匯入手機裡的 TXT 或 EPUB 試試。") { ImportButton() } }
-    } else BookGrid(AppState.folders, books.filter { it.group.isEmpty() }) {
+      Box(Modifier.fillMaxWidth().weight(1f).padding(bottom = 90.dp), Alignment.Center) { EmptyHint("menu_book_outlined", "書架還是空的", "匯入書源後就能搜尋找書，\n也可以匯入 TXT／EPUB。") { Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) { YDButton("搜尋書籍", icon = "search") { Nav.push { SearchView() } }; ImportButton() } } }
+    } else BookGrid(if (kind == null) AppState.folders else emptyList(), books.filter { if (kind == null) it.group.isEmpty() else it.type == kind }) {
       if (!ShelfSelect.active) {
         item(span = { GridItemSpan(maxLineSpan) }) {
           Column(if (Prefs.string("shelfLayout") == "grid") Modifier.wide(13.dp) else Modifier) {
             Hello()
             if (Prefs.bool("showContinueCard")) ContinueCard(books[0])
             Row(Modifier.padding(20.dp, 14.dp, 8.dp, 0.dp), verticalAlignment = Alignment.CenterVertically) {
-              Box(Modifier.height(36.dp).background(cs.ink, CircleShape).padding(horizontal = 16.dp), Alignment.Center) { T("全部 ${books.size}", 13f, 700, cs.bg) }
-              Spacer(Modifier.weight(1f))
+              Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
+                for (k in listOf<Int?>(null) + if (kinds.size > 1) kinds else emptyList()) {
+                  val on = k == kind
+                  Box(Modifier.height(36.dp).background(if (on) cs.ink else cs.card, CircleShape).border(1.dp, if (on) cs.ink else cs.line, CircleShape).tap { ShelfKind.now = k }.padding(horizontal = 16.dp), Alignment.Center) { T(if (k == null) "全部 ${books.size}" else BookKind.names[k]!!, 13f, if (on) 700 else 500, if (on) cs.bg else cs.ink) }
+                }
+              }
               val grid = Prefs.string("shelfLayout") == "grid"
               IconButton(if (grid) "view_agenda_outlined" else "grid_view_outlined", if (grid) "改成清單" else "改成書封", 20f, cs.soft) { Prefs.set("shelfLayout", if (grid) "list" else "grid") }
+              if (AppState.checking) Box(Modifier.size(44.dp), Alignment.Center) { Spinner(18.dp, 2.dp) } else IconButton("sync", "檢查更新", 20f, cs.soft) { AppState.checkUpdates() }
             }
           }
         }
@@ -113,7 +125,7 @@ private fun Modifier.wide(d: Dp) = layout { m, c ->
   val p = m.measure(c.copy(minWidth = c.maxWidth + 2 * x, maxWidth = c.maxWidth + 2 * x))
   layout(c.maxWidth, p.height) { p.place(-x, 0) }
 }
-@Composable private fun ImportButton() = if (AppState.importing) Spinner() else YDButton("匯入本機書籍", icon = "note_add_outlined") { AppState.pickBooks() }
+@Composable private fun ImportButton() = if (AppState.importing) Spinner() else YDButton("匯入本機書籍", ButtonKind.OUTLINE, icon = "note_add_outlined") { AppState.pickBooks() }
 @Composable
 private fun Hello() {
   val c = Calendar.getInstance()
@@ -124,6 +136,8 @@ private fun Hello() {
       T(hi, 24f, 800, spacing = 0.5f)
     }
     if (AppState.importing) Box(Modifier.size(44.dp), Alignment.Center) { Spinner(22.dp, 2.5.dp) } else RoundButton("note_add_outlined", "匯入本機書籍") { AppState.pickBooks() }
+    Spacer(Modifier.width(10.dp))
+    RoundButton("search", "搜尋") { Nav.push { SearchView() } }
   }
 }
 @Composable
@@ -176,20 +190,28 @@ private fun Cell(id: String, on: Boolean, dim: Float, tap: () -> Unit, content: 
     if (ShelfSelect.active) Box(Modifier.align(Alignment.TopEnd).padding(14.dp).size(24.dp).background(if (on) cs.accent else Color.Black.copy(alpha = 0.28f), CircleShape).border(1.6.dp, Color.White, CircleShape), Alignment.Center) { if (on) Icon("check", 15f, Color.White) }
   }
 }
-private fun status(b: Book) = if (b.durChapterTitle.isEmpty()) "未開始" else "讀到 ${b.durChapterIndex + 1} / ${b.totalChapters} 章"
+private fun status(b: Book) = AppState.newChapters[b.id]?.let { "$it 章更新" } ?: if (b.durChapterTitle.isEmpty()) "未開始" else "讀到 ${b.durChapterIndex + 1} / ${b.totalChapters} 章"
+
+private val UPDATE = Color(0xFFB4532A)
+@Composable private fun Badge(n: Int, modifier: Modifier = Modifier) = Box(modifier.heightIn(min = 22.dp).widthIn(min = 22.dp).background(UPDATE, CircleShape).border(1.5.dp, cs.bg, CircleShape).padding(horizontal = 6.dp), Alignment.Center) { T("$n", 11f, 800, Color.White) }
 
 @Composable
 private fun BookCell(b: Book, grid: Boolean) {
   val on = ShelfSelect.has(b)
+  val n = AppState.newChapters[b.id] ?: 0
   Cell(b.id, on, if (ShelfSelect.active && !on) 0.75f else if (Drag.book?.id == b.id) 0.25f else 1f, { if (ShelfSelect.active) ShelfSelect.toggle(b) else openBook(b) }) {
     if (grid) Column(Modifier.padding(7.dp, 9.dp)) {
-      BoxWithConstraints(Modifier.fillMaxWidth()) { BookCover(b, maxWidth) }
+      BoxWithConstraints(Modifier.fillMaxWidth()) {
+        BookCover(b, maxWidth)
+        if (b.type != 0) Box(Modifier.align(Alignment.BottomEnd).padding(6.dp).background(Color.Black.copy(alpha = 0.5f), CircleShape).padding(4.dp)) { Icon(if (b.type == 1) "headphones" else "photo_library_outlined", 13f, Color.White) }
+        if (n > 0 && !ShelfSelect.active) Badge(n, Modifier.align(Alignment.TopEnd).offset(6.dp, (-6).dp))
+      }
       T(b.name, 13.5f, 600, modifier = Modifier.padding(top = 8.dp), lines = 1)
-      T(status(b), 11f, color = cs.soft, modifier = Modifier.padding(top = 3.dp), lines = 1)
+      T(status(b), 11f, if (n > 0) 700 else 400, if (n > 0) UPDATE else cs.soft, modifier = Modifier.padding(top = 3.dp), lines = 1)
     } else Row(Modifier.padding(16.dp, 5.dp).fillMaxWidth().background(cs.card, RoundedCornerShape(20.dp)).padding(14.dp), Arrangement.spacedBy(16.dp)) {
       BookCover(b, 56.dp)
       Column(Modifier.weight(1f)) {
-        T(b.name, 16f, 700, lines = 1)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { T(b.name, 16f, 700, lines = 1, modifier = Modifier.weight(1f)); if (n > 0 && !ShelfSelect.active) Badge(n) }
         T(b.author, 12.5f, color = cs.soft, modifier = Modifier.padding(top = 3.dp), lines = 1)
         T(b.durChapterTitle.ifEmpty { "尚未開始" }, 12.5f, modifier = Modifier.padding(top = 10.dp), lines = 1)
         ThinProgress(b.percent, Modifier.padding(top = 6.dp))
@@ -239,15 +261,20 @@ fun ShelfActionBar(modifier: Modifier) {
   Column(modifier.fillMaxWidth().background(cs.card).block()) {
     Line()
     Row(Modifier.navigationBarsPadding()) {
+      if (l.size == 1) Item("info_outline", "詳情") { val b = l[0]; ShelfSelect.end(); Nav.push { DetailView(b) } }
       Item("drive_file_move_outline", "移到資料夾") {
         val fs = AppState.folders
         val out = l.any { it.group.isNotEmpty() }
         fun go(f: String) { AppState.move(l.map { it.id }.toSet(), f); ShelfSelect.end() }
         Sheet.pick(fs.map { "folder_outlined" to it } + ("create_new_folder_outlined" to "新資料夾") + if (out) listOf("outbox_outlined" to "移出資料夾") else emptyList()) { i ->
-          if (i < fs.size) go(fs[i]) else if (i == fs.size) Dialog.prompt("資料夾名稱", tr("新資料夾"), ::go) else go("")
+          if (i < fs.size) go(fs[i]) else if (i == fs.size) Dialog.prompt("資料夾名稱", tr("新資料夾"), f = ::go) else go("")
         }
       }
       Item("vertical_align_top", "置頂") { AppState.toTop(l); ShelfSelect.end() }
+      Item("cleaning_services_outlined", "清快取") {
+        val n = l.filter { !it.isLocal }
+        if (n.isEmpty()) Toast.show("本機書沒有快取") else Dialog.confirm("清除 ${n.size} 本書的離線快取？", "下載過的章節會刪掉，書和進度都留著。", "清除") { AppState.clearCache(n); ShelfSelect.end() }
+      }
       Item("delete_outline", "移出書架", cs.error) {
         Dialog.confirm(if (l.size == 1) "把《${l[0].name}》移出書架？" else "把 ${l.size} 本書移出書架？", "閱讀進度會一起刪除，手機裡的原檔不受影響。", "移出", true) { AppState.remove(l); ShelfSelect.end() }
       }

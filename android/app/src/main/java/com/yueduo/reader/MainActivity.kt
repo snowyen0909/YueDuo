@@ -32,8 +32,17 @@ class MainActivity : ComponentActivity() {
   private val many = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { l -> picked?.invoke(l); picked = null }
   private val single = registerForActivityResult(ActivityResultContracts.OpenDocument()) { u -> picked?.invoke(listOfNotNull(u)); picked = null }
 
+  private var write: ((java.io.OutputStream) -> Unit)? = null
+  private val create = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { u ->
+    val f = write
+    write = null
+    if (u != null && f != null) runCatching { contentResolver.openOutputStream(u)!!.use(f) }.onSuccess { Toast.show("已匯出") }.onFailure { Toast.show("匯出失敗：${it.message}") }
+  }
+
+  override fun onDestroy() { super.onDestroy(); if (now === this) now = null }
   override fun onCreate(s: Bundle?) {
     super.onCreate(s)
+    now = this
     enableEdgeToEdge()
     if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
     fastest()
@@ -41,6 +50,7 @@ class MainActivity : ComponentActivity() {
       picked = f
       runCatching { if (multiple) many.launch(types) else single.launch(types) }.onFailure { picked = null; Toast.show("打不開檔案挑選器") }
     }
+    Files.saver = { name, f -> write = f; runCatching { create.launch(name) }.onFailure { Toast.show("打不開檔案挑選器") } }
     setContent {
       AppState.tick
       val dark = when (Prefs.string("themeMode")) { "light" -> false; "dark" -> true; else -> isSystemInDarkTheme() }
@@ -64,7 +74,7 @@ class MainActivity : ComponentActivity() {
   /** 從檔案管理「用閱多開啟」 */
   private fun take(i: Intent?) {
     if (i?.action != Intent.ACTION_VIEW) return
-    i.data?.let { AppState.importBooks(listOf(it)) }
+    i.data?.let { if (DeepLink.handles(it)) DeepLink.open(it) else AppState.open(it) }
     i.action = null
   }
 
@@ -84,12 +94,19 @@ class MainActivity : ComponentActivity() {
   fun brightness(v: Float?) { window.attributes = window.attributes.also { it.screenBrightness = v?.coerceIn(0.01f, 1f) ?: WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE } }
 
   override fun dispatchKeyEvent(e: KeyEvent): Boolean = keys?.takeIf { Nav.layers.lastOrNull { l -> !l.closing }?.kind == Layer.Kind.PAGE }?.invoke(e) == true || super.dispatchKeyEvent(e)
-  override fun onStart() { super.onStart(); ReadingStats.foreground = true }
+  override fun onStart() { super.onStart(); visible = true; ReadingStats.foreground = true }
   override fun onStop() {
     super.onStop()
+    visible = false
     ReadingStats.tick()
     ReadingStats.foreground = false
     onStopHook?.invoke()
     JsonFile.flushAll()
+  }
+  companion object {
+    @android.annotation.SuppressLint("StaticFieldLeak") var now: MainActivity? = null
+      private set
+    @Volatile var visible = false
+      private set
   }
 }

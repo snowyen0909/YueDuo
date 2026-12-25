@@ -41,7 +41,7 @@ import kotlinx.coroutines.launch
 val easeOut = CubicBezierEasing(0.215f, 0.61f, 0.355f, 1f)
 
 /** 一層畫面。頁面、面板、對話框都疊在同一個清單裡，返回鍵從最上面開始關 */
-class Layer(val kind: Kind, val dismissable: Boolean = true, val height: Float? = null, /** 開書動畫：自己擺姿勢，不用滑入 */ val plain: Boolean = false, val content: @Composable () -> Unit) {
+class Layer(val kind: Kind, val dismissable: Boolean = true, val height: Float? = null, /** 開書動畫：自己擺姿勢，不用滑入 */ val plain: Boolean = false, /** 關掉之後（不管怎麼關的） */ val gone: () -> Unit = {}, val content: @Composable () -> Unit) {
   enum class Kind { PAGE, SHEET, DIALOG }
   /** 0 在外面，1 完全打開 */
   val shown = Animatable(0f)
@@ -56,7 +56,7 @@ object Nav {
   val layers: SnapshotStateList<Layer> = mutableStateListOf()
   private fun add(l: Layer) { layers += l }
 
-  fun push(content: @Composable () -> Unit) = add(Layer(Layer.Kind.PAGE, content = content))
+  fun push(onGone: () -> Unit = {}, content: @Composable () -> Unit) = add(Layer(Layer.Kind.PAGE, gone = onGone, content = content))
   /** 翻開一本書；書架上找不到封面、或關掉動畫時一般滑入 */
   fun open(b: com.yueduo.reader.core.Book) {
     val rect = { if (com.yueduo.reader.core.Prefs.bool("bookOpenAnim")) Covers.place(b) else null }
@@ -78,7 +78,7 @@ val LocalLayer = compositionLocalOf<Layer?> { null }
 
 object Sheet {
   /** [height] 是佔螢幕的比例；null 依內容高度 */
-  fun show(height: Float? = null, content: @Composable () -> Unit) = Nav.sheet(Layer(Layer.Kind.SHEET, height = height, content = content))
+  fun show(height: Float? = null, content: @Composable ColumnScope.() -> Unit) = Nav.sheet(Layer(Layer.Kind.SHEET, height = height) { Column(if (height == null) Modifier else Modifier.fillMaxSize(), content = content) })
   /** 選一項 */
   fun pick(items: List<Pair<String?, String>>, on: Int = -1, f: (Int) -> Unit) = show {
     Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 8.dp)) {
@@ -89,7 +89,7 @@ object Sheet {
 
 object Dialog {
   class Action(val title: String, val filled: Boolean = false, val danger: Boolean = false, val enabled: () -> Boolean = { true }, val run: () -> Unit = {})
-  fun show(title: String?, actions: List<Action>, dismissable: Boolean = true, content: @Composable () -> Unit) = Nav.sheet(Layer(Layer.Kind.DIALOG, dismissable = dismissable) {
+  fun show(title: String?, actions: List<Action>, dismissable: Boolean = true, onGone: () -> Unit = {}, content: @Composable () -> Unit) = Nav.sheet(Layer(Layer.Kind.DIALOG, dismissable = dismissable, gone = onGone) {
     Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
       if (title != null) T(title, 22f, 800)
       Box(Modifier.weight(1f, false).verticalScroll(rememberScrollState())) { content() }
@@ -100,11 +100,11 @@ object Dialog {
   })
   fun confirm(title: String, message: String? = null, ok: String = "確定", danger: Boolean = false, f: () -> Unit) =
     show(title, listOf(Action("取消"), Action(ok, filled = true, danger = danger, run = f))) { if (message != null) T(message, lineHeight = 1.6f) }
-  fun prompt(title: String, value: String = "", f: (String) -> Unit) {
+  fun prompt(title: String, value: String = "", hint: String = "", ok: String = "確定", empty: Boolean = false, f: (String) -> Unit) {
     val v = mutableStateOf(TextFieldValue(value, TextRange(0, value.length)))
-    show(title, listOf(Action("取消"), Action("確定", filled = true, enabled = { v.value.text.isNotBlank() }) { f(v.value.text.trim()) })) {
+    show(title, listOf(Action("取消"), Action(ok, filled = true, enabled = { empty || v.value.text.isNotBlank() }) { f(v.value.text.trim()) })) {
       val focus = remember { FocusRequester() }
-      BasicTextField(v.value, { v.value = it }, Modifier.fillMaxWidth().focusRequester(focus).background(cs.deep, RoundedCornerShape(14.dp)).padding(14.dp, 13.dp), singleLine = true, textStyle = textStyle(16f), cursorBrush = SolidColor(cs.accent))
+      BasicTextField(v.value, { v.value = it }, Modifier.fillMaxWidth().focusRequester(focus).background(cs.deep, RoundedCornerShape(14.dp)).padding(14.dp, 13.dp), singleLine = true, textStyle = textStyle(16f), cursorBrush = SolidColor(cs.accent), decorationBox = { f -> Box { if (v.value.text.isEmpty()) T(hint, 16f, color = cs.soft.copy(alpha = 0.7f), lines = 1); f() } })
       LaunchedEffect(Unit) { delay(80); focus.requestFocus() }
     }
   }
@@ -118,6 +118,9 @@ object Toast {
 /** 系統的檔案挑選器，由 MainActivity 接上 */
 object Files {
   lateinit var picker: (Array<String>, Boolean, (List<Uri>) -> Unit) -> Unit
+  lateinit var saver: (String, (java.io.OutputStream) -> Unit) -> Unit
+  /** 讓使用者選地方存一個檔 */
+  fun save(name: String, write: (java.io.OutputStream) -> Unit) = saver(name, write)
   fun pick(types: List<String>, multiple: Boolean = false, f: (List<Uri>) -> Unit) = picker(types.toTypedArray(), multiple, f)
 }
 
@@ -145,6 +148,7 @@ fun Stage(home: @Composable () -> Unit) {
           if (l.closing) {
             l.shown.animateTo(0f, tween(if (l.kind == Layer.Kind.DIALOG) 120 else if (l.plain) 340 else 220, easing = easeOut))
             layers.remove(l)
+            l.gone()
             l.then?.invoke()
           } else l.shown.animateTo(1f, tween(if (l.kind == Layer.Kind.DIALOG) 160 else if (l.plain) 460 else 300, easing = easeOut))
         }

@@ -1,0 +1,4 @@
+# ninja log v5
+0	148	1798187708657405782	CMakeFiles/ydjs.dir/bridge.c.o	113d604f1f641a78
+3	25878	1798187734333406395	CMakeFiles/ydjs.dir/quickjs/quickjs-amalgam.c.o	46da128e5134e89d
+25878	25909	1798187734425406397	/home/claude/yueduo/android/app/build/intermediates/cxx/RelWithDebInfo/202m1g1y/obj/armeabi-v7a/libydjs.so	3f903644eb0deddb

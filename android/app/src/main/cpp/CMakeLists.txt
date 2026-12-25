@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.22)
+project(ydjs C)
+add_library(ydjs SHARED bridge.c quickjs/quickjs-amalgam.c)
+target_compile_options(ydjs PRIVATE -O2 -D_GNU_SOURCE -DCONFIG_VERSION="yd" -fvisibility=hidden -Wno-everything)
+target_link_options(ydjs PRIVATE -Wl,-z,max-page-size=16384 -Wl,--gc-sections)
+target_link_libraries(ydjs m)

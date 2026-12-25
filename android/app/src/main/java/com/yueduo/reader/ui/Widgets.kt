@@ -19,6 +19,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -28,7 +31,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -39,10 +45,17 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.LineHeightStyle
@@ -95,21 +108,21 @@ fun IconButton(icon: String, label: String, size: Float = 24f, color: Color = cs
 }
 /** 白色圓形按鈕 */
 @Composable
-fun RoundButton(icon: String, label: String, tap: () -> Unit) {
-  Box(Modifier.size(44.dp).clip(CircleShape).background(cs.card).border(1.dp, cs.line, CircleShape).press(f = tap).semantics { contentDescription = tr(label) }, Alignment.Center) { Icon(icon, 22f) }
+fun RoundButton(icon: String, label: String, size: Dp = 44.dp, tap: () -> Unit) {
+  Box(Modifier.size(size).clip(CircleShape).background(cs.card).border(1.dp, cs.line, CircleShape).press(f = tap).semantics { contentDescription = tr(label) }, Alignment.Center) { Icon(icon, 22f) }
 }
 
-enum class ButtonKind { PRIMARY, OUTLINE, TEXT, DANGER }
+enum class ButtonKind { PRIMARY, NEUTRAL, OUTLINE, TEXT, DANGER }
 @Composable
 fun YDButton(title: String, kind: ButtonKind = ButtonKind.PRIMARY, modifier: Modifier = Modifier, icon: String? = null, height: Int = 44, enabled: Boolean = true, tap: () -> Unit) {
   val filled = kind == ButtonKind.PRIMARY || kind == ButtonKind.DANGER
-  val fg = if (!enabled) cs.ink.copy(alpha = 0.38f) else when (kind) { ButtonKind.PRIMARY -> cs.accent.on; ButtonKind.DANGER -> cs.error.on; ButtonKind.TEXT -> cs.accent; ButtonKind.OUTLINE -> cs.ink }
-  val bg = if (!filled) Color.Transparent else if (!enabled) cs.ink.copy(alpha = 0.12f) else if (kind == ButtonKind.DANGER) cs.error else cs.accent
+  val fg = if (!enabled) cs.ink.copy(alpha = 0.38f) else when (kind) { ButtonKind.PRIMARY -> cs.accent.on; ButtonKind.DANGER -> cs.error.on; ButtonKind.TEXT -> cs.accent; ButtonKind.OUTLINE, ButtonKind.NEUTRAL -> cs.ink }
+  val bg = if (kind == ButtonKind.NEUTRAL) cs.deep else if (!filled) Color.Transparent else if (!enabled) cs.ink.copy(alpha = 0.12f) else if (kind == ButtonKind.DANGER) cs.error else cs.accent
   val shape = RoundedCornerShape(14.dp)
   Row(modifier.height(height.dp).clip(shape).background(bg).let { if (kind == ButtonKind.OUTLINE) it.border(1.dp, cs.line, shape) else it }.press(enabled, f = tap).padding(horizontal = if (kind == ButtonKind.TEXT) 12.dp else 18.dp),
     Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), Alignment.CenterVertically) {
     if (icon != null) Icon(icon, 18f, fg)
-    T(title, if (filled) 15f else 14f, if (filled) 700 else 600, fg, lines = 1)
+    T(title, if (filled) 15f else 14f, if (filled || kind == ButtonKind.NEUTRAL) 700 else 600, fg, lines = 1)
   }
 }
 
@@ -178,6 +191,39 @@ fun YDSlider(value: Double, range: ClosedFloatingPointRange<Double>, modifier: M
   }
 }
 
+@Composable fun Tag(text: String, color: Color? = null) = Box(Modifier.background(color ?: cs.deep, RoundedCornerShape(6.dp)).padding(7.dp, 3.dp)) { T(text, 11f, 600, cs.soft, lines = 1) }
+
+@Composable
+private fun Field(value: String, hint: String, secure: Boolean, number: Boolean, search: Boolean, focus: Boolean, done: (() -> Unit)?, modifier: Modifier, change: (String) -> Unit) {
+  val me = remember { FocusRequester() }
+  val board = LocalSoftwareKeyboardController.current
+  // 游標位置由輸入框自己記，外面只管文字
+  var v by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
+  if (v.text != value) v = TextFieldValue(value, TextRange(value.length))
+  BasicTextField(v, { val t = it.text != v.text; v = it; if (t) change(it.text) }, modifier.focusRequester(me), singleLine = true, textStyle = textStyle(16f), cursorBrush = SolidColor(cs.accent),
+    keyboardOptions = KeyboardOptions(keyboardType = if (number) KeyboardType.Number else if (secure) KeyboardType.Password else KeyboardType.Text, imeAction = if (search) ImeAction.Search else ImeAction.Done, autoCorrectEnabled = false),
+    keyboardActions = KeyboardActions { board?.hide(); done?.invoke() }, visualTransformation = if (secure) PasswordVisualTransformation() else VisualTransformation.None,
+    decorationBox = { f -> Box(contentAlignment = Alignment.CenterStart) { if (value.isEmpty()) T(hint, 16f, color = cs.soft.copy(alpha = 0.7f), lines = 1); f() } })
+  if (focus) LaunchedEffect(Unit) { kotlinx.coroutines.delay(320); me.requestFocus() }
+}
+/** 灰底圓角輸入框 */
+@Composable
+fun InputBox(value: String, hint: String, icon: String? = null, focus: Boolean = false, search: Boolean = false, done: (() -> Unit)? = null, trailing: @Composable () -> Unit = {}, change: (String) -> Unit) {
+  Row(Modifier.fillMaxWidth().heightIn(min = 46.dp).background(cs.deep, RoundedCornerShape(14.dp)).padding(horizontal = 14.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+    if (icon != null) Icon(icon, 22f, cs.soft)
+    Field(value, hint, false, false, search, focus, done, Modifier.weight(1f), change)
+    trailing()
+  }
+}
+/** 有標題的輸入框 */
+@Composable
+fun Labeled(label: String, value: String, secure: Boolean = false, number: Boolean = false, change: (String) -> Unit) {
+  Column(Modifier.fillMaxWidth().background(cs.deep, RoundedCornerShape(12.dp)).padding(14.dp, 9.dp), Arrangement.spacedBy(4.dp)) {
+    T(label, 12f, color = cs.soft)
+    Field(value, "", secure, number, false, false, null, Modifier.fillMaxWidth(), change)
+  }
+}
+
 @Composable fun SectionLabel(t: String) = T(t, 12f, 700, cs.soft, spacing = 2.4f)
 @Composable fun SectionTitle(t: String) = Box(Modifier.padding(22.dp, 24.dp, 12.dp, 8.dp)) { SectionLabel(t) }
 
@@ -240,8 +286,21 @@ object Covers {
   private fun key(b: Book) = b.id + b.coverUrl
   fun cached(b: Book): Bitmap? = cache[key(b)]
   suspend fun load(b: Book): Bitmap? = cached(b) ?: withContext(Dispatchers.IO) {
-    if (b.coverUrl != "cover:local") return@withContext null
-    runCatching { decode(File(ChapterStore.dir(b), "cover").readBytes(), 420) }.getOrNull()?.also { cache.put(key(b), it) }
+    val d = try { if (b.coverUrl == "cover:local") File(ChapterStore.dir(b), "cover").readBytes() else remote(b) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null }
+    d?.let { decode(it, 420) }?.also { cache.put(key(b), it) }
+  }
+  /** 網路封面：抓過就存在快取資料夾，空間不夠時系統會自己清 */
+  private suspend fun remote(b: Book): ByteArray? {
+    val u = AnalyzedUrl.options(b.coverUrl)?.first ?: b.coverUrl
+    if (u.startsWith("data:")) return Bytes.base64(u.substringAfter(','))
+    if (!u.startsWith("http")) return null
+    val f = File(File(com.yueduo.reader.App.me.cacheDir, "covers"), b.coverUrl.md5)
+    if (f.exists()) return f.readBytes()
+    val own = AnalyzedUrl.options(b.coverUrl)?.second?.let(Json::lenient).asMap()["headers"].asMap().mapValues { Json.text(it.value) }
+    val r = Http.data(UrlText.full(u), headers = mapOf("User-Agent" to Http.userAgent) + (if (b.origin.startsWith("http")) mapOf("Referer" to b.origin) else emptyMap()) + own)
+    if (r.code >= 400 || Images.size(r.body) == null) return null
+    f.writeSafely { it.writeBytes(r.body) }
+    return r.body
   }
   /** 解碼並縮到長邊不超過 [max] */
   fun decode(d: ByteArray, max: Int): Bitmap? {
