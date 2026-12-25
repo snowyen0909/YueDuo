@@ -169,6 +169,7 @@ class RunTest {
 
     // 開書動畫停在中間拍照
     main { com.yueduo.reader.reader.openBook(AppState.books[0]) }
+    rest(2500)
     for ((p, n) in listOf(0.3f to "03-opening-a", 0.65f to "03-opening-b")) {
       main { AppState.scope.launch { Nav.layers.last().shown.snapTo(p) } }
       rest(500)

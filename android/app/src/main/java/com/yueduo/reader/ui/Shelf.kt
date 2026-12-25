@@ -74,7 +74,8 @@ private object Drag {
     if (t != null) { if (t.startsWith("folder|")) AppState.move(setOf(b.id), t.drop(7)) else Dialog.prompt("資料夾名稱", tr("新資料夾")) { AppState.move(setOf(b.id, t), it) } }
     else if ((at - from).getDistance() < slop) ShelfSelect.ids = setOf(b.id)
   }
-  fun cancel() { book = null; over = null }
+  /** 原地放開時，那一下會先被書本的點擊吃掉，在這裡收到的是取消 */
+  fun cancel(slop: Float) { over = null; end(slop) }
 }
 
 private fun percent(p: Double) = if (p > 0 && p < 0.1) "%.1f%%".format(p * 100) else "${(p * 100).roundToInt()}%"
@@ -155,7 +156,7 @@ private fun BookGrid(folders: List<String>, books: List<Book>, header: LazyGridS
     LazyVerticalGrid(if (grid) GridCells.Adaptive(100.dp) else GridCells.Adaptive(320.dp), Modifier.fillMaxSize().pointerInput(Unit) {
       fun p(o: Offset) = o + (me?.positionInWindow() ?: Offset.Zero)
       var on = false
-      detectDragGesturesAfterLongPress({ o -> on = Drag.start(p(o)); if (on) view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS) }, { if (on) Drag.end(slop) }, { Drag.cancel() }) { c, _ -> if (on) { c.consume(); Drag.move(p(c.position)) } }
+      detectDragGesturesAfterLongPress({ o -> on = Drag.start(p(o)); if (on) view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS) }, { if (on) Drag.end(slop) }, { Drag.cancel(slop) }) { c, _ -> if (on) { c.consume(); Drag.move(p(c.position)) } }
     }, contentPadding = WindowInsets.navigationBars.asPaddingValues().let { PaddingValues(if (grid) 13.dp else 0.dp, 0.dp, if (grid) 13.dp else 0.dp, it.calculateBottomPadding() + 96.dp) }) {
       header()
       items(folders, { "folder|$it" }) { f -> FolderCell(f, grid) }
