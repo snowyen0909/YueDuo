@@ -89,6 +89,7 @@ class RunTest {
   @Test fun a_local() {
     main { Prefs.merge(mapOf("disclaimerAcceptedVersion" to "v1.0", "themeMode" to "light")) }
     ctx.startActivity(Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    dev.wait(Until.findObject(By.text("書架還是空的")), 30_000)
     text("書架還是空的")
     shot("01-empty")
     put("《霧中鐘聲》作者：測試.txt", sample().toByteArray())
@@ -283,7 +284,7 @@ class RunTest {
     shot("52-sources")
 
     // 發現
-    tap("發現")
+    dev.findObjects(By.text("發現")).maxBy { it.visibleCenter.y }.click()
     text("書單1 號 0"); rest(1500)
     shot("53-explore")
     dev.swipe(w / 2, (h * 0.75f).toInt(), w / 2, (h * 0.25f).toInt(), 8); rest(800)

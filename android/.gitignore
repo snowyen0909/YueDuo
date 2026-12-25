@@ -4,3 +4,4 @@ build/
 local.properties
 *.apk
 app/src/main/cpp/quickjs/
+.cxx/

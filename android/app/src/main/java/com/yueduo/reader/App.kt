@@ -23,7 +23,7 @@ class App : Application() {
     CookieStore.load()
     // 用這支手機網頁元件自己的識別，書源連線和驗證網頁才一致。問它要花點時間，先用上次的
     KvStore.get("webUserAgent")?.let { Http.userAgent = it }
-    thread(isDaemon = true) { runCatching { android.webkit.WebSettings.getDefaultUserAgent(this) }.getOrNull()?.takeIf { it.isNotBlank() }?.let { Http.userAgent = it; if (KvStore.get("webUserAgent") != it) KvStore.put("webUserAgent", it) } }
+    thread(isDaemon = true) { Thread.sleep(1500); runCatching { android.webkit.WebSettings.getDefaultUserAgent(this) }.getOrNull()?.takeIf { it.isNotBlank() }?.let { Http.userAgent = it; if (KvStore.get("webUserAgent") != it) KvStore.put("webUserAgent", it) } }
     CustomFonts.loadAll()
     AppState.load()
     // 簡繁字典讀起來要一下，會用到就先在背景準備
