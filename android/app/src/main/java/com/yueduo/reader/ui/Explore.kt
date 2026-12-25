@@ -23,7 +23,7 @@ import kotlinx.coroutines.launch
 
 /** 發現頁的狀態；放在外面，換分頁再回來不用重載 */
 private object ExploreState {
-  var url by mutableStateOf("")
+  var url by mutableStateOf(KvStore.get("exploreSource") ?: "")
   var kinds by mutableStateOf<List<ExploreKind>>(emptyList())
   var info by mutableStateOf<Map<String, String>>(emptyMap())
   var selected by mutableStateOf<ExploreKind?>(null)
@@ -100,7 +100,7 @@ fun ExploreView() {
   val aid = Aidoku.installed.filter { it.enabled }
   val none = AppState.exploreSources.isEmpty()
   val a = aid.firstOrNull { it.origin == m.url } ?: if (none) aid.firstOrNull() else null
-  fun choose(u: String) { KvStore.put(if (Aidoku.isAidoku(u)) "exploreAidoku" else "exploreLegado", u.removePrefix(Aidoku.PREFIX)); m.url = u; if (!Aidoku.isAidoku(u)) m.load(false) }
+  fun choose(u: String) { KvStore.put(if (Aidoku.isAidoku(u)) "exploreAidoku" else "exploreLegado", u.removePrefix(Aidoku.PREFIX)); KvStore.put("exploreSource", u); m.url = u; if (!Aidoku.isAidoku(u)) m.load(false) }
   // 一般書源／Aidoku 切換，各自回到上次看的
   val modes: @Composable () -> Unit = { if (!none && aid.isNotEmpty()) Row(Modifier.padding(end = 6.dp).background(cs.deep, CircleShape).padding(3.dp)) {
     for (v in listOf(false, true)) { val on = (a != null) == v; Box(Modifier.height(34.dp).clip(CircleShape).background(if (on) cs.card else Color.Transparent).tap { if (!on) choose(if (v) (aid.firstOrNull { it.id == KvStore.get("exploreAidoku") } ?: aid[0]).origin else KvStore.get("exploreLegado")?.takeIf { u -> AppState.exploreSources.any { it.url == u } } ?: AppState.exploreSources[0].url) }.padding(horizontal = 14.dp), Alignment.Center) { T(if (v) "Aidoku" else "一般書源", 13f, if (on) 700 else 400, if (on) cs.ink else cs.soft, lines = 1) } }
