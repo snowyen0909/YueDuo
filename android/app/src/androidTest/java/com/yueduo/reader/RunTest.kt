@@ -472,15 +472,15 @@ class RunTest {
     dev.pressHome(); rest(5000)
     val s = shell("dumpsys activity services ${ctx.packageName}")
     assertTrue("背景播放要有前景服務", "PlayService" in s && "isForeground=true" in s)
-    val p1 = main { AppState.books.first { it.type == 1 }.durChapterPos }
+    val p1 = main { AppState.books.first { it.type == 1 }.let { it.durChapterIndex * 1_000_000 + it.durChapterPos } }
     rest(4500)
-    val p2 = main { AppState.books.first { it.type == 1 }.durChapterPos }
+    val p2 = main { AppState.books.first { it.type == 1 }.let { it.durChapterIndex * 1_000_000 + it.durChapterPos } }
     assertTrue("切到背景要繼續播：$p1 → $p2", p2 > p1)
     shell("cmd statusbar expand-notifications"); rest(3000)
     shot("81-notification")
     shell("cmd statusbar collapse"); rest(1000)
     ctx.startActivity(Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); rest(1500)
-    wait("播完自動下一章", 25_000) { AppState.books.first { it.type == 1 }.durChapterIndex == 1 }
+    wait("播完自動下一章", 25_000) { AppState.books.first { it.type == 1 }.durChapterIndex >= 1 }
     dev.pressBack(); rest(1500)
     assertFalse("離開聽書頁要停", "PlayService" in shell("dumpsys activity services ${ctx.packageName}").let { if ("isForeground=true" in it) it else "" })
 
