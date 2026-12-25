@@ -230,6 +230,8 @@ class WebTab(private val act: MainActivity) {
       }
       override fun onPageStarted(v: WebView, u: String?, i: Bitmap?) { u?.let { page = it; if (it.startsWith("http")) url = it }; if (!early) v.evaluateJavascript(AdBridge.script, null) }
       override fun doUpdateVisitedHistory(v: WebView, u: String?, reload: Boolean) { back = v.canGoBack(); forward = v.canGoForward(); if (u?.startsWith("http") == true && url.isNotEmpty()) url = u }
+      // 舊的網頁元件太早放腳本會落在上一頁，這時再放一次（放過就不會重複）
+      override fun onPageCommitVisible(v: WebView, u: String?) { if (!early) v.evaluateJavascript(AdBridge.script, null) }
       override fun onPageFinished(v: WebView, u: String?) {
         if (url.isEmpty()) return
         if (blocking) js(PICK.replace("NAME", AdBridge.name))

@@ -47,12 +47,22 @@ class RunTest {
   /** 模擬器的桌面有時會沒反應，跳出來的對話框會蓋住我們 */
   private fun unblock() { if (android.os.Build.VERSION.SDK_INT >= 30) dev.findObject(By.res("android:id/aerr_wait"))?.let { note("模擬器的系統對話框，按等待"); it.click(); rest(800) } }
   private fun text(t: String): androidx.test.uiautomator.UiObject2 { if (!dev.hasObject(By.text(t))) unblock(); return find(t) }
-  private fun find(t: String) = dev.wait(Until.findObject(By.text(t)), 12_000) ?: run { shot("missing"); fail("找不到「$t」"); throw Error() }
+  /** 新系統會記住舊的畫面內容不更新，每次找之前先清掉 */
+  private fun look(q: androidx.test.uiautomator.BySelector, ms: Long = 12_000): androidx.test.uiautomator.UiObject2? {
+    val t = SystemClock.uptimeMillis()
+    while (true) {
+      if (android.os.Build.VERSION.SDK_INT >= 34) ins.uiAutomation.clearCache()
+      dev.findObject(q)?.let { return it }
+      if (SystemClock.uptimeMillis() - t > ms) return null
+      SystemClock.sleep(150)
+    }
+  }
+  private fun find(t: String) = look(By.text(t)) ?: run { shot("missing"); fail("找不到「$t」"); throw Error() }
   /** 畫面剛好重畫時找到的元件會失效，再找一次 */
   private fun tap(t: String) { for (i in 0..4) { if (runCatching { text(t).click() }.isSuccess) return; rest(300) }; text(t).click() }
   /** 同樣的字有好幾個時，點最下面那個 */
   private fun low(t: String) { for (i in 0..5) { text(t); if (runCatching { dev.findObjects(By.text(t)).maxBy { it.visibleCenter.y }.click() }.isSuccess) return; rest(300) }; fail("點不到「$t」") }
-  private fun desc(t: String) = dev.wait(Until.findObject(By.desc(t)), 12_000) ?: run { shot("missing"); fail("找不到按鈕「$t」"); throw Error() }
+  private fun desc(t: String) = look(By.desc(t)) ?: run { shot("missing"); fail("找不到按鈕「$t」"); throw Error() }
   private fun book() = main { AppState.books[0] }
 
   /** 手指按住拖到一半停著拍照，再放開 */
@@ -94,7 +104,7 @@ class RunTest {
   @Test fun a_local() {
     main { Prefs.merge(mapOf("disclaimerAcceptedVersion" to "v1.0", "themeMode" to "light")) }
     ctx.startActivity(Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-    for (i in 0..5) if (dev.wait(Until.findObject(By.text("書架還是空的")), 8000) == null) unblock()
+    for (i in 0..5) if (look(By.text("書架還是空的"), 8000) == null) unblock()
     text("書架還是空的")
     shot("01-empty")
     put("《霧中鐘聲》作者：測試.txt", sample().toByteArray())
@@ -297,16 +307,16 @@ class RunTest {
 
     // 搜尋：同名合成一筆、要驗證的站由使用者自己按過
     main { Nav.push { com.yueduo.reader.ui.SearchView() } }; rest(900)
-    dev.wait(Until.findObject(By.clazz("android.widget.EditText")), 12_000).text = "霧中"
+    look(By.clazz("android.widget.EditText"), 12_000).text = "霧中"
     rest(400)
     dev.pressEnter()
     text("2 個來源"); rest(1800)
     shot("55-search")
-    dev.wait(Until.findObject(By.textStartsWith("3/3 個書源")), 12_000).click(); rest(800)
+    look(By.textStartsWith("3/3 個書源"), 12_000).click(); rest(800)
     shot("56-rows")
     tap("去驗證"); rest(3500)
     shot("57-verify")
-    val v = dev.wait(Until.findObject(By.text("VERIFYME")), 8000)
+    val v = look(By.text("VERIFYME"), 8000)
     if (v != null) v.click() else dev.click(w / 5, (h * 0.22f).toInt())
     text("3 個來源"); rest(800)
     shot("58-verified")
@@ -623,11 +633,11 @@ class RunTest {
     shot("101-aidoku-empty-repo")
     dev.pressBack(); rest(700)
     main { AppState.tab = 1 }; rest(600)
-    runCatching { dev.findObject(By.text("Aidoku"))?.click() }
+    if (main { AppState.exploreSources.isNotEmpty() }) tap("Aidoku")
     rest(4000)
     shot("102-aidoku-explore")
     desc("搜尋").click(); rest(600)
-    dev.findObject(By.clazz("android.widget.EditText")).text = "測試"
+    look(By.clazz("android.widget.EditText"))!!.text = "測試"
     low("搜尋"); rest(2500)
     shot("103-aidoku-search")
     tap("漫畫 1 號"); rest(2500)
@@ -680,7 +690,7 @@ class RunTest {
     val b = main { AppState.books.first { it.origin == WebReader.ORIGIN } }
     assertEquals(listOf("某書", 8, 2), listOf(b.name, b.totalChapters, b.durChapterIndex))
     dev.click(w / 2, (h * 0.055f).toInt()); rest(700)
-    dev.findObject(By.clazz("android.widget.EditText")).text = "$at/book.txt"
+    look(By.clazz("android.widget.EditText"))!!.text = "$at/book.txt"
     dev.pressEnter()
     wait("下載的書要進書架") { AppState.books.any { it.name == "下載的書" } }
     main { Nav.push { com.yueduo.reader.browser.BrowserSettings() } }; rest(900)
