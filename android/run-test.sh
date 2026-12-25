@@ -21,10 +21,15 @@ adb exec-out screencap -p > shots/41-release-page.png
 adb shell pidof $P > /dev/null && echo "RELEASE OK" >> result.txt
 # 壓縮版的書源腳本：發現頁的分類是用 JS 產生的
 adb shell input keyevent 4; sleep 3
-B=$(adb shell uiautomator dump /sdcard/u.xml > /dev/null; adb shell cat /sdcard/u.xml | tr '>' '\n' | grep 'text="發現"' | grep -oE '[0-9]+,[0-9]+' | tr ',\n' '  ')
-set -- $B; adb shell input tap $((($1+$3)/2)) $((($2+$4)/2)); sleep 6
+see() { adb shell uiautomator dump /sdcard/u.xml > /dev/null; adb shell cat /sdcard/u.xml | tr '>' '\n'; }
+hit() { set -- $(see | grep "text=\"$1\"" | grep -oE '[0-9]+,[0-9]+' | tr ',\n' '  '); [ -n "$4" ] && adb shell input tap $((($1+$3)/2)) $((($2+$4)/2)); }
+hit 發現; sleep 7
 adb exec-out screencap -p > shots/42-release-explore.png
-adb shell uiautomator dump /sdcard/u.xml > /dev/null; adb shell cat /sdcard/u.xml | grep -q '懸疑' && echo "RELEASE JS OK" >> result.txt
+# 測試最後停在 Aidoku 書源：分頁出得來，代表壓縮版也跑得動
+see | grep -q '篩選' && echo "RELEASE WASM OK" >> result.txt
+hit 一般書源; sleep 6
+see | grep -q '懸疑' && echo "RELEASE JS OK" >> result.txt
+adb exec-out screencap -p > shots/43-release-explore.png
 adb logcat -d -v time > shots/logcat.txt
 cp result.txt shots/
-grep -q "OK (4 tests)" result.txt && grep -q "RELEASE OK" result.txt && grep -q "RELEASE JS OK" result.txt
+grep -q "OK (4 tests)" result.txt && grep -q "RELEASE OK" result.txt && grep -q "RELEASE JS OK" result.txt && grep -q "RELEASE WASM OK" result.txt

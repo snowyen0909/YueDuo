@@ -636,8 +636,9 @@ class RunTest {
     if (main { AppState.exploreSources.isNotEmpty() }) tap("Aidoku")
     rest(4000)
     shot("102-aidoku-explore")
-    desc("搜尋").click(); rest(600)
+    desc("搜尋").click(); rest(1500)
     look(By.clazz("android.widget.EditText"))!!.text = "測試"
+    rest(1500)
     low("搜尋"); rest(2500)
     shot("103-aidoku-search")
     tap("漫畫 1 號"); rest(2500)
