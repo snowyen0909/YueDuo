@@ -307,12 +307,12 @@ class RunTest {
 
     // 搜尋：同名合成一筆、要驗證的站由使用者自己按過
     main { Nav.push { com.yueduo.reader.ui.SearchView() } }; rest(900)
-    look(By.clazz("android.widget.EditText"), 12_000).text = "霧中"
+    look(By.clazz("android.widget.EditText"), 12_000)!!.text = "霧中"
     rest(400)
     dev.pressEnter()
     text("2 個來源"); rest(1800)
     shot("55-search")
-    look(By.textStartsWith("3/3 個書源"), 12_000).click(); rest(800)
+    look(By.textStartsWith("3/3 個書源"), 12_000)!!.click(); rest(800)
     shot("56-rows")
     tap("去驗證"); rest(3500)
     shot("57-verify")
