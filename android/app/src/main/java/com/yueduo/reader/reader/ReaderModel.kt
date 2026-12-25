@@ -11,6 +11,7 @@ import com.yueduo.reader.App
 import com.yueduo.reader.AppState
 import com.yueduo.reader.browser.Web
 import com.yueduo.reader.core.*
+import com.yueduo.reader.play.ReadAloud
 import com.yueduo.reader.ui.Covers
 import com.yueduo.reader.ui.CustomFonts
 import com.yueduo.reader.ui.ReaderTheme
@@ -54,6 +55,10 @@ class ReaderModel(start: Book, private var appDark: Boolean, private val density
     fun turn(forward: Boolean)
     fun autoScroll(px: Float): Boolean
     fun marked()
+    /** 正在唸的句子換了 */
+    fun spoken()
+    /** 捲動模式：把正在唸的字捲進畫面 */
+    fun follow(pos: Int)
   }
   var screen: Screen? = null
 
@@ -99,6 +104,16 @@ class ReaderModel(start: Book, private var appDark: Boolean, private val density
   private var autoJob: Job? = null
   private var moved = false
   var closed = false; private set
+
+  // 朗讀
+  var speaking by mutableStateOf(false); private set
+  /** 朗讀時自己翻走了 */
+  var detached by mutableStateOf(false); private set
+  /** 正在唸的字在這一章排版裡的範圍 */
+  var spoken: IntRange? = null; private set
+  private var spokenAt: IntRange? = null
+  private var spokenChapter = -1
+  private val ear: () -> Unit = { hear() }
   /** 本機 TXT 的原文自己帶縮排：照原樣，只有打開段首縮排才補 */
   private val raw get() = book.isLocal && !book.isEpub
   private val listener: () -> Unit = { sync() }
@@ -106,7 +121,9 @@ class ReaderModel(start: Book, private var appDark: Boolean, private val density
   init {
     style = look(style)
     AppState.listeners += listener
-    ReadingStats.start(start)
+    if (!ReadAloud.isBook(start)) ReadingStats.start(start)
+    ReadAloud.readers++
+    ReadAloud.listeners += ear
     begin()
     scope.launch { while (true) { delay(15_000); ReadingStats.tick() } }
   }
@@ -129,6 +146,7 @@ class ReaderModel(start: Book, private var appDark: Boolean, private val density
       book = book.copy(totalChapters = l.size, lastChapter = l.last().title)
       current = current.copy(chapter = current.chapter.coerceIn(0, l.size - 1))
       load(current.chapter)
+      hear()
     }
   }
   private val source get() = AppState.source(book.origin)
@@ -246,6 +264,7 @@ class ReaderModel(start: Book, private var appDark: Boolean, private val density
       } else if (current.page >= l.pages.size) current = current.copy(page = l.pages.size - 1)
       failure = null
     }
+    if (i == current.chapter) { locate(); if (speaking && spokenAt == null) hear() }
     screen?.ready(i)
     if (i == current.chapter && l != null) { around(); remark() }
   }
@@ -332,6 +351,7 @@ class ReaderModel(start: Book, private var appDark: Boolean, private val density
 
   fun commit(r: PageRef, scroll: Int? = null) {
     val changed = r.chapter != current.chapter
+    if (speaking && r != current && mode != Mode.SCROLL) detached = true
     moved = true
     anchor = null
     if (changed) { if (r.chapter == current.chapter + 1) ReadingStats.chapter() } else if (r != current) ReadingStats.page()
@@ -394,8 +414,12 @@ class ReaderModel(start: Book, private var appDark: Boolean, private val density
     closed = true
     generation++
     stopAuto()
+    ReadAloud.listeners -= ear
+    ReadAloud.readers--
     AppState.listeners -= listener
-    ReadingStats.stop()
+    val a = ReadAloud
+    // 離開後繼續唸：進度與統計由朗讀接手
+    if (a.active) { a.book?.let { ReadingStats.start(it) }; if (a.isBook(book)) moved = false } else ReadingStats.stop()
     if (moved) AppState.saveProgress(book)
     scope.cancel()
   }
@@ -441,12 +465,63 @@ class ReaderModel(start: Book, private var appDark: Boolean, private val density
     remark()
   }
 
+  // MARK: 朗讀
+
+  /** 從目前這頁、或指定的字開始唸 */
+  fun speak(from: Int? = null) {
+    val l = layouts[current.chapter] ?: return
+    stopAuto()
+    menu = false
+    detached = false
+    val e = l.ext(from ?: at ?: 0)
+    val a = ReadAloud
+    if (speaking && a.chapter == current.chapter && !a.loading) a.restart(e) else a.start(book, source, chapters, current.chapter, e)
+  }
+  fun detach() { if (speaking) detached = true }
+  /** 回到朗讀處 */
+  fun reattach() { detached = false; spokenAt = null; hear() }
+  /** 朗讀狀態變了：跟著換章、翻頁、重畫高亮 */
+  private fun hear() {
+    if (closed || chapters.isEmpty()) return
+    val a = ReadAloud
+    val on = a.isBook(book)
+    if (on != speaking) { speaking = on; detached = false }
+    if (!on) { if (spoken != null || spokenAt != null) { spoken = null; spokenAt = null; screen?.spoken() }; return }
+    if (a.loading) return
+    val h = a.highlight
+    if (h == spokenAt && a.chapter == spokenChapter) return
+    spokenAt = h
+    spokenChapter = a.chapter
+    if (a.chapter != current.chapter && !detached && a.chapter in chapters.indices) open(a.chapter, h?.first ?: 0)
+    locate()
+    screen?.spoken()
+    val s = spoken
+    if (!detached && a.chapter == current.chapter && s != null) follow(s.first)
+  }
+  private fun locate() {
+    val h = spokenAt
+    val l = layouts[current.chapter]
+    spoken = if (!speaking || spokenChapter != current.chapter || h == null || l == null) null else (l.pos(h.first) until l.pos(h.last + 1)).takeIf { !it.isEmpty() }
+  }
+  private fun follow(p: Int) {
+    val l = layouts[current.chapter] ?: return
+    if (mode == Mode.SCROLL) { screen?.follow(p); return }
+    val k = l.page(p)
+    if (k == current.page) return
+    current = current.copy(page = k)
+    anchor = null
+    screen?.jump(current)
+    save()
+    remark()
+  }
+
   // MARK: 自動閱讀
 
   /** 上面蓋著面板或別頁時先停 */
   var covered: () -> Boolean = { false }
   fun toggleAuto() = if (auto) stopAuto() else startAuto()
   fun startAuto() {
+    if (speaking) return Toast.show("朗讀中不能自動閱讀")
     autoJob?.cancel()
     auto = true
     menu = false

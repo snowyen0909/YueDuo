@@ -60,7 +60,7 @@ object Nav {
   /** 翻開一本書；書架上找不到封面、或關掉動畫時一般滑入 */
   fun open(b: com.yueduo.reader.core.Book) {
     val rect = { if (com.yueduo.reader.core.Prefs.bool("bookOpenAnim")) Covers.place(b) else null }
-    add(Layer(Layer.Kind.PAGE, plain = rect() != null) { com.yueduo.reader.reader.ReaderScreen(b, rect) })
+    add(Layer(Layer.Kind.PAGE, plain = rect() != null) { com.yueduo.reader.reader.BookScreen(b, rect) })
   }
   /** 關掉最上面一層，動畫結束後做 [then] */
   fun close(then: (() -> Unit)? = null) {

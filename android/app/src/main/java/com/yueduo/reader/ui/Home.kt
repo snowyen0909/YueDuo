@@ -29,6 +29,8 @@ import com.yueduo.reader.AppState
 import com.yueduo.reader.BuildConfig
 import com.yueduo.reader.MainActivity
 import com.yueduo.reader.core.*
+import com.yueduo.reader.play.MiniPlayer
+import com.yueduo.reader.play.VoicesView
 import com.yueduo.reader.reader.FontChips
 import com.yueduo.reader.reader.openBook
 import kotlinx.coroutines.delay
@@ -55,6 +57,7 @@ private fun Home() {
       val on = AppState.tab == i
       Box(Modifier.fillMaxSize().drawWithContent { if (on) drawContent() }.let { if (on) it else it.offset(x = 5000.dp) }) { when (i) { 0 -> ShelfView(); 1 -> ExploreView(); 2 -> SourcesView(); else -> SettingsView() } }
     }
+    if (!ShelfSelect.active) MiniPlayer(Modifier.align(Alignment.BottomStart).navigationBarsPadding().padding(start = 16.dp, bottom = 84.dp))
     if (ShelfSelect.active) ShelfActionBar(Modifier.align(Alignment.BottomCenter)) else NavPill(Modifier.align(Alignment.BottomCenter))
   }
 }
@@ -85,6 +88,7 @@ private fun SettingsView() {
         { Row1("bookmark_border", "書籤與劃線", "${Bookmarks.all.size}") { Nav.push { MarksView() } } },
         { Row1("contrast", "外觀與配色", mapOf("light" to "日間", "dark" to "夜間")[Prefs.string("themeMode")] ?: "跟隨系統") { Nav.push { AppearanceView() } } },
         { Row1("font_download_outlined", "字體設定", CustomFonts.all.firstOrNull { it.family == Prefs.string("readerFont") }?.name ?: "系統字體") { Nav.push { FontView() } } },
+        { Row1("headphones_outlined", "朗讀聲音", Voice.name(Voice.current)) { Nav.push { VoicesView() } } },
         { Row1("translate_outlined", "介面語言", AppLocale.label) {
           val l = listOf("system" to "跟隨系統", "zh_Hant" to "繁體中文", "zh_Hans" to "簡體中文")
           Sheet.pick(l.map { null to it.second }, l.indexOfFirst { it.first == AppLocale.code }) { Prefs.set("appLanguage", l[it].first) }

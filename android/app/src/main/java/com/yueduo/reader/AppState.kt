@@ -97,6 +97,7 @@ object AppState {
   fun replace(old: Book, n: Book) = change(books.filter { it.id != n.id || it.id == old.id }.map { if (it.id == old.id) n else it })
   /** 重新抓到詳情；進度與資料夾用書架上那份 */
   fun updated(old: Book, n: Book) { if (books.any { it.id == old.id }) change(books.map { if (it.id == old.id) n.copy(durChapterIndex = it.durChapterIndex, durChapterTitle = it.durChapterTitle, durChapterPos = it.durChapterPos, lastReadTime = it.lastReadTime, group = it.group) else it }) }
+  fun updateType(b: Book) { if (books.any { it.id == b.id && it.type != b.type }) change(books.map { if (it.id == b.id) it.copy(type = b.type) else it }) }
   fun clearCache(l: List<Book>) = scope.launch { withContext(Dispatchers.IO) { l.forEach { ChapterStore.clear(it) } }; Toast.show("已清除 ${l.size} 本書的離線快取") }
 
   fun checkUpdates() {

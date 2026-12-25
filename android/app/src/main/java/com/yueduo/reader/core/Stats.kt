@@ -18,6 +18,8 @@ object ReadingStats {
   private var touched = 0L
   /** App 是否在前景 */
   var foreground = true
+  /** 正在朗讀或播放：關螢幕、沒翻頁也算 */
+  var playing = false
 
   private fun int(v: Any?) = (v as? Number)?.toInt() ?: 0
   fun load() {
@@ -54,13 +56,13 @@ object ReadingStats {
     if (book != null) f(today())
     save()
   }
-  /** 五分鐘沒翻頁就不算；一次最多算 1 分鐘 */
+  /** 五分鐘沒翻頁就不算（朗讀、播放除外）；一次最多算 1 分鐘 */
   fun tick() {
     val now = System.currentTimeMillis()
     val from = tickAt
     tickAt = now
     val b = book ?: return
-    if (!foreground || now - touched > 300_000) return
+    if (!playing && (!foreground || now - touched > 300_000)) return
     val s = ((now - from) / 1000).toInt().coerceIn(0, 60)
     if (s == 0) { tickAt = from; return }
     today().let { it.seconds += s; it.books[b] = (it.books[b] ?: 0) + s }

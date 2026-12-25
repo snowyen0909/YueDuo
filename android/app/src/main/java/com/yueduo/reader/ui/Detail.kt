@@ -166,7 +166,7 @@ fun DetailView(start: Book) {
       }
       val go = b.durChapterTitle.isNotEmpty()
       Column(Modifier.weight(1f).height(54.dp).alpha(if (total == 0) 0.4f else 1f).clip(RoundedCornerShape(16.dp)).background(cs.heroBg).press(total > 0) { open() }.padding(horizontal = 10.dp), Arrangement.spacedBy(1.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
-        T((if (go) "繼續" else "開始") + "閱讀", 15f, 700, cs.heroFg)
+        T((if (go) "繼續" else "開始") + if (b.type == 1) "收聽" else if (b.type == 4) "觀看" else "閱讀", 15f, 700, cs.heroFg)
         if (go) T(b.durChapterTitle, 11f, color = cs.heroFg, lines = 1)
       }
     }

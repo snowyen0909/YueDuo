@@ -4,6 +4,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.CookieJar
+import okhttp3.Dns
 import okhttp3.Headers
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
@@ -12,6 +13,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.ensureActive
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -35,6 +37,59 @@ object Http {
 
   /** Cookie 與重新導向自己處理（書源常要讀中途的 Set-Cookie） */
   internal var base = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false).cookieJar(CookieJar.NO_COOKIES).connectTimeout(15, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS).writeTimeout(20, TimeUnit.SECONDS).build()
+
+  /** 只走 IPv4：有些影音伺服器對 IPv6 的網址簽章不認 */
+  val v4 by lazy { base.newBuilder().followRedirects(true).followSslRedirects(true).dns(object : Dns { override fun lookup(hostname: String) = Dns.SYSTEM.lookup(hostname).let { l -> l.filterIsInstance<java.net.Inet4Address>().ifEmpty { l } } }).build() }
+  val follow by lazy { base.newBuilder().followRedirects(true).followSslRedirects(true).build() }
+
+  class Head(val code: Int, val data: ByteArray, val note: String)
+  private fun request(url: String, h: Map<String, String>) = Request.Builder().url(url.toHttpUrlOrNull() ?: throw AppError("播放網址不對")).apply { for ((k, v) in h) if (!k.equals("host", true)) runCatching { header(k, v) } }.build()
+  private suspend fun call(c: OkHttpClient, r: Request): Response = suspendCancellableCoroutine { k ->
+    val x = c.newCall(r)
+    k.invokeOnCancellation { x.cancel() }
+    x.enqueue(object : Callback {
+      override fun onFailure(call: Call, e: IOException) { if (k.isActive) k.resumeWithException(e) }
+      override fun onResponse(call: Call, response: Response) { if (k.isActive) k.resume(response) else response.close() }
+    })
+  }
+  /** 普通的 GET，讀到開頭就停；失敗時留下能看出原因的資訊 */
+  suspend fun head(url: String, h: Map<String, String>): Head {
+    val r = call(follow, request(url, h))
+    return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+      r.use { x ->
+        val s = x.body!!.source()
+        val n = if (x.code < 400) 64L else 300L
+        runCatching { s.request(n) }
+        val d = s.buffer.snapshot(minOf(s.buffer.size, n).toInt()).toByteArray()
+        Head(x.code, d, if (x.code < 400) "" else (listOf("Server", "Via", "X-Cache", "x-tt-logid").mapNotNull { k -> x.header(k)?.let { "$k=${it.take(60)}" } } + String(d).replace('\n', ' ')).joinToString(" "))
+      }
+    }
+  }
+  /** 整個存成檔案；回傳狀態碼 */
+  suspend fun download(url: String, h: Map<String, String>, to: java.io.File, c: OkHttpClient = follow, progress: (Double) -> Unit): Int {
+    val r = call(c, request(url, h))
+    return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+      r.use { x ->
+        if (x.code >= 400) return@withContext x.code
+        val all = x.body!!.contentLength()
+        var n = 0L
+        var shown = 0L
+        to.outputStream().use { o ->
+          val i = x.body!!.byteStream()
+          val b = ByteArray(65536)
+          while (true) {
+            kotlin.coroutines.coroutineContext.ensureActive()
+            val k = i.read(b)
+            if (k < 0) break
+            o.write(b, 0, k)
+            n += k
+            if (all > 0 && n - shown > all / 100) { shown = n; progress(n.toDouble() / all) }
+          }
+        }
+        x.code
+      }
+    }
+  }
 
   fun sameOrigin(a: String, b: String): Boolean { val x = a.toHttpUrlOrNull(); val y = b.toHttpUrlOrNull(); return x != null && y != null && x.scheme == y.scheme && x.host == y.host && x.port == y.port }
 
@@ -243,6 +298,6 @@ class AnalyzedUrl private constructor() {
 data class ImageRef(val url: String, val headers: Map<String, String> = emptyMap()) {
   val line get() = if (headers.isEmpty()) url else "$url\t${Json.string(headers)}"
   companion object {
-    fun of(line: String): ImageRef? { val p = line.trim().split('\t'); return if (p[0].startsWith("http")) ImageRef(p[0], p.getOrNull(1)?.let { Json.parse(it) }.asMap().mapValues { Json.text(it.value) }) else null }
+    fun of(line: String): ImageRef? { val p = line.trim().split('\t'); return if (p[0].startsWith("http") || p[0].startsWith("epubfile:")) ImageRef(p[0], p.getOrNull(1)?.let { Json.parse(it) }.asMap().mapValues { Json.text(it.value) }) else null }
   }
 }

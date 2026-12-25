@@ -38,13 +38,30 @@ import androidx.core.view.WindowInsetsControllerCompat
 import com.yueduo.reader.AppState
 import com.yueduo.reader.MainActivity
 import com.yueduo.reader.core.*
+import com.yueduo.reader.play.ListenPage
+import com.yueduo.reader.play.MiniPlayer
 import com.yueduo.reader.ui.*
 
 /** 打開書：檔案不在的先請使用者重選 */
 fun openBook(b: Book) {
-  if (b.type != 0) { Toast.show("${BookKind.names[b.type] ?: "這種書"}會在下一個測試版加入"); return }
   if (ChapterStore.missing(b)) { Toast.show("重新選這本書的檔案，會接回原本的進度"); AppState.pickBooks(); return }
-  Nav.open(b)
+  // 聚合書源的聽書、漫畫、短劇，以前可能被存成小說
+  val k = BookKind.of(b, AppState.source(b.origin))
+  val n = if (k == b.type) b else b.copy(type = k).also(AppState::updateType)
+  if (k == 0) Nav.open(n) else Nav.push { BookScreen(n) { null } }
+}
+/** 小說、漫畫、聽書、影片共用的入口；漫畫書源送來文字時自動換成小說閱讀器 */
+@Composable
+fun BookScreen(b: Book, from: () -> Rect?) {
+  var novel by remember { mutableStateOf<Book?>(null) }
+  val n = novel
+  when {
+    n != null -> ReaderScreen(n, from)
+    b.type == 1 -> com.yueduo.reader.play.AudioScreen(b)
+    b.type == 4 -> com.yueduo.reader.play.VideoScreen(b)
+    b.type == 2 -> com.yueduo.reader.manga.MangaScreen(b) { AppState.updateType(it); novel = it }
+    else -> ReaderScreen(b, from)
+  }
 }
 
 /** 小說閱讀頁：內容＋浮動選單，版面同 iOS 版 */
@@ -118,6 +135,15 @@ fun ReaderScreen(book: Book, from: () -> Rect?) {
       }) { BookCover(m.book, w, anchor = false) }
     }
     if (m.busy || m.chapters.isEmpty() && m.fatal == null && p >= 1f && !m.book.isLocal) Box(Modifier.fillMaxSize(), Alignment.Center) { Spinner(color = m.theme.fg.copy(alpha = 0.5f)) }
+    if (!m.menu && p >= 1f) Box(Modifier.fillMaxSize().navigationBarsPadding().padding(14.dp, 0.dp, 14.dp, 30.dp)) {
+      MiniPlayer(Modifier.align(Alignment.BottomStart), true)
+      // 自己翻走時，問要回去還是從這裡唸
+      if (m.speaking && m.detached) Row(Modifier.align(Alignment.BottomEnd).padding(bottom = 64.dp), Arrangement.spacedBy(8.dp)) {
+        @Composable fun Pill(t: String, f: () -> Unit) = Box(Modifier.background(cs.ink.copy(alpha = 0.88f), CircleShape).tap(f).padding(14.dp, 8.dp)) { T(t, 13f, color = cs.bg) }
+        Pill("回到朗讀處") { m.reattach() }
+        Pill("從本頁讀") { m.speak() }
+      }
+    }
     if (m.auto && !m.menu) Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 40.dp)) { AutoPill(m) }
     Menu(m, ::leave)
   }
@@ -174,6 +200,7 @@ private fun BoxScope.Menu(m: ReaderModel, leave: () -> Unit) {
       }
       Row {
         Tool("format_list_bulleted", "目錄") { toc(m) }
+        Tool(if (m.speaking) "graphic_eq" else "headphones_outlined", if (m.speaking) "朗讀頁" else "朗讀", m.speaking) { if (m.speaking) { m.menu = false; ListenPage.open(true) } else m.speak() }
         Tool(if (m.dark) "light_mode_outlined" else "dark_mode_outlined", if (m.dark) "日間" else "夜間") { m.toggleNight() }
         Tool("text_fields", "設定", m.panel) { m.panel = !m.panel }
       }
@@ -386,8 +413,8 @@ private fun AutoPill(m: ReaderModel) {
 
 /** 拖線調整點擊區大小，點一下改動作 */
 @Composable
-private fun TapZoneView(bg: Color, fg: Color) {
-  var z by remember { mutableStateOf(TapZones.load()) }
+fun TapZoneView(bg: Color, fg: Color, key: String = TapZones.NOVEL) {
+  var z by remember { mutableStateOf(TapZones.load(key)) }
   BoxWithConstraints(Modifier.fillMaxSize().background(bg)) {
     val w = maxWidth
     val h = maxHeight
@@ -409,7 +436,7 @@ private fun TapZoneView(bg: Color, fg: Color) {
       @Composable fun B(t: String, bold: Boolean = false, f: () -> Unit) = Box(Modifier.clip(CircleShape).press(f = f).padding(14.dp, 10.dp)) { T(t, 14f, if (bold) 700 else 600, fg) }
       B("取消") { Nav.pop() }
       B("恢復預設") { z = TapZones(); raw = 0.8f }
-      B("完成", true) { z.save(); Nav.pop() }
+      B("完成", true) { z.save(key); Nav.pop() }
     }
   }
 }

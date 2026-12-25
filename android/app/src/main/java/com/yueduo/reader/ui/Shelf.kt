@@ -190,7 +190,8 @@ private fun Cell(id: String, on: Boolean, dim: Float, tap: () -> Unit, content: 
     if (ShelfSelect.active) Box(Modifier.align(Alignment.TopEnd).padding(14.dp).size(24.dp).background(if (on) cs.accent else Color.Black.copy(alpha = 0.28f), CircleShape).border(1.6.dp, Color.White, CircleShape), Alignment.Center) { if (on) Icon("check", 15f, Color.White) }
   }
 }
-private fun status(b: Book) = AppState.newChapters[b.id]?.let { "$it 章更新" } ?: if (b.durChapterTitle.isEmpty()) "未開始" else "讀到 ${b.durChapterIndex + 1} / ${b.totalChapters} 章"
+private fun unit(b: Book) = when (b.type) { 2 -> "話"; 4 -> "集"; else -> "章" }
+private fun status(b: Book) = AppState.newChapters[b.id]?.let { "$it ${unit(b)}更新" } ?: if (b.durChapterTitle.isEmpty()) "未開始" else "讀到 ${b.durChapterIndex + 1} / ${b.totalChapters} ${unit(b)}"
 
 private val UPDATE = Color(0xFFB4532A)
 @Composable private fun Badge(n: Int, modifier: Modifier = Modifier) = Box(modifier.heightIn(min = 22.dp).widthIn(min = 22.dp).background(UPDATE, CircleShape).border(1.5.dp, cs.bg, CircleShape).padding(horizontal = 6.dp), Alignment.Center) { T("$n", 11f, 800, Color.White) }

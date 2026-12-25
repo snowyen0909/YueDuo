@@ -171,7 +171,56 @@ class WebBook(private val source: BookSource, private val worker: ScriptWorker) 
     return worker.run { w -> if (RulePiece.split(rr) != null) rule(w, StrResponse(ch.url, out), book, ch).getString(rr) else HtmlText.lines(RegexPart(if (rr.startsWith("##")) rr else "##$rr").apply(out)) }
   }
 
-  companion object { fun author(s: String) = HtmlText.clean(s).cut("^(作\\s*者|author)\\s*[:：]\\s*", true) }
+  /** 有聲、影片：規則取出來的原文，不整理 */
+  suspend fun raw(ch: Chapter, book: Book): String {
+    val r = source.rule("ruleContent")
+    val cr = r["content"] ?: ""
+    val res = fetch(ch.url, fail = RulePiece.split(cr) == null, regex = filled(r["sourceRegex"]), book = book, chapter = ch)
+    if (cr.isBlank()) return if (res.body.length < 4000) res.body else ch.url
+    return worker.run { w ->
+      val c = w.context(source)
+      c.lastError = null
+      c.quiet = true
+      try { rule(w, res, book, ch).getString(cr).also { t -> if (t.isEmpty()) c.lastError?.let { throw AppError(it) } } } finally { c.quiet = false }
+    }
+  }
+
+  /** 漫畫的一話：正文裡的 <img>，或一行一個網址 */
+  suspend fun images(ch: Chapter, book: Book, next: String?): List<ImageRef> {
+    val r = source.rule("ruleContent")
+    val cr = r["content"] ?: ""
+    val nr = r["nextContentUrl"] ?: ""
+    val h = source.headers.let { if (ch.url.startsWith("http") && "Referer" !in it) it + ("Referer" to (AnalyzedUrl.options(ch.url)?.first ?: ch.url)) else it }
+    val out = ArrayList<ImageRef>()
+    val seen = HashSet<String>()
+    var url = ch.url
+    for (i in 0 until 50) {
+      seen += url
+      val res = fetch(url, fail = RulePiece.split(cr) == null, regex = filled(r["sourceRegex"]), book = book, chapter = ch)
+      val (l, n) = worker.run { w ->
+        val a = rule(w, res, book, ch).also { it.nextChapterUrl = next }
+        val c = w.context(source)
+        c.lastError = null
+        val t = a.getString(cr)
+        if (t.isEmpty()) c.lastError?.let { throw AppError(it) }
+        images(t, res.url, h) to if (nr.isEmpty()) "" else a.getString(nr, true)
+      }
+      out += l
+      if (n.isEmpty() || n in seen || n == next) break
+      url = n
+    }
+    return out
+  }
+
+  companion object {
+    fun images(t: String, base: String, headers: Map<String, String>): List<ImageRef> =
+      (if ("<img" in t) HtmlText.images(t).map { it.second } else t.split('\n').flatMap { if (it.has(",\\s*\\{")) listOf(it) else it.split(',') }).map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("data:") }.map { s ->
+        val (u, o) = AnalyzedUrl.options(s) ?: (s to "")
+        val m = Json.lenient(o).asMap()["headers"].let { it as? Map<*, *> ?: (it as? String)?.let(Json::lenient) }.asMap().mapValues { Json.text(it.value) }
+        ImageRef(UrlText.absolute(base, u), headers + m)
+      }.filter { it.url.startsWith("http") }
+    fun author(s: String) = HtmlText.clean(s).cut("^(作\\s*者|author)\\s*[:：]\\s*", true)
+  }
 }
 
 /** 搜尋結果的一筆裡常有好幾個連結；書源指定的那個不是書頁時，從其他的找 */
@@ -303,6 +352,9 @@ object Downloader {
   val progress: Map<String, Progress> get() = state
   fun cancel(b: Book) { stop += b.id }
 
+  /** 漫畫的圖也存進書的資料夾，斷網才看得到 */
+  private suspend fun save(l: List<ImageRef>, b: Book) { for (r in l) ChapterStore.keep(r, b) }
+
   /** 回傳完成後要告訴使用者的標題與內容 */
   suspend fun run(b: Book, s: BookSource?, chapters: List<Chapter>, from: Int = 0, count: Int? = null): Pair<String, String>? {
     val end = minOf(if (count == null) chapters.size else from + count, chapters.size)
@@ -321,7 +373,7 @@ object Downloader {
             while (b.id !in stop) {
               val n = next.getAndIncrement()
               if (n >= todo.size) break
-              try { ChapterStore.load(b, s, chapters, todo[n], ScriptWorker.search[k]) } catch (e: CancellationException) { throw e } catch (_: Exception) { bad.incrementAndGet() }
+              try { if (b.type == 2) ChapterStore.manga(b, s, chapters, todo[n], ScriptWorker.search[k])?.let { l -> save(l, b) } else ChapterStore.load(b, s, chapters, todo[n], ScriptWorker.search[k]) } catch (e: CancellationException) { throw e } catch (_: Exception) { bad.incrementAndGet() }
               state[b.id] = Progress(done.incrementAndGet(), todo.size)
               onChange()
             }

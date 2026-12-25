@@ -19,16 +19,18 @@ class DownloadService : Service() {
   override fun onBind(i: Intent?): IBinder? = null
   override fun onStartCommand(i: Intent?, flags: Int, id: Int): Int {
     val n = build(this, tr("下載中"), "", true)
-    runCatching { ServiceCompat.startForeground(this, 1, n, if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0) }.onFailure { stopSelf() }
+    runCatching { ServiceCompat.startForeground(this, 1, n, if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0) }.onSuccess { running = true }.onFailure { stopSelf() }
     if (Downloader.progress.isEmpty()) stopSelf()
     return START_NOT_STICKY
   }
+  override fun onDestroy() { super.onDestroy(); running = false }
   /** Android 15 起，這類服務一天最多跑幾小時，到了要自己收 */
   override fun onTimeout(startId: Int, type: Int) = stopSelf()
 
   companion object {
     private const val CHANNEL = "download"
     private var shown = 0L
+    private var running = false
     private fun build(c: Context, title: String, text: String, going: Boolean, done: Int = 0, total: Int = 0): Notification {
       c.getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel(CHANNEL, tr("章節下載"), NotificationManager.IMPORTANCE_LOW))
       return NotificationCompat.Builder(c, CHANNEL).setSmallIcon(R.drawable.ic_note).setContentTitle(title).setContentText(text).setOngoing(going).setOnlyAlertOnce(true).setAutoCancel(!going).apply { if (going) setProgress(total, done, total == 0) }
@@ -38,7 +40,8 @@ class DownloadService : Service() {
     /** 進度變了；一秒最多更新一次 */
     fun update() {
       val p = Downloader.progress.values.toList()
-      if (p.isEmpty()) { App.me.stopService(Intent(App.me, DownloadService::class.java)); return }
+      // 還沒真的跑起來時不能停（系統會當成錯誤），讓它自己發現沒事做
+      if (p.isEmpty()) { if (running) App.me.stopService(Intent(App.me, DownloadService::class.java)); return }
       val now = System.currentTimeMillis()
       if (now - shown < 1000) return
       shown = now

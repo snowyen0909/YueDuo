@@ -1,5 +1,7 @@
 package com.yueduo.reader.core
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 
 
@@ -185,13 +187,36 @@ object ChapterStore {
         Perf.since("下載一章", t0)
         notice(n)?.let { throw AppError(it) }
         if (n.isBlank()) throw AppError("這一章沒有內容")
-        if ('\n' !in n && n.has("^(https?|data):\\S+$")) throw AppError("這是有聲或影片內容，下一版才支援")
+        if ('\n' !in n && n.has("^(https?|data):\\S+$")) throw AppError("這一章是有聲或影片，不是文字")
         f.writeSafely(n)
         n
       }
       blocks(t).also { synchronized(memory) { memory[k] = it } }
     }
   }
+  private val pictures = Single<List<ImageRef>>()
+  /** 漫畫的一話；書源給的其實是文字時回傳 null */
+  suspend fun manga(b: Book, s: BookSource?, chapters: List<Chapter>, i: Int, w: ScriptWorker): List<ImageRef>? {
+    val c = chapters[i]
+    if (b.isEpub) return withContext(Dispatchers.IO) { epub(b).content(c.url).first.filterIsInstance<Block.Image>().map { ImageRef("epubfile:" + it.name) } }.ifEmpty { null }
+    return pictures.run("${b.id}|${c.url}") {
+      val f = file(b, c)
+      val old = if (f.exists()) f.readText() else ""
+      parse(old.ifEmpty {
+        val t0 = System.nanoTime()
+        val t = WebBook(s ?: throw AppError("找不到這本書的書源"), w).images(c, b, chapters.getOrNull(i + 1)?.url).joinToString("\n") { it.line }
+        if (t.isEmpty()) throw AppError("這一話沒有圖片")
+        Perf.since("漫畫一話的圖片清單", t0)
+        f.writeSafely(t)
+        t
+      })
+    }.ifEmpty { null }
+  }
+  private fun parse(t: String): List<ImageRef> { val l = t.split('\n').filter { it.isNotBlank() }; val r = l.mapNotNull(ImageRef::of); return if (r.size * 2 < l.size) emptyList() else r }
+  private fun kept(r: ImageRef, b: Book) = File(dir(b), "img-" + r.url.md5)
+  suspend fun keep(r: ImageRef, b: Book) { val f = kept(r, b); if (!f.exists() && r.url.startsWith("http")) { val d = Pictures.data(r, b); withContext(Dispatchers.IO) { f.writeSafely { it.writeBytes(d) } } } }
+  suspend fun page(r: ImageRef, b: Book): ByteArray = kept(r, b).let { f -> if (f.exists()) withContext(Dispatchers.IO) { f.readBytes() } else Pictures.data(r, b) }
+
   /** 一行一段；`<img src="…">` 和圖片網址行是圖 */
   fun blocks(t: String): List<Block> = t.split('\n').filter { it.isNotEmpty() }.map { l ->
     if (l.startsWith("<img src=\"") && l.endsWith("\">")) Block.Image(l.substring(10, l.length - 2))

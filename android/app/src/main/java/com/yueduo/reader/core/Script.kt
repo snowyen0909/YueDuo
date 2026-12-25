@@ -79,6 +79,9 @@ class ScriptContext(var source: BookSource?, private val worker: ScriptWorker) {
   var lastError: String? = null
   /** 取播放網址時不讓書源自己開網頁 */
   var quiet = false
+  /** 額外的全域變數（朗讀引擎的 speakText 等） */
+  private var extra: Map<String, Any?> = emptyMap()
+  fun <T> with(v: Map<String, Any?>, f: () -> T): T { extra = v; try { return f() } finally { extra = emptyMap() } }
 
   init {
     script(QuickJs.prelude)
@@ -94,7 +97,7 @@ class ScriptContext(var source: BookSource?, private val worker: ScriptWorker) {
     val vars = "baseUrl=${Json.literal(baseUrl)};key=${Json.literal(key ?: rule?.key ?: "")};page=${page ?: rule?.page ?: 1};" +
       "source=__mkSource(${source?.let(::sourceJson) ?: "null"});book=__mkBook(${book?.let { Json.string(it.json() + ("order" to if (Host.inShelf(it.bookUrl)) 1 else 0)) } ?: "null"});" +
       "chapter=__mkChapter(${ch?.let { Json.string(mapOf("title" to it.title, "url" to it.url, "index" to it.index)) } ?: "null"});" +
-      "title=${Json.literal(ch?.title ?: "")};nextChapterUrl=${Json.literal(rule?.nextChapterUrl ?: "")};" + (info?.let { "infoMap=__mkInfo(${Json.string(it)});" } ?: "")
+      "title=${Json.literal(ch?.title ?: "")};nextChapterUrl=${Json.literal(rule?.nextChapterUrl ?: "")};" + (info?.let { "infoMap=__mkInfo(${Json.string(it)});" } ?: "") + extra.entries.joinToString("") { "globalThis[${Json.literal(it.key)}]=${Json.string(it.value)};" }
     val bind = {
       // 字串直接交給引擎，不必把整頁 HTML 變成程式碼再解析一次
       if (res is String) { js.set("result", res); js.set("src", res) } else script("result=__mapify(${Json.string(res)});src='';")

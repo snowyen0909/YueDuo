@@ -369,4 +369,176 @@ class RunTest {
     note("DONE2")
     web.shutdown()
   }
+
+  // MARK: 漫畫、聽書、影片、朗讀
+
+  private fun wav(seconds: Double, hz: Int): ByteArray {
+    val n = (16000 * seconds).toInt()
+    val b = java.nio.ByteBuffer.allocate(44 + n * 2).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+    b.put("RIFF".toByteArray()).putInt(36 + n * 2).put("WAVEfmt ".toByteArray()).putInt(16).putShort(1).putShort(1).putInt(16000).putInt(32000).putShort(2).putShort(16).put("data".toByteArray()).putInt(n * 2)
+    for (i in 0 until n) b.putShort((Math.sin(i * 2 * Math.PI * hz / 16000) * 6000).toInt().toShort())
+    return b.array()
+  }
+  private fun comic(w: Int, h: Int, t: String, c: Int): ByteArray {
+    val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    Canvas(b).apply { drawColor(c); val p = Paint().apply { color = Color.WHITE; textSize = 90f }; for (y in 0 until h step 400) drawText("$t @$y", 60f, y + 200f, p); p.style = Paint.Style.STROKE; p.strokeWidth = 12f; drawRect(6f, 6f, w - 6f, h - 6f, p) }
+    return ByteArrayOutputStream().also { b.compress(Bitmap.CompressFormat.JPEG, 80, it); b.recycle() }.toByteArray()
+  }
+  private var voiced = 0
+  private fun mediaSite() = MockWebServer().apply {
+    val mp4 = ins.context.assets.open("v.mp4").use { it.readBytes() }
+    val sound = wav(20.0, 330)
+    dispatcher = object : Dispatcher() {
+      override fun dispatch(r: RecordedRequest): MockResponse {
+        val p = r.requestUrl!!.encodedPath
+        fun html(s: String) = MockResponse().setHeader("Content-Type", "text/html; charset=utf-8").setBody("<html><body>$s</body></html>")
+        fun bin(t: String, b: ByteArray): MockResponse {
+          val g = Regex("bytes=(\\d+)-(\\d*)").find(r.getHeader("Range") ?: "") ?: return MockResponse().setHeader("Content-Type", t).setHeader("Accept-Ranges", "bytes").setBody(okio.Buffer().write(b))
+          val a = g.groupValues[1].toInt(); val e = g.groupValues[2].toIntOrNull() ?: (b.size - 1)
+          return MockResponse().setResponseCode(206).setHeader("Content-Type", t).setHeader("Content-Range", "bytes $a-$e/${b.size}").setBody(okio.Buffer().write(b, a, e - a + 1))
+        }
+        return when {
+          p == "/b" -> html("<ul>" + (1..6).joinToString("") { "<li><a href='/c/$it'>第${it}話</a></li>" } + "</ul>")
+          p.startsWith("/c/") -> { val n = p.drop(3); when (r.requestUrl!!.port) { else -> when (r.getHeader("X-Kind")) {
+            "comic" -> html("<div id='t'>" + (if (n == "2") "<img src='/i/2-long.jpg'>" else (1..5).joinToString("") { "<img data-src='/i/$n-$it.jpg'>" }) + "</div>")
+            "audio" -> html("<div id='t'>/a/$n.wav</div>")
+            else -> html("<div id='t'>/v/$n.mp4</div>") } } }
+          p.startsWith("/i/") -> if (r.getHeader("Referer")?.contains("/c/") != true) MockResponse().setResponseCode(403) else bin("image/jpeg", if ("long" in p) comic(800, 9000, "LONG", 0xFF6B3A30.toInt()) else comic(1000, 1420, p.drop(3), listOf(0xFF2F5552, 0xFF3E5468, 0xFF5C4867)[p.hashCode().mod(3)].toInt()))
+          p.startsWith("/a/") -> bin("audio/wav", sound)
+          p.startsWith("/v/") -> bin("video/mp4", mp4)
+          p == "/tts" -> { voiced++; bin("audio/wav", wav(0.9, 500)) }
+          else -> html("ok")
+        }
+      }
+    }
+    start(java.net.InetAddress.getByName("0.0.0.0"), 0)
+  }
+  private fun media(port: Int, type: Int, kind: String) = BookSource(mapOf("bookSourceUrl" to "http://127.0.0.1:$port#$kind", "bookSourceName" to kind, "bookSourceType" to type, "enabled" to true, "header" to "{\"X-Kind\":\"$kind\"}",
+    "ruleToc" to mapOf("chapterList" to "tag.li", "chapterName" to "tag.a@text", "chapterUrl" to "tag.a@href"), "ruleContent" to mapOf("content" to if (type == 2) "id.t@html" else "id.t@text")))
+  private fun shell(c: String) = dev.executeShellCommand(c)
+
+  @Test fun c_media() {
+    val web = mediaSite()
+    val port = web.port
+    main { Prefs.merge(mapOf("disclaimerAcceptedVersion" to "v1.0", "themeMode" to "light", "shelfLayout" to "grid", "pageMode" to "slide", "mangaMode" to "scroll")); AppState.remove(AppState.books); while (Nav.layers.isNotEmpty()) Nav.layers.removeAt(0); AppState.tab = 0 }
+    ctx.startActivity(Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    rest(1500)
+    val src = listOf(media(port, 2, "comic"), media(port, 1, "audio"), media(port, 4, "video"))
+    main { AppState.scope.launch { AppState.importText(Json.string(src.map { it.raw })) } }
+    tap("導入"); rest(800)
+    val books = listOf("漫畫測試" to 2, "聽書測試" to 1, "影片測試" to 4).mapIndexed { i, (n, t) -> Book(name = n, author = "作者", bookUrl = "http://127.0.0.1:$port/b?$t", tocUrl = "http://127.0.0.1:$port/b", origin = src[i].url, originName = src[i].name, type = t) }
+    main { books.reversed().forEach { AppState.add(it) } }
+    rest()
+    shot("70-shelf-kinds")
+
+    // 漫畫：上下捲動、接下一話、放大、三種翻頁
+    main { com.yueduo.reader.reader.openBook(AppState.books.first { it.type == 2 }) }
+    rest(4000)
+    shot("71-manga-scroll")
+    for (i in 1..5) { dev.swipe(w / 2, (h * 0.8f).toInt(), w / 2, (h * 0.2f).toInt(), 8); SystemClock.sleep(500) }
+    rest(1800)
+    shot("72-manga-next")
+    val a = main { AppState.books.first { it.type == 2 } }
+    assertTrue("往下捲要記住位置：${a.durChapterIndex}/${a.durChapterPos}", a.durChapterIndex > 0 || a.durChapterPos > 1)
+    val x = w / 2
+    dev.click(x, h / 2); SystemClock.sleep(60); dev.click(x, h / 2); rest(900)
+    shot("73-manga-zoom")
+    dev.click(x, h / 2); SystemClock.sleep(60); dev.click(x, h / 2); rest(900)
+    dev.click(x, h / 2); rest(1000)
+    shot("74-manga-menu")
+    tap("滑動"); rest(1500)
+    shot("75-manga-slide-menu")
+    dev.click(x, h / 3); rest(600)
+    hold(w * 0.8f, h * 0.5f, w * 0.35f, h * 0.5f, "76-manga-slide")
+    val b = main { AppState.books.first { it.type == 2 } }
+    dev.click((w * 0.9f).toInt(), h / 2); rest(1500)
+    val c = main { AppState.books.first { it.type == 2 } }
+    assertTrue("點右側要往後：${b.durChapterIndex}/${b.durChapterPos} → ${c.durChapterIndex}/${c.durChapterPos}", c.durChapterIndex > b.durChapterIndex || c.durChapterPos > b.durChapterPos)
+    dev.click(x, h / 2); rest(900)
+    tap("右→左（日漫）"); rest(500); tap("仿真"); rest(1200)
+    dev.click(x, h / 3); rest(800)
+    hold(w * 0.1f, h * 0.8f, w * 0.6f, h * 0.7f, "77-manga-curl-rtl")
+    rest(1200)
+    shot("78-manga-curl-after")
+    val e = main { AppState.books.first { it.type == 2 } }
+    assertTrue("右到左往右拖是下一頁：${c.durChapterIndex}/${c.durChapterPos} → ${e.durChapterIndex}/${e.durChapterPos}", e.durChapterIndex > c.durChapterIndex || e.durChapterPos > c.durChapterPos)
+    dev.pressBack(); rest(1500)
+    assertEquals(0, main { Nav.layers.size })
+
+    // 聽書：播放、背景繼續、通知
+    main { com.yueduo.reader.reader.openBook(AppState.books.first { it.type == 1 }) }
+    wait("聽書開始播") { AppState.books.first { it.type == 1 }.durChapterPos > 2000 }
+    shot("80-audio")
+    dev.pressHome(); rest(5000)
+    val s = shell("dumpsys activity services ${ctx.packageName}")
+    assertTrue("背景播放要有前景服務", "PlayService" in s && "isForeground=true" in s)
+    val p1 = main { AppState.books.first { it.type == 1 }.durChapterPos }
+    rest(4500)
+    val p2 = main { AppState.books.first { it.type == 1 }.durChapterPos }
+    assertTrue("切到背景要繼續播：$p1 → $p2", p2 > p1)
+    dev.openNotification(); rest(2000)
+    shot("81-notification")
+    dev.pressBack(); rest(600)
+    ctx.startActivity(Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); rest(1500)
+    wait("播完自動下一章", 25_000) { AppState.books.first { it.type == 1 }.durChapterIndex == 1 }
+    dev.pressBack(); rest(1500)
+    assertFalse("離開聽書頁要停", "PlayService" in shell("dumpsys activity services ${ctx.packageName}").let { if ("isForeground=true" in it) it else "" })
+
+    // 影片：播放、全螢幕、回來
+    main { com.yueduo.reader.reader.openBook(AppState.books.first { it.type == 4 }) }
+    wait("影片開始播") { AppState.books.first { it.type == 4 }.durChapterPos > 1500 }
+    shot("82-video")
+    desc("全螢幕").click(); rest(2500)
+    shot("83-video-full")
+    dev.pressBack(); rest(2500)
+    shot("84-video-back")
+    dev.pressBack(); rest(1500)
+    dev.setOrientationNatural(); rest(500)
+
+    // 朗讀：高亮、跟著翻頁、離開繼續唸、朗讀頁
+    HttpTts.add(HttpTts.parse(Json.string(mapOf("id" to 7, "name" to "假引擎", "url" to "http://127.0.0.1:$port/tts?t={{java.encodeURI(speakText)}}&s={{speakSpeed}}"))))
+    put("《唸給我聽》作者：測試.txt", sample().toByteArray())
+    main { Prefs.set("ttsVoice", "http:7"); com.yueduo.reader.reader.openBook(AppState.books[0]) }
+    rest(2500)
+    dev.click(w / 2, h / 2); rest(700)
+    tap("朗讀")
+    val aloud = com.yueduo.reader.play.ReadAloud
+    wait("唸到第三句") { aloud.index >= 2 }
+    shot("85-aloud")
+    assertTrue("要有高亮", main { aloud.highlight != null })
+    main { Prefs.set("ttsHighlightStyle", "box") }; rest(700)
+    shot("86-aloud-box")
+    wait("唸到下一頁要跟著翻", 40_000) { aloud.index >= 12 }
+    val pos = main { AppState.books[0].durChapterPos }
+    assertTrue("朗讀要記進度：$pos", pos > 100)
+    dev.pressBack(); rest(1200)
+    assertTrue("離開閱讀頁要繼續唸", main { aloud.active && !aloud.paused })
+    shot("87-mini")
+    val i1 = main { aloud.index }
+    dev.pressHome(); rest(5000)
+    assertTrue("背景要繼續唸：$i1 → ${main { aloud.index }}", main { aloud.index } > i1)
+    ctx.startActivity(Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); rest(1500)
+    main { com.yueduo.reader.play.ListenPage.open(false) }; rest(1200)
+    shot("88-listen")
+    desc("聽書設定").click(); rest(900)
+    shot("89-listen-sheet")
+    dev.pressBack(); rest(700)
+    desc("暫停").click(); rest(700)
+    assertTrue(main { aloud.paused })
+    main { aloud.stop() }; rest(1200)
+    assertEquals(0, main { Nav.layers.size })
+    tap("我的"); rest(500); tap("朗讀聲音"); rest(900)
+    shot("90-voices")
+    main { com.yueduo.reader.play.voicePicker() }; rest(900)
+    shot("91-voice-picker")
+    dev.pressBack(); rest(500); dev.pressBack(); rest(700)
+    // 真的連微軟、真的用系統語音各試一次；外面的服務不穩，只記錄不算失敗
+    note("EDGE " + kotlinx.coroutines.runBlocking { runCatching { "${EdgeTts.synthesize("你好，這是測試。", "zh-TW-HsiaoChenNeural").size} bytes" }.getOrElse { it.toString() } })
+    note("SYSTTS " + kotlinx.coroutines.runBlocking { runCatching { kotlinx.coroutines.withTimeout(20_000) { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { com.yueduo.reader.play.SystemTts.speak("你好", "", 1.0, 1.0, 1.0) ?: "OK" } } }.getOrElse { it.toString() } })
+    main { AppState.tab = 0; Prefs.merge(mapOf("ttsVoice" to "", "mangaMode" to "scroll")); JsonFile.flushAll() }
+    note("PERF3 " + Perf.all.joinToString { "${it.name} 平均${it.average.toInt()}ms 最慢${it.worst.toInt()}ms ${it.count}次" })
+    for (l in Log.all) note("LOG $l")
+    note("DONE3")
+    web.shutdown()
+  }
 }

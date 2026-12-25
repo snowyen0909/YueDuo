@@ -13,6 +13,7 @@ data class CommentCard(val url: String, val title: String, val subtitle: String 
  *  網址用 Base64URL 存，免得被簡繁轉換改壞 */
 object ParaComments {
   private const val INLINE = "⟦CMT\\|([^|⟧]*)\\|([^|⟧]+)\\|([^⟧]*)⟧"
+  private const val ANY = "⟦CMT(?:_CARD)?\\|[^⟧]*⟧"
   private const val CARD = "^[\\s\\u3000\\u00A0]*⟦CMT_CARD\\|([^|⟧]+)\\|([^|⟧]*)\\|([^|⟧]*)\\|([^⟧]*)⟧[\\s\\u3000\\u00A0]*$"
   private fun enc(s: String) = Bytes.base64(s.toByteArray()).replace('+', '-').replace('/', '_')
   private fun dec(s: String?) = if (s.isNullOrEmpty()) "" else String(Bytes.base64(s)).replace("¶", "&para")
@@ -68,6 +69,8 @@ object ParaComments {
     val u = dec(g[1])
     return if (u.isEmpty()) null else CommentCard(u, g[2]!!.trim().ifEmpty { "評論" }, g[3]!!.trim(), dec(g[4]))
   }
+  /** 標記換成等長的空白：朗讀不唸，位置不變 */
+  fun mask(s: String) = if ("⟦CMT" !in s) s else s.sub(ANY) { " ".repeat(it[0]!!.length) }
   /** 乾淨正文是原字串的前綴，位置不會跑掉 */
   fun split(line: String): Pair<String, ParaComment?> {
     if ("⟦CMT|" !in line) return line to null

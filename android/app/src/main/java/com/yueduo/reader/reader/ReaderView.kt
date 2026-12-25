@@ -17,6 +17,7 @@ import android.widget.FrameLayout
 import com.yueduo.reader.core.Prefs
 import com.yueduo.reader.core.asMap
 import com.yueduo.reader.core.tr
+import com.yueduo.reader.play.ReadAloud
 import com.yueduo.reader.ui.CS
 import com.yueduo.reader.ui.Palette
 import com.yueduo.reader.ui.Toast
@@ -27,13 +28,14 @@ import kotlin.math.hypot
 
 /** 點擊翻頁區，格式與 iOS 版相同 */
 data class TapZones(val left: Float = 0.3f, val right: Float = 0.7f, val bottom: Float = 0.8f, val l: String = "prev", val c: String = "menu", val r: String = "next", val b: String = "next") {
-  fun save() = Prefs.set(KEY, mapOf("left" to left.toDouble(), "right" to right.toDouble(), "bottom" to bottom.toDouble(), "l" to l, "c" to c, "r" to r, "b" to b))
+  fun save(key: String = NOVEL) = Prefs.set(key, mapOf("left" to left.toDouble(), "right" to right.toDouble(), "bottom" to bottom.toDouble(), "l" to l, "c" to c, "r" to r, "b" to b))
   fun action(x: Float, y: Float): String = if (bottom < 0.995f && y > bottom) b else if (x < left) l else if (x > right) r else c
   companion object {
-    private const val KEY = "tapZones"
+    const val NOVEL = "tapZones"
+    const val MANGA = "mangaTapZones"
     val labels = listOf("prev" to "上一頁", "next" to "下一頁", "menu" to "顯示選單", "none" to "不動作")
-    fun load(): TapZones {
-      val m = Prefs.value(KEY).asMap()
+    fun load(key: String = NOVEL): TapZones {
+      val m = Prefs.value(key).asMap()
       fun d(k: String, v: Float) = (m[k] as? Number)?.toFloat() ?: v
       fun s(k: String, v: String) = m[k] as? String ?: v
       return TapZones(d("left", 0.3f), d("right", 0.7f), d("bottom", 0.8f), s("l", "prev"), s("c", "menu"), s("r", "next"), s("b", "next"))
@@ -87,6 +89,8 @@ class ReaderView(c: Context, private val m: ReaderModel) : FrameLayout(c), Reade
   override fun turn(forward: Boolean) { clear(); pager.turn(forward) }
   override fun autoScroll(px: Float) = (pager as? ScrollPager)?.auto(px) ?: true
   override fun marked() = over.invalidate()
+  override fun spoken() = pager.redraw()
+  override fun follow(pos: Int) { if (touch == Touch.NONE) (pager as? ScrollPager)?.follow(pos) }
 
   // MARK: 觸控
 
@@ -127,7 +131,7 @@ class ReaderView(c: Context, private val m: ReaderModel) : FrameLayout(c), Reade
               x0 = e.x
               y0 = e.y
               if (m.menu) m.menu = false
-              if (touch == Touch.DRAG) pager.dragStart(e.x, e.y)
+              if (touch == Touch.DRAG) { pager.dragStart(e.x, e.y); if (pager.vertical) m.detach() }
             }
           }
           Touch.DRAG -> pager.drag(dx, dy)
@@ -171,7 +175,8 @@ class ReaderView(c: Context, private val m: ReaderModel) : FrameLayout(c), Reade
       KeyEvent.KEYCODE_PAGE_UP, KeyEvent.KEYCODE_DPAD_LEFT -> { if (e.action == KeyEvent.ACTION_DOWN) turn(false); return true }
       else -> return false
     }
-    if (!Prefs.bool("volumeKeyTurn")) return false
+    // 朗讀時音量鍵要拿來調音量
+    if (!Prefs.bool("volumeKeyTurn") || ReadAloud.active && !ReadAloud.paused) return false
     if (e.action == KeyEvent.ACTION_DOWN && (e.repeatCount == 0 || e.repeatCount % 6 == 0)) turn(f)
     return true
   }
@@ -247,7 +252,7 @@ class ReaderView(c: Context, private val m: ReaderModel) : FrameLayout(c), Reade
     val old = mode
     if (old != null) { old.invalidateContentRect(); old.hide(0); return }
     mode = startActionMode(object : ActionMode.Callback2() {
-      private val items = listOf("複製", "書籤", "分享", "網路搜尋")
+      private val items = listOf("複製", "書籤", "從這裡唸", "分享", "網路搜尋")
       override fun onCreateActionMode(a: ActionMode, n: Menu): Boolean { items.forEachIndexed { i, t -> n.add(0, i, i, tr(t)) }; return true }
       override fun onPrepareActionMode(a: ActionMode, n: Menu) = false
       override fun onDestroyActionMode(a: ActionMode) { mode = null }
@@ -264,8 +269,9 @@ class ReaderView(c: Context, private val m: ReaderModel) : FrameLayout(c), Reade
         when (i.itemId) {
           0 -> { context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("", t)); Toast.show("已複製") }
           1 -> m.addMark(s.first, t)
-          2 -> open(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, t), null))
-          3 -> open(Intent(Intent.ACTION_WEB_SEARCH).putExtra(android.app.SearchManager.QUERY, t))
+          2 -> m.speak(s.first)
+          3 -> open(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, t), null))
+          4 -> open(Intent(Intent.ACTION_WEB_SEARCH).putExtra(android.app.SearchManager.QUERY, t))
         }
         return true
       }

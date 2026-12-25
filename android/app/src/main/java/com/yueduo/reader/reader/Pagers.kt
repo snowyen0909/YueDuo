@@ -15,11 +15,13 @@ import android.view.animation.PathInterpolator
 import android.widget.FrameLayout
 import android.widget.OverScroller
 import com.yueduo.reader.core.*
+import com.yueduo.reader.play.SpeakStyle
 import com.yueduo.reader.ui.CS
 import com.yueduo.reader.ui.Palette
 import com.yueduo.reader.ui.argb
 import com.yueduo.reader.ui.mix
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.Color as CColor
 import java.util.Date
 import kotlin.math.abs
 
@@ -85,7 +87,7 @@ class PageView(c: Context, private val m: ReaderModel, private val edge: () -> E
     c.save()
     c.translate(i.l, i.t)
     sel?.let { s -> fill.color = tint(m); for (r in p.rects(s.first, s.last + 1)) c.drawRect(r.l, r.t, r.r, r.b, fill) }
-    p.draw(c, l.text, m.pens, fg, m::image)
+    c.speech(m, ref.chapter, l, p, fg)
     c.restore()
 
     small.color = alpha(fg, 0.45f)
@@ -102,6 +104,23 @@ class PageView(c: Context, private val m: ReaderModel, private val edge: () -> E
   override fun rects(a: Int, b: Int) = edge().let { i -> page?.rects(a, b)?.map { RectF(it.l + i.l, it.t + i.t, it.r + i.l, it.b + i.t) } ?: emptyList() }
   override fun select(r: IntRange?) { if (r != sel) { sel = r; invalidate() } }
 }
+/** 畫一頁，正在唸的句子換顏色或加底色 */
+private fun Canvas.speech(m: ReaderModel, chapter: Int, l: ChapterLayout, p: LaidPage, fg: Int) {
+  val s = m.spoken
+  val kind = SpeakStyle.kind
+  val hot = if (s == null || chapter != m.current.chapter || kind == "off") emptyList() else p.rects(s.first, s.last + 1)
+  if (hot.isEmpty()) return p.draw(this, l.text, m.pens, fg, m::image)
+  val color = SpeakStyle.color(CS(Palette.current, m.dark)).argb
+  if (kind == "box") {
+    val f = Paint().also { it.color = alpha(color, 0.28f) }
+    for (r in hot) drawRect(r.l, r.t, r.r, r.b, f)
+    return p.draw(this, l.text, m.pens, fg, m::image)
+  }
+  val path = Path()
+  for (r in hot) path.addRect(r.l, r.t, r.r, r.b, Path.Direction.CW)
+  save(); clipOutPath(path); p.draw(this, l.text, m.pens, fg, m::image); restore()
+  save(); clipPath(path); p.draw(this, l.text, m.pens, color) { null }; restore()
+}
 fun tint(m: ReaderModel) = alpha(CS(Palette.current, m.dark).accent.argb, 0.28f)
 
 /** 翻頁方式 */
@@ -110,6 +129,8 @@ abstract class Pager(c: Context, protected val m: ReaderModel, protected val edg
   abstract fun show(r: PageRef)
   abstract fun ready(chapter: Int)
   abstract fun turn(forward: Boolean)
+  /** 只有高亮變了 */
+  open fun redraw() { (canvas as View).invalidate() }
   /** 目前看得到、可以選字的畫布 */
   abstract val canvas: TextCanvas
   /** 跟著手指動的方向是不是上下 */
@@ -245,7 +266,7 @@ class CurlPager(c: Context, m: ReaderModel, edge: () -> Edge) : Pager(c, m, edge
     warm()
   }
   /** 停下來時先把下一頁畫好，把這一頁轉成圖，翻的時候就不用等 */
-  private val prepare = Runnable { if (dir == 0 && isAttachedToWindow) { m.after(cur.ref)?.let { under.show(it) }; paper.snap(cur) } }
+  private val prepare = Runnable { if (dir == 0 && isAttachedToWindow) { m.after(cur.ref)?.let { under.show(it) }; snap(cur) } }
   private fun warm() { removeCallbacks(prepare); postDelayed(prepare, 60) }
 
   private fun begin(d: Int, y: Float): Boolean {
@@ -253,17 +274,18 @@ class CurlPager(c: Context, m: ReaderModel, edge: () -> Edge) : Pager(c, m, edge
     dir = d
     target = r
     tilt = ((y / maxOf(height, 1)) * 2 - 1).coerceIn(-1f, 1f)
-    if (d > 0) { under.show(r); paper.snap(cur); cur.visibility = INVISIBLE; paper.at(width.toFloat(), tilt) } else {
+    if (d > 0) { under.show(r); snap(cur); cur.visibility = INVISIBLE; paper.at(width.toFloat(), tilt) } else {
       val t = PageView(context, m, edge)
       t.layout(0, 0, width, height)
       t.show(r)
-      paper.snap(t)
+      snap(t)
       paper.at(paper.far, tilt)
     }
     paper.visibility = VISIBLE
     return true
   }
   private fun settle() { val a = anim ?: return; a.cancel(); anim = null; done(going) }
+  private fun snap(v: PageView) { paper.bg = m.theme.bg.argb; paper.fg = m.theme.fg.argb; paper.snap(listOf(v.ref, m.layouts[v.ref.chapter], m.theme), v::paint) }
   private var going = false
   private fun done(ok: Boolean) {
     val r = target
@@ -304,86 +326,90 @@ class CurlPager(c: Context, m: ReaderModel, edge: () -> Edge) : Pager(c, m, edge
     val ok = !cancel && if (abs(vx) > v) (vx < 0) == (dir > 0) else far
     go(ok, if (ok) 320 else 240)
   }
+}
 
-  private inner class Paper(c: Context) : View(c) {
-    private var bmp: Bitmap? = null
-    private var snapped: Any? = null
-    private var curl = Curl(1f, 1f)
-    var x0 = 0f
-      private set
-    val far get() = curl.end
-    private val face = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
-    private val ghost = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG).apply { alpha = 40 }
-    private val plain = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val shade = Paint()
-    private val tinted = IntArray(2400)
-    // 這種畫法 Android 10 才有硬體加速
-    init { if (Build.VERSION.SDK_INT < 29) setLayerType(LAYER_TYPE_SOFTWARE, null) }
+/** 捲起來的一張紙；內容由 [snap] 先畫成圖。小說和漫畫共用 */
+class Paper(c: Context) : View(c) {
+  /** 紙的顏色與字的顏色，背面用 */
+  var bg = Color.WHITE
+  var fg = Color.BLACK
+  private var bmp: Bitmap? = null
+  private var snapped: Any? = null
+  private var curl = Curl(1f, 1f)
+  var x0 = 0f
+    private set
+  val far get() = curl.end
+  private val face = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+  private val ghost = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG).apply { alpha = 40 }
+  private val plain = Paint(Paint.ANTI_ALIAS_FLAG)
+  private val shade = Paint()
+  private val tinted = IntArray(2400)
+  // 這種畫法 Android 10 才有硬體加速
+  init { if (Build.VERSION.SDK_INT < 29) setLayerType(LAYER_TYPE_SOFTWARE, null) }
 
-    fun snap(v: PageView) {
-      if (width <= 0 || height <= 0) return
-      val k = listOf(v.ref, m.layouts[v.ref.chapter], m.theme)
-      if (k == snapped) return
-      snapped = k
-      var b = bmp
-      if (b == null || b.width != width || b.height != height) {
-        b = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-        bmp = b
-        val s = BitmapShader(b, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
-        face.shader = s
-        ghost.shader = s
-        curl = Curl(width.toFloat(), height.toFloat())
-      }
-      v.paint(Canvas(b))
+  /** [key] 一樣就不重畫 */
+  fun snap(key: Any, paint: (Canvas) -> Unit) {
+    if (width <= 0 || height <= 0) return
+    if (key == snapped) return
+    snapped = key
+    var b = bmp
+    if (b == null || b.width != width || b.height != height) {
+      b = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+      bmp = b
+      val s = BitmapShader(b, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+      face.shader = s
+      ghost.shader = s
+      curl = Curl(width.toFloat(), height.toFloat())
     }
-    fun at(x: Float, tilt: Float) { x0 = x; curl.set(x, tilt); invalidate() }
+    paint(Canvas(b))
+  }
+  fun at(x: Float, tilt: Float) { x0 = x; curl.set(x, tilt); invalidate() }
 
-    private fun mesh(c: Canvas, k: Curl.Mesh, colors: IntArray?, p: Paint) {
-      if (k.n >= 3) c.drawVertices(Canvas.VertexMode.TRIANGLES, k.n * 2, k.xy, 0, if (p.shader != null) k.uv else null, 0, colors, 0, null, 0, 0, p)
+  private fun mesh(c: Canvas, k: Curl.Mesh, colors: IntArray?, p: Paint) {
+    if (k.n >= 3) c.drawVertices(Canvas.VertexMode.TRIANGLES, k.n * 2, k.xy, 0, if (p.shader != null) k.uv else null, 0, colors, 0, null, 0, 0, p)
+  }
+  override fun onDraw(c: Canvas) {
+    val k = curl
+    if (bmp == null) return
+    val h = height.toFloat()
+    val w = width.toFloat()
+    // 捲起來的紙在下一頁投下的影子，沿著軸線方向漸淡
+    val near = (k.a - k.r * 0.2f)
+    val out = k.a + k.r + w * 0.09f
+    shade.shader = LinearGradient(k.nx * near, k.ny * near, k.nx * out, k.ny * out, 0x52000000, 0, Shader.TileMode.CLAMP)
+    c.save()
+    c.clipRect(0f, 0f, w, h)
+    // 軸線以外才有影子；整片畫下去，前面的紙會蓋住其餘部分
+    c.drawRect(0f, 0f, w, h, shade)
+    mesh(c, k.front, k.front.color, face)
+    // 背面：先是有明暗的素紙，再淡淡透出這一頁的字
+    // 夜間的紙太黑，明暗看不出來：背面調亮一點
+    val bg = CColor(bg).let { if (it.luminance() < 0.2f) mix(it, CColor(fg), 0.22f) else it }.argb
+    for (i in 0 until k.back.n) {
+      val g = k.back.color[i] and 255
+      tinted[i] = -0x1000000 or ((bg shr 16 and 255) * g / 255 shl 16) or ((bg shr 8 and 255) * g / 255 shl 8) or ((bg and 255) * g / 255)
     }
-    override fun onDraw(c: Canvas) {
-      val k = curl
-      if (bmp == null) return
-      val h = height.toFloat()
-      val w = width.toFloat()
-      // 捲起來的紙在下一頁投下的影子，沿著軸線方向漸淡
-      val near = (k.a - k.r * 0.2f)
-      val out = k.a + k.r + w * 0.09f
-      shade.shader = LinearGradient(k.nx * near, k.ny * near, k.nx * out, k.ny * out, 0x52000000, 0, Shader.TileMode.CLAMP)
-      c.save()
-      c.clipRect(0f, 0f, w, h)
-      // 軸線以外才有影子；整片畫下去，前面的紙會蓋住其餘部分
-      c.drawRect(0f, 0f, w, h, shade)
-      mesh(c, k.front, k.front.color, face)
-      // 背面：先是有明暗的素紙，再淡淡透出這一頁的字
-      // 夜間的紙太黑，明暗看不出來：背面調亮一點
-      val bg = m.theme.bg.let { if (it.luminance() < 0.2f) mix(it, m.theme.fg, 0.22f) else it }.argb
-      for (i in 0 until k.back.n) {
-        val g = k.back.color[i] and 255
-        tinted[i] = -0x1000000 or ((bg shr 16 and 255) * g / 255 shl 16) or ((bg shr 8 and 255) * g / 255 shl 8) or ((bg and 255) * g / 255)
-      }
-      // 翻過去那一片的邊緣在這一頁投下的影子
-      lip(c, k, h, w)
-      mesh(c, k.back, tinted, plain)
-      mesh(c, k.back, null, ghost)
-      c.restore()
+    // 翻過去那一片的邊緣在這一頁投下的影子
+    lip(c, k, h, w)
+    mesh(c, k.back, tinted, plain)
+    mesh(c, k.back, null, ghost)
+    c.restore()
+  }
+  private val lipXy = FloatArray(12)
+  private val lipC = IntArray(12)
+  private fun lip(c: Canvas, k: Curl, h: Float, w: Float) {
+    fun put(i: Int, y: Float, off: Float, col: Int) {
+      val d = w * k.nx + y * k.ny - k.a
+      val t = k.map(d) - d - off
+      lipXy[i * 2] = w + k.nx * t
+      lipXy[i * 2 + 1] = y + k.ny * t
+      lipC[i] = col
     }
-    private val lipXy = FloatArray(12)
-    private val lipC = IntArray(12)
-    private fun lip(c: Canvas, k: Curl, h: Float, w: Float) {
-      fun put(i: Int, y: Float, off: Float, col: Int) {
-        val d = w * k.nx + y * k.ny - k.a
-        val t = k.map(d) - d - off
-        lipXy[i * 2] = w + k.nx * t
-        lipXy[i * 2 + 1] = y + k.ny * t
-        lipC[i] = col
-      }
-      if (w * k.nx + h / 2 * k.ny - k.a < k.r * 1.6f) return
-      val s = w * 0.035f
-      put(0, 0f, 0f, 0x34000000); put(1, h, 0f, 0x34000000); put(2, 0f, s, 0)
-      put(3, h, 0f, 0x34000000); put(4, 0f, s, 0); put(5, h, s, 0)
-      c.drawVertices(Canvas.VertexMode.TRIANGLES, 12, lipXy, 0, null, 0, lipC, 0, null, 0, 0, plain)
-    }
+    if (w * k.nx + h / 2 * k.ny - k.a < k.r * 1.6f) return
+    val s = w * 0.035f
+    put(0, 0f, 0f, 0x34000000); put(1, h, 0f, 0x34000000); put(2, 0f, s, 0)
+    put(3, h, 0f, 0x34000000); put(4, 0f, s, 0); put(5, h, s, 0)
+    c.drawVertices(Canvas.VertexMode.TRIANGLES, 12, lipXy, 0, null, 0, lipC, 0, null, 0, 0, plain)
   }
 }
 
@@ -490,7 +516,9 @@ class ScrollPager(c: Context, m: ReaderModel, edge: () -> Edge) : Pager(c, m, ed
       c.save()
       c.translate(x, at)
       sel?.let { s -> if (i == m.current.chapter) { fill.color = tint(m); for (r in p.rects(s.first, s.last + 1)) c.drawRect(r.l, r.t, r.r, r.b, fill) } }
-      if (Build.VERSION.SDK_INT >= 29 && c.isHardwareAccelerated) {
+      val s = m.spoken
+      if (s != null && i == m.current.chapter && s.first < p.lines.lastOrNull()?.end ?: 0 && s.last >= (p.lines.firstOrNull()?.start ?: 0)) c.speech(m, i, l, p, fg)
+      else if (Build.VERSION.SDK_INT >= 29 && c.isHardwareAccelerated) {
         // 每一塊的繪圖指令只錄一次，捲動時只是移動位置
         seen += p
         val n = nodes.getOrPut(p) {
@@ -537,6 +565,15 @@ class ScrollPager(c: Context, m: ReaderModel, edge: () -> Edge) : Pager(c, m, ed
     var done = 0f
     var hit = false
     run(0f, if (forward) h else -h, 260, { v -> if (!hit && !move(v - done)) { hit = true; if (abs(v) < 2 || v == 0f) m.edge(forward) }; done = v }) { save() }
+  }
+  /** 正在唸的字捲到畫面上方三分之一 */
+  fun follow(pos: Int) {
+    val r = rects(pos, pos + 1).firstOrNull()
+    if (r != null && r.top > top && r.bottom < height * 0.72f) return
+    if (!scroller.isFinished || anim != null) return
+    val by = if (r != null) r.top - height * 0.3f else { val l = layout(m.current.chapter) ?: return; val k = l.page(pos); val at = l.pages.take(k).fold(0f) { a, p -> a + p.used } + l.pages[k].top(pos); if (chapter != m.current.chapter) { chapter = m.current.chapter; y = at; fix(); invalidate(); return }; at - y - height * 0.2f }
+    var done = 0f
+    run(0f, by, 320, { v -> move(v - done); done = v }) { save() }
   }
   fun auto(px: Float): Boolean = if (!scroller.isFinished || anim != null) true else move(px) || layout(chapter + 1) == null && chapter + 1 < m.chapters.size
 
