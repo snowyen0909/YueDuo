@@ -88,6 +88,14 @@ private fun Page(fromReader: Boolean) {
   val layer = LocalLayer.current
   LaunchedEffect(a.active) { if (!a.active && layer?.closing == false) Nav.close() }
   AppState.tick
+  val act = androidx.compose.ui.platform.LocalContext.current as? com.yueduo.reader.MainActivity
+  val day = !cs.dark
+  DisposableEffect(Unit) {
+    // 深色底：狀態列圖示換成淺色，離開時換回來
+    fun light(on: Boolean) { act?.window?.let { androidx.core.view.WindowCompat.getInsetsController(it, it.decorView).run { isAppearanceLightStatusBars = on; isAppearanceLightNavigationBars = on } } }
+    light(false)
+    onDispose { light(day) }
+  }
   val b = a.book ?: Book()
   val fg = Color.White
   val dim = fg.copy(alpha = 0.62f)
