@@ -85,6 +85,8 @@ class ReaderModel(start: Book, private var appDark: Boolean, private val density
   private var waiting: Long? = null
   /** 等這章排好後要回到的位置（共用算法） */
   private var pendingPos: Int? = start.durChapterPos
+  /** 改排版前的位置。沒翻頁就一直用它，字級來回調也不會越漂越遠 */
+  private var anchor: Int? = start.durChapterPos
   /** 捲動模式目前最上面的字 */
   private var scrollAt: Int? = null
   private var convert = ChineseConvert.mode
@@ -146,7 +148,8 @@ class ReaderModel(start: Book, private var appDark: Boolean, private val density
   fun setSize(w: Float, h: Float) { if (w > 0 && h > 0 && (style.width != w || style.height != h)) restyle(style.copy(width = w, height = h)) }
 
   private fun restyle(n: PageStyle) {
-    pendingPos = pendingPos ?: pos
+    anchor = anchor ?: pos
+    pendingPos = pendingPos ?: anchor
     style = n
     pens = Pens(n)
     drop()
@@ -252,6 +255,7 @@ class ReaderModel(start: Book, private var appDark: Boolean, private val density
   fun commit(r: PageRef, scroll: Int? = null) {
     val changed = r.chapter != current.chapter
     moved = true
+    anchor = null
     if (changed) { if (r.chapter == current.chapter + 1) ReadingStats.chapter() } else if (r != current) ReadingStats.page()
     current = r
     scrollAt = scroll
@@ -268,6 +272,7 @@ class ReaderModel(start: Book, private var appDark: Boolean, private val density
   fun open(chapter: Int, ext: Int = 0, last: Boolean = false) {
     if (chapter !in chapters.indices) return
     moved = true
+    anchor = if (last) null else ext
     if (chapter == current.chapter + 1) ReadingStats.chapter()
     failure = null
     val l = layouts[chapter]

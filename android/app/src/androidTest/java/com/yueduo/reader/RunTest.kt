@@ -189,7 +189,8 @@ class RunTest {
     // 長按多選、資料夾、清單、夜間、設定頁
     main { AppState.move(AppState.books.takeLast(3).map { it.id }.toSet(), "收藏") }; rest(700)
     shot("25-folder")
-    val t = text("插圖測試").visibleCenter
+    text("插圖測試")
+    val t = dev.findObjects(By.text("插圖測試")).maxBy { it.visibleCenter.y }.visibleCenter
     dev.swipe(t.x, t.y - 150, t.x, t.y - 150, 140); rest(700)
     shot("26-multiselect")
     assertTrue("長按要進入多選", main { com.yueduo.reader.ui.ShelfSelect.active })
