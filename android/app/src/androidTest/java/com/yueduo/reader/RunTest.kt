@@ -47,6 +47,8 @@ class RunTest {
   private fun text(t: String) = dev.wait(Until.findObject(By.text(t)), 4000) ?: run { shot("missing"); fail("找不到「$t」"); throw Error() }
   /** 畫面剛好重畫時找到的元件會失效，再找一次 */
   private fun tap(t: String) { for (i in 0..4) { if (runCatching { text(t).click() }.isSuccess) return; rest(300) }; text(t).click() }
+  /** 同樣的字有好幾個時，點最下面那個 */
+  private fun low(t: String) { for (i in 0..5) { text(t); if (runCatching { dev.findObjects(By.text(t)).maxBy { it.visibleCenter.y }.click() }.isSuccess) return; rest(300) }; fail("點不到「$t」") }
   private fun desc(t: String) = dev.wait(Until.findObject(By.desc(t)), 4000) ?: run { shot("missing"); fail("找不到按鈕「$t」"); throw Error() }
   private fun book() = main { AppState.books[0] }
 
@@ -284,7 +286,7 @@ class RunTest {
     shot("52-sources")
 
     // 發現
-    dev.findObjects(By.text("發現")).maxBy { it.visibleCenter.y }.click()
+    low("發現")
     text("書單1 號 0"); rest(1500)
     shot("53-explore")
     dev.swipe(w / 2, (h * 0.75f).toInt(), w / 2, (h * 0.25f).toInt(), 8); rest(800)
@@ -307,7 +309,7 @@ class RunTest {
     shot("58-verified")
 
     // 詳情、下載
-    tap("霧中"); text("第3章 標題3"); rest(1200)
+    low("霧中"); text("第3章 標題3"); rest(1200)
     shot("59-detail")
     tap("下載"); rest(700)
     shot("60-download")
@@ -329,7 +331,7 @@ class RunTest {
     desc("換源").click(); rest(3500)
     shot("64-change")
     val to = main { AppState.sources.first { it.url != from }.name }
-    dev.findObjects(By.text(to)).last().click()
+    low(to)
     wait("換源") { AppState.books.first { it.name == "霧中" }.origin != from }
     rest(1500)
     shot("65-changed")
