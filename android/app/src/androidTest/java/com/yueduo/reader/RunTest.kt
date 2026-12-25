@@ -689,8 +689,10 @@ class RunTest {
     desc("加入書架").click(); rest(2500)
     val b = main { AppState.books.first { it.origin == WebReader.ORIGIN } }
     assertEquals(listOf("某書", 8, 2), listOf(b.name, b.totalChapters, b.durChapterIndex))
-    dev.click(w / 2, (h * 0.055f).toInt()); rest(700)
+    look(By.clazz("android.widget.EditText"))!!.click(); rest(1200)
     look(By.clazz("android.widget.EditText"))!!.text = "$at/book.txt"
+    rest(400)
+    shot("115b-browser-typing")
     dev.pressEnter()
     wait("下載的書要進書架") { AppState.books.any { it.name == "下載的書" } }
     main { Nav.push { com.yueduo.reader.browser.BrowserSettings() } }; rest(900)

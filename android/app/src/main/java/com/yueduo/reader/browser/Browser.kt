@@ -117,7 +117,7 @@ private fun Address(value: String, hint: String, size: Float, center: Boolean = 
   if (v.text != value) v = TextFieldValue(value, if (all && on) TextRange(0, value.length) else TextRange(value.length))
   val focus = LocalFocusManager.current
   BasicTextField(v, { val t = it.text != v.text; v = it; if (t) change(it.text) }, Modifier.fillMaxWidth().onFocusChanged { if (it.isFocused != on) { on = it.isFocused; onFocus(on) } }, singleLine = true, textStyle = textStyle(size).copy(textAlign = if (center) TextAlign.Center else TextAlign.Start), cursorBrush = SolidColor(cs.accent),
-    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go, autoCorrectEnabled = false), keyboardActions = KeyboardActions { focus.clearFocus(); go() },
+    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go, autoCorrectEnabled = false), keyboardActions = KeyboardActions { go(); focus.clearFocus() },
     decorationBox = { f -> Box(contentAlignment = if (center) Alignment.Center else Alignment.CenterStart) { if (v.text.isEmpty()) T(hint, size, color = cs.soft.copy(alpha = 0.7f), lines = 1); f() } })
 }
 private fun menu(l: List<WebData.Link>, i: Int) {
