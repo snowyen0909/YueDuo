@@ -450,6 +450,8 @@
             }
           } }.value
           app.sources = []
+          app.saveSources()
+          await Task { try? await Task.sleep(nanoseconds: 500_000_000) }.value
           Smoke.report()
           return Smoke.note("DONE discover")
         }
