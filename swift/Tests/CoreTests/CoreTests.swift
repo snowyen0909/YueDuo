@@ -1345,9 +1345,7 @@ final class CoreTests: XCTestCase {
     XCTAssertEqual(Discover.sections("編輯推薦"), [.pick])
     XCTAssertEqual(Discover.sections("玄幻"), [.category])
     XCTAssertEqual(Discover.label("── 🔥男頻 ──"), "男頻")
-    var a = BookSource(), b = BookSource()
-    a.url = "a"
-    b.url = "b"
+    let a = BookSource(["bookSourceUrl": "a"]), b = BookSource(["bookSourceUrl": "b"])
     func k(_ t: String, _ u: String = "/x?page={{page}}") -> ExploreKind { ExploreKind(title: t, url: u) }
     let x = Discover.feeds(a, [k("男頻", ""), k("玄幻", "/1"), k("女頻", ""), k("玄幻", "/2"), k("言情")]), y = Discover.feeds(b, [k("玄幻小说"), k("都市")])
     XCTAssertEqual(x.map(\.title), ["玄幻・男頻", "玄幻・女頻", "言情"])
