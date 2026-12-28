@@ -557,6 +557,8 @@
             await sleep(0.8)
             Smoke.note("TURN \(mode) \(i) 章 \(app.books[0].durChapterIndex) 位置 \(app.books[0].durChapterPos)")
           }
+          // 模擬器很慢時，連續翻頁的位置要等動畫停了才會記下
+          for _ in 0..<10 where app.books[0].durChapterIndex == 0 && app.books[0].durChapterPos == 0 { await sleep(0.3) }
           if app.books[0].durChapterIndex == 0, app.books[0].durChapterPos == 0 { Smoke.note("FAIL \(mode) 沒有翻動") }
           let n = mode.contains("cover") ? 3 : mode.contains("none") ? 4 : mode.contains("scroll") ? 1 : 2
           NotificationCenter.default.post(name: Smoke.menu, object: n)
