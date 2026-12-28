@@ -126,7 +126,14 @@ struct DiscoverView: View {
       IconButton("refresh", "重新整理", size: 22) { Task { await store.load(src, refresh: true); round += 1 } }
     } content: {
       VStack(spacing: 0) {
-        ScrollView(.horizontal, showsIndicators: false) { HStack(spacing: 8) { ForEach(Tab.allCases, id: \.self) { t in Chip(text: t.rawValue, on: tab == t) { tab = t } } }.padding(.horizontal, 16).padding(.vertical, 8) }
+        HStack(spacing: 0) {
+          ForEach(Tab.allCases, id: \.self) { t in
+            Button { tab = t } label: {
+              Text(tr(t.rawValue)).fs(15.5, tab == t ? .bold : .regular).fg(tab == t ? cs.ink : cs.soft).frame(maxWidth: .infinity).frame(height: 40)
+                .overlay(alignment: .bottom) { if tab == t { Capsule().fill(cs.ink.color).frame(width: 24, height: 2.5) } }.contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityAddTraits(tab == t ? .isSelected : [])
+          }
+        }.padding(.horizontal, 10).padding(.bottom, 8)
         if feeds.isEmpty {
           if waiting || src.contains(where: { store.feeds[$0.url] == nil && store.failed[$0.url] == nil }) { Busy() } else {
             EmptyHint(icon: "cloud_off", title: "載入失敗", message: src.compactMap { s in store.failed[s.url].map { "\(s.name)：\($0)" } }.joined(separator: "\n")) {

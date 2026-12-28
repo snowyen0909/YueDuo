@@ -23,7 +23,7 @@ SOURCE = [{
 # 綜合發現：兩個正常、一個壞掉的書源
 def dsource(name, kinds, path='/dl'):
     return {'bookSourceUrl': name, 'bookSourceName': name, 'bookSourceType': 0, 'enabled': True, 'enabledExplore': True,
-            'exploreUrl': json.dumps([{'title': t, 'url': u and H + path + '?s=%s&k=%d&page={{page}}' % (name, i)} for i, (t, u) in enumerate(kinds)], ensure_ascii=False),
+            'exploreUrl': json.dumps([{'title': t, 'url': '' if not u else H + path + '?s=%s&k=%d&page={{page}}' % (name, i)} for i, (t, u) in enumerate(kinds)], ensure_ascii=False),
             'ruleExplore': {'bookList': '$.data', 'name': '$.name', 'author': '$.author', 'intro': '$.intro', 'kind': '$.kind', 'bookUrl': H + '/b?id={{$.id}}'},
             'ruleSearch': {}, 'ruleBookInfo': {}, 'ruleToc': {}, 'ruleContent': {}}
 DISCOVER = [dsource('甲源', [('編輯推薦', 1), ('人氣榜', 1), ('月票榜', 1), ('完本精選', 1), ('新書上架', 1), ('男頻', 0)] + [(t, 1) for t in '玄幻 仙俠 都市 歷史 科幻 遊戲 懸疑 軍事 體育 武俠 奇幻 靈異 輕小說'.split()] + [('女頻', 0), ('玄幻', 1), ('言情', 1)]),

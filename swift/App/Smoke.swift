@@ -435,6 +435,7 @@
         if mode.hasPrefix("discover") {
           app.sources = []
           app.importSources(String(decoding: try await HTTP.data("http://127.0.0.1:8765/discover.json").0, as: UTF8.self))
+          UserDefaults.standard.set("甲源", forKey: "exploreSource")
           app.tab = 1
           await sleep(4)
           if mode == "discovertap" { return }
@@ -448,6 +449,7 @@
               if l.count != 3 || (st.feeds["甲源"]?.count ?? 0) < 8 || st.feeds["乙源"] == nil || st.failed["壞源"] == nil { Smoke.note("FAIL 綜合發現載入不對") }
             }
           } }.value
+          app.sources = []
           Smoke.report()
           return Smoke.note("DONE discover")
         }
