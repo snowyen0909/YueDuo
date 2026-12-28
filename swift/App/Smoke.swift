@@ -42,7 +42,7 @@
 
     var body: some View {
       Group {
-        if let v = page { v } else if ["explore", "shelf", "list", "sources", "aidoku", "me", "folder", "select"].contains(mode) || (mode == "aidokuhome" && target == nil) {
+        if let v = page { v } else if ["discover", "discovertap", "explore", "shelf", "list", "sources", "aidoku", "me", "folder", "select"].contains(mode) || (mode == "aidokuhome" && target == nil) {
           HomeView()
         } else if let target {
           BookScreen(target: target)
@@ -433,21 +433,21 @@
           return Smoke.note("DONE \(mode)")
         }
         if mode.hasPrefix("discover") {
+          app.sources = []
           app.importSources(String(decoding: try await HTTP.data("http://127.0.0.1:8765/discover.json").0, as: UTF8.self))
           app.tab = 1
           await sleep(4)
           if mode == "discovertap" { return }
           let l = Discover.chosen(app.exploreSources, type: 0), st = DiscoverStore.shared
-          for t in DiscoverView.Tab.allCases {
+          // 蓋上新頁面後這個 task 會被取消，等待要放在自己的 Task 裡
+          await Task { @MainActor in for t in DiscoverView.Tab.allCases {
             Nav.push { DiscoverView(start: t) }
-            await sleep(6)
+            try? await Task.sleep(nanoseconds: 7_000_000_000)
             if t == .home {
               Smoke.note("DISCOVER \(l.map { "\($0.name) \(st.feeds[$0.url]?.count ?? -1)" }) 失敗=\(st.failed)")
               if l.count != 3 || (st.feeds["甲源"]?.count ?? 0) < 8 || st.feeds["乙源"] == nil || st.failed["壞源"] == nil { Smoke.note("FAIL 綜合發現載入不對") }
             }
-            Nav.pop()
-            await sleep(1)
-          }
+          } }.value
           Smoke.report()
           return Smoke.note("DONE discover")
         }

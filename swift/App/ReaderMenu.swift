@@ -497,7 +497,7 @@ struct ReaderColors: View {
   @MainActor static func show(_ night: Bool, photo: Bool? = nil) {
     let k = (night ? ReaderTheme.nightId : ReaderTheme.dayId) >= ReaderTheme.imageDay, p = photo ?? k
     if !p { use(night) }
-    Sheet.show(0.72) { ScrollView { ReaderColors(night: night, photo: p) } }
+    Sheet.show(0.64) { ScrollView { ReaderColors(night: night, photo: p) } }
   }
   /// 切到圖片時，有圖就馬上套用
   private func turn(_ p: Bool, _ n: Bool) {
