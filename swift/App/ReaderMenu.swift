@@ -276,7 +276,8 @@ struct ReaderScreen: View {
   }
   private var themes: [Int] {
     let p = Prefs.shared
-    return model.dark ? ReaderTheme.night + (p.value("readerNightCustomBg") == nil ? [] : [ReaderTheme.customNight]) : ReaderTheme.day + (p.value("readerCustomBg") == nil ? [] : [ReaderTheme.customDay])
+    let own = model.dark ? ReaderTheme.night + (p.value("readerNightCustomBg") == nil ? [] : [ReaderTheme.customNight]) : ReaderTheme.day + (p.value("readerCustomBg") == nil ? [] : [ReaderTheme.customDay])
+    return own + (Backdrop.look(model.dark) == nil ? [] : [model.dark ? ReaderTheme.imageNight : ReaderTheme.imageDay])
   }
   private func label(_ t: String) -> some View { Text(tr(t)).fs(13.5).fg(cs.soft).frame(width: 46, alignment: .leading) }
   private func chip(_ t: String, icon: String? = nil, on: Bool = false, _ f: @escaping () -> Void) -> some View {
@@ -291,7 +292,8 @@ struct ReaderScreen: View {
     let t = ReaderTheme.of(i), on = i == model.theme.id
     return Button { ReaderTheme.pick(i, night: model.dark) } label: {
       Circle().fill(t.bg.color).frame(width: 44, height: 44)
-        .overlay { if on { Icon("check", 20).fg(t.fg) } else { Text(i >= 100 ? "自" : "文").fs(13, .bold).fg(t.fg) } }
+        .overlay { if let l = t.look, let i = Backdrop.image(l, CGSize(width: 44, height: 44)) { Image(uiImage: i).clipShape(Circle()) } }
+        .overlay { if on { Icon("check", 20).fg(t.fg) } else { Text(i >= 102 ? "圖" : i >= 100 ? "自" : "文").fs(13, .bold).fg(t.fg) } }
         .overlay { Circle().stroke((on ? cs.accent : cs.line).color, lineWidth: on ? 2.5 : 1) }
     }.buttonStyle(.plain).accessibilityLabel(tr(t.name))
   }
@@ -490,10 +492,16 @@ struct ReaderColors: View {
   @EnvironmentObject private var app: AppState
   @Environment(\.cs) private var cs
   @State var night: Bool
+  @State var photo: Bool
 
-  @MainActor static func show(_ night: Bool) {
-    use(night)
-    Sheet.show { ReaderColors(night: night) }
+  @MainActor static func show(_ night: Bool, photo: Bool? = nil) {
+    let k = (night ? ReaderTheme.nightId : ReaderTheme.dayId) >= ReaderTheme.imageDay, p = photo ?? k
+    if !p { use(night) }
+    Sheet.show(0.72) { ScrollView { ReaderColors(night: night, photo: p) } }
+  }
+  /// 切到圖片時，有圖就馬上套用
+  private func turn(_ p: Bool, _ n: Bool) {
+    if !p { Self.use(n) } else if Backdrop.look(n) != nil { ReaderTheme.pick(n ? ReaderTheme.imageNight : ReaderTheme.imageDay, night: n) }
   }
   private static func keys(_ n: Bool) -> (String, String) { n ? ("readerNightCustomBg", "readerNightCustomFg") : ("readerCustomBg", "readerCustomFg") }
   /// 第一次用：從目前的配色開始改
@@ -512,13 +520,19 @@ struct ReaderColors: View {
     let t = ReaderTheme.of(night ? ReaderTheme.customNight : ReaderTheme.customDay), k = Self.keys(night)
     VStack(spacing: 12) {
       Segmented(items: [(false, "日間自訂"), (true, "夜間自訂")], icons: ["light_mode_outlined", "dark_mode_outlined"], value: Binding(get: { night }, set: {
-        Self.prepare($0)
+        if !photo { Self.prepare($0) }
         night = $0
       }))
+      Segmented(items: [(false, "純色"), (true, "圖片")], icons: ["palette_outlined", "photo_library_outlined"], value: Binding(get: { photo }, set: {
+        photo = $0
+        turn($0, night)
+      }))
+      if photo { BackdropEditor(night: night).id(night) } else {
       Text(tr("　　天色漸暗，街燈一盞一盞亮起來。他翻開書，紙頁發出細微的聲響。")).fs(17).lineSpacing(9).fg(t.fg).padding(16).frame(maxWidth: .infinity, alignment: .leading).background(t.bg.color, in: RoundedRectangle(cornerRadius: 16))
       VStack(spacing: 0) {
         row("背景顏色", k.0, t.bg)
         row("文字顏色", k.1, t.fg)
+      }
       }
     }.padding(EdgeInsets(top: 0, leading: 16, bottom: 12, trailing: 16))
   }

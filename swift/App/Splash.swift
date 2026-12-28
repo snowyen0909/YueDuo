@@ -51,9 +51,10 @@ enum SplashImage {
     CGImageSourceCreateThumbnailAtIndex(s, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceShouldCacheImmediately: true, kCGImageSourceThumbnailMaxPixelSize: side] as CFDictionary).map { UIImage(cgImage: $0) }
   }
   /// 縮到夠用的大小再存，順便去掉拍攝地點之類的資訊
-  static func add(_ d: Data) throws {
+  static func add(_ d: Data) throws { try SplashStore.add(try jpeg(d)) }
+  static func jpeg(_ d: Data) throws -> Data {
     guard let s = CGImageSourceCreateWithData(d as CFData, nil), let i = small(s, 2600), let j = i.jpegData(compressionQuality: 0.88) else { throw AppError("不是可用的圖片") }
-    try SplashStore.add(j)
+    return j
   }
 }
 

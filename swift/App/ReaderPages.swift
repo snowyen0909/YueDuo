@@ -149,6 +149,8 @@ final class PageView: TextCanvas {
     guard let m = model, let ctx = UIGraphicsGetCurrentContext() else { return }
     ctx.setFillColor(m.theme.bg.cg)
     ctx.fill(bounds)
+    // 仿真雙頁時一張紙只有半邊，圖片要橫跨兩張
+    if let k = m.theme.look { Backdrop.image(k, CGSize(width: bounds.width * (half == nil ? 1 : 2), height: bounds.height))?.draw(at: CGPoint(x: half == 1 ? -bounds.width : 0, y: 0)) }
     guard let l = layout else { return }
     paint(ctx)
 
@@ -517,6 +519,12 @@ final class ScrollPager: UIViewController, ReaderPager, UIScrollViewDelegate {
     scroll.contentInsetAdjustmentBehavior = .never
     scroll.showsVerticalScrollIndicator = false
     scroll.alwaysBounceVertical = true
+    photo.frame = view.bounds
+    photo.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    photo.contentMode = .scaleAspectFill
+    photo.clipsToBounds = true
+    view.addSubview(photo)
+    scroll.backgroundColor = .clear
     scroll.frame = view.bounds
     scroll.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     view.addSubview(scroll)
@@ -534,7 +542,10 @@ final class ScrollPager: UIViewController, ReaderPager, UIScrollViewDelegate {
   override func viewDidLayoutSubviews() {
     super.viewDidLayoutSubviews()
     spinner.center = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
+    if let k = model.theme.look, photo.image?.size != view.bounds.size { photo.image = Backdrop.image(k, view.bounds.size) }
   }
+  /// 圖片背景固定不動，只有字在捲
+  private let photo = UIImageView()
 
   var canvases: [TextCanvas] { Array(slices.values) }
   var pans: [UIGestureRecognizer] { [] }
@@ -554,6 +565,7 @@ final class ScrollPager: UIViewController, ReaderPager, UIScrollViewDelegate {
     tops = []
     chapter = r.chapter
     view.backgroundColor = model.theme.bg.ui
+    photo.image = model.theme.look.flatMap { Backdrop.image($0, view.bounds.size) }
     spinner.color = model.theme.fg.ui
     let l = model.layouts[r.chapter]
     shown = l

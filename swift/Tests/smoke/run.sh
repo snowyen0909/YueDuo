@@ -33,6 +33,8 @@ print([x['udid'] for k in sorted(d) if 'iOS' in k for x in d[k] if x['name'].sta
   ! grep FAIL shots/smoke.txt && grep -q "DONE engines" shots/smoke.txt && grep -q "DONE mangapad" shots/smoke.txt; exit
 fi
 run explore; sleep 14; shot 1-explore
+run discover; sleep 5; shot 1b-entry; sleep 3.5; for i in home done fresh rank category source; do shot 1b-$i; sleep 7; done; sleep 4
+for m in photo photoscroll; do run $m; sleep 9; shot R-$m; sleep 5; shot R-$m-set; sleep 6; done
 run detail; sleep 12; shot 2-detail
 run reader; sleep 7; shot 3-reader-a; sleep 1.35; shot 4-reader-b; sleep 0.3; shot 5-reader-c; sleep 14; shot 6-reader-end
 for m in slide cover-dark none scroll; do run read-$m; sleep 6.5; shot R-$m-page; sleep 5; shot R-$m-menu; sleep 3; done
@@ -74,4 +76,4 @@ DATA=$(xcrun simctl get_app_container "$UDID" $ID data)
 cp "$DATA/Documents/smoke.txt" shots/ ; cat shots/uifail.txt >> shots/smoke.txt 2>/dev/null; cat shots/smoke.txt
 ls -la ~/Library/Logs/DiagnosticReports/ 2>/dev/null | grep -i yueduo && cp ~/Library/Logs/DiagnosticReports/Yueduo* shots/ && echo "FAIL 閃退" >> shots/smoke.txt
 kill $SERVER
-! grep FAIL shots/smoke.txt && [ $(grep -c DONE shots/smoke.txt) -ge 48 ]
+! grep FAIL shots/smoke.txt && [ $(grep -c DONE shots/smoke.txt) -ge 51 ]

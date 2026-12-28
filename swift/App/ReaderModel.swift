@@ -23,9 +23,11 @@ struct ReaderTheme: Identifiable, Equatable {
   let id: Int
   let name: String
   let bg: RGB, fg: RGB
+  /// 圖片背景
+  var look: Backdrop.Look?
 
   static let day = [0, 1, 2, 3], night = [5, 4, 6, 7]
-  static let customDay = 100, customNight = 101
+  static let customDay = 100, customNight = 101, imageDay = 102, imageNight = 103
   private static let list: [(String, UInt32, UInt32)] = [
     ("宣紙", 0xFFF2_EBDD, 0xFF2E_2620), ("素白", 0xFFFA_F8F4, 0xFF26_231F), ("竹青", 0xFFDD_E6D5, 0xFF22_3024), ("月白", 0xFFE1_E8EE, 0xFF1E_2A35),
     ("檀褐", 0xFF3A_322A, 0xFFD9_CDBA), ("夜墨", 0xFF11_1110, 0xFF8F_8A82), ("墨綠", 0xFF16_211B, 0xFFB5_C7BA), ("深藍", 0xFF13_1B26, 0xFFB8_C7DB),
@@ -34,6 +36,10 @@ struct ReaderTheme: Identifiable, Equatable {
     let p = Prefs.shared
     if i == customDay { return ReaderTheme(id: i, name: "日間自訂", bg: RGB(any: p.value("readerCustomBg")) ?? RGB(0xFFF2_EBDD), fg: RGB(any: p.value("readerCustomFg")) ?? RGB(0xFF2E_2620)) }
     if i == customNight { return ReaderTheme(id: i, name: "夜間自訂", bg: RGB(any: p.value("readerNightCustomBg")) ?? RGB(0xFF15_171A), fg: RGB(any: p.value("readerNightCustomFg")) ?? RGB(0xFFD0_CEC8)) }
+    if i == imageDay || i == imageNight {
+      guard let l = Backdrop.look(i == imageNight) else { return of(i == imageNight ? night[0] : day[0]) }
+      return ReaderTheme(id: i, name: "圖片背景", bg: Backdrop.average(l), fg: Backdrop.ink(l), look: l)
+    }
     let t = list[min(max(i, 0), list.count - 1)]
     return ReaderTheme(id: i, name: t.0, bg: RGB(t.1), fg: RGB(t.2))
   }
@@ -41,13 +47,13 @@ struct ReaderTheme: Identifiable, Equatable {
   private static func saved(_ k: String) -> Int? { (Prefs.shared.value(k) as? NSNumber)?.intValue }
   /// 日間、夜間各記各的
   static var dayId: Int {
-    func ok(_ i: Int) -> Bool { day.contains(i) || i == customDay }
+    func ok(_ i: Int) -> Bool { day.contains(i) || i == customDay || i == imageDay }
     if let d = saved("readerDayTheme"), ok(d) { return d }
     let old = saved("lastDayTheme") ?? Prefs.shared.int("readerTheme")
     return ok(old) ? old : day[0]
   }
   static var nightId: Int {
-    if let n = saved("readerNightTheme"), night.contains(n) || n == customNight { return n }
+    if let n = saved("readerNightTheme"), night.contains(n) || n == customNight || n == imageNight { return n }
     let old = Prefs.shared.int("readerTheme")
     return night.contains(old) ? old : night[0]
   }
@@ -56,6 +62,7 @@ struct ReaderTheme: Identifiable, Equatable {
     if p.bool("readerFollowApp") { return app }
     if let v = p.value("readerNightMode") as? Bool { return v }
     let i = p.int("readerTheme")
+    if i == imageDay { return false }
     return i == customNight || night.contains(i) || of(i).bg.luminance < 0.2
   }
   static func pick(_ i: Int, night: Bool) {

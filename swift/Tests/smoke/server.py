@@ -20,6 +20,18 @@ SOURCE = [{
 }]
 
 
+# 綜合發現：兩個正常、一個壞掉的書源
+def dsource(name, kinds, path='/dl'):
+    return {'bookSourceUrl': name, 'bookSourceName': name, 'bookSourceType': 0, 'enabled': True, 'enabledExplore': True,
+            'exploreUrl': json.dumps([{'title': t, 'url': u and H + path + '?s=%s&k=%d&page={{page}}' % (name, i)} for i, (t, u) in enumerate(kinds)], ensure_ascii=False),
+            'ruleExplore': {'bookList': '$.data', 'name': '$.name', 'author': '$.author', 'intro': '$.intro', 'kind': '$.kind', 'bookUrl': H + '/b?id={{$.id}}'},
+            'ruleSearch': {}, 'ruleBookInfo': {}, 'ruleToc': {}, 'ruleContent': {}}
+DISCOVER = [dsource('甲源', [('編輯推薦', 1), ('人氣榜', 1), ('月票榜', 1), ('完本精選', 1), ('新書上架', 1), ('男頻', 0)] + [(t, 1) for t in '玄幻 仙俠 都市 歷史 科幻 遊戲 懸疑 軍事 體育 武俠 奇幻 靈異 輕小說'.split()] + [('女頻', 0), ('玄幻', 1), ('言情', 1)]),
+            dsource('乙源', [('🔥热门榜', 1), ('完结小说', 1), ('最新入库', 1), ('玄幻小说', 1), ('都市', 1), ('穿越', 1)]),
+            dsource('壞源', [('推薦', 1)])]
+DISCOVER[2]['exploreUrl'] = "<js>throw new Error('網站沒有回應')</js>"
+
+
 def png(w, h, f):
     raw = b''.join(b'\0' + b''.join(bytes(f(x, y)) for x in range(w)) for y in range(h))
     c = lambda t, d: struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d))
@@ -181,6 +193,12 @@ class S(BaseHTTPRequestHandler):
         elif u.path == '/list':
             p = int(q.get('page', ['1'])[0])
             r = {'data': [{'id': p * 100 + i, 'name': '測試小說 %d' % (p * 100 + i), 'author': '測試作者', 'intro': '這是自動產生的簡介，用來看清單排版。' * 2} for i in range(12)]}
+        elif u.path == '/discover.json': r = DISCOVER
+        elif u.path == '/dl':
+            p, n, k = int(q.get('page', ['1'])[0]), q['s'][0], int(q['k'][0])
+            words = '長夜 星河 山海 風雪 舊城 白鹿 青燈 孤島 雲中 渡口 殘陽 春水'.split()
+            r = {'data': [{'id': '%s%d-%d-%d' % (n, k, p, i), 'name': '共同的書' if i == 2 else '%s%s%d' % (words[(i + k) % 12], '紀事' if n == '甲源' else '錄', k * 100 + p * 20 + i), 'author': '測試作者%d' % (i % 4) if i != 2 else '同一人',
+                           'kind': ['玄幻,連載', '都市,完結'][i % 2], 'intro': '這是自動產生的簡介，用來看清單排版。' * 2} for i in range(12)] if p < 4 else []}
         elif u.path == '/manga.json': r = MANGA
         elif u.path == '/search.json': r = SEARCH
         elif u.path == '/media.json': r = MEDIA

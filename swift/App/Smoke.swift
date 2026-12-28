@@ -432,9 +432,62 @@
           Smoke.report()
           return Smoke.note("DONE \(mode)")
         }
+        if mode.hasPrefix("discover") {
+          app.importSources(String(decoding: try await HTTP.data("http://127.0.0.1:8765/discover.json").0, as: UTF8.self))
+          app.tab = 1
+          await sleep(4)
+          if mode == "discovertap" { return }
+          let l = Discover.chosen(app.exploreSources, type: 0), st = DiscoverStore.shared
+          for t in DiscoverView.Tab.allCases {
+            Nav.push { DiscoverView(start: t) }
+            await sleep(6)
+            if t == .home {
+              Smoke.note("DISCOVER \(l.map { "\($0.name) \(st.feeds[$0.url]?.count ?? -1)" }) 失敗=\(st.failed)")
+              if l.count != 3 || (st.feeds["甲源"]?.count ?? 0) < 8 || st.feeds["乙源"] == nil || st.failed["壞源"] == nil { Smoke.note("FAIL 綜合發現載入不對") }
+            }
+            Nav.pop()
+            await sleep(1)
+          }
+          Smoke.report()
+          return Smoke.note("DONE discover")
+        }
         let d = try await HTTP.data("http://127.0.0.1:8765/source.json").0
         app.importSources(String(decoding: d, as: UTF8.self))
         guard let s = app.sources.first else { return Smoke.note("FAIL 沒有書源") }
+        if mode.hasPrefix("photo") {
+          let f = UIGraphicsImageRendererFormat()
+          f.scale = 1
+          let pic = UIGraphicsImageRenderer(size: CGSize(width: 900, height: 1600), format: f).pngData { c in
+            for i in 0..<16 { for j in 0..<9 {
+              UIColor(hue: CGFloat(i) / 20 + 0.05, saturation: 0.55, brightness: (i + j) % 2 == 0 ? 0.85 : 0.6, alpha: 1).setFill()
+              c.fill(CGRect(x: j * 100, y: i * 100, width: 100, height: 100))
+            } }
+          }
+          let night = mode == "photoscroll"
+          Prefs.shared.merge(["pageMode": night ? "scroll" : "curl", "readerFollowApp": false, "readerNightMode": night])
+          try Backdrop.add(pic, night)
+          var k = Backdrop.look(night) ?? Backdrop.Look()
+          k.mask = 0.5
+          if night { k.blur = 12 }
+          Backdrop.save(k, night)
+          ReaderTheme.pick(night ? ReaderTheme.imageNight : ReaderTheme.imageDay, night: night)
+          guard let b = try await WebBook(s, on: .reader).search("測試").first else { return Smoke.note("FAIL 搜尋") }
+          app.addBook(b)
+          target = ReaderTarget(book: b)
+          await sleep(6)
+          NotificationCenter.default.post(name: Smoke.turn, object: true)
+          await sleep(3)
+          let t = ReaderTheme.of(night ? ReaderTheme.nightId : ReaderTheme.dayId)
+          Smoke.note("PHOTO \(mode) \(t.name) 底 \(t.bg.hex) 字 \(t.fg.hex)")
+          if t.look != k { Smoke.note("FAIL 圖片背景沒有套用") }
+          ReaderColors.show(night)
+          await sleep(6)
+          Backdrop.remove(night)
+          if Backdrop.look(night) != nil || ReaderTheme.of(night ? ReaderTheme.nightId : ReaderTheme.dayId).look != nil { Smoke.note("FAIL 圖片背景移不掉") }
+          ReaderTheme.pick(night ? ReaderTheme.night[0] : ReaderTheme.day[0], night: night)
+          Smoke.report()
+          return Smoke.note("DONE \(mode)")
+        }
         if mode == "explore" {
           UserDefaults.standard.set(s.url, forKey: "exploreSource")
           app.tab = 1

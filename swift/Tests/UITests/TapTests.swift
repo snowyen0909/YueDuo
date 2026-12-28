@@ -36,6 +36,29 @@ final class TapTests: XCTestCase {
     XCTAssertTrue(available.isHittable)
   }
 
+  /// 發現頁 → 綜合發現 → 換分頁、加入書架、進詳情再回來
+  func testDiscover() {
+    open("discovertap")
+    let entry = button("綜合發現")
+    XCTAssertTrue(entry.waitForExistence(timeout: 30))
+    sleep(5)
+    entry.tap()
+    XCTAssertTrue(app.staticTexts["今日精選"].waitForExistence(timeout: 15), "要看到推薦")
+    app.buttons["書源"].firstMatch.tap()
+    let add = app.buttons["加入書架"].firstMatch
+    XCTAssertTrue(add.waitForExistence(timeout: 10), "要有書單")
+    add.tap()
+    XCTAssertTrue(app.buttons["已在書架"].waitForExistence(timeout: 5), "加入後要變成已在書架")
+    app.buttons["分類"].firstMatch.tap()
+    XCTAssertTrue(app.buttons["完結"].waitForExistence(timeout: 10))
+    app.buttons["完結"].tap()
+    XCTAssertTrue(app.buttons["加入書架"].firstMatch.waitForExistence(timeout: 10), "篩選後還要有書")
+    button("3 個書源").tap()
+    XCTAssertTrue(app.staticTexts["參與的書源"].waitForExistence(timeout: 5))
+    app.buttons["完成"].tap()
+    XCTAssertTrue(app.buttons["榜單"].waitForExistence(timeout: 5))
+  }
+
   /// 長按 → 多選 → 移出書架 → 確認，書真的不見
   func testRemoveFromShelf() {
     open("shelf")

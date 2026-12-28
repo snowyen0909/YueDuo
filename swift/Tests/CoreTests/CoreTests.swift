@@ -1335,4 +1335,47 @@ final class CoreTests: XCTestCase {
     WebData.setAds("https://m.ad-site.test/2", allowed: false)
     XCTAssertFalse(WebData.allowsAds("https://www.ad-site.test/1"))
   }
+
+  /// 綜合發現：欄目分類、同名合併、書單輪流去重、完結判斷
+  func testDiscover() {
+    XCTAssertEqual(Discover.sections("🔥熱門榜"), [.rank])
+    XCTAssertEqual(Discover.sections("完結小說"), [.done])
+    XCTAssertEqual(Discover.sections("完本榜"), [.done, .rank])
+    XCTAssertEqual(Discover.sections("最新入库"), [.fresh])
+    XCTAssertEqual(Discover.sections("編輯推薦"), [.pick])
+    XCTAssertEqual(Discover.sections("玄幻"), [.category])
+    XCTAssertEqual(Discover.label("── 🔥男頻 ──"), "男頻")
+    var a = BookSource(), b = BookSource()
+    a.url = "a"
+    b.url = "b"
+    func k(_ t: String, _ u: String = "/x?page={{page}}") -> ExploreKind { ExploreKind(title: t, url: u) }
+    let x = Discover.feeds(a, [k("男頻", ""), k("玄幻", "/1"), k("女頻", ""), k("玄幻", "/2"), k("言情")]), y = Discover.feeds(b, [k("玄幻小说"), k("都市")])
+    XCTAssertEqual(x.map(\.title), ["玄幻・男頻", "玄幻・女頻", "言情"])
+    let g = Discover.grouped(x + y)
+    XCTAssertEqual(g.map(\.name), ["玄幻", "言情", "都市"])
+    XCTAssertEqual(g[0].feeds.count, 3)
+    func book(_ n: String, _ au: String = "某", _ kind: String = "") -> Book {
+      var b = Book()
+      b.name = n
+      b.author = au
+      b.kind = kind
+      return b
+    }
+    let m = Discover.merge([[book("甲"), book("共同的書"), book("丙")], [book("共同的书"), book("丁")], []])
+    XCTAssertEqual(m.map(\.name), ["甲", "共同的书", "丁", "丙"])
+    XCTAssertEqual(Discover.merge([[book("甲"), book("戊")]], skip: Set(m.map(Discover.key))).map(\.name), ["戊"])
+    XCTAssertEqual(Discover.finished(book("a", "b", "玄幻,已完結")), true)
+    XCTAssertEqual(Discover.finished(book("a", "b", "玄幻,連載中")), false)
+    XCTAssertNil(Discover.finished(book("a", "b", "玄幻")))
+    let t = Discover.taste([book("一", "某", "都市"), book("二", "某", "玄幻,連載"), book("三")], like: [book("三"), book("四", "某", "玄幻,完結")])
+    XCTAssertEqual(t.map(\.name), ["二", "一"], "看過的類型排前面，書架上有的不推")
+  }
+
+  func testDiscoverTimeout() async {
+    let t = Date()
+    do {
+      _ = try await Discover.limited(0.3) { try await Task.sleep(nanoseconds: 3_000_000_000) }
+      XCTFail("要逾時")
+    } catch { XCTAssertLessThan(Date().timeIntervalSince(t), 2) }
+  }
 }

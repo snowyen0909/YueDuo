@@ -77,6 +77,7 @@ struct ExploreView: View {
     ScrollView {
       LazyVStack(spacing: 0) {
         picker
+        if !list.isEmpty { together }
         panel
         shelf
       }.padding(.bottom, 96)
@@ -84,6 +85,18 @@ struct ExploreView: View {
     .refreshable { await loadKinds(refresh: true) }
     .task(id: source?.url) { if loadedFor != source?.url || kinds.isEmpty { await loadKinds(refresh: false) } }
     .onChange(of: app.exploreRefresh) { _ in Task { await loadKinds(refresh: true) } }
+  }
+
+  /// 多個書源合在一起看
+  private var together: some View {
+    Button { Nav.push { DiscoverView() } } label: {
+      HStack(spacing: 12) {
+        Icon("auto_awesome_outlined", 20).fg(cs.accent)
+        Text(tr("綜合發現")).fs(15, .bold)
+        Text(tr("推薦・榜單・分類")).fs(12).fg(cs.soft).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+        Icon("chevron_right").fg(cs.soft)
+      }.padding(.horizontal, 14).frame(height: 48).background(cs.tint.color, in: RoundedRectangle(cornerRadius: 14)).contentShape(Rectangle())
+    }.buttonStyle(.plain).padding(EdgeInsets(top: 0, leading: 16, bottom: 6, trailing: 16))
   }
 
   // MARK: 分類
