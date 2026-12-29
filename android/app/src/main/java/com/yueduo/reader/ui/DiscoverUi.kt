@@ -253,7 +253,7 @@ private fun Tiles(l: List<Book>) = BoxWithConstraints(Modifier.fillMaxWidth().pa
   Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
     for (r in l.chunked(n)) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
       for (b in r) Column(Modifier.width(w).book(b)) {
-        BookCover(b, w)
+        BookCover(b, w, anchor = false)
         T(b.name, 12.5f, 600, modifier = Modifier.padding(top = 6.dp), lines = 1)
         T(b.author.ifEmpty { b.originName }, 11f, color = cs.soft, modifier = Modifier.padding(top = 2.dp), lines = 1)
       }
@@ -267,7 +267,7 @@ private fun DiscoverRow(b: Book, rank: Int? = null, finished: Boolean = false) {
   val state = (Discover.finished(b) ?: if (finished) true else null)?.let { if (it) "完結" else "連載中" }
   Row(Modifier.fillMaxWidth().book(b).padding(16.dp, 8.dp, 8.dp, 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
     if (rank != null) Box(Modifier.width(26.dp), Alignment.Center) { T("$rank", 16f, 800, if (rank <= 3) cs.accent else cs.soft, lines = 1) }
-    BookCover(b, if (rank == null) 60.dp else 46.dp)
+    BookCover(b, if (rank == null) 60.dp else 46.dp, anchor = false)
     Column(Modifier.weight(1f), Arrangement.spacedBy(3.dp)) {
       T(b.name, 15.5f, 700, lines = 1)
       listOfNotNull(b.author.ifEmpty { null }, state).joinToString(" · ").let { if (it.isNotEmpty()) T(it, 12.5f, color = cs.soft, lines = 1) }
@@ -368,7 +368,7 @@ private fun Featured(l: List<Discover.Pick>) {
       val x = l.getOrNull(i) ?: return@HorizontalPager
       val b = x.book
       Row(Modifier.fillMaxWidth().height(146.dp).clip(RoundedCornerShape(22.dp)).background(cs.card).book(b).padding(14.dp), Arrangement.spacedBy(14.dp)) {
-        BookCover(b, 84.dp)
+        BookCover(b, 84.dp, anchor = false)
         Column(Modifier.weight(1f), Arrangement.spacedBy(5.dp)) {
           T(if (x.why.isEmpty()) b.originName else "和《${x.why}》同類", 11.5f, 600, cs.accent, lines = 1)
           T(b.name, 17f, 800, lines = 1)

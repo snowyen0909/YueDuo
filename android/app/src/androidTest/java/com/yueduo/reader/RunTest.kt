@@ -1010,7 +1010,7 @@ class RunTest {
     for ((i, t) in listOf("大", "標準", "小", "最小").withIndex()) {
       desc("書本大小").click(); tap(t); rest(900)
       shot("127-shelf-$i")
-      val now = main { com.yueduo.reader.ui.Covers.places.values.filter { it.isAttached }.map { it.size.width }.filter { it > 40 }.min() }
+      val now = main { com.yueduo.reader.ui.Covers.places["x|liked"]!!.size.width }
       assertTrue("「$t」要比上一段小：$last → $now", now < last)
       last = now
     }
