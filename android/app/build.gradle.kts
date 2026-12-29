@@ -7,17 +7,20 @@ plugins {
   id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// 正式版的金鑰只從環境變數給，不放進版控；沒給就打包成測試版
+val formalKey: String? = System.getenv("YD_KEYSTORE")
+
 android {
   namespace = "com.yueduo.reader"
   compileSdk = 36
 
   defaultConfig {
-    // 測試版另用一個編號，之後的正式版可以並存
-    applicationId = "com.yueduo.reader.test"
+    // 測試版另用一個編號，和正式版可以並存
+    applicationId = if (formalKey != null) "com.yueduo.reader" else "com.yueduo.reader.test"
     minSdk = 26
     targetSdk = 36
-    versionCode = 8
-    versionName = "0.7.0"
+    versionCode = 23000
+    versionName = "2.3.0"
     ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -30,11 +33,17 @@ android {
       keyAlias = "test"
       keyPassword = "yueduo-test"
     }
+    if (formalKey != null) create("formal") {
+      storeFile = file(formalKey)
+      storePassword = System.getenv("YD_KEYSTORE_PASSWORD")
+      keyAlias = "yueduo"
+      keyPassword = System.getenv("YD_KEYSTORE_PASSWORD")
+    }
   }
   buildTypes {
     debug { signingConfig = signingConfigs["test"] }
     release {
-      signingConfig = signingConfigs["test"]
+      signingConfig = signingConfigs[if (formalKey != null) "formal" else "test"]
       isMinifyEnabled = true
       isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")

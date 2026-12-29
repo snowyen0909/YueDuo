@@ -30,6 +30,10 @@ adb exec-out screencap -p > shots/42-release-explore.png
 for i in 1 2 3 4 5 6; do see | grep -q '篩選' && { echo "RELEASE WASM OK" >> result.txt; break; }; sleep 3; done
 for i in 1 2 3 4 5 6; do hit 一般書源; sleep 5; see | grep -q '懸疑' && { echo "RELEASE JS OK" >> result.txt; break; }; done
 adb exec-out screencap -p > shots/43-release-explore.png
+# 正式版的編號：和測試版並存，第一次打開要看到免責協議
+adb install -r $A/formal.apk && adb shell am start -W -n com.yueduo.reader/com.yueduo.reader.MainActivity > /dev/null; sleep 6
+adb exec-out screencap -p > shots/44-formal.png
+[ -n "$(adb shell pidof com.yueduo.reader)" ] && echo "FORMAL OK" >> result.txt
 adb logcat -d -v time > shots/logcat.txt
 cp result.txt shots/
-grep -q "OK (7 tests)" result.txt && grep -q "RELEASE OK" result.txt && grep -q "RELEASE JS OK" result.txt && grep -q "RELEASE WASM OK" result.txt
+grep -q "OK (7 tests)" result.txt && grep -q "RELEASE OK" result.txt && grep -q "RELEASE JS OK" result.txt && grep -q "RELEASE WASM OK" result.txt && grep -q "FORMAL OK" result.txt

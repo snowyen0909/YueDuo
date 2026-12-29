@@ -1,4 +1,4 @@
-name: Publish Swift IPA
+name: Publish Release
 
 on:
   push:
@@ -9,7 +9,52 @@ permissions:
   contents: write
 
 jobs:
+  # 安卓正式版在這裡打包簽署；金鑰放在 repo 的 Secrets（ANDROID_SIGNING，格式「密碼:base64 的 p12」）
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Signing key
+        env:
+          SIGNING: ${{ secrets.ANDROID_SIGNING }}
+        run: |
+          set -euo pipefail
+          SIGNING=$(printf %s "$SIGNING" | tr -d ' \r\n\t')
+          test -n "$SIGNING" || { echo "::error::還沒設定 ANDROID_SIGNING，請到 Settings → Secrets and variables → Actions 加入後，重新執行這個工作"; exit 1; }
+          pass=${SIGNING%%:*}
+          echo "::add-mask::$pass"
+          printf %s "${SIGNING#*:}" | base64 -d > "$RUNNER_TEMP/yueduo.p12"
+          printf %s "$pass" > "$RUNNER_TEMP/yueduo.pass"
+          keytool -list -keystore "$RUNNER_TEMP/yueduo.p12" -storepass "$pass" -alias yueduo > /dev/null || { echo "::error::ANDROID_SIGNING 內容不完整，請整段重新貼上"; exit 1; }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - uses: gradle/actions/setup-gradle@v4
+      - run: bash android/vendor.sh && rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+      - name: Build and verify
+        working-directory: android
+        run: |
+          set -euo pipefail
+          export YD_KEYSTORE="$RUNNER_TEMP/yueduo.p12" YD_KEYSTORE_PASSWORD="$(cat "$RUNNER_TEMP/yueduo.pass")"
+          ./gradlew testDebugUnitTest assembleRelease --no-configuration-cache
+          cp app/build/outputs/apk/release/app-release.apk ../yueduo.apk
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$tools/aapt2" dump badging ../yueduo.apk | head -1 | tee /tmp/badge
+          grep -q "name='com.yueduo.reader' " /tmp/badge && grep -q "versionName='${GITHUB_REF_NAME#v}'" /tmp/badge
+          "$tools/apksigner" verify --print-certs ../yueduo.apk | tee /tmp/cert
+          grep -qi "713c61399d1ec1739358dfc8fe32b2801aa2e51573cca2cf61874a8208c36b7c" /tmp/cert
+      - if: always()
+        run: rm -f "$RUNNER_TEMP/yueduo.p12" "$RUNNER_TEMP/yueduo.pass"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: yueduo-android-release
+          path: yueduo.apk
+          retention-days: 14
+
   publish:
+    needs: android
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -27,6 +72,9 @@ jobs:
           echo "Using build https://github.com/$GITHUB_REPOSITORY/actions/runs/$run"
           gh run download "$run" --name yueduo-swift-ipa --dir "$RUNNER_TEMP/ipa"
           mv "$RUNNER_TEMP/ipa/yueduo-swift.ipa" yueduo.ipa
+      - uses: actions/download-artifact@v4
+        with:
+          name: yueduo-android-release
       - name: Verify Swift app and extract release notes
         run: |
           python3 - <<'PY'
@@ -47,12 +95,13 @@ jobs:
               raise SystemExit('Missing release notes')
           digest = hashlib.sha256(ipa.read_bytes()).hexdigest()
           build = info['CFBundleVersion']
+          apk = hashlib.sha256(pathlib.Path('yueduo.apk').read_bytes()).hexdigest()
           print(f"Verified {tag} build {build} SHA256 {digest}")
-          pathlib.Path('notes.md').write_text(section[1].strip() + f'\n\nBuild {build} · SHA-256 `{digest}`\n', encoding='utf-8')
+          pathlib.Path('notes.md').write_text(section[1].strip() + f'\n\niOS Build {build} · yueduo.ipa SHA-256 `{digest}`\nAndroid · yueduo.apk SHA-256 `{apk}`\n', encoding='utf-8')
           PY
       - name: Publish stable release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" yueduo.ipa --verify-tag --latest \
+          gh release create "$GITHUB_REF_NAME" yueduo.ipa yueduo.apk --verify-tag --latest \
             --title "閱多 YueDuo $GITHUB_REF_NAME" --notes-file notes.md

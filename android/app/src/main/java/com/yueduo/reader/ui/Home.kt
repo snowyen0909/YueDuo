@@ -283,11 +283,34 @@ private fun AboutView() {
     YDButton("複製", ButtonKind.TEXT) { ctx.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("", text)); Toast.show("已複製") }
   }) {
     ListPage {
-      GroupCard({ ListRow("免責協議", icon = "gavel_outlined".takeIf { it in iconMap } ?: "info_outline", trailing = { Icon("chevron_right", color = cs.soft) }) { Nav.push { Disclaimer(false) } } }, modifier = Modifier.padding(top = 8.dp))
+      GroupCard({ ListRow("閱多（YueDuo）", "GPL-3.0 開源", "auto_stories", cs.accent, trailing = { Icon("open_in_new", 18f, cs.soft) }) { runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(REPO))) } } },
+        { ListRow("開源專案與參考致謝", "Legado、Aidoku、Yuedu-reader 等", "code_outlined", trailing = { Icon("chevron_right", color = cs.soft) }) { Dialog.show("開源專案與參考致謝", listOf(Dialog.Action("關閉", filled = true))) { T(CREDITS, 13f, lineHeight = 1.7f) } } },
+        { ListRow("免責協議", icon = "gavel_outlined".takeIf { it in iconMap } ?: "info_outline", trailing = { Icon("chevron_right", color = cs.soft) }) { Nav.push { Disclaimer(false) } } }, modifier = Modifier.padding(top = 8.dp))
       BasicText(text, Modifier.padding(20.dp), textStyle(12.5f, color = cs.soft, lineHeight = 1.6f))
     }
   }
 }
+
+private const val REPO = "https://github.com/snowyen0909/YueDuo"
+private const val CREDITS = """本專案以 GNU GPL-3.0 授權開源，按「現狀」提供，不附帶任何擔保。
+$REPO
+
+參考項目：
+・gedoor/legado（GPL-3.0）
+・Aminark/legado-ios
+・Aidoku/Aidoku（MIT）
+・CHANG-JUI-LIN/Yuedu-reader（MPL-2.0）
+・autobcb/read、autobcb/qysg
+
+第三方開源元件：
+・QuickJS-ng（MIT）
+・brave/adblock-rust（MPL-2.0）
+・lingeringsound/adblock_auto（GPL-3.0）
+・wasmi、jni-rs（MIT／Apache-2.0）
+・jsoup（MIT）
+・OkHttp、Kotlin、AndroidX、Media3（Apache-2.0）
+・OpenCC 字典（Apache-2.0）
+・Material Icons（Apache-2.0）"""
 
 // MARK: 免責協議
 

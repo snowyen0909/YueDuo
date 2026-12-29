@@ -4,15 +4,16 @@
 
 ## 關於（About）
 
-**閱多（YueDuo）** 是適用於 iPhone 和 iPad 的開源多媒體閱讀器。自 2.0 起，iOS 版採用原生 Swift，最低支援 iOS 16.4。相容 **Legado（開源閱讀）** 的書源、訂閱源、淨化規則與 TXT 目錄規則 JSON 格式，同時內建自研 WASM 直譯器，相容 **Aidoku** 新版 `.aix` 漫畫／小說書源；一站整合小說、漫畫（含即時翻譯與 PDF 漫畫模式）、有聲書、影視、RSS 訂閱與網頁閱讀模式。
+**閱多（YueDuo）** 是適用於 iPhone、iPad 與 Android 手機的開源多媒體閱讀器。iOS 版採用原生 Swift，最低支援 iOS 16.4；自 2.3.0 起提供以 Kotlin 重寫的 Android 版，最低支援 Android 8.0。相容 **Legado（開源閱讀）** 的書源、訂閱源、淨化規則與 TXT 目錄規則 JSON 格式，同時內建自研 WASM 直譯器，相容 **Aidoku** 新版 `.aix` 漫畫／小說書源；一站整合小說、漫畫（含即時翻譯與 PDF 漫畫模式）、有聲書、影視、RSS 訂閱與網頁閱讀模式。
 
 ---
 
 ## 取得與安裝
 
-### 一、下載未簽章 IPA
+### 一、下載
 
-- [下載最新正式版 yueduo.ipa](https://github.com/snowyen0909/YueDuo/releases/latest/download/yueduo.ipa)（未簽章）。
+- [Android：下載最新正式版 yueduo.apk](https://github.com/snowyen0909/YueDuo/releases/latest/download/yueduo.apk)（已簽署，直接安裝）。
+- [iPhone／iPad：下載最新正式版 yueduo.ipa](https://github.com/snowyen0909/YueDuo/releases/latest/download/yueduo.ipa)（未簽章）。
 - [Swift 開發版](https://github.com/snowyen0909/YueDuo/actions/workflows/build-swift.yml)可從 `main` 成功的建置紀錄下載 `yueduo-swift-ipa`。
 
 > **從 Flutter 1.x 升級**　新版使用不同的 App 識別碼。請在舊版「我的 → 備份與 iCloud 同步」儲存完整 ZIP 備份，另行保留本機書籍。安裝新版後在同一選單還原並核對資料，再移除舊版。詳見[更新紀錄](CHANGELOG.md)。
@@ -29,11 +30,23 @@
 
 > 免費 Apple ID 簽署的 App 每 **7 天**需重新簽一次（覆蓋安裝資料會保留）；付費開發者帳號（US\$99/年）可簽一年。
 
-### 三、Swift 版開發與測試（macOS）
+### 三、安裝到 Android
+
+1. 下載 `yueduo.apk` 並打開。系統詢問時，允許瀏覽器或檔案 App「安裝不明應用程式」。
+2. 正式版之間可以直接覆蓋安裝，資料會保留。
+3. 用過 0.x 測試版的話，正式版會另外裝成一個 App。請先在測試版「我的 → 備份與同步」備份，再到正式版還原，核對後移除測試版。
+
+**Android 版尚未提供**：漫畫即時翻譯、段評／本章說、離線語音模型與聲音複刻、多角色／AI 朗讀、平板雙頁。下方功能說明以 iOS 版為準。
+
+### 四、Swift 版開發與測試（macOS）
 
 iOS 原始碼位於 [swift](swift/)，由 XcodeGen 讀取 `swift/project.yml`。在 `swift` 目錄執行 `swift test` 可測試核心功能。完整的依賴準備、圖示匯入、編譯和模擬器測試步驟見 [Build Swift IPA](.github/workflows/build-swift.yml)。
 
-### 四、舊版 Flutter 開發與測試（Windows／Android）
+### 五、Android 版開發與測試
+
+原始碼位於 [android](android/)，需要 JDK 17 以上、Android SDK／NDK 與 Rust。先執行 `bash android/vendor.sh`，再到 `android` 目錄執行 `./gradlew testDebugUnitTest assembleRelease`。沒有提供正式金鑰時會打包成可並存的測試版。模擬器操作測試見 [Build Android APK](.github/workflows/build-android.yml)。
+
+### 六、舊版 Flutter 開發與測試（Windows／Android）
 
 1. 安裝 [Flutter SDK](https://docs.flutter.dev/get-started/install/windows) 與 Visual Studio（勾選「使用 C++ 的桌面開發」）。
 2. 在專案目錄執行：
@@ -53,12 +66,12 @@ iOS 原始碼位於 [swift](swift/)，由 XcodeGen 讀取 `swift/project.yml`。
 - **紙本書房視覺**：淺色／深色／跟隨系統，支援自訂配色（含導覽列與繼續閱讀卡片）與 iPad 橫放雙頁版面。
 - **介面語言與字體設定**：支援「跟隨系統／繁體中文／简体中文」即時切換；「我的 → 字體設定」整合閱讀字體、介面字體、TTF／OTF／TTC 匯入與即時預覽。
 - **可自訂導覽列**：預設「書架、發現、瀏覽、書源、我的」，支援拖曳排序、隱藏分頁與切換文字顯示方式。
-- **書架管理與編輯**：格狀／清單切換、資料夾拖曳歸類、長按多選批次操作、下拉檢查更新、**書架封面本機磁碟快取**（秒開且離線可見）；書籍詳情頁支援編輯書名、作者、標籤、資料夾、類型、簡介與更換本機／網路封面（自動鎖定不被書源覆蓋，可一鍵還原）。
+- **書架管理與編輯**：格狀／清單切換、四段書本大小、資料夾拖曳歸類、長按多選批次操作、下拉檢查更新、**書架封面本機磁碟快取**（秒開且離線可見）；書籍詳情頁支援編輯書名、作者、標籤、資料夾、類型、簡介與更換本機／網路封面（自動鎖定不被書源覆蓋，可一鍵還原）。
 
 ### 小說閱讀
 - **多種翻頁**：滑動、覆蓋、**3D 仿真翻頁**（圓柱光影、雙側柔和投影、抗鋸齒斜邊；iPad 雙頁以書脊為軸貼合翻頁）、無動畫、上下捲動；支援章節交界直接跨章翻頁、可選開書進場動畫與排版快取。
 - **段評／神評論／本章說**：支援源閱 iOS 與改版閱讀書源的段評氣泡、神評論與本章說卡片，點擊於閱讀器內底部彈窗檢視評論（自動同步 Cookie、不誤觸翻頁、不干擾朗讀與書籤）。
-- **排版與自訂**：字體大小、行距、段距、邊距、段首自動縮排兩格（全域＋單本獨立覆寫，自動略過已有縮排）、自訂字體、日間／夜間各自獨立閱讀配色與各自獨立自訂背景文字色、自訂上方工具列按鈕、可拖曳調整的點擊翻閱區、音量鍵翻頁、自動閱讀。
+- **排版與自訂**：字體大小、行距、段距、邊距、段首自動縮排兩格（全域＋單本獨立覆寫，自動略過已有縮排）、自訂字體、日間／夜間各自獨立閱讀配色與各自獨立自訂背景文字色、圖片背景（可調遮罩、模糊與文字深淺）、自訂上方工具列按鈕、可拖曳調整的點擊翻閱區、音量鍵翻頁、自動閱讀。
 - **內容處理**：長按選字（複製／淨化／從這裡讀）、淨化規則（相容 Legado）、書籤、OpenCC 繁簡轉換（含章名與朗讀）。
 - **未刪減章節替換／插入與匯出**：匯入 `.doc`／`.docx`／`.txt`／`.rtf`／`.zip` 自動配對章節，替換原章或插入目錄，換源與清除快取都會保留，閱讀時可一鍵切換「未刪減／原版」；詳情頁支援一鍵快取全書並匯出已快取章節為 **EPUB**／**TXT**。
 - **本機書籍**：TXT（相容 Legado TXT 目錄規則、自動偵測編碼與拆章）、EPUB、MOBI／AZW／AZW3（無 DRM）、UMD、PDF（支援文字模式與 **PDF 漫畫模式** 切換）。
@@ -85,6 +98,7 @@ iOS 原始碼位於 [swift](swift/)，由 XcodeGen 讀取 `swift/project.yml`。
 
 ### 書源、訂閱、閱讀瀏覽器與完整備份
 - **書源管理**：支援檔案、網址、剪貼簿與 `yueduo://`／`yuedu://`／`legado://`／`aidoku://` 一鍵導入（導入前皆會跳出預覽確認），支援分組、隱藏、批次管理、書源編輯與內建規則除錯。
+- **綜合發現**：合併多個 Legado 與 Aidoku 書源的發現內容，分成推薦、完本、新書、榜單、分類；依書架口味在本機計算推薦，可逐一關閉書源。
 - **搜尋**：依相關性排序、繁簡互通、書名篩選、排除書源、各書源結果數量，並從結果與使用習慣整理相關詞。
 - **規則引擎**：支援預設語法、CSS、JSONPath、XPath、正則、`{{}}`、`@js:`／`<js>`／`jsLib`、`java.*` 與 Rhino 相容層、背景 WebView 媒體嗅探與 Cookie 管理。
 - **訂閱與閱讀瀏覽器**：支援 Legado 訂閱源與標準 RSS／Atom；內建閱讀瀏覽器提供網頁閱讀模式、一鍵加入書架／下載整本、系統級去廣告規則訂閱（含白名單與自動更新）、點選遮蔽廣告、獨立瀏覽器設定與無痕模式。
@@ -108,6 +122,7 @@ iOS 原始碼位於 [swift](swift/)，由 XcodeGen 讀取 `swift/project.yml`。
   - [ONNX Runtime](https://github.com/microsoft/onnxruntime)（MIT）— 本機漫畫 OCR 推論引擎
   - [llama.cpp](https://github.com/ggml-org/llama.cpp) / [llamadart](https://pub.dev/packages/llamadart)（MIT）— 本機離線翻譯小模型推論引擎
   - [SafariConverterLib](https://github.com/AdguardTeam/SafariConverterLib)（MIT）& [adblock_auto](https://github.com/lingeringsound/adblock_auto)（GPL-3.0）— 閱讀瀏覽器原生去廣告規則轉換與內建精簡規則清單
+  - [QuickJS-ng](https://github.com/quickjs-ng/quickjs)（MIT）、[adblock-rust](https://github.com/brave/adblock-rust)（MPL-2.0）、[wasmi](https://github.com/wasmi-labs/wasmi)（MIT／Apache-2.0）、[jsoup](https://jsoup.org/)（MIT）、[OkHttp](https://github.com/square/okhttp) 與 AndroidX／Media3（Apache-2.0）— Android 版的書源腳本、去廣告、Aidoku 執行、網頁解析、連線與播放元件
   - [flutter_page_curl](https://github.com/Nghi-NV/flutter_page_curl)（MIT）— 早期仿真翻頁著色器靈感來源
   - Flutter 及 `pubspec.yaml` 中所列之各開源套件
 

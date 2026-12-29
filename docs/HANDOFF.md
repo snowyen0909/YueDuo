@@ -9,6 +9,7 @@
 
 - **正式名稱**：**閱多（YueDuo）**（iOS 桌面名稱 `閱多`，URL Scheme 支援 `yueduo://`、`yuedu://`、`legado://`、`aidoku://`）。
 - Swift 正式版位於 `swift/`，版本號取自 `swift/project.yml` 的 `MARKETING_VERSION`，Build 編號為 Actions 的執行序號。最低支援 iOS 16.4。
+- Android 版位於 `android/`，正式版編號 `com.yueduo.reader`，測試版 `com.yueduo.reader.test`（用公開的測試金鑰，不可拿來發布）。版本號要和 `swift/project.yml` 一致。正式金鑰只存在 repo 的 Actions secret `ANDROID_SIGNING`，推送 `v2.*` tag 時由 `release-swift.yml` 打包簽署，和 IPA 一起發布。
 - Swift 使用 `com.yueduo.reader`。Flutter 1.x 使用 `com.legado.flutter.legadoFlutter`，舊用戶需先完整備份再還原。WebDAV 共用 `legado_flutter/`，Swift 的 `backup_swift.zip` 和舊版 `backup.zip` 分開保存。
 - [GitHub 專案](https://github.com/snowyen0909/YueDuo)採用 GNU GPLv3。主分支為 `main`，Swift 試驗分支為 `swift-prototype`。舊版 Flutter 的檔案對照及技術紀錄保留在下方。
 
