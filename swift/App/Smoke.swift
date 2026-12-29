@@ -433,6 +433,8 @@
           return Smoke.note("DONE \(mode)")
         }
         if mode.hasPrefix("discover") {
+          // 從別頁返回時這個 task 會再跑一次，不能把畫面重設
+          if app.sources.contains(where: { $0.url == "甲源" }), app.tab == 1 { return }
           app.sources = []
           app.importSources(String(decoding: try await HTTP.data("http://127.0.0.1:8765/discover.json").0, as: UTF8.self))
           UserDefaults.standard.set("甲源", forKey: "exploreSource")
@@ -441,7 +443,14 @@
           app.tab = 1
           await sleep(4)
           if mode == "discovertap" { return }
-          let l = Discover.chosen(app.exploreSources, type: 0), st = DiscoverStore.shared
+          let l = Discover.chosen(app.exploreSources, type: 0), st = DiscoverStore.shared, before = app.books
+          var liked = Book()
+          liked.name = "常看的書"
+          liked.author = "某人"
+          liked.kind = "玄幻"
+          liked.bookUrl = "liked"
+          liked.lastReadTime = Date().timeIntervalSince1970 * 1000
+          app.books = [liked]
           // 蓋上新頁面後這個 task 會被取消，等待要放在自己的 Task 裡
           await Task { @MainActor in for t in DiscoverView.Tab.allCases {
             Nav.push { Page("綜合發現") { DiscoverView(start: t) } }
@@ -457,6 +466,7 @@
           try? await Task.sleep(nanoseconds: 7_000_000_000)
           Discover.block(["乙源"], false)
           }.value
+          app.books = before
           app.sources = []
           app.saveSources()
           await Task { try? await Task.sleep(nanoseconds: 500_000_000) }.value

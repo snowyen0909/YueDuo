@@ -107,7 +107,7 @@ final class DiscoverList: ObservableObject {
       seen = Set(books.map(Discover.key))
       // 沒有新書的欄目就是到底了
       queue += now.indices.filter { i in now[i].feed.url.contains("page") && (got[i] ?? []).contains { !skip.contains(Discover.key($0)) } }.map { (now[$0].feed, now[$0].page + 1) }
-      enough = books.count > base.count && books.count >= 12
+      enough = books.count > base.count && books.count >= 24
     }
     ended = queue.isEmpty
     busy = false
