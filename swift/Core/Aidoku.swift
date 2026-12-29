@@ -332,6 +332,21 @@ enum Aidoku {
     return b
   }
 
+  /// 首頁一個區塊裡的書
+  static func books(_ s: AidokuSource, _ h: AHomeSection) -> [Book] {
+    h.mangas.map { book(s, $0) } + h.latest.map { m, c in
+      var b = book(s, m)
+      if let t = c.title, !t.isEmpty { b.lastChapter = t }
+      return b
+    } + h.links.compactMap { l in
+      guard case .manga(let m)? = l.target else { return nil }
+      var b = book(s, m)
+      if b.name.isEmpty { b.name = l.title }
+      if b.coverUrl.isEmpty { b.coverUrl = l.image ?? "" }
+      return b
+    }
+  }
+
   static func manga(_ b: Book) -> AManga {
     if let j = JSON.parse(b.tocUrl) as? [String: Any] { return AManga(json: j) }
     var m = AManga(key: key(b), title: b.name)

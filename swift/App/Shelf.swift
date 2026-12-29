@@ -205,6 +205,7 @@ struct ShelfView: View {
 
   private var filter: some View {
     let grid = Prefs.shared.string("shelfLayout") == "grid"
+    let size = Binding(get: { ShelfSize.now }, set: { Prefs.shared.set("shelfSize", $0) })
     return HStack(spacing: 0) {
       ScrollView(.horizontal, showsIndicators: false) {
         HStack(spacing: 8) {
@@ -212,6 +213,9 @@ struct ShelfView: View {
           if kinds.count > 1 { ForEach(kinds, id: \.self) { chip($0.rawValue, $0) } }
         }.padding(1)
       }
+      Menu {
+        Picker(tr("書本大小"), selection: size) { ForEach(ShelfSize.names.indices, id: \.self) { Text(tr(ShelfSize.names[$0])).tag($0) } }
+      } label: { Icon("aspect_ratio_outlined", 20).fg(cs.soft).frame(width: 44, height: 44).contentShape(Rectangle()) }.accessibilityLabel(tr("書本大小"))
       IconButton(grid ? "view_agenda_outlined" : "grid_view_outlined", grid ? "改成清單" : "改成書封", size: 20, color: cs.soft) { Prefs.shared.set("shelfLayout", grid ? "list" : "grid") }
       if app.checking { Spinner(size: 18, width: 2).frame(width: 44, height: 44) } else { IconButton("sync", "檢查更新", size: 20, color: cs.soft) { Task { await app.checkUpdates() } } }
     }.padding(EdgeInsets(top: 16, leading: 20, bottom: 12, trailing: 8))
@@ -352,6 +356,14 @@ private struct SelectMark: View {
   }
 }
 
+/// 書架上的書本大小；iPhone 直放依序是一排 2、3、4、5 本
+enum ShelfSize {
+  static let names = ["大", "標準", "小", "最小"]
+  static var now: Int { min(max((Prefs.shared.value("shelfSize") as? NSNumber)?.intValue ?? 1, 0), names.count - 1) }
+  static var tile: (min: CGFloat, max: CGFloat, gap: CGFloat, name: CGFloat, note: CGFloat) { [(150, 220, 16, 15, 12), (100, 124, 14, 13.5, 11), (72, 98, 12, 12, 10), (54, 71, 10, 11, 9)][now] }
+  static var row: CGFloat { [80, 56, 46, 38][now] }
+}
+
 /// 書架與資料夾共用的書籍排列
 struct BookGrid: View {
   @Environment(\.cs) private var cs
@@ -363,7 +375,7 @@ struct BookGrid: View {
 
   var body: some View {
     if Prefs.shared.string("shelfLayout") == "grid" {
-      LazyVGrid(columns: [GridItem(.adaptive(minimum: 100, maximum: 124), spacing: 14, alignment: .top)], spacing: 18) {
+      LazyVGrid(columns: [GridItem(.adaptive(minimum: ShelfSize.tile.min, maximum: ShelfSize.tile.max), spacing: ShelfSize.tile.gap, alignment: .top)], spacing: 18) {
         ForEach(folders, id: \.self) { f in folderTap(f) { folderTile(f) } }
         ForEach(books) { b in bookTap(b) { tile(b) } }
       }.padding(EdgeInsets(top: 4, leading: 20, bottom: 0, trailing: 20))
@@ -408,14 +420,14 @@ struct BookGrid: View {
       FitCover(book: b)
         .overlay(alignment: .bottomTrailing) { if b.type != 0 { Icon(b.type == 1 ? "headphones" : "photo_library_outlined", 13).foregroundStyle(.white).padding(4).background(.black.opacity(0.5), in: Circle()).padding(6) } }
         .overlay(alignment: .topTrailing) { if n > 0, !select.active { UpdateBadge(n: n).offset(x: 6, y: -6) } }
-      Text(b.name).fs(13.5, .semibold).lineLimit(1).padding(.top, 8)
-      Text(tr(status(b, n))).fs(11, n > 0 ? .bold : .regular).fg(n > 0 ? CS.update : cs.soft).lineLimit(1).padding(.top, 3)
+      Text(b.name).fs(ShelfSize.tile.name, .semibold).lineLimit(1).padding(.top, 8)
+      Text(tr(status(b, n))).fs(ShelfSize.tile.note, n > 0 ? .bold : .regular).fg(n > 0 ? CS.update : cs.soft).lineLimit(1).padding(.top, 3)
     }
   }
   private func row(_ b: Book) -> some View {
     let n = app.newChapters[b.id] ?? 0
     return HStack(spacing: 16) {
-      BookCover(book: b, width: 56)
+      BookCover(book: b, width: ShelfSize.row)
       VStack(alignment: .leading, spacing: 0) {
         HStack {
           Text(b.name).fs(16, .bold).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
@@ -443,9 +455,9 @@ struct BookGrid: View {
       .background((over ? cs.tint : cs.deep).color, in: RoundedRectangle(cornerRadius: 12)).overlay { if over { RoundedRectangle(cornerRadius: 12).stroke(cs.accent.color, lineWidth: 2) } }
       HStack(spacing: 4) {
         Icon("folder_outlined", 15).fg(cs.soft)
-        Text(f).fs(13.5, .bold).lineLimit(1)
+        Text(f).fs(ShelfSize.tile.name, .bold).lineLimit(1)
       }.padding(.top, 10)
-      Text("\(l.count) 本").fs(11).fg(cs.soft).padding(.top, 4)
+      Text("\(l.count) 本").fs(ShelfSize.tile.note).fg(cs.soft).padding(.top, 4)
     }
   }
   private func folderRow(_ f: String) -> some View {

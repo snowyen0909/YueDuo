@@ -97,6 +97,28 @@ final class TapTests: XCTestCase {
     XCTAssertTrue(button("目錄（").waitForExistence(timeout: 5))
   }
 
+  /// 書架：書本大小四段都要能換，換完書還點得到
+  func testShelfSize() {
+    open("shelf")
+    let book = button("讀到一半的書")
+    XCTAssertTrue(book.waitForExistence(timeout: 30))
+    sleep(4)
+    var last = CGFloat.infinity
+    for n in ["大", "標準", "小", "最小"] {
+      app.buttons["書本大小"].tap()
+      let item = app.buttons[n]
+      XCTAssertTrue(item.waitForExistence(timeout: 5), "選單要有「\(n)」")
+      item.tap()
+      sleep(2)
+      XCTAssertTrue(book.isHittable)
+      XCTAssertLessThan(book.frame.width, last, "「\(n)」要比上一段小")
+      last = book.frame.width
+      snap(n == "大" ? "0" : n == "標準" ? "1" : n == "小" ? "2" : "3")
+    }
+    app.buttons["書本大小"].tap()
+    app.buttons["標準"].tap()
+  }
+
   /// 從左邊緣往右滑：閱讀器和一般頁面都要能返回，而且滑回來之後還能再開
   func testSwipeBack() {
     open("shelf")

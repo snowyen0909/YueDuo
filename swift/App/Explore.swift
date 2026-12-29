@@ -28,8 +28,8 @@ struct ExploreView: View {
     if list.isEmpty, aidokuList.isEmpty {
       EmptyHint(icon: "explore_off_outlined", title: "沒有可用的發現頁", message: "匯入有「發現」的書源後，這裡會出現書單。").background(cs.bg.color.ignoresSafeArea())
     } else {
-      Page("發現", back: false, big: true) { if !list.isEmpty { modes } } content: {
-        if mixed, !list.isEmpty { DiscoverView() } else if let aidoku {
+      Page("發現", back: false, big: true) { modes } content: {
+        if mixed { DiscoverView() } else if let aidoku {
           VStack(spacing: 0) {
             picker
             AidokuExplore(source: aidoku, askSearch: aidokuSearch).id(aidoku.id)
@@ -43,7 +43,7 @@ struct ExploreView: View {
   private var modes: some View {
     let now = mixed ? 1 : aidoku == nil ? 0 : 2
     return HStack(spacing: 0) {
-      ForEach(aidokuList.isEmpty ? [0, 1] : [0, 1, 2], id: \.self) { v in
+      ForEach((list.isEmpty ? [] : [0]) + [1] + (aidokuList.isEmpty ? [] : [2]), id: \.self) { v in
         let on = now == v
         Button {
           if on { return }

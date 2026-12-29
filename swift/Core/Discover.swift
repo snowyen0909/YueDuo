@@ -22,10 +22,10 @@ enum Discover {
     let t = SearchRank.norm(title)
     func has(_ p: String) -> Bool { t.range(of: p, options: .regularExpression) != nil }
     var s = Set<Section>()
-    if has("完本|完结|全本") { s.insert(.done) }
-    if has("新书|新作|新品|新人|新锐|新晋|最新|更新|入库|上新|上架|黑马|潜力") { s.insert(.fresh) }
-    if has("榜|排行|热门|人气|畅销|月票|点击|热搜|热读|热播|飙升|收藏|推荐票|^热|top") { s.insert(.rank) }
-    if s.isEmpty, has("推荐|精选|首页|猜你|^全部$") { s.insert(.pick) }
+    if has("完本|完结|全本|^complete|^finished") { s.insert(.done) }
+    if has("新书|新作|新品|新人|新锐|新晋|最新|更新|入库|上新|上架|黑马|潜力|^new|latest|recent|update") { s.insert(.fresh) }
+    if has("榜|排行|热门|人气|畅销|月票|点击|热搜|热读|热播|飙升|收藏|推荐票|^热|top|popular|trending|^hot|rating|mostviewed|follow") { s.insert(.rank) }
+    if s.isEmpty, has("推荐|精选|首页|猜你|^全部$|recommend|featured|foryou") { s.insert(.pick) }
     return s.isEmpty ? [.category] : s
   }
 
@@ -47,7 +47,106 @@ enum Discover {
     return raw.map { r in
       // 男頻、女頻底下常有同名分類，帶上所屬的標題才分得出來
       let t = seen[r.name] ?? 0 > 1 && !r.head.isEmpty ? "\(r.name)・\(r.head)" : r.name
-      return Feed(source: s, title: t, url: r.url, sections: sections(r.name), key: SearchRank.norm(r.name).removing("(小说|小說|漫画|类|频道)$"))
+      return Feed(source: s, title: t, url: r.url, sections: sections(r.name), key: feedKey(r.name))
+    }
+  }
+  /// 英文分類對到中文，才能跟其他書源合併、也才比得出口味
+  private static let english: [String: String] = [
+    "action": "动作", "adventure": "冒险", "comedy": "搞笑", "drama": "剧情", "fantasy": "奇幻", "horror": "恐怖", "mystery": "悬疑", "romance": "恋爱", "scifi": "科幻", "sciencefiction": "科幻",
+    "sliceoflife": "日常", "sports": "体育", "supernatural": "灵异", "historical": "历史", "martialarts": "武侠", "isekai": "异世界", "schoollife": "校园", "school": "校园", "psychological": "心理",
+    "thriller": "惊悚", "harem": "后宫", "mecha": "机甲", "military": "军事", "medical": "医生", "game": "游戏", "games": "游戏", "magic": "魔法", "reincarnation": "重生", "timetravel": "穿越", "tragedy": "悲剧", "girlslove": "百合", "yuri": "百合",
+  ]
+  static func feedKey(_ t: String) -> String {
+    let k = SearchRank.norm(t).removing("(小说|漫画|类|频道)$")
+    return english[k] ?? k
+  }
+
+  // MARK: Aidoku 書源
+
+  /// 包成一般書源的樣子，跟其他書源一起排、一起開關
+  static func wrap(_ s: AidokuSource) -> BookSource {
+    BookSource(["bookSourceUrl": s.origin, "bookSourceName": s.name, "bookSourceType": s.novel ? 0 : 2, "bookSourceGroup": "Aidoku"])
+  }
+  private static let listTag = "aidoku-page-list:", filterTag = "aidoku-page-filter:", homeTag = "aidoku-home:"
+
+  /// 清單、首頁區塊、篩選裡的分類與狀態，都當成欄目
+  static func feeds(_ s: AidokuSource, listings: [AListing], filters: [AidokuFilter], home: [AHomeSection]) -> [Feed] {
+    let source = wrap(s)
+    var out: [Feed] = [], seen = Set<String>()
+    func add(_ title: String, _ url: String, _ sec: Set<Section>? = nil) {
+      let n = label(title)
+      if n.isEmpty || !seen.insert(url).inserted { return }
+      out.append(Feed(source: source, title: n, url: url, sections: sec ?? sections(n), key: feedKey(n)))
+    }
+    func filter(_ t: String, _ f: [AFilter], _ sec: Set<Section>? = nil) { add(t, filterTag + code(f), sec) }
+    func list(_ l: AListing, _ sec: Set<Section>? = nil) { add(l.name, listTag + JSON.string(["id": l.id, "name": l.name, "kind": l.kind]), sec) }
+    // 清單和首頁區塊不是題材，名字看不出來就當推薦
+    func place(_ t: String) -> Set<Section> { sections(t) == [.category] ? [.pick] : sections(t) }
+    for l in listings { list(l, place(l.name)) }
+    for (i, h) in home.enumerated() {
+      let t = h.title?.trimmed ?? ""
+      if h.kind == 5 {
+        for f in h.filters { if let v = f.values, !v.isEmpty { filter(f.title, v) } }
+      } else if let l = h.listing {
+        list(l, h.ranking ? place(l.name).subtracting([.pick]).union([.rank]) : place(l.name))
+      } else if !Aidoku.books(s, h).isEmpty {
+        add(t.isEmpty ? "推薦" : t, homeTag + "\(i)", h.ranking ? [.rank] : t.isEmpty ? [.pick] : place(t))
+      }
+    }
+    func value(_ f: AidokuFilter, _ i: Int) -> AFilter? { f.type == "select" ? .select(f.id, f.value(i)) : f.type == "multi-select" ? .multi(f.id, [f.value(i)], []) : nil }
+    for f in filters {
+      let n = SearchRank.norm(f.title + f.id)
+      func has(_ p: String) -> Bool { n.range(of: p, options: .regularExpression) != nil }
+      if f.type == "sort" {
+        for w in [Section.rank, .fresh] where !out.contains(where: { $0.sections.contains(w) }) {
+          if let i = f.options.firstIndex(where: { sections($0).contains(w) }) { filter(f.options[i], [.sort(f.id, i, false)], [w]) }
+        }
+      } else if has("状态|进度|status") {
+        if !out.contains(where: { $0.sections.contains(.done) }), let i = f.options.firstIndex(where: { sections($0).contains(.done) }), let v = value(f, i) { filter(f.options[i], [v], [.done]) }
+      } else if has("类型|分类|题材|标签|主题|genre|tag|categor|theme") {
+        for i in f.options.indices.prefix(60) where SearchRank.norm(f.options[i]).range(of: "^(全部|不限|所有|all|any|none|其他|其它|)$", options: .regularExpression) == nil {
+          if let v = value(f, i) { filter(f.options[i], [v], [.category]) }
+        }
+      }
+    }
+    // 至少要有一個能當推薦候選的
+    if !out.contains(where: { !$0.sections.contains(.category) }) { filter("全部", [], [.pick]) }
+    return out
+  }
+  private static func code(_ f: [AFilter]) -> String {
+    var w = PostcardWriter()
+    w.list(f) { $1.write(&$0) }
+    return w.data.base64EncodedString()
+  }
+  static func filters(_ url: String) throws -> [AFilter] {
+    var r = PostcardReader(Data(base64Encoded: url.dropPrefix(filterTag.count)) ?? Data())
+    return try r.list { try AFilter(&$0) }
+  }
+
+  private static let homes = Locked<[String: [AHomeSection]]>([:])
+  /// 背景載入，網站要驗證時不跳視窗，直接算這個書源失敗
+  private static func kinds(_ s: AidokuSource) async throws -> [Feed] {
+    try await limited(30) {
+      try await AidokuRuntime.$quiet.withValue(true) {
+        let rt = try await Aidoku.runtime(s.id), l = try await Aidoku.listings(s)
+        let h = rt.has("get_home") ? (try? await rt.home { _ in }) ?? [] : []
+        homes.with { $0[s.id] = h }
+        return feeds(s, listings: l, filters: Aidoku.filters(s), home: h)
+      }
+    }
+  }
+  private static func books(_ s: AidokuSource, _ url: String, page: Int) async throws -> [Book] {
+    if url.hasPrefix(homeTag) {
+      let l = homes.with { $0[s.id] } ?? [], i = Int(url.dropPrefix(homeTag.count)) ?? -1
+      return page == 1 && l.indices.contains(i) ? Aidoku.books(s, l[i]) : []
+    }
+    return try await limited(30) {
+      try await AidokuRuntime.$quiet.withValue(true) {
+        if url.hasPrefix(listTag), let j = JSON.parse(url.dropPrefix(listTag.count)) as? [String: Any] {
+          return try await Aidoku.list(s, AListing(id: JSON.text(j["id"]), name: JSON.text(j["name"]), kind: (j["kind"] as? NSNumber)?.intValue ?? 0), page: page).0
+        }
+        return try await Aidoku.search(s, "", page: page, filters: try filters(url)).0
+      }
     }
   }
 
@@ -137,7 +236,7 @@ enum Discover {
   ].map { ($0.0, $0.1.components(separatedBy: " ")) }
 
   static func tags(_ b: Book, _ extra: Set<String> = []) -> Set<String> {
-    let kinds = b.kind.splitting("[,，;；\\s/|・·]+").map { SearchRank.norm($0).removing("(小说|类|频道)$") }
+    let kinds = b.kind.splitting(b.origin.hasPrefix(Aidoku.prefix) ? "[,，;；/|・·]+" : "[,，;；\\s/|・·]+").map(feedKey)
       .filter { (2...6).contains($0.count) && $0.range(of: "完|连载|更新|字|分$|频$|vip|免费|\\d", options: .regularExpression) == nil }
     let text = SearchRank.norm(b.name + b.kind + String(b.intro.prefix(300))) + "|" + extra.joined(separator: "|")
     var out = Set(kinds).union(themes.filter(text.contains)).union(extra.filter { !$0.isEmpty })
@@ -278,8 +377,14 @@ enum Discover {
   private static let workers = (0..<4).map { ScriptWorker("discover\($0)") }
   private static func web(_ s: BookSource) -> WebBook { WebBook(s, on: workers[abs(s.url.hashValue % workers.count)]) }
 
-  static func kinds(_ s: BookSource, refresh: Bool) async throws -> [Feed] { feeds(s, try await limited { try await web(s).exploreKinds(refresh: refresh) }) }
-  static func books(_ f: Feed, page: Int) async throws -> [Book] { try await limited { try await web(f.source).explore(f.url, page: page) } }
+  static func kinds(_ s: BookSource, refresh: Bool) async throws -> [Feed] {
+    if let a = Aidoku.source(s.url) { return try await kinds(a) }
+    return feeds(s, try await limited { try await web(s).exploreKinds(refresh: refresh) })
+  }
+  static func books(_ f: Feed, page: Int) async throws -> [Book] {
+    if let a = Aidoku.source(f.source.url) { return try await books(a, f.url, page: page) }
+    return try await limited { try await web(f.source).explore(f.url, page: page) }
+  }
 
   /// 太久沒回應就先放棄，讓其他書源的結果出來
   static func limited<T>(_ seconds: Double = 20, _ f: @escaping () async throws -> T) async throws -> T {

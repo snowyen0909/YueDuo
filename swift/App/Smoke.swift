@@ -42,7 +42,7 @@
 
     var body: some View {
       Group {
-        if let v = page { v } else if ["discover", "discovertap", "explore", "shelf", "list", "sources", "aidoku", "me", "folder", "select"].contains(mode) || (mode == "aidokuhome" && target == nil) {
+        if let v = page { v } else if ["discover", "discovertap", "mixaidoku", "explore", "shelf", "list", "sources", "aidoku", "me", "folder", "select"].contains(mode) || (mode == "aidokuhome" && target == nil) {
           HomeView()
         } else if let target {
           BookScreen(target: target)
@@ -431,6 +431,29 @@
           await sleep(6)
           Smoke.report()
           return Smoke.note("DONE \(mode)")
+        }
+        if mode == "mixaidoku" {
+          app.tab = 1
+          app.sources = []
+          let s = try Aidoku.install(try Data(contentsOf: try await file("bao.aix"))), w = Discover.wrap(s)
+          AidokuSettings(s.id).set("url", "http://127.0.0.1:8765")
+          app.aidoku = Aidoku.installed
+          await Task { @MainActor in
+            do {
+              let f = try await Discover.kinds(w, refresh: true)
+              Smoke.note("MIX \(f.count) \(f.prefix(8).map { "\($0.title)\($0.sections.map(\.rawValue))" })")
+              guard let c = f.first(where: { $0.title == "戀愛" }), f.contains(where: { $0.sections.contains(.done) }) else { return Smoke.note("FAIL Aidoku 沒有分類或完結") }
+              let l = try await Discover.books(c, page: 1)
+              if l.isEmpty || l[0].origin != s.origin { Smoke.note("FAIL Aidoku 分類沒有書") }
+            } catch { Smoke.note("FAIL 綜合發現 Aidoku：\(error.localizedDescription)") }
+            for t in [DiscoverView.Tab.home, .category] {
+              Nav.push { Page("綜合發現") { DiscoverView(start: t, type: 2) } }
+              try? await Task.sleep(nanoseconds: 7_000_000_000)
+            }
+          }.value
+          app.removeAidoku(s)
+          Smoke.report()
+          return Smoke.note("DONE mixaidoku")
         }
         if mode.hasPrefix("discover") {
           // 從別頁返回時這個 task 會再跑一次，不能把畫面重設

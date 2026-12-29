@@ -25,7 +25,7 @@ struct SettingsView: View {
           row("headphones_outlined", "朗讀聲音", Voice.name(Voice.current)) { Nav.push { VoicesView() } }
           row("notes", "淨化規則", "\(ReplaceRules.all.filter(\.enabled).count) 條") { Nav.push { ReplaceRulesView() } }
           row("travel_explore_outlined", "瀏覽器", AdBlocker.on ? "去廣告" : "") { Nav.push { BrowserSettings() } }
-          let off = Discover.blocked.intersection(app.exploreSources.map(\.url)).count
+          let off = Discover.blocked.intersection(app.discoverSources.map(\.url)).count
           row("auto_awesome_outlined", "綜合發現", off == 0 ? "" : "關閉 \(off) 個書源") { Nav.push { DiscoverSettings() } }
           row("format_list_numbered", "TXT 目錄規則", "") { Nav.push { TxtTocRulesView() } }
           row("space_dashboard_outlined", "調整導覽列", "") { Nav.push { NavTabsView() } }

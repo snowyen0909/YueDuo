@@ -120,6 +120,8 @@ final class AppState: ObservableObject {
   var hiddenSources: Set<String> { Set(Prefs.shared.strings("hiddenSources")) }
   func hide(_ u: Set<String>, _ on: Bool) { Prefs.shared.set("hiddenSources", (on ? hiddenSources.union(u) : hiddenSources.subtracting(u)).sorted()) }
   var groups: [String] { Set(sources.flatMap { $0.group.splitting("[,;，；]").map(\.trimmed) }).filter { !$0.isEmpty }.sorted() }
+  /// 綜合發現：一般書源加上 Aidoku
+  var discoverSources: [BookSource] { exploreSources + aidoku.filter(\.enabled).map(Discover.wrap) }
   var exploreSources: [BookSource] {
     let h = hiddenSources
     return sources.filter { $0.enabled && $0.enabledExplore && !$0.exploreUrl.trimmed.isEmpty && !h.contains($0.url) }

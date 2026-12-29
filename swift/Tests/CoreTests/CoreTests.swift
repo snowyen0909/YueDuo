@@ -1452,6 +1452,28 @@ final class CoreTests: XCTestCase {
     XCTAssertEqual(Discover.sections("黑馬榜"), [.fresh, .rank])
   }
 
+  /// Aidoku 書源的清單、篩選變成綜合發現的欄目
+  func testDiscoverAidoku() throws {
+    let s = AidokuSource(json: ["id": "zh.x", "name": "漫畫站"])
+    func f(_ type: String, _ title: String, _ o: [String], _ ids: [String] = []) -> AidokuFilter {
+      var f = AidokuFilter(id: title, type: type, title: title)
+      f.options = o
+      f.ids = ids
+      return f
+    }
+    let l = Discover.feeds(s, listings: [AListing(id: "hot", name: "排行榜"), AListing(id: "day", name: "每日更新"), AListing(id: "x", name: "站長的話")],
+      filters: [f("select", "狀態", ["全部", "連載中", "已完結"], ["all", "a", "b"]), f("multi-select", "Genre", ["Action", "戀愛"], ["1", "2"]), f("select", "字母", ["A", "B"]), f("sort", "排序", ["人氣"])], home: [])
+    XCTAssertEqual(l.map(\.title), ["排行榜", "每日更新", "站長的話", "已完結", "Action", "戀愛"])
+    XCTAssertEqual(l.map(\.sections), [[.rank], [.fresh], [.pick], [.done], [.category], [.category]])
+    XCTAssertEqual(l[4].key, "动作")
+    XCTAssertEqual(try Discover.filters(l[3].url), [.select("狀態", "b")])
+    XCTAssertEqual(try Discover.filters(l[5].url), [.multi("Genre", ["2"], [])])
+    XCTAssertTrue(l.allSatisfy { $0.url.contains("page") }, "要能往下捲載入下一頁")
+    XCTAssertEqual(Discover.feeds(s, listings: [], filters: [f("select", "類型", ["全部", "戀愛"])], home: []).map(\.title), ["戀愛", "全部"])
+    let w = Discover.wrap(s)
+    XCTAssertEqual([w.url, w.name, "\(Discover.type(w))"], ["aidoku:zh.x", "漫畫站", "2"])
+  }
+
   func testDiscoverTimeout() async {
     let t = Date()
     do {

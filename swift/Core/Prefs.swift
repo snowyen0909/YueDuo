@@ -10,7 +10,7 @@ final class Prefs: @unchecked Sendable {
     "ttsRate": 0.5, "ttsPitch": 1.0, "ttsVolume": 1.0, "ttsVolumeFollowSystem": true, "ttsSentenceMode": false, "ttsHighlightStyle": "text",
     "ttsHighlightColor": 0, "ttsMixWithOthers": false, "ttsRoleMode": false, "ttsAiDialogue": false, "ttsEmotionMode": true, "ttsAutoCast": true,
     "ttsPronunciation": "[]", "ttsDialogueVoice": "", "themeMode": "system", "appLanguage": "system", "appFont": "", "readerFont": "",
-    "shelfLayout": "grid", "webdavUrl": "", "webdavUser": "", "webdavPass": "", "syncProgress": true,
+    "shelfLayout": "grid", "shelfSize": 1, "webdavUrl": "", "webdavUser": "", "webdavPass": "", "syncProgress": true,
     "backupFiles": true, "splashOn": true, "splashSec": 1.5,
     "adBlock": true, "adUpdate": "wifi",
   ]

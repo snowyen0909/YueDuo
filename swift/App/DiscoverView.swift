@@ -130,15 +130,18 @@ struct DiscoverView: View {
   @State private var round = 0
   @State private var pickedKey = ""
 
-  init(start: Tab = .home) { _tab = State(initialValue: start) }
+  init(start: Tab = .home, type: Int? = nil) {
+    _tab = State(initialValue: start)
+    if let type { _type = State(initialValue: type) }
+  }
 
   static let names = [0: "小說", 1: "聽書", 2: "漫畫", 4: "影片"]
   static func types(_ l: [BookSource]) -> [Int] { [0, 1, 2, 4].filter { t in l.contains { Discover.type($0) == t } } }
-  private var types: [Int] { Self.types(app.exploreSources) }
+  private var types: [Int] { Self.types(app.discoverSources) }
   private var kind: Int { types.contains(type) ? type : types.first ?? 0 }
 
   var body: some View {
-    let src = Discover.chosen(app.exploreSources, type: kind), feeds = src.flatMap { store.feeds[$0.url] ?? [] }
+    let src = Discover.chosen(app.discoverSources, type: kind), feeds = src.flatMap { store.feeds[$0.url] ?? [] }
     VStack(spacing: 0) {
       HStack(spacing: 0) {
         if types.count > 1 {
@@ -202,8 +205,8 @@ struct DiscoverSettings: View {
   @State private var q = ""
 
   var body: some View {
-    let types = DiscoverView.types(app.exploreSources), now = types.contains(type) ? type : types.first ?? 0
-    let all = app.exploreSources.filter { Discover.type($0) == now }, off = Discover.blocked, k = q.trimmed
+    let types = DiscoverView.types(app.discoverSources), now = types.contains(type) ? type : types.first ?? 0
+    let all = app.discoverSources.filter { Discover.type($0) == now }, off = Discover.blocked, k = q.trimmed
     let shown = all.filter { k.isEmpty || $0.name.localizedCaseInsensitiveContains(k) || $0.group.localizedCaseInsensitiveContains(k) }
     Page("綜合發現") {
       More {
