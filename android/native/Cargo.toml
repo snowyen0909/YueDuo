@@ -1,0 +1,21 @@
+[package]
+name = "ydnative"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+# Brave 的去廣告引擎（MPL-2.0）
+adblock = { version = "=0.14.0", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling", "css-validation"] }
+# 執行 Aidoku 書源（MIT／Apache-2.0）
+wasmi = { version = "=1.1.0", default-features = false, features = ["std"] }
+jni = { version = "=0.21.1", default-features = false }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = true
