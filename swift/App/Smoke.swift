@@ -146,6 +146,7 @@
           })
           return
         }
+        if mode == "shelf" { Prefs.shared.set("shelfSize", 1) }
         if ["shelf", "list", "backup", "splash", "epub", "me", "look", "stats", "select"].contains(mode) {
           Prefs.shared.set("shelfLayout", mode == "list" ? "list" : "grid")
           let m = try await app.restore(try Data(contentsOf: try await file("backup.zip")))
@@ -434,6 +435,7 @@
         }
         if mode == "mixaidoku" {
           app.tab = 1
+          let before = app.sources
           app.sources = []
           let s = try Aidoku.install(try Data(contentsOf: try await file("bao.aix"))), w = Discover.wrap(s)
           AidokuSettings(s.id).set("url", "http://127.0.0.1:8765")
@@ -448,10 +450,11 @@
             } catch { Smoke.note("FAIL 綜合發現 Aidoku：\(error.localizedDescription)") }
             for t in [DiscoverView.Tab.home, .category] {
               Nav.push { Page("綜合發現") { DiscoverView(start: t, type: 2) } }
-              try? await Task.sleep(nanoseconds: 7_000_000_000)
+              try? await Task.sleep(nanoseconds: 8_000_000_000)
             }
           }.value
           app.removeAidoku(s)
+          app.sources = before
           Smoke.report()
           return Smoke.note("DONE mixaidoku")
         }
@@ -459,6 +462,7 @@
           // 從別頁返回時這個 task 會再跑一次，不能把畫面重設
           if app.sources.contains(where: { $0.url == "甲源" }), app.tab == 1 { return }
           app.sources = []
+          if mode == "discovertap" { app.aidoku = [] }
           app.importSources(String(decoding: try await HTTP.data("http://127.0.0.1:8765/discover.json").0, as: UTF8.self))
           UserDefaults.standard.set("甲源", forKey: "exploreSource")
           UserDefaults.standard.set(false, forKey: "exploreMixed")

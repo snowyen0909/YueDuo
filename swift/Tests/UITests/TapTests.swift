@@ -100,7 +100,8 @@ final class TapTests: XCTestCase {
   /// 書架：書本大小四段都要能換，換完書還點得到
   func testShelfSize() {
     open("shelf")
-    let book = button("讀到一半的書")
+    // 資料夾永遠排第一格，放到最大也看得到
+    let book = button("追更中")
     XCTAssertTrue(book.waitForExistence(timeout: 30))
     sleep(4)
     var last = CGFloat.infinity
