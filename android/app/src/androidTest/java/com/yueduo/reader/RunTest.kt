@@ -995,7 +995,7 @@ class RunTest {
     main { Discover.block(setOf("http://localhost:${web.port}"), false) }
 
     // 漫畫：Aidoku
-    tap("小說"); tap("漫畫")
+    tap("推薦"); tap("小說"); tap("漫畫")
     text("今日精選"); rest(2500)
     shot("125-discover-aidoku")
     tap("分類"); text("戀愛"); text("更多"); rest(1200)
