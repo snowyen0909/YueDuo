@@ -1365,8 +1365,40 @@ final class CoreTests: XCTestCase {
     XCTAssertEqual(Discover.finished(book("a", "b", "玄幻,已完結")), true)
     XCTAssertEqual(Discover.finished(book("a", "b", "玄幻,連載中")), false)
     XCTAssertNil(Discover.finished(book("a", "b", "玄幻")))
-    let t = Discover.taste([book("一", "某", "都市"), book("二", "某", "玄幻,連載"), book("三")], like: [book("三"), book("四", "某", "玄幻,完結")])
-    XCTAssertEqual(t.map(\.name), ["二", "一"], "看過的類型排前面，書架上有的不推")
+  }
+
+  /// 依書架推薦：常看的題材和作者排前面，沒看的影響小，書架上有的不推，同書源不會擠在一起
+  func testRecommend() {
+    func book(_ n: String, _ au: String, _ kind: String = "", _ origin: String = "a", intro: String = "", read: Double = 0, at: Int = 0) -> Book {
+      var b = Book()
+      b.name = n
+      b.author = au
+      b.kind = kind
+      b.origin = origin
+      b.intro = intro
+      b.lastReadTime = read
+      b.durChapterIndex = at
+      b.bookUrl = n
+      return b
+    }
+    let now = Date(), ms = now.timeIntervalSince1970 * 1000
+    let shelf = [book("常看的", "老作者", "玄幻,連載", read: ms, at: 300), book("沒翻過", "別人", "都市")], taste = Discover.Taste(shelf, now: now)
+    XCTAssertEqual(taste.top.first, "玄幻")
+    let l = [book("普通", "甲", "歷史"), book("都市書", "乙", "都市"), book("玄幻書", "丙", "玄幻小說,完結"), book("新書", "老作者"), book("常看的", "老作者"), book("沒標題材", "丁", intro: "一個玄幻世界的故事")]
+    let r = Discover.recommend(l, taste: taste)
+    XCTAssertEqual(r[0].book.name, "新書", "同作者最優先")
+    XCTAssertFalse(r.contains { $0.book.name == "常看的" })
+    func at(_ n: String) -> Int { r.firstIndex { $0.book.name == n }! }
+    XCTAssertLessThan(at("玄幻書"), at("都市書"))
+    XCTAssertLessThan(at("沒標題材"), at("都市書"), "簡介看得出題材也算")
+    XCTAssertEqual(at("普通"), r.count - 1)
+    XCTAssertEqual(r[at("玄幻書")].why, "常看的")
+    XCTAssertEqual(Discover.recommend(l, taste: Discover.Taste([])).map(\.book.name), l.map(\.name), "書架是空的就照原順序")
+    let many = (0..<6).map { book("一\($0)", "x\($0)", "玄幻", "a") } + [book("二", "y", "玄幻", "b")]
+    XCTAssertLessThan(Discover.recommend(many, taste: taste).firstIndex { $0.book.origin == "b" }!, 3)
+    let picks = (0..<20).map { Discover.Pick(book: book("\($0)", "z")) }
+    XCTAssertEqual(Discover.today(picks, day: 1).map(\.book.name), ["5", "6", "7", "8", "9"])
+    XCTAssertEqual(Discover.today(picks, day: 3).map(\.book.name), ["0", "1", "2", "3", "4"])
   }
 
   func testDiscoverTimeout() async {

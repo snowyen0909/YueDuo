@@ -44,7 +44,7 @@ final class TapTests: XCTestCase {
     sleep(5)
     entry.tap()
     XCTAssertTrue(app.staticTexts["今日精選"].waitForExistence(timeout: 15), "要看到推薦")
-    app.buttons["書源"].firstMatch.tap()
+    app.buttons["按書源"].firstMatch.tap()
     let add = app.buttons["加入書架"].firstMatch
     XCTAssertTrue(add.waitForExistence(timeout: 10), "要有書單")
     add.tap()
@@ -54,9 +54,11 @@ final class TapTests: XCTestCase {
     app.buttons["完結"].tap()
     XCTAssertTrue(app.buttons["加入書架"].firstMatch.waitForExistence(timeout: 10), "篩選後還要有書")
     button("3 個書源").tap()
-    XCTAssertTrue(app.staticTexts["參與的書源"].waitForExistence(timeout: 5))
-    app.buttons["完成"].tap()
-    XCTAssertTrue(app.buttons["榜單"].waitForExistence(timeout: 5))
+    let off = button("乙源")
+    XCTAssertTrue(off.waitForExistence(timeout: 5))
+    off.tap()
+    app.buttons["返回"].firstMatch.tap()
+    XCTAssertTrue(button("2 個書源").waitForExistence(timeout: 5), "關掉的書源不能再參與")
   }
 
   /// 長按 → 多選 → 移出書架 → 確認，書真的不見

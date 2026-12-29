@@ -79,32 +79,100 @@ enum Discover {
     return nil
   }
 
-  /// 跟書架上的書分類相近的排前面，其餘保持原順序
-  static func taste(_ l: [Book], like shelf: [Book]) -> [Book] {
-    func tags(_ b: Book) -> Set<String> { Set(b.kind.splitting("[,，\\s/|・·]+").map(SearchRank.norm).filter { (2...6).contains($0.count) && $0.range(of: "完|连载|更新|万字|\\d", options: .regularExpression) == nil }) }
-    var w: [String: Int] = [:]
-    for b in shelf.prefix(60) { for t in tags(b) { w[t, default: 0] += 1 } }
-    let have = Set(shelf.map(key))
-    let rest = l.filter { !have.contains(key($0)) }
-    if w.isEmpty { return rest }
-    let score = rest.map { b in tags(b).reduce(0) { $0 + min(w[$1] ?? 0, 5) } }
-    return rest.indices.sorted { score[$0] == score[$1] ? $0 < $1 : score[$0] > score[$1] }.map { rest[$0] }
+  // MARK: 依書架推薦
+
+  /// 書名、簡介裡看得出來的題材；很多書源不給分類，靠這個補
+  private static let themes = "玄幻 仙侠 修仙 修真 武侠 都市 言情 历史 军事 科幻 游戏 电竞 体育 悬疑 推理 侦探 灵异 惊悚 恐怖 末世 末日 丧尸 无限流 诸天 系统 穿越 重生 快穿 穿书 签到 种田 经营 基建 领主 御兽 同人 综漫 动漫 火影 海贼 斗罗 斗破 漫威 奇幻 魔法 轻小说 校园 青春 娱乐 明星 直播 豪门 总裁 甜宠 宫斗 宅斗 女强 古言 现言 权谋 争霸 三国 大明 大唐 大秦 盗墓 探险 克苏鲁 赛博朋克 机甲 星际 洪荒 西游 神豪 赘婿 医生 官场 职场 复仇 搞笑 百合 耽美 治愈 冒险 热血 恋爱 后宫".components(separatedBy: " ")
+  static func tags(_ b: Book, _ extra: Set<String> = []) -> Set<String> {
+    let kinds = b.kind.splitting("[,，;；\\s/|・·]+").map { SearchRank.norm($0).removing("(小说|类|频道)$") }
+      .filter { (2...6).contains($0.count) && $0.range(of: "完|连载|更新|字|分$|频$|vip|免费|\\d", options: .regularExpression) == nil }
+    let text = SearchRank.norm(b.name + b.kind + String(b.intro.prefix(300)))
+    return Set(kinds).union(themes.filter(text.contains)).union(extra)
+  }
+
+  struct Pick: Sendable {
+    var book: Book
+    /// 跟書架上哪一本像；空的是單純照書源順序
+    var why = ""
+  }
+  /// 書架歸納出來的口味
+  struct Taste: Sendable {
+    fileprivate var tags: [String: Double] = [:], authors: [String: Double] = [:], have = Set<String>()
+    fileprivate var shelf: [(name: String, tags: Set<String>, weight: Double)] = []
+
+    /// 最近在看、看得多的書影響比較大，加了沒看的比較小
+    init(_ books: [Book], now: Date = Date()) {
+      for b in books {
+        have.insert(Discover.key(b))
+        let days = max(0, now.timeIntervalSince1970 - b.lastReadTime / 1000) / 86400
+        let w = (b.lastReadTime > 0 ? 0.4 + exp(-days / 45) : 0.3) + Double(min(b.durChapterIndex, 200)) / 200
+        let t = Discover.tags(b)
+        for x in t { tags[x, default: 0] += w / Double(t.count).squareRoot() }
+        let a = SearchRank.author(b.author)
+        if a.count > 1 { authors[a, default: 0] += w }
+        shelf.append((b.name, t, w))
+      }
+    }
+    /// 最常看的題材
+    var top: [String] { tags.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }.map(\.key) }
+  }
+
+  /// 照口味排序：題材越合、越少見的題材分越高，同作者加分；同書源、同作者的不會擠在一起
+  static func recommend(_ l: [Book], tags extra: [String: Set<String>] = [:], taste: Taste) -> [Pick] {
+    var seen = taste.have
+    let c = l.filter { seen.insert(key($0)).inserted }, t = c.map { tags($0, extra[key($0)] ?? []) }
+    var df: [String: Double] = [:]
+    for x in t { for k in x { df[k, default: 0] += 1 } }
+    let full = max(taste.tags.values.max() ?? 0, 0.001), fullAuthor = max(taste.authors.values.max() ?? 0, 0.001)
+    var score = [Double](repeating: 0, count: c.count), why = [String](repeating: "", count: c.count)
+    for i in c.indices {
+      for k in t[i] { if let v = taste.tags[k] { score[i] += v / full * log(1 + Double(c.count) / df[k]!) } }
+      if !t[i].isEmpty { score[i] /= Double(t[i].count).squareRoot() }
+      if let v = taste.authors[SearchRank.author(c[i].author)] { score[i] += 1.5 + v / fullAuthor }
+      if score[i] > 0 {
+        why[i] = taste.shelf.map { ($0.name, Double($0.tags.intersection(t[i]).count) * $0.weight) }.filter { $0.1 > 0 }.max { $0.1 < $1.1 }?.0 ?? ""
+      }
+    }
+    var left = Array(c.indices), out: [Pick] = [], source: [String: Double] = [:], author: [String: Double] = [:]
+    while !left.isEmpty {
+      func now(_ i: Int) -> Double { score[i] * pow(0.88, source[c[i].origin] ?? 0) * pow(0.4, c[i].author.isEmpty ? 0 : author[c[i].author] ?? 0) }
+      var best = 0, s = now(left[0])
+      for j in left.indices.dropFirst() {
+        let v = now(left[j])
+        if v > s { (best, s) = (j, v) }
+      }
+      let i = left.remove(at: best)
+      out.append(Pick(book: c[i], why: why[i]))
+      source[c[i].origin, default: 0] += 1
+      author[c[i].author, default: 0] += 1
+    }
+    return out
+  }
+  /// 今日精選：從最合口味的前幾本裡每天換一組
+  static func today(_ l: [Pick], count: Int = 5, day: Int = Int(Date().timeIntervalSince1970 + Double(TimeZone.current.secondsFromGMT())) / 86400) -> [Pick] {
+    let n = min(l.count, count * 3)
+    return n <= count ? Array(l.prefix(n)) : (0..<count).map { l[(day * count + $0) % n] }
+  }
+  /// 各書源裡符合常看題材的分類，拿來當推薦的候選
+  static func favorites(_ f: [Feed], _ taste: Taste) -> [Feed] {
+    var out: [Feed] = []
+    for t in taste.top.prefix(4) {
+      var used = Set<String>()
+      for x in f where x.sections.contains(.category) && x.key.contains(t) && used.count < 4 && !out.contains(where: { $0.id == x.id }) && used.insert(x.source.url).inserted { out.append(x) }
+    }
+    return out
   }
 
   // MARK: 參與的書源
 
-  /// 一次最多幾個，免得同時連太多網站
-  static let limit = 12
-  private static func store(_ type: Int) -> String { "discoverSources_\(type)" }
   static func type(_ s: BookSource) -> Int { s.type == 3 ? 0 : s.type }
-  /// 使用者挑過的；沒挑過就用前六個
+  /// 在設定裡關掉的書源
+  static var blocked: Set<String> { Set(Prefs.shared.strings("discoverBlocked")) }
+  static func block(_ u: Set<String>, _ on: Bool) { Prefs.shared.set("discoverBlocked", (on ? blocked.union(u) : blocked.subtracting(u)).sorted()) }
   static func chosen(_ all: [BookSource], type t: Int) -> [BookSource] {
-    let l = all.filter { type($0) == t }
-    guard let p = KvStore.shared.get(store(t)).flatMap({ JSON.parse($0) as? [Any] })?.map({ JSON.text($0) }) else { return Array(l.prefix(6)) }
-    let s = l.filter { p.contains($0.url) }
-    return s.isEmpty ? Array(l.prefix(6)) : Array(s.prefix(limit))
+    let b = blocked
+    return all.filter { type($0) == t && !b.contains($0.url) }
   }
-  static func choose(_ urls: [String], type t: Int) { KvStore.shared.put(store(t), JSON.string(urls)) }
 
   // MARK: 連線
 

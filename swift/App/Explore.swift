@@ -5,6 +5,7 @@ struct ExploreView: View {
   @Environment(\.cs) private var cs
   @EnvironmentObject var app: AppState
   @AppStorage("exploreSource") private var sourceUrl = ""
+  @AppStorage("exploreMixed") private var mixed = false
   @State private var kinds: [ExploreKind] = []
   @State private var info: [String: String] = [:]
   @State private var selected: ExploreKind?
@@ -27,8 +28,8 @@ struct ExploreView: View {
     if list.isEmpty, aidokuList.isEmpty {
       EmptyHint(icon: "explore_off_outlined", title: "沒有可用的發現頁", message: "匯入有「發現」的書源後，這裡會出現書單。").background(cs.bg.color.ignoresSafeArea())
     } else {
-      Page("發現", back: false, big: true) { if !list.isEmpty, !aidokuList.isEmpty { modes } } content: {
-        if let aidoku {
+      Page("發現", back: false, big: true) { if !list.isEmpty { modes } } content: {
+        if mixed, !list.isEmpty { DiscoverView() } else if let aidoku {
           VStack(spacing: 0) {
             picker
             AidokuExplore(source: aidoku, askSearch: aidokuSearch).id(aidoku.id)
@@ -38,13 +39,19 @@ struct ExploreView: View {
     }
   }
 
-  /// 一般書源／Aidoku 切換，各自回到上次看的
+  /// 一般書源／綜合發現／Aidoku 切換，各自回到上次看的
   private var modes: some View {
-    HStack(spacing: 0) {
-      ForEach([false, true], id: \.self) { v in
-        let on = (aidoku != nil) == v
-        Button { if !on { choose(v ? KvStore.shared.get("exploreAidoku").flatMap { id in aidokuList.first { $0.id == id }?.origin } ?? aidokuList[0].origin : KvStore.shared.get("exploreLegado") ?? list[0].url) } } label: {
-          Text(v ? "Aidoku" : tr("一般書源")).fs(13, on ? .bold : .regular).fg(on ? cs.ink : cs.soft).padding(.horizontal, 14).frame(height: 34).background { if on { Capsule().fill(cs.card.color).shadow(color: .black.opacity(0.1), radius: 1.5, y: 1) } }
+    let now = mixed ? 1 : aidoku == nil ? 0 : 2
+    return HStack(spacing: 0) {
+      ForEach(aidokuList.isEmpty ? [0, 1] : [0, 1, 2], id: \.self) { v in
+        let on = now == v
+        Button {
+          if on { return }
+          mixed = v == 1
+          if v == 0, aidoku != nil { choose(KvStore.shared.get("exploreLegado") ?? list[0].url) }
+          if v == 2, aidoku == nil { choose(KvStore.shared.get("exploreAidoku").flatMap { id in aidokuList.first { $0.id == id }?.origin } ?? aidokuList[0].origin) }
+        } label: {
+          Text(v == 2 ? "Aidoku" : tr(v == 1 ? "綜合發現" : "一般書源")).fs(13, on ? .bold : .regular).fg(on ? cs.ink : cs.soft).lineLimit(1).fixedSize().padding(.horizontal, 11).frame(height: 34).background { if on { Capsule().fill(cs.card.color).shadow(color: .black.opacity(0.1), radius: 1.5, y: 1) } }
         }.buttonStyle(.plain)
       }
     }.padding(3).background(cs.deep.color, in: Capsule()).padding(.trailing, 10)
@@ -77,7 +84,6 @@ struct ExploreView: View {
     ScrollView {
       LazyVStack(spacing: 0) {
         picker
-        if !list.isEmpty { together }
         panel
         shelf
       }.padding(.bottom, 96)
@@ -85,18 +91,6 @@ struct ExploreView: View {
     .refreshable { await loadKinds(refresh: true) }
     .task(id: source?.url) { if loadedFor != source?.url || kinds.isEmpty { await loadKinds(refresh: false) } }
     .onChange(of: app.exploreRefresh) { _ in Task { await loadKinds(refresh: true) } }
-  }
-
-  /// 多個書源合在一起看
-  private var together: some View {
-    Button { Nav.push { DiscoverView() } } label: {
-      HStack(spacing: 12) {
-        Icon("auto_awesome_outlined", 20).fg(cs.accent)
-        Text(tr("綜合發現")).fs(15, .bold)
-        Text(tr("推薦・榜單・分類")).fs(12).fg(cs.soft).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-        Icon("chevron_right").fg(cs.soft)
-      }.padding(.horizontal, 14).frame(height: 48).background(cs.tint.color, in: RoundedRectangle(cornerRadius: 14)).contentShape(Rectangle())
-    }.buttonStyle(.plain).padding(EdgeInsets(top: 0, leading: 16, bottom: 6, trailing: 16))
   }
 
   // MARK: 分類

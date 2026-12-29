@@ -436,19 +436,27 @@
           app.sources = []
           app.importSources(String(decoding: try await HTTP.data("http://127.0.0.1:8765/discover.json").0, as: UTF8.self))
           UserDefaults.standard.set("甲源", forKey: "exploreSource")
+          UserDefaults.standard.set(false, forKey: "exploreMixed")
+          Discover.block(Discover.blocked, false)
           app.tab = 1
           await sleep(4)
           if mode == "discovertap" { return }
           let l = Discover.chosen(app.exploreSources, type: 0), st = DiscoverStore.shared
           // 蓋上新頁面後這個 task 會被取消，等待要放在自己的 Task 裡
           await Task { @MainActor in for t in DiscoverView.Tab.allCases {
-            Nav.push { DiscoverView(start: t) }
+            Nav.push { Page("綜合發現") { DiscoverView(start: t) } }
             try? await Task.sleep(nanoseconds: 7_000_000_000)
             if t == .home {
               Smoke.note("DISCOVER \(l.map { "\($0.name) \(st.feeds[$0.url]?.count ?? -1)" }) 失敗=\(st.failed)")
               if l.count != 3 || (st.feeds["甲源"]?.count ?? 0) < 8 || st.feeds["乙源"] == nil || st.failed["壞源"] == nil { Smoke.note("FAIL 綜合發現載入不對") }
             }
-          } }.value
+          }
+          Discover.block(["乙源"], true)
+          if Discover.chosen(app.exploreSources, type: 0).count != 2 { Smoke.note("FAIL 關掉的書源還在") }
+          Nav.push { DiscoverSettings() }
+          try? await Task.sleep(nanoseconds: 7_000_000_000)
+          Discover.block(["乙源"], false)
+          }.value
           app.sources = []
           app.saveSources()
           await Task { try? await Task.sleep(nanoseconds: 500_000_000) }.value
