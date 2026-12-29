@@ -28,8 +28,7 @@ adb exec-out screencap -p > shots/42-release-explore.png
 # 測試最後停在 Aidoku 書源：分頁出得來，代表壓縮版也跑得動
 # 載入圈還在轉時抓不到畫面內容，多試幾次
 for i in 1 2 3 4 5 6; do see | grep -q '篩選' && { echo "RELEASE WASM OK" >> result.txt; break; }; sleep 3; done
-hit 一般書源; sleep 6
-see | grep -q '懸疑' && echo "RELEASE JS OK" >> result.txt
+for i in 1 2 3 4 5 6; do hit 一般書源; sleep 5; see | grep -q '懸疑' && { echo "RELEASE JS OK" >> result.txt; break; }; done
 adb exec-out screencap -p > shots/43-release-explore.png
 adb logcat -d -v time > shots/logcat.txt
 cp result.txt shots/
