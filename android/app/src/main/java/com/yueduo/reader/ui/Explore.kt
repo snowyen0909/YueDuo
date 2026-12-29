@@ -101,10 +101,18 @@ fun ExploreView() {
   val none = AppState.exploreSources.isEmpty()
   val a = aid.firstOrNull { it.origin == m.url } ?: if (none) aid.firstOrNull() else null
   fun choose(u: String) { KvStore.put(if (Aidoku.isAidoku(u)) "exploreAidoku" else "exploreLegado", u.removePrefix(Aidoku.PREFIX)); KvStore.put("exploreSource", u); m.url = u; if (!Aidoku.isAidoku(u)) m.load(false) }
-  // 一般書源／Aidoku 切換，各自回到上次看的
-  val modes: @Composable () -> Unit = { if (!none && aid.isNotEmpty()) Row(Modifier.padding(end = 6.dp).background(cs.deep, CircleShape).padding(3.dp)) {
-    for (v in listOf(false, true)) { val on = (a != null) == v; Box(Modifier.height(34.dp).clip(CircleShape).background(if (on) cs.card else Color.Transparent).tap { if (!on) choose(if (v) (aid.firstOrNull { it.id == KvStore.get("exploreAidoku") } ?: aid[0]).origin else KvStore.get("exploreLegado")?.takeIf { u -> AppState.exploreSources.any { it.url == u } } ?: AppState.exploreSources[0].url) }.padding(horizontal = 14.dp), Alignment.Center) { T(if (v) "Aidoku" else "一般書源", 13f, if (on) 700 else 400, if (on) cs.ink else cs.soft, lines = 1) } }
+  var mixed by remember { mutableStateOf(KvStore.get("exploreMixed") == "1") }
+  // 一般書源／綜合發現／Aidoku 切換，各自回到上次看的
+  val modes: @Composable () -> Unit = { Row(Modifier.padding(end = 6.dp).background(cs.deep, CircleShape).padding(3.dp)) {
+    for (v in listOfNotNull(if (none) null else 0, 1, if (aid.isEmpty()) null else 2)) { val on = (if (mixed) 1 else if (a != null) 2 else 0) == v; Box(Modifier.height(34.dp).clip(CircleShape).background(if (on) cs.card else Color.Transparent).tap {
+      if (on) return@tap
+      mixed = v == 1
+      KvStore.put("exploreMixed", if (mixed) "1" else "0")
+      if (v == 0 && a != null) choose(KvStore.get("exploreLegado")?.takeIf { u -> AppState.exploreSources.any { it.url == u } } ?: AppState.exploreSources[0].url)
+      if (v == 2 && a == null) choose((aid.firstOrNull { it.id == KvStore.get("exploreAidoku") } ?: aid[0]).origin)
+    }.padding(horizontal = 11.dp), Alignment.Center) { T(listOf("一般書源", "綜合發現", "Aidoku")[v], 13f, if (on) 700 else 400, if (on) cs.ink else cs.soft, lines = 1) } }
   } }
+  if (mixed && (!none || aid.isNotEmpty())) return Page("發現", back = false, big = true, actions = modes) { DiscoverView() }
   if (a != null) return key(a.id) {
     var ask by remember { mutableIntStateOf(0) }
     Page("發現", back = false, big = true, actions = modes) {
@@ -119,13 +127,14 @@ fun ExploreView() {
   if (s == null) { Box(Modifier.fillMaxSize().padding(bottom = 90.dp), Alignment.Center) { EmptyHint("explore_off_outlined", "沒有可用的發現頁", "匯入有「發現」的書源後，這裡會出現書單。") }; return }
   LaunchedEffect(s.url, Tabs.shown(Tabs.EXPLORE)) { if (Tabs.shown(Tabs.EXPLORE) && (m.url != s.url || m.kinds.isEmpty() && m.error == null && !m.loadingKinds)) m.load(false) }
   val listed = Prefs.string("exploreLayout") == "list"
-  Page("發現", back = false, big = true, actions = { modes(); IconButton("refresh", "重新整理", 22f, cs.soft) { m.load(true) } }) {
+  Page("發現", back = false, big = true, actions = modes) {
     LazyVerticalGrid(if (listed) GridCells.Fixed(1) else GridCells.Adaptive(94.dp), Modifier.fillMaxSize(), contentPadding = WindowInsets.navigationBars.asPaddingValues().let { PaddingValues(13.dp, 0.dp, 13.dp, it.calculateBottomPadding() + 96.dp) }) {
       val whole: LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxLineSpan) }
       item(span = whole) { Row(Modifier.padding(3.dp, 0.dp, 3.dp, 10.dp), Arrangement.spacedBy(8.dp)) {
         Picker(s.name, s.groups.firstOrNull() ?: "", m.loadingKinds, Modifier.weight(1f)) { pickSource(AppState.exploreSources, emptyList(), s.url, ::choose) }
         RoundButton(if (listed) "grid_view_outlined" else "view_agenda_outlined", "切換版面", 48.dp) { Prefs.set("exploreLayout", if (listed) "grid" else "list") }
         RoundButton("search", "搜尋", 48.dp) { Nav.push { SearchView() } }
+        RoundButton("refresh", "重新整理", 48.dp) { m.load(true) }
       } }
       val items = m.kinds.filter { it.title.isNotBlank() && it.title.trim() != "--" }
       if (items.isNotEmpty()) item(span = whole) {

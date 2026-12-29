@@ -151,6 +151,8 @@ object AppState {
   /** 有辦法連網更新、下載的書 */
   fun reachable(b: Book) = source(b.origin) != null || Aidoku.source(b.origin) != null || b.origin == WebReader.ORIGIN
   val groups get() = sources.flatMap { it.groups }.distinct().sorted()
+  /** 綜合發現：一般書源加上 Aidoku */
+  val discoverSources get() = exploreSources + Aidoku.installed.filter { it.enabled }.map(Discover::wrap)
   val exploreSources get() = sources.filter { it.enabled && it.enabledExplore && it.exploreUrl.isNotBlank() }
   private fun put(l: List<BookSource>) { AutoBackup.changed(); sources = l; sourceFile.save { l.map { it.raw } } }
   fun editSources(u: Set<String>, f: (BookSource) -> BookSource) = put(sources.map { if (it.url in u) f(it) else it })

@@ -46,7 +46,7 @@ class WebBook(private val source: BookSource, private val worker: ScriptWorker) 
       if (name.isEmpty()) return@mapNotNull null
       val links = BookLinks.inside(e, name, res.url)
       val b = Book(name = name, author = author(g("author")), bookUrl = c.getString(r["bookUrl"] ?: "", true).ifEmpty { links.firstOrNull() ?: res.url }, coverUrl = c.getString(r["coverUrl"] ?: "", true), intro = HtmlText.format(g("intro")),
-        kind = g("kind").replace("\n", ","), lastChapter = g("lastChapter"), origin = source.url, originName = source.name, type = source.type)
+        kind = g("kind").replace("\n", ","), lastChapter = g("lastChapter"), wordCount = g("wordCount"), origin = source.url, originName = source.name, type = source.type)
       // 聚合書源：一個書源裡有小說、聽書、漫畫
       (if (source.type != 0) b else b.copy(type = (e as? Map<*, *>)?.let { BookKind.of(Json.text(it["tab"])) } ?: BookKind.guess(b) ?: 0)).also { BookLinks.remember(it, links) }
     }

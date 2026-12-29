@@ -49,7 +49,7 @@ object Splash {
   /** 縮到夠用的大小再存，順便去掉拍攝地點之類的資訊 */
   fun add(d: ByteArray) { val b = decode(d, 2600) ?: throw AppError("不是可用的圖片"); File(folder, "${System.currentTimeMillis()}_${(0..9999).random()}.jpg").writeSafely { f -> f.outputStream().use { b.compress(Bitmap.CompressFormat.JPEG, 88, it) } } }
   /** 依照片的方向轉正 */
-  private fun decode(d: ByteArray, max: Int): Bitmap? = runCatching {
+  fun decode(d: ByteArray, max: Int): Bitmap? = runCatching {
     if (Build.VERSION.SDK_INT >= 28) return@runCatching ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(d))) { x, i, _ -> x.allocator = ImageDecoder.ALLOCATOR_SOFTWARE; val k = max.toDouble() / maxOf(i.size.width, i.size.height); if (k < 1) x.setTargetSize(maxOf((i.size.width * k).toInt(), 1), maxOf((i.size.height * k).toInt(), 1)) }
     val b = Covers.decode(d, max) ?: return null
     val r = when (ExifInterface(ByteArrayInputStream(d)).getAttributeInt(ExifInterface.TAG_ORIENTATION, 1)) { 3 -> 180f; 6 -> 90f; 8 -> 270f; else -> return b }

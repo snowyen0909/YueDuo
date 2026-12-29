@@ -137,33 +137,40 @@ object CustomFonts {
   private fun save(l: List<CustomFont>) = Prefs.set("customFonts", l.map { mapOf("family" to it.family, "name" to it.name, "file" to it.file) })
 }
 
-/** 閱讀配色；編號與 iOS 版相同：0…3 日間、4…7 夜間、100／101 自訂 */
-class ReaderTheme(val id: Int, val name: String, val bg: Color, val fg: Color) {
-  override fun equals(other: Any?) = other is ReaderTheme && other.id == id && other.bg == bg && other.fg == fg
+/** 閱讀配色；編號與 iOS 版相同：0…3 日間、4…7 夜間、100／101 自訂、102／103 圖片 */
+class ReaderTheme(val id: Int, val name: String, val bg: Color, val fg: Color, /** 圖片背景 */ val look: Backdrop.Look? = null) {
+  override fun equals(other: Any?) = other is ReaderTheme && other.id == id && other.bg == bg && other.fg == fg && other.look == look
   override fun hashCode() = id
   companion object {
     val day = listOf(0, 1, 2, 3)
     val night = listOf(5, 4, 6, 7)
     const val DAY = 100
     const val NIGHT = 101
+    const val IMAGE_DAY = 102
+    const val IMAGE_NIGHT = 103
+    fun image(night: Boolean) = if (night) IMAGE_NIGHT else IMAGE_DAY
     private val list = listOf(Triple("宣紙", 0xFFF2EBDD, 0xFF2E2620), Triple("素白", 0xFFFAF8F4, 0xFF26231F), Triple("竹青", 0xFFDDE6D5, 0xFF223024), Triple("月白", 0xFFE1E8EE, 0xFF1E2A35),
       Triple("檀褐", 0xFF3A322A, 0xFFD9CDBA), Triple("夜墨", 0xFF111110, 0xFF8F8A82), Triple("墨綠", 0xFF16211B, 0xFFB5C7BA), Triple("深藍", 0xFF131B26, 0xFFB8C7DB))
     fun of(i: Int): ReaderTheme {
       if (i == DAY) return ReaderTheme(i, "日間自訂", rgb(Prefs.value("readerCustomBg")) ?: Color(0xFFF2EBDD), rgb(Prefs.value("readerCustomFg")) ?: Color(0xFF2E2620))
       if (i == NIGHT) return ReaderTheme(i, "夜間自訂", rgb(Prefs.value("readerNightCustomBg")) ?: Color(0xFF15171A), rgb(Prefs.value("readerNightCustomFg")) ?: Color(0xFFD0CEC8))
+      if (i == IMAGE_DAY || i == IMAGE_NIGHT) {
+        val l = Backdrop.look(i == IMAGE_NIGHT) ?: return of(if (i == IMAGE_NIGHT) night[0] else day[0])
+        return ReaderTheme(i, "圖片背景", Backdrop.average(l), Backdrop.ink(l), l)
+      }
       val t = list[i.coerceIn(0, 7)]
       return ReaderTheme(i, t.first, Color(t.second), Color(t.third))
     }
     private fun saved(k: String) = (Prefs.value(k) as? Number)?.toInt()
     val dayId: Int
       get() {
-        fun ok(i: Int) = i in day || i == DAY
+        fun ok(i: Int) = i in day || i == DAY || i == IMAGE_DAY
         saved("readerDayTheme")?.let { if (ok(it)) return it }
         return (saved("lastDayTheme") ?: Prefs.int("readerTheme")).let { if (ok(it)) it else 0 }
       }
     val nightId: Int
       get() {
-        saved("readerNightTheme")?.let { if (it in night || it == NIGHT) return it }
+        saved("readerNightTheme")?.let { if (it in night || it == NIGHT || it == IMAGE_NIGHT) return it }
         return Prefs.int("readerTheme").let { if (it in night) it else 5 }
       }
     fun isDark(app: Boolean): Boolean {

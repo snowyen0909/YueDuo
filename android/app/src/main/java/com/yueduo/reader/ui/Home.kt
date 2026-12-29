@@ -164,6 +164,7 @@ private fun SettingsView() {
         { Row1("notes", "淨化規則", "${ReplaceRules.all.count { it.enabled }} 條") { Nav.push { ReplaceRulesView() } } },
         { Row1("travel_explore_outlined", "瀏覽器", if (com.yueduo.reader.browser.AdBlocker.on) "去廣告" else "") { Nav.push { com.yueduo.reader.browser.BrowserSettings() } } },
         { Row1("cookie_outlined", "Cookie 管理", "") { Nav.push { CookieView() } } },
+        { val n = AppState.discoverSources.count { it.url in Discover.blocked }; Row1("auto_awesome_outlined", "綜合發現", if (n == 0) "" else "關閉 $n 個書源") { Nav.push { DiscoverSettings() } } },
         { Row1("format_list_numbered", "TXT 目錄規則", "") { Nav.push { TocRulesView() } } },
         { Row1("space_dashboard_outlined", "調整導覽列", "") { Nav.push { NavTabsView() } } }, modifier = gap)
       GroupCard({ Row1("cloud_outlined", "備份與同步", if (com.yueduo.reader.AutoBackup.on) "自動備份" else "") { Nav.push { BackupView() } } }, { Row1("info_outline", "關於・日誌", "v${BuildConfig.VERSION_NAME}") { Nav.push { AboutView() } } })

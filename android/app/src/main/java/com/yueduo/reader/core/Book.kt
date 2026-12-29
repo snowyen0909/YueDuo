@@ -13,6 +13,8 @@ data class Book(
   /** 書架資料夾，空字串＝不在資料夾裡 */
   val group: String = "",
   val customFields: List<String> = emptyList(),
+  /** 書源給的字數，只在發現頁判斷用，不存檔 */
+  val wordCount: String = "",
 ) {
   val id get() = "$origin|$bookUrl"
   val isLocal get() = origin == "local"

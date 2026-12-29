@@ -139,7 +139,7 @@ object Backup {
 object UserFiles {
   class Item(val path: String, val file: File)
   private const val PREFIX = "files/"
-  private val areas = setOf("books", "epub", "fonts", "cloned_refs", "cloned_voices", "splash")
+  private val areas = setOf("books", "epub", "fonts", "cloned_refs", "cloned_voices", "splash", "reader_bg")
   /** 只認得這幾個資料夾，其他路徑不寫入 */
   fun place(path: String): File? {
     if (!path.startsWith(PREFIX)) return null
@@ -147,7 +147,7 @@ object UserFiles {
     return if (p.size < 2 || p[0] !in areas || p.any { it.isEmpty() || it == "." || it == ".." || '\\' in it }) null else File(Paths.root, p.joinToString("/"))
   }
   private fun scan(area: String): List<Item> { val r = File(Paths.root, area); return r.walkTopDown().filter { it.isFile && !it.name.endsWith(".part") && !it.name.endsWith(".tmp") }.map { Item("$PREFIX$area/" + it.relativeTo(r).invariantSeparatorsPath, it) }.toList() }
-  fun imported(books: List<Book>): List<Item> = scan("fonts") + scan("cloned_refs") + scan("cloned_voices") + scan("splash") + books.filter { it.isLocal }.flatMap { b ->
+  fun imported(books: List<Book>): List<Item> = scan("fonts") + scan("cloned_refs") + scan("cloned_voices") + scan("splash") + scan("reader_bg") + books.filter { it.isLocal }.flatMap { b ->
     scan("books/" + ChapterStore.dir(b).name) + if (b.isEpub) ChapterStore.epubFile(b).let { if (it.exists()) listOf(Item(PREFIX + "epub/" + it.name, it)) else emptyList() } else emptyList()
   }
   fun size(l: List<Item>) = l.sumOf { it.file.length() }

@@ -15,6 +15,7 @@ import android.view.animation.PathInterpolator
 import android.widget.FrameLayout
 import android.widget.OverScroller
 import com.yueduo.reader.core.*
+import com.yueduo.reader.ui.Backdrop.backdrop
 import com.yueduo.reader.play.SpeakStyle
 import com.yueduo.reader.ui.CS
 import com.yueduo.reader.ui.Palette
@@ -80,6 +81,7 @@ class PageView(c: Context, private val m: ReaderModel, private val edge: () -> E
   fun paint(c: Canvas) {
     val fg = m.theme.fg.argb
     c.drawColor(m.theme.bg.argb)
+    c.backdrop(m.theme.look, width, height)
     val l = m.layouts[ref.chapter] ?: return
     val i = edge()
     val k = minOf(ref.page, l.pages.size - 1)
@@ -508,6 +510,8 @@ class ScrollPager(c: Context, m: ReaderModel, edge: () -> Edge) : Pager(c, m, ed
   private var nodeKey: Any? = null
   override fun onDraw(c: Canvas) {
     c.drawColor(m.theme.bg.argb)
+    // 圖片背景固定不動，只有字在捲
+    c.backdrop(m.theme.look, width, height)
     val fg = m.theme.fg.argb
     val x = edge().l
     if (nodeKey != m.theme) { nodeKey = m.theme; nodes.clear() }

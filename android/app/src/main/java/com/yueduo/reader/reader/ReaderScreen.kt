@@ -24,6 +24,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -269,11 +270,12 @@ private fun Panel(m: ReaderModel) {
     Row(verticalAlignment = Alignment.CenterVertically) {
       Label(if (m.dark) "夜間" else "日間")
       Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(horizontal = 2.dp), Arrangement.spacedBy(10.dp)) {
-        for (i in if (m.dark) ReaderTheme.night + (if (Prefs.value("readerNightCustomBg") == null) emptyList() else listOf(ReaderTheme.NIGHT)) else ReaderTheme.day + (if (Prefs.value("readerCustomBg") == null) emptyList() else listOf(ReaderTheme.DAY))) {
+        for (i in (if (m.dark) ReaderTheme.night + (if (Prefs.value("readerNightCustomBg") == null) emptyList() else listOf(ReaderTheme.NIGHT)) else ReaderTheme.day + (if (Prefs.value("readerCustomBg") == null) emptyList() else listOf(ReaderTheme.DAY))) + (if (Backdrop.look(m.dark) == null) emptyList() else listOf(ReaderTheme.image(m.dark)))) {
           val t = ReaderTheme.of(i)
           val on = i == m.theme.id
           Box(Modifier.size(44.dp).clip(CircleShape).background(t.bg).border(if (on) 2.5.dp else 1.dp, if (on) cs.accent else cs.line, CircleShape).press(label = t.name) { ReaderTheme.pick(i, m.dark) }, Alignment.Center) {
-            if (on) Icon("check", 20f, t.fg) else T(if (i >= 100) "自" else "文", 13f, 700, t.fg)
+            t.look?.let { l -> remember(l) { Backdrop.image(l, 96, 96)?.asImageBitmap() } }?.let { androidx.compose.foundation.Image(it, null, Modifier.fillMaxSize()) }
+            if (on) Icon("check", 20f, t.fg) else T(if (i >= ReaderTheme.IMAGE_DAY) "圖" else if (i >= 100) "自" else "文", 13f, 700, t.fg)
           }
         }
       }

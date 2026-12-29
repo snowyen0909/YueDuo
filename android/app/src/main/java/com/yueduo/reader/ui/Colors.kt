@@ -135,9 +135,13 @@ fun readerColors(start: Boolean) {
   /** 第一次用：從目前的配色開始改 */
   fun prepare(n: Boolean) { val k = keys(n); if (Prefs.value(k.first) == null) { val t = ReaderTheme.of(if (n) ReaderTheme.nightId else ReaderTheme.dayId); Prefs.merge(mapOf(k.first to t.bg.argb, k.second to t.fg.argb)) } }
   fun use(n: Boolean) { prepare(n); ReaderTheme.pick(if (n) ReaderTheme.NIGHT else ReaderTheme.DAY, n) }
-  use(start)
+  /** 切到圖片時，有圖就馬上套用 */
+  fun turn(p: Boolean, n: Boolean) { if (!p) use(n) else if (Backdrop.look(n) != null) ReaderTheme.pick(ReaderTheme.image(n), n) }
+  val first = (if (start) ReaderTheme.nightId else ReaderTheme.dayId) >= ReaderTheme.IMAGE_DAY
+  if (!first) use(start)
   Sheet.show {
     AppState.tick
+    var photo by remember { mutableStateOf(first) }
     var night by remember { mutableStateOf(start) }
     val t = ReaderTheme.of(if (night) ReaderTheme.NIGHT else ReaderTheme.DAY)
     val k = keys(night)
@@ -145,7 +149,9 @@ fun readerColors(start: Boolean) {
       Box(Modifier.size(30.dp).background(c, CircleShape).border(1.dp, cs.line, CircleShape)); T(n, 16f, modifier = Modifier.weight(1f)); T(c.hex, 14f, color = cs.soft); Icon("chevron_right", color = cs.soft)
     }
     Column(Modifier.padding(16.dp, 0.dp, 16.dp, 12.dp), Arrangement.spacedBy(12.dp)) {
-      Segmented(listOf(false to "日間自訂", true to "夜間自訂"), night, icons = listOf("light_mode_outlined", "dark_mode_outlined")) { prepare(it); night = it }
+      Segmented(listOf(false to "日間自訂", true to "夜間自訂"), night, icons = listOf("light_mode_outlined", "dark_mode_outlined")) { if (!photo) prepare(it); night = it }
+      Segmented(listOf(false to "純色", true to "圖片"), photo, icons = listOf("palette_outlined", "photo_library_outlined")) { photo = it; turn(it, night) }
+      if (photo) { BackdropEditor(night); return@Column }
       Box(Modifier.fillMaxWidth().background(t.bg, RoundedCornerShape(16.dp)).padding(16.dp)) { T("　　天色漸暗，街燈一盞一盞亮起來。他翻開書，紙頁發出細微的聲響。", 17f, color = t.fg, lineHeight = 1.7f) }
       Column { One("背景顏色", k.first, t.bg); One("文字顏色", k.second, t.fg) }
     }

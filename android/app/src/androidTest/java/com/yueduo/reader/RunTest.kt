@@ -954,4 +954,95 @@ class RunTest {
     Http.base = old
     web.shutdown()
   }
+
+  // MARK: 綜合發現、書本大小、圖片背景
+
+  @Test fun e_discover() {
+    val web = site()
+    val old = Http.base
+    Http.base = Http.base.newBuilder().addInterceptor(fakeBaozi()).build()
+    main { while (Nav.layers.isNotEmpty()) Nav.layers.removeAt(0); AppState.remove(AppState.books); AppState.deleteSources(AppState.sources.map { it.url }.toSet()); for (a in Aidoku.installed) Aidoku.uninstall(a)
+      Prefs.merge(mapOf("disclaimerAcceptedVersion" to "v1.0", "splashOn" to false, "themeMode" to "light", "shelfLayout" to "grid", "shelfSize" to 1, "pageMode" to "slide", "discoverBlocked" to null, "discoverDislike" to null, "readerFollowApp" to false, "readerNightMode" to false)); KvStore.put("exploreMixed", "0"); KvStore.put("discoverType", "0") }
+    ctx.startActivity(Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    rest(1500)
+    Aidoku.install(ins.context.assets.open("zh.baozimanhua-v7.aix").use { it.readBytes() })
+    main { AppState.scope.launch { AppState.importText(Json.string(listOf(source("127.0.0.1", "甲站", web.port), source("localhost", "乙站", web.port)))) } }
+    text("導入"); tap("導入"); rest(900)
+    main { AppState.add(Book(name = "常看的書", author = "某人", kind = "玄幻", bookUrl = "liked", origin = "x", lastReadTime = System.currentTimeMillis())); AppState.tab = 1 }
+    text("綜合發現"); rest(1200)
+    shot("120-explore-modes")
+    tap("綜合發現")
+    text("今日精選"); rest(2500)
+    shot("121-discover-home")
+    assertTrue("精選要說跟哪本書同類", look(By.text("和《常看的書》同類")) != null)
+    assertFalse("按書源不做", dev.hasObject(By.text("按書源")))
+    tap("新書")
+    text("新書搶先"); rest(1500)
+    shot("122-discover-fresh")
+    val n = main { AppState.books.size }
+    desc("加入書架").click()
+    wait("＋ 要加進書架") { AppState.books.size == n + 1 }
+    for (i in 0..5) { dev.swipe(w / 2, h * 3 / 4, w / 2, h / 4, 8); rest(500) }
+    desc("回到頂端").click(); rest(1500)
+    text("新書搶先")
+    tap("分類"); text("更多"); rest(1500)
+    shot("123-discover-category")
+    tap("榜單"); text("這些書源沒有這類欄目")
+    tap("2 個書源"); text("參與的書源"); rest(500)
+    tap("乙站"); rest(500)
+    shot("124-discover-settings")
+    dev.pressBack(); text("1 個書源")
+    main { Discover.block(setOf("http://localhost:${web.port}"), false) }
+
+    // 漫畫：Aidoku
+    tap("小說"); tap("漫畫")
+    text("今日精選"); rest(2500)
+    shot("125-discover-aidoku")
+    tap("分類"); text("戀愛"); text("更多"); rest(1200)
+    shot("126-discover-aidoku-category")
+    main { KvStore.put("exploreMixed", "0"); AppState.tab = 0 }; rest(800)
+    val f = Discover.wrap(Aidoku.installed[0])
+    assertTrue(kotlinx.coroutines.runBlocking { Discover.kinds(f, true) }.size >= 20)
+    note("DISCOVER OK")
+
+    // 書本大小：越選越小
+    var last = Int.MAX_VALUE
+    for ((i, t) in listOf("大", "標準", "小", "最小").withIndex()) {
+      desc("書本大小").click(); tap(t); rest(900)
+      shot("127-shelf-$i")
+      val now = main { com.yueduo.reader.ui.Covers.places.values.filter { it.isAttached }.map { it.size.width }.filter { it > 40 }.min() }
+      assertTrue("「$t」要比上一段小：$last → $now", now < last)
+      last = now
+    }
+    main { Prefs.set("shelfSize", 1) }
+
+    // 圖片背景
+    val pic = Bitmap.createBitmap(900, 1600, Bitmap.Config.ARGB_8888).also { b -> val c = Canvas(b); for (y in 0..15) for (x in 0..8) c.drawRect(x * 100f, y * 100f, x * 100f + 100, y * 100f + 100, Paint().apply { color = Color.HSVToColor(floatArrayOf(18f * y + 15, 0.5f, if ((x + y) % 2 == 0) 0.9f else 0.65f)) }) }
+    val d = com.yueduo.reader.ui.Backdrop
+    val file = d.store(jpg(pic))
+    main { d.use(file, false); d.save(d.look(false)!!.copy(mask = 0.5), false); com.yueduo.reader.ui.ReaderTheme.pick(com.yueduo.reader.ui.ReaderTheme.IMAGE_DAY, false) }
+    put("《霧中鐘聲》作者：測試.txt", sample().toByteArray())
+    main { com.yueduo.reader.reader.openBook(AppState.books[0]) }; rest(2500)
+    shot("128-photo-page")
+    val at = Bitmap.createScaledBitmap(android.graphics.BitmapFactory.decodeFile(File(out, "128-photo-page.png").path), 9, 16, true)
+    assertNotEquals("上下顏色要不同，表示圖有畫出來", at.getPixel(4, 2), at.getPixel(4, 13))
+    main { Prefs.set("pageMode", "curl") }; rest()
+    hold(w * 0.9f, h * 0.85f, w * 0.45f, h * 0.7f, "129-photo-curl")
+    main { d.save(d.look(false)!!.copy(blur = 12.0, light = true), false); Prefs.set("pageMode", "scroll") }; rest(1200)
+    shot("130-photo-scroll")
+    main { com.yueduo.reader.ui.readerColors(false) }; rest(1200)
+    text("遮罩")
+    shot("131-photo-sheet")
+    assertTrue("要跟著備份", UserFiles.imported(emptyList()).any { it.path.startsWith("files/reader_bg/") })
+    tap("移除"); rest(800)
+    assertNull(main { d.look(false) })
+    assertTrue("沒在用的圖要刪掉", File(Paths.root, "reader_bg").list().isNullOrEmpty())
+    main { while (Nav.layers.isNotEmpty()) Nav.layers.removeAt(0); Prefs.merge(mapOf("pageMode" to "slide", "readerFollowApp" to true)) }; rest(500)
+    note("PHOTO OK")
+    note("PERF5 " + Perf.all.joinToString { "${it.name} 平均${it.average.toInt()}ms 最慢${it.worst.toInt()}ms ${it.count}次" })
+    for (l in Log.all.takeLast(30)) note("LOG $l")
+    note("DONE5")
+    Http.base = old
+    web.shutdown()
+  }
 }

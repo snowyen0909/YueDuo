@@ -212,6 +212,9 @@ object Aidoku {
     return o.copy(name = keep("name", o.name, m.title), author = keep("author", o.author, ((m.authors ?: emptyList()) + (m.artists ?: emptyList())).filter { it.isNotBlank() }.distinct().joinToString("、")), coverUrl = keep("coverUrl", o.coverUrl, m.cover ?: ""),
       intro = keep("intro", o.intro, (m.description ?: "").trim()), kind = keep("kind", o.kind, (listOfNotNull(st) + (m.tags ?: emptyList())).joinToString(",")), tocUrl = Json.string(m.json()))
   }
+  /** 首頁一個區塊裡的書 */
+  fun books(s: AidokuSource, h: AHomeSection): List<Book> = h.mangas.map { book(s, it) } + h.latest.map { (m, c) -> book(s, m).let { if (c.title.isNullOrEmpty()) it else it.copy(lastChapter = c.title) } } +
+    h.links.mapNotNull { l -> l.manga?.let { m -> book(s, m).let { b -> b.copy(name = b.name.ifEmpty { l.title }, coverUrl = b.coverUrl.ifEmpty { l.image ?: "" }) } } }
   fun manga(b: Book): AManga = (Json.parse(b.tocUrl) as? Map<*, *>)?.let { AManga.of(it.asMap()) } ?: AManga(key(b), b.name, b.coverUrl.ifEmpty { null })
   fun chapter(c: Chapter): AChapter = (if (c.url.startsWith("aidoku-ch:")) Json.parse(c.url.drop(10)) as? Map<*, *> else null)?.let { AChapter.of(it.asMap()) } ?: AChapter(c.url, c.title)
   private fun need(b: Book) = source(b.origin) ?: throw AppError("沒有安裝這個 Aidoku 書源：${b.originName}")

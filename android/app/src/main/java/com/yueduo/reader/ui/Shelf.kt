@@ -110,6 +110,7 @@ fun ShelfView() {
                 }
               }
               val grid = Prefs.string("shelfLayout") == "grid"
+              IconButton("aspect_ratio_outlined", "書本大小", 20f, cs.soft) { Sheet.pick(ShelfSize.names.map { null to it }, ShelfSize.now) { Prefs.set("shelfSize", it) } }
               IconButton(if (grid) "view_agenda_outlined" else "grid_view_outlined", if (grid) "改成清單" else "改成書封", 20f, cs.soft) { Prefs.set("shelfLayout", if (grid) "list" else "grid") }
               if (AppState.checking) Box(Modifier.size(44.dp), Alignment.Center) { Spinner(18.dp, 2.dp) } else IconButton("sync", "檢查更新", 20f, cs.soft) { AppState.checkUpdates() }
             }
@@ -159,6 +160,15 @@ private fun ContinueCard(b: Book) {
   }
 }
 
+/** 書架上的書本大小；手機直拿大約一排 2、3、4、5 本。設定鍵同 iOS 版 */
+private class ShelfSize(val cell: Dp, val gap: Dp, val name: Float, val note: Float, val row: Dp) {
+  companion object {
+    val names = listOf("大", "標準", "小", "最小")
+    val now get() = Prefs.int("shelfSize").coerceIn(0, 3)
+    val it get() = when (now) { 0 -> ShelfSize(150.dp, 8.dp, 15f, 12f, 80.dp); 2 -> ShelfSize(80.dp, 6.dp, 12f, 10f, 46.dp); 3 -> ShelfSize(62.dp, 5.dp, 11f, 9f, 38.dp); else -> ShelfSize(100.dp, 7.dp, 13.5f, 11f, 56.dp) }
+  }
+}
+
 /** 書架與資料夾共用的書籍排列 */
 @Composable
 private fun BookGrid(folders: List<String>, books: List<Book>, header: LazyGridScope.() -> Unit = {}) {
@@ -167,7 +177,7 @@ private fun BookGrid(folders: List<String>, books: List<Book>, header: LazyGridS
   var me by remember { mutableStateOf<LayoutCoordinates?>(null) }
   val slop = with(LocalDensity.current) { 24.dp.toPx() }
   Box(Modifier.fillMaxSize().onGloballyPositioned { me = it }) {
-    LazyVerticalGrid(if (grid) GridCells.Adaptive(100.dp) else GridCells.Adaptive(320.dp), Modifier.fillMaxSize().pointerInput(Unit) {
+    LazyVerticalGrid(if (grid) GridCells.Adaptive(ShelfSize.it.cell) else GridCells.Adaptive(320.dp), Modifier.fillMaxSize().pointerInput(Unit) {
       fun p(o: Offset) = o + (me?.positionInWindow() ?: Offset.Zero)
       var on = false
       detectDragGesturesAfterLongPress({ o -> on = Drag.start(p(o)); if (on) view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS) }, { if (on) Drag.end(slop) }, { Drag.cancel(slop) }) { c, _ -> if (on) { c.consume(); Drag.move(p(c.position)) } }
@@ -200,17 +210,18 @@ private val UPDATE = Color(0xFFB4532A)
 private fun BookCell(b: Book, grid: Boolean) {
   val on = ShelfSelect.has(b)
   val n = AppState.newChapters[b.id] ?: 0
+  val z = ShelfSize.it
   Cell(b.id, on, if (ShelfSelect.active && !on) 0.75f else if (Drag.book?.id == b.id) 0.25f else 1f, { if (ShelfSelect.active) ShelfSelect.toggle(b) else openBook(b) }) {
-    if (grid) Column(Modifier.padding(7.dp, 9.dp)) {
+    if (grid) Column(Modifier.padding(z.gap, 9.dp)) {
       BoxWithConstraints(Modifier.fillMaxWidth()) {
         BookCover(b, maxWidth)
         if (b.type != 0) Box(Modifier.align(Alignment.BottomEnd).padding(6.dp).background(Color.Black.copy(alpha = 0.5f), CircleShape).padding(4.dp)) { Icon(if (b.type == 1) "headphones" else "photo_library_outlined", 13f, Color.White) }
         if (n > 0 && !ShelfSelect.active) Badge(n, Modifier.align(Alignment.TopEnd).offset(6.dp, (-6).dp))
       }
-      T(b.name, 13.5f, 600, modifier = Modifier.padding(top = 8.dp), lines = 1)
-      T(status(b), 11f, if (n > 0) 700 else 400, if (n > 0) UPDATE else cs.soft, modifier = Modifier.padding(top = 3.dp), lines = 1)
+      T(b.name, z.name, 600, modifier = Modifier.padding(top = 8.dp), lines = 1)
+      T(status(b), z.note, if (n > 0) 700 else 400, if (n > 0) UPDATE else cs.soft, modifier = Modifier.padding(top = 3.dp), lines = 1)
     } else Row(Modifier.padding(16.dp, 5.dp).fillMaxWidth().background(cs.card, RoundedCornerShape(20.dp)).padding(14.dp), Arrangement.spacedBy(16.dp)) {
-      BookCover(b, 56.dp)
+      BookCover(b, z.row)
       Column(Modifier.weight(1f)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { T(b.name, 16f, 700, lines = 1, modifier = Modifier.weight(1f)); if (n > 0 && !ShelfSelect.active) Badge(n) }
         T(b.author, 12.5f, color = cs.soft, modifier = Modifier.padding(top = 3.dp), lines = 1)
@@ -224,16 +235,17 @@ private fun BookCell(b: Book, grid: Boolean) {
 private fun FolderCell(f: String, grid: Boolean) {
   val l = AppState.books.filter { it.group == f }
   val over = Drag.over == "folder|$f"
+  val z = ShelfSize.it
   Cell("folder|$f", ShelfSelect.hasAll(l), 1f, { if (ShelfSelect.active) ShelfSelect.toggleAll(l) else Nav.push { FolderView(f) } }) {
-    if (grid) Column(Modifier.padding(7.dp, 9.dp)) {
+    if (grid) Column(Modifier.padding(z.gap, 9.dp)) {
       BoxWithConstraints(Modifier.fillMaxWidth()) {
         val w = (maxWidth - 22.dp) / 2
         Column(Modifier.size(maxWidth, maxWidth * 1.38f).background(if (over) cs.tint else cs.deep, RoundedCornerShape(12.dp)).border(2.dp, if (over) cs.accent else Color.Transparent, RoundedCornerShape(12.dp)).padding(8.dp), Arrangement.spacedBy(6.dp)) {
           for (r in 0..1) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { for (c in 0..1) l.getOrNull(r * 2 + c)?.let { BookCover(it, w, radius = 4.dp, anchor = false) } }
         }
       }
-      Row(Modifier.padding(top = 8.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) { Icon("folder_outlined", 15f, cs.soft); T(f, 13.5f, 700, lines = 1) }
-      T("${l.size} 本", 11f, color = cs.soft, modifier = Modifier.padding(top = 3.dp))
+      Row(Modifier.padding(top = 8.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) { Icon("folder_outlined", 15f, cs.soft); T(f, z.name, 700, lines = 1) }
+      T("${l.size} 本", z.note, color = cs.soft, modifier = Modifier.padding(top = 3.dp))
     } else Row(Modifier.padding(16.dp, 5.dp).fillMaxWidth().background(if (over) cs.tint else cs.card, RoundedCornerShape(20.dp)).padding(14.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
       Box(Modifier.size(88.dp, 78.dp)) { l.take(3).withIndex().reversed().forEach { (i, b) -> BookCover(b, 52.dp, Modifier.offset((i * 16).dp, (i * 2).dp), 4.dp, false) } }
       Column(Modifier.weight(1f), Arrangement.spacedBy(4.dp)) { T(f, 16f, 700, lines = 1); T("${l.size} 本書", 12.5f, color = cs.soft) }
