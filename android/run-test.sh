@@ -26,10 +26,11 @@ hit() { set -- $(see | grep "text=\"$1\"" | grep -oE '[0-9]+,[0-9]+' | tr ',\n' 
 hit 發現; sleep 7
 adb exec-out screencap -p > shots/42-release-explore.png
 # 測試最後停在 Aidoku 書源：分頁出得來，代表壓縮版也跑得動
-see | grep -q '篩選' && echo "RELEASE WASM OK" >> result.txt
+# 載入圈還在轉時抓不到畫面內容，多試幾次
+for i in 1 2 3 4 5 6; do see | grep -q '篩選' && { echo "RELEASE WASM OK" >> result.txt; break; }; sleep 3; done
 hit 一般書源; sleep 6
 see | grep -q '懸疑' && echo "RELEASE JS OK" >> result.txt
 adb exec-out screencap -p > shots/43-release-explore.png
 adb logcat -d -v time > shots/logcat.txt
 cp result.txt shots/
-grep -q "OK (6 tests)" result.txt && grep -q "RELEASE OK" result.txt && grep -q "RELEASE JS OK" result.txt && grep -q "RELEASE WASM OK" result.txt
+grep -q "OK (7 tests)" result.txt && grep -q "RELEASE OK" result.txt && grep -q "RELEASE JS OK" result.txt && grep -q "RELEASE WASM OK" result.txt
