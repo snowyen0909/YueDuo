@@ -44,7 +44,7 @@ final class TapTests: XCTestCase {
     sleep(5)
     entry.tap()
     XCTAssertTrue(app.staticTexts["今日精選"].waitForExistence(timeout: 15), "要看到推薦")
-    app.buttons["按書源"].firstMatch.tap()
+    app.buttons["新書"].firstMatch.tap()
     let add = app.buttons["加入書架"].firstMatch
     XCTAssertTrue(add.waitForExistence(timeout: 10), "要有書單")
     add.tap()

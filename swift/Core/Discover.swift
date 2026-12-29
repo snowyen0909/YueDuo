@@ -23,7 +23,7 @@ enum Discover {
     func has(_ p: String) -> Bool { t.range(of: p, options: .regularExpression) != nil }
     var s = Set<Section>()
     if has("完本|完结|全本") { s.insert(.done) }
-    if has("新书|新作|最新|最近更新|新上架|入库|上新|上架") { s.insert(.fresh) }
+    if has("新书|新作|新品|新人|新锐|新晋|最新|更新|入库|上新|上架|黑马|潜力") { s.insert(.fresh) }
     if has("榜|排行|热门|人气|畅销|月票|点击|热搜|热读|热播|飙升|收藏|推荐票|^热|top") { s.insert(.rank) }
     if s.isEmpty, has("推荐|精选|首页|猜你|^全部$") { s.insert(.pick) }
     return s.isEmpty ? [.category] : s
@@ -39,7 +39,8 @@ enum Discover {
         head = n
         continue
       }
-      if k.isScriptLink { continue }
+      // 書源裡自己帳號的書架、紀錄不是用來找新書的
+      if k.isScriptLink || SearchRank.norm(n).range(of: "书架|历史阅读|阅读历史|阅读记录|最近阅读|^我的", options: .regularExpression) != nil { continue }
       raw.append((n, head, k.url))
       seen[n, default: 0] += 1
     }
@@ -71,28 +72,84 @@ enum Discover {
     return out
   }
 
-  /// 書源有標示才知道；nil 是沒標
+  /// 書源有標示、或書名寫著（全本）才知道；nil 是沒標
   static func finished(_ b: Book) -> Bool? {
     let t = SearchRank.norm(b.kind)
     if t.range(of: "完本|完结|已完|全本", options: .regularExpression) != nil { return true }
+    if b.name.range(of: "[（(\\[【]\\s*(全本|全集|完|已?完[结結本])\\s*[)）\\]】]", options: .regularExpression) != nil { return true }
+    if b.lastChapter.range(of: "大结局|大結局|全书完|全書完|完本感言|完[结結]感言", options: .regularExpression) != nil { return true }
     if t.range(of: "连载|更新中", options: .regularExpression) != nil { return false }
+    return nil
+  }
+  private static func match(_ s: String, _ p: String) -> [String]? {
+    guard let r = try? NSRegularExpression(pattern: p, options: .caseInsensitive), let m = r.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)) else { return nil }
+    return (0..<m.numberOfRanges).map { i in Range(m.range(at: i), in: s).map { String(s[$0]) } ?? "" }
+  }
+  /// 最新章節是第幾章
+  static func chapter(_ b: Book) -> Int? {
+    guard let m = match(b.lastChapter, "第\\s*([0-9]+|[零〇一二两兩三四五六七八九十百千]+)\\s*[章回话話节節]") else { return nil }
+    if let n = Int(m[1]) { return n }
+    var all = 0, now = 0
+    for c in m[1] {
+      switch c {
+      case "千", "百", "十":
+        all += max(now, 1) * (c == "千" ? 1000 : c == "百" ? 100 : 10)
+        now = 0
+      case "两", "兩": now = 2
+      default: now = Array("零一二三四五六七八九").firstIndex(of: c) ?? 0
+      }
+    }
+    return all + now
+  }
+  static func words(_ b: Book) -> Double? {
+    if let m = match(b.wordCount, "([0-9]+(?:\\.[0-9]+)?)\\s*([万萬wk千亿億]?)(?![a-z])"), let n = Double(m[1]) {
+      return n * (["万": 1e4, "萬": 1e4, "w": 1e4, "k": 1e3, "千": 1e3, "亿": 1e8, "億": 1e8][m[2].lowercased()] ?? 1)
+    }
+    return match(b.kind, "([0-9]+(?:\\.[0-9]+)?)\\s*[万萬]字").flatMap { Double($0[1]) }.map { $0 * 1e4 }
+  }
+  /// 十分制評分
+  static func rating(_ b: Book) -> Double? {
+    for t in b.kind.splitting("[,，;；\\s/|·]+") { if let m = match(t, "^([1-9]\\.[0-9]{1,2}|10(?:\\.0)?|[1-9](?=分))分?$"), let n = Double(m[1]) { return n } }
+    return nil
+  }
+  /// 還在連載、章數或字數不多；nil 是書源沒給，看不出來
+  static func fresh(_ b: Book) -> Bool? {
+    if finished(b) == true { return false }
+    if let c = chapter(b) { return c > 0 && c <= 200 }
+    if let w = words(b), w > 100 { return w <= 500_000 }
     return nil
   }
 
   // MARK: 依書架推薦
 
   /// 書名、簡介裡看得出來的題材；很多書源不給分類，靠這個補
-  private static let themes = "玄幻 仙侠 修仙 修真 武侠 都市 言情 历史 军事 科幻 游戏 电竞 体育 悬疑 推理 侦探 灵异 惊悚 恐怖 末世 末日 丧尸 无限流 诸天 系统 穿越 重生 快穿 穿书 签到 种田 经营 基建 领主 御兽 同人 综漫 动漫 火影 海贼 斗罗 斗破 漫威 奇幻 魔法 轻小说 校园 青春 娱乐 明星 直播 豪门 总裁 甜宠 宫斗 宅斗 女强 古言 现言 权谋 争霸 三国 大明 大唐 大秦 盗墓 探险 克苏鲁 赛博朋克 机甲 星际 洪荒 西游 神豪 赘婿 医生 官场 职场 复仇 搞笑 百合 耽美 治愈 冒险 热血 恋爱 后宫".components(separatedBy: " ")
+  private static let themes = "玄幻 仙侠 修仙 修真 武侠 都市 言情 历史 军事 科幻 游戏 电竞 体育 悬疑 推理 侦探 灵异 惊悚 恐怖 末世 末日 丧尸 无限流 诸天 系统 穿越 重生 快穿 穿书 签到 种田 经营 基建 领主 御兽 奇幻 魔法 校园 青春 娱乐 明星 直播 豪门 总裁 甜宠 宫斗 宅斗 女强 古言 现言 权谋 争霸 三国 大明 大唐 大秦 盗墓 探险 克苏鲁 赛博朋克 机甲 星际 洪荒 西游 神豪 赘婿 医生 官场 职场 复仇 搞笑 百合 耽美 治愈 冒险 热血 恋爱 后宫 变身 反派 病娇 群聊 聊天群 无敌 模拟器".components(separatedBy: " ")
+  /// 到處都有的題材：看過穿越書不代表想看所有穿越書
+  private static let common: Set<String> = ["系统", "穿越", "重生", "签到", "搞笑", "热血", "冒险", "恋爱", "校园", "青春", "无敌", "直播", "游戏", "魔法", "争霸", "小说", "爽文", "男频", "女频", "男生", "女生", "脑洞", "轻松", "其他"]
+  /// 同人圈：書名多半只寫角色或地名，要認得出是哪部作品
+  private static let works: [(name: String, words: [String])] = [
+    ("崩坏", "崩坏 崩铁 星铁 星穹 黑塔 知更鸟 流萤 卡芙卡 开拓者 三月七 镜流 星核猎手 昔涟 遐蝶 符玄 翁法罗斯 匹诺康尼"), ("原神", "原神 提瓦特 蒙德 璃月 稻妻 须弥 枫丹 纳塔 派蒙"),
+    ("宝可梦", "宝可梦 神奇宝贝 口袋妖怪 精灵球 皮卡丘 伊布 道馆"), ("火影", "火影 木叶 忍界 宇智波 鸣人 纲手 查克拉"), ("海贼", "海贼 恶魔果实 路飞 海军大将"),
+    ("型月", "型月 箱庭 圣杯战争 迦勒底 英灵殿 问题儿童 fgo fate"), ("地错", "地错 地下城邂逅 欧拉丽"), ("实教", "实教 实力至上 高度育成"), ("死神", "尸魂界 斩魄刀 静灵庭"),
+    ("柯南", "柯南 酒厂 米花"), ("东方", "幻想乡 博丽"), ("鬼灭", "鬼灭 鬼杀队"), ("咒术", "咒术 五条悟"), ("龙族", "路明非 卡塞尔"), ("斗罗", "斗罗 武魂殿"), ("斗破", "斗破 萧炎 斗气大陆"),
+    ("漫威", "漫威 美漫 哥谭 蝙蝠侠 钢铁侠"), ("哈利波特", "哈利波特 霍格沃"), ("喰种", "喰种 食尸鬼"), ("方舟", "明日方舟 罗德岛"), ("绝区零", "绝区零 新艾利都"), ("鸣潮", "鸣潮 今州"),
+    ("碧蓝", "碧蓝 蔚蓝档案"), ("一人之下", "一人之下 异人界"), ("综漫", "综漫 二次元 动漫 动画 轻小说 次元"),
+  ].map { ($0.0, $0.1.components(separatedBy: " ")) }
+
   static func tags(_ b: Book, _ extra: Set<String> = []) -> Set<String> {
     let kinds = b.kind.splitting("[,，;；\\s/|・·]+").map { SearchRank.norm($0).removing("(小说|类|频道)$") }
       .filter { (2...6).contains($0.count) && $0.range(of: "完|连载|更新|字|分$|频$|vip|免费|\\d", options: .regularExpression) == nil }
-    let text = SearchRank.norm(b.name + b.kind + String(b.intro.prefix(300)))
-    return Set(kinds).union(themes.filter(text.contains)).union(extra)
+    let text = SearchRank.norm(b.name + b.kind + String(b.intro.prefix(300))) + "|" + extra.joined(separator: "|")
+    var out = Set(kinds).union(themes.filter(text.contains)).union(extra.filter { !$0.isEmpty })
+    let ip = works.filter { $0.words.contains(where: text.contains) }.map(\.name)
+    if !ip.isEmpty || text.range(of: "同人|衍生", options: .regularExpression) != nil { out.formUnion(ip.map { "作品:\($0)" } + ["同人"]) }
+    return out
   }
+  private static func weight(_ t: String) -> Double { common.contains(t) ? 0.15 : t.hasPrefix("作品:") ? 1.6 : t == "都市" || t == "玄幻" ? 0.7 : 1 }
 
   struct Pick: Sendable {
     var book: Book
-    /// 跟書架上哪一本像；空的是單純照書源順序
+    /// 跟書架上哪一本像；空的是單純照好壞和書源順序
     var why = ""
   }
   /// 書架歸納出來的口味
@@ -100,42 +157,69 @@ enum Discover {
     fileprivate var tags: [String: Double] = [:], authors: [String: Double] = [:], have = Set<String>()
     fileprivate var shelf: [(name: String, tags: Set<String>, weight: Double)] = []
 
-    /// 最近在看、看得多的書影響比較大，加了沒看的比較小
-    init(_ books: [Book], now: Date = Date()) {
+    /// 最近在看、看得多的書影響比較大，加了沒看的比較小；說過不喜歡的會拉低同類
+    init(_ books: [Book], dislike: [Book] = [], now: Date = Date()) {
       for b in books {
         have.insert(Discover.key(b))
         let days = max(0, now.timeIntervalSince1970 - b.lastReadTime / 1000) / 86400
         let w = (b.lastReadTime > 0 ? 0.4 + exp(-days / 45) : 0.3) + Double(min(b.durChapterIndex, 200)) / 200
         let t = Discover.tags(b)
-        for x in t { tags[x, default: 0] += w / Double(t.count).squareRoot() }
+        for x in t { tags[x, default: 0] += w * Discover.weight(x) / Double(t.count).squareRoot() }
         let a = SearchRank.author(b.author)
         if a.count > 1 { authors[a, default: 0] += w }
         shelf.append((b.name, t, w))
       }
+      for b in dislike {
+        have.insert(Discover.key(b))
+        for x in Discover.tags(b) { tags[x]? *= 0.85 }
+        authors[SearchRank.author(b.author)] = nil
+      }
     }
     /// 最常看的題材
-    var top: [String] { tags.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }.map(\.key) }
+    var top: [String] { tags.filter { !Discover.common.contains($0.key) }.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }.map(\.key) }
   }
 
-  /// 照口味排序：題材越合、越少見的題材分越高，同作者加分；同書源、同作者的不會擠在一起
-  static func recommend(_ l: [Book], tags extra: [String: Set<String>] = [:], taste: Taste) -> [Pick] {
+  /// 書本身好不好：評分、上榜名次、資料齊不齊
+  static func quality(_ b: Book, hot: Double = 0) -> Double {
+    var q = 1 + 0.5 * min(hot, 1)
+    if let r = rating(b) { q *= min(max(1 + (r - 8.5) * 0.35, 0.4), 1.5) }
+    if b.coverUrl.isEmpty { q *= 0.8 }
+    if b.intro.count < 20 { q *= 0.85 }
+    if b.intro.range(of: "QQ|扣扣|加群|书友群|書友群|求票|求收藏", options: [.regularExpression, .caseInsensitive]) != nil { q *= 0.85 }
+    return q
+  }
+
+  /// 先挑真的跟書架同類的（光是都有穿越、系統不算），再比好壞；同書源、同作者的不會擠在一起
+  static func recommend(_ l: [Book], tags extra: [String: Set<String>] = [:], hot: [String: Double] = [:], taste: Taste) -> [Pick] {
     var seen = taste.have
-    let c = l.filter { seen.insert(key($0)).inserted }, t = c.map { tags($0, extra[key($0)] ?? []) }
+    let c = l.filter { seen.insert(key($0)).inserted }, t = c.map { tags($0, extra[key($0)] ?? []) }, q = c.map { quality($0, hot: hot[key($0)] ?? 0) }
     var df: [String: Double] = [:]
     for x in t { for k in x { df[k, default: 0] += 1 } }
     let full = max(taste.tags.values.max() ?? 0, 0.001), fullAuthor = max(taste.authors.values.max() ?? 0, 0.001)
-    var score = [Double](repeating: 0, count: c.count), why = [String](repeating: "", count: c.count)
+    var score = [Double](repeating: 0, count: c.count), why = [String](repeating: "", count: c.count), near: [Int] = []
     for i in c.indices {
-      for k in t[i] { if let v = taste.tags[k] { score[i] += v / full * log(1 + Double(c.count) / df[k]!) } }
-      if !t[i].isEmpty { score[i] /= Double(t[i].count).squareRoot() }
-      if let v = taste.authors[SearchRank.author(c[i].author)] { score[i] += 1.5 + v / fullAuthor }
-      if score[i] > 0 {
-        why[i] = taste.shelf.map { ($0.name, Double($0.tags.intersection(t[i]).count) * $0.weight) }.filter { $0.1 > 0 }.max { $0.1 < $1.1 }?.0 ?? ""
+      var real = false
+      for k in t[i] {
+        guard let v = taste.tags[k] else { continue }
+        // 只在書架出現一點點的題材不足以當理由
+        if weight(k) > 0.5, v / full > 0.12 { real = true }
+        score[i] += v / full * weight(k) * (0.6 + log(1 + Double(c.count) / df[k]!))
+      }
+      if !t[i].isEmpty { score[i] /= t[i].reduce(0) { $0 + weight($1) }.squareRoot() }
+      if let v = taste.authors[SearchRank.author(c[i].author)] {
+        score[i] += 1.5 + v / fullAuthor
+        real = true
+      }
+      score[i] *= q[i]
+      if real {
+        near.append(i)
+        why[i] = taste.shelf.map { s in (s.name, s.tags.intersection(t[i]).reduce(0) { $0 + (weight($1) > 0.5 ? weight($1) : 0) } * s.weight) }.filter { $0.1 > 0 }.max { $0.1 < $1.1 }?.0 ?? ""
       }
     }
-    var left = Array(c.indices), out: [Pick] = [], source: [String: Double] = [:], author: [String: Double] = [:]
+    let picked = Set(near)
+    var left = near, out: [Pick] = [], source: [String: Double] = [:], author: [String: Double] = [:]
     while !left.isEmpty {
-      func now(_ i: Int) -> Double { score[i] * pow(0.88, source[c[i].origin] ?? 0) * pow(0.4, c[i].author.isEmpty ? 0 : author[c[i].author] ?? 0) }
+      func now(_ i: Int) -> Double { score[i] * pow(0.92, source[c[i].origin] ?? 0) * pow(0.4, c[i].author.isEmpty ? 0 : author[c[i].author] ?? 0) }
       var best = 0, s = now(left[0])
       for j in left.indices.dropFirst() {
         let v = now(left[j])
@@ -146,19 +230,33 @@ enum Discover {
       source[c[i].origin, default: 0] += 1
       author[c[i].author, default: 0] += 1
     }
-    return out
+    return out + c.indices.filter { !picked.contains($0) }.sorted { q[$0] == q[$1] ? $0 < $1 : q[$0] > q[$1] }.map { Pick(book: c[$0]) }
   }
+
+  /// 說過不喜歡的書
+  static var disliked: [Book] { (Prefs.shared.list("discoverDislike") ?? []).compactMap { ($0 as? [String: Any]).map { Book($0) } } }
+  static func dislike(_ b: Book) {
+    let d: [String: Any] = ["name": b.name, "author": b.author, "kind": b.kind, "intro": String(b.intro.prefix(300)), "origin": b.origin, "bookUrl": b.bookUrl]
+    Prefs.shared.set("discoverDislike", Array(([d] + (Prefs.shared.list("discoverDislike") ?? [])).prefix(200)))
+  }
+
   /// 今日精選：從最合口味的前幾本裡每天換一組
   static func today(_ l: [Pick], count: Int = 5, day: Int = Int(Date().timeIntervalSince1970 + Double(TimeZone.current.secondsFromGMT())) / 86400) -> [Pick] {
     let n = min(l.count, count * 3)
     return n <= count ? Array(l.prefix(n)) : (0..<count).map { l[(day * count + $0) % n] }
   }
-  /// 各書源裡符合常看題材的分類，拿來當推薦的候選
+  /// 推薦的候選：各書源裡符合常看題材的分類，加上前兩個榜單
   static func favorites(_ f: [Feed], _ taste: Taste) -> [Feed] {
     var out: [Feed] = []
-    for t in taste.top.prefix(4) {
+    for t in taste.top.prefix(6) {
+      let p = t == "同人" || t.hasPrefix("作品:") ? "同人|衍生|轻小说|综漫|动漫|二次元" + (t.hasPrefix("作品:") ? "|" + t.dropFirst(3) : "") : NSRegularExpression.escapedPattern(for: t)
       var used = Set<String>()
-      for x in f where x.sections.contains(.category) && x.key.contains(t) && used.count < 4 && !out.contains(where: { $0.id == x.id }) && used.insert(x.source.url).inserted { out.append(x) }
+      for x in f where x.sections.contains(.category) && used.count < 4 && x.key.range(of: p, options: .regularExpression) != nil && !out.contains(where: { $0.id == x.id }) && used.insert(x.source.url).inserted { out.append(x) }
+    }
+    var ranks: [String: Int] = [:]
+    for x in f where x.sections.contains(.rank) && ranks[x.source.url] ?? 0 < 2 && ranks.values.reduce(0, +) < 12 {
+      ranks[x.source.url, default: 0] += 1
+      out.append(x)
     }
     return out
   }

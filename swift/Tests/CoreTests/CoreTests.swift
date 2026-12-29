@@ -1401,6 +1401,57 @@ final class CoreTests: XCTestCase {
     XCTAssertEqual(Discover.today(picks, day: 3).map(\.book.name), ["0", "1", "2", "3", "4"])
   }
 
+  /// 實際踩到的：只有「穿越」相同不算同類；評分高、有封面的要在前面
+  func testRecommendQuality() {
+    func book(_ n: String, _ kind: String = "", _ intro: String = "", cover: Bool = true, read: Double = 0) -> Book {
+      var b = Book()
+      b.name = n
+      b.author = "作者" + n
+      b.kind = kind
+      b.intro = intro + "這是一段夠長的簡介，用來避免被當成資料不齊的書扣分。"
+      b.coverUrl = cover ? "c" : ""
+      b.bookUrl = n
+      b.origin = n
+      b.lastReadTime = read
+      return b
+    }
+    let ms = Date().timeIntervalSince1970 * 1000
+    let taste = Discover.Taste([book("黑塔女士，什麼叫我也待開發？", "", "穿越到星穹鐵道", read: ms), book("人在木葉，開局簽到", "", "穿越火影", read: ms)])
+    let r = Discover.recommend([book("大明：寒門輔臣", "連載中,9.8,歷史", "穿越為大明書生"), book("流螢今天也想退役", "連載中,7.1"), book("知更鳥的經紀人", "連載中,9.5"), book("宇智波的日常", "連載中,9.5", cover: false)], taste: taste)
+    XCTAssertEqual(r.last?.book.name, "大明：寒門輔臣")
+    XCTAssertEqual(r.last?.why, "")
+    XCTAssertEqual(r[0].book.name, "知更鳥的經紀人")
+    XCTAssertEqual(r[0].why, "黑塔女士，什麼叫我也待開發？")
+    let no = Discover.Taste([book("黑塔", read: ms)], dislike: [book("知更鳥的經紀人")])
+    XCTAssertFalse(Discover.recommend([book("知更鳥的經紀人")], taste: no).contains { $0.book.name == "知更鳥的經紀人" })
+  }
+
+  /// 沒有新書欄目時，靠章數、字數、完結標示判斷
+  func testDiscoverFresh() {
+    func book(_ last: String, _ kind: String = "", _ words: String = "", name: String = "書") -> Book {
+      var b = Book()
+      b.name = name
+      b.lastChapter = last
+      b.kind = kind
+      b.wordCount = words
+      return b
+    }
+    XCTAssertEqual(Discover.fresh(book("第35章 開始")), true)
+    XCTAssertEqual(Discover.fresh(book("番茄 第14276章 大道境")), false)
+    XCTAssertEqual(Discover.chapter(book("第一百零三章 夜")), 103)
+    XCTAssertEqual(Discover.chapter(book("第十二回")), 12)
+    XCTAssertEqual(Discover.fresh(book("第20章", "已完結")), false)
+    XCTAssertEqual(Discover.fresh(book("序", "", "12.5万字")), true)
+    XCTAssertEqual(Discover.fresh(book("序", "", "3200000")), false)
+    XCTAssertNil(Discover.fresh(book("2026-12-20", "", "3.2M")))
+    XCTAssertEqual(Discover.finished(book("", name: "伏天氏(全本)")), true)
+    XCTAssertEqual(Discover.rating(book("", "連載中,9.4,玄幻")), 9.4)
+    XCTAssertNil(Discover.rating(book("", "連載中,2026,玄幻")))
+    let s = BookSource(["bookSourceUrl": "a"])
+    XCTAssertEqual(Discover.feeds(s, [ExploreKind(title: "歷史閱讀", url: "/1"), ExploreKind(title: "番茄書架", url: "/2"), ExploreKind(title: "歷史", url: "/3")]).map(\.title), ["歷史"])
+    XCTAssertEqual(Discover.sections("黑馬榜"), [.fresh, .rank])
+  }
+
   func testDiscoverTimeout() async {
     let t = Date()
     do {

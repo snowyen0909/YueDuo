@@ -61,6 +61,8 @@ struct Book: Identifiable, Hashable, Sendable {
   var lastReadTime = 0.0
   /// 書架資料夾，空字串＝不在資料夾裡
   var group = ""
+  /// 書源給的字數，只在發現頁判斷用，不存檔
+  var wordCount = ""
   /// 使用者自己改過、不讓書源覆蓋的欄位
   var customFields: [String] = []
 

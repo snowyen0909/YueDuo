@@ -74,6 +74,7 @@ struct WebBook: Sendable {
         b.intro = HTMLText.format(g("intro"))
         b.kind = g("kind").replacingOccurrences(of: "\n", with: ",")
         b.lastChapter = g("lastChapter")
+        b.wordCount = g("wordCount")
         b.origin = s.url
         b.originName = s.name
         b.type = s.type
