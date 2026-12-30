@@ -259,7 +259,12 @@ enum Discover {
     var i = Info(), k = b.kind
     i.state = finished(b).map { $0 ? "完結" : "連載中" } ?? ""
     i.rating = rating(b)
-    if let w = words(b), w >= 1000 { i.words = w >= 1e4 ? String(format: w >= 1e6 ? "%.0f 萬" : "%.1f 萬", w / 1e4).replacingOccurrences(of: ".0 ", with: " ") : String(format: "%.0f", w) }
+    if let w = words(b), w >= 1000 {
+      if w < 1e4 { i.words = "\(Int(w))" } else {
+        let f = w >= 1e6 ? "%.0f 萬" : "%.1f 萬"
+        i.words = String(format: f, w / 1e4).replacingOccurrences(of: ".0 ", with: " ")
+      }
+    }
     k = k.removing("[0-9]+(?:\\.[0-9]+)?\\s*[万萬]?\\s*字")
     if let m = match(k, "(20[0-9]{2})[-/.年]([0-9]{1,2})[-/.月]([0-9]{1,2})日?(?:[\\sT]+[0-9]{1,2}:[0-9]{2}(?::[0-9]{2})?)?") {
       let d = "\(Int(m[2]) ?? 0)/\(Int(m[3]) ?? 0)"
@@ -353,7 +358,9 @@ enum Discover {
         }
         let days = max(0, now.timeIntervalSince1970 - b.lastReadTime / 1000) / 86400
         var w = b.lastReadTime > 0 ? 0.4 + exp(-days / 45) : 0.3
-        w += Double(min(b.durChapterIndex, 200)) / 200 * 0.6 + min(log2(1 + Double(sec) / 3600) / 4, 1) * 1.2
+        w += Double(min(b.durChapterIndex, 200)) / 200 * 0.6
+        let hours = Double(sec) / 3600
+        w += min(log2(1 + hours) / 4, 1) * 1.2
         if b.totalChapters > 20, b.durChapterIndex + 1 >= b.totalChapters * 95 / 100 { w += 0.4 }
         if i >= books.count { w *= 0.6 }
         for x in t {
@@ -372,7 +379,10 @@ enum Discover {
       }
       for i in shelf.indices {
         let t = shelf[i].tags, work = t.contains { $0.hasPrefix("作品:") }
-        shelf[i].group = t.filter { !Discover.common.contains($0) && !(work && $0 == "同人") }.max { (tags[$0] ?? 0, $1) < (tags[$1] ?? 0, $0) } ?? ""
+        shelf[i].group = t.filter { !Discover.common.contains($0) && !(work && $0 == "同人") }.max { x, y in
+          let p: Double = tags[x] ?? 0, q: Double = tags[y] ?? 0
+          return p == q ? x > y : p < q
+        } ?? ""
         groups[shelf[i].group, default: 0] += shelf[i].weight
       }
       let all = max(groups.values.reduce(0, +), 0.001)
@@ -433,15 +443,27 @@ enum Discover {
       if real {
         near.append(i)
         let a = SearchRank.author(c[i].author)
-        let like = taste.shelf.map { s in (s, (s.tags.intersection(t[i]).reduce(0) { $0 + (weight($1) > 0.5 ? weight($1) : 0) } + (a.count > 1 && a == SearchRank.author(s.book.author) ? 3 : 0)) * s.weight) }.filter { $0.1 > 0 }.max { $0.1 < $1.1 }?.0
-        why[i] = like?.book.name ?? ""
+        var like: (name: String, group: String, score: Double)?
+        for b in taste.shelf {
+          var v = 0.0
+          for x in b.tags.intersection(t[i]) where weight(x) > 0.5 { v += weight(x) }
+          if a.count > 1, a == SearchRank.author(b.book.author) { v += 3 }
+          v *= b.weight
+          if v > like?.score ?? 0 { like = (b.book.name, b.group, v) }
+        }
+        why[i] = like?.name ?? ""
         group[i] = like?.group ?? ""
       }
     }
     let picked = Set(near)
     var left = near, out: [Pick] = [], source: [String: Double] = [:], author: [String: Double] = [:], used: [String: Double] = [:]
     while !left.isEmpty {
-      func now(_ i: Int) -> Double { score[i] * pow(0.92, source[c[i].origin] ?? 0) * pow(0.4, c[i].author.isEmpty ? 0 : author[c[i].author] ?? 0) / (1 + (used[group[i]] ?? 0) / (1 + 4 * (taste.groups[group[i]] ?? 0))) }
+      func now(_ i: Int) -> Double {
+        let share: Double = taste.groups[group[i]] ?? 0, n: Double = used[group[i]] ?? 0
+        let same: Double = c[i].author.isEmpty ? 0 : author[c[i].author] ?? 0
+        let v: Double = score[i] * pow(0.92, source[c[i].origin] ?? 0) * pow(0.4, same)
+        return v / (1 + n / (1 + 4 * share))
+      }
       var best = 0, s = now(left[0])
       for j in left.indices.dropFirst() {
         let v = now(left[j])
@@ -492,7 +514,8 @@ enum Discover {
   /// 推薦的候選：書源的個人化推薦、各書源裡符合每一群口味的分類，加上前兩個榜單
   static func favorites(_ f: [Feed], _ taste: Taste) -> [Feed] {
     var out = Array(picks(f).filter(personal).prefix(6)), order: [String] = []
-    for t in taste.groups.filter({ !$0.key.isEmpty && $0.value > 0.05 }).sorted(by: { ($1.value, $0.key) < ($0.value, $1.key) }).prefix(5).map(\.key) + taste.top where !order.contains(t) { order.append(t) }
+    let groups = taste.groups.filter { !$0.key.isEmpty && $0.value > 0.05 }.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }.prefix(5).map(\.key)
+    for t in groups + taste.top where !order.contains(t) { order.append(t) }
     for t in order.prefix(7) {
       let p = t == "同人" || t.hasPrefix("作品:") ? "同人|衍生|轻小说|综漫|动漫|二次元" + (t.hasPrefix("作品:") ? "|" + t.dropFirst(3) : "") : NSRegularExpression.escapedPattern(for: t)
       var used = Set<String>()
