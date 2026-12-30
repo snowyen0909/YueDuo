@@ -32,14 +32,16 @@ struct DetailView: View {
         LazyVStack(spacing: 0) {
           head(b)
           HStack(spacing: 0) {
-            stat(chapters == nil ? "—" : "\(total)", b.type == 2 ? "話" : "章節")
-            cs.line.color.frame(width: 0.6, height: 30)
-            stat(b.durChapterTitle.isEmpty || total == 0 ? "未讀" : "\(Int((Double(b.durChapterIndex + 1) / Double(total) * 100).rounded()))%", "已讀")
-            cs.line.color.frame(width: 0.6, height: 30)
-            stat("\(saved)", "已下載")
+            let l = stats(b, total)
+            ForEach(l.indices, id: \.self) { i in
+              if i > 0 { cs.line.color.frame(width: 0.6, height: 30) }
+              stat(l[i].0, l[i].1)
+            }
           }.padding(.vertical, 14).background(cs.card.color, in: RoundedRectangle(cornerRadius: 16)).padding(EdgeInsets(top: 18, leading: 20, bottom: 0, trailing: 20))
           if !b.isLocal || b.type == 0 { offline(b, total) }
           if !b.intro.isEmpty { summary(b) }
+          // 詳情載入後才知道題材
+          if chapters != nil || error != nil { SimilarBooks(book: b).id(b.id) }
           if let error {
             HStack(spacing: 10) {
               Icon("error_outline").fg(cs.accent)
@@ -72,20 +74,31 @@ struct DetailView: View {
   // MARK: 各區塊
 
   private func head(_ b: Book) -> some View {
-    let kinds = b.kind.splitting("[,，\\s]+").filter { !$0.isEmpty && !$0.contains(":") }.prefix(4)
+    let i = Discover.info(b), kinds = i.tags.prefix(5)
     return HStack(alignment: .bottom, spacing: 18) {
       BookCover(book: b, width: 112, radius: 8).onTapGesture { edit() }
       VStack(alignment: .leading, spacing: 0) {
         Text(b.name).serif(24).lineLimit(3)
         Text(b.author.isEmpty ? tr("佚名") : b.author).fs(14, .semibold).fg(cs.accent).padding(.top, 6)
-        if !kinds.isEmpty { Wrap(spacing: 6, run: 6) { ForEach(Array(kinds.enumerated()), id: \.offset) { Tag($1, cs.card) } }.padding(.top, 8) }
+        if !kinds.isEmpty || !i.state.isEmpty { Wrap(spacing: 6, run: 6) { if !i.state.isEmpty { Tag(i.state, cs.tint) }; ForEach(Array(kinds.enumerated()), id: \.offset) { Tag($1, cs.card) } }.padding(.top, 8) }
         if !b.originName.isEmpty { Text(tr("來源：") + b.originName).fs(12).fg(cs.soft).lineLimit(1).padding(.top, 8) }
       }.frame(maxWidth: .infinity, alignment: .leading)
     }.padding(EdgeInsets(top: 4, leading: 20, bottom: 22, trailing: 20)).background(cs.deep.color)
   }
+  /// 書源有給的才列；太擠時不列已下載（下面的離線快取看得到）
+  private func stats(_ b: Book, _ total: Int) -> [(String, String)] {
+    let i = Discover.info(b)
+    var l = [(chapters == nil ? "—" : "\(total)", b.type == 2 ? "話" : "章節"),
+             (b.durChapterTitle.isEmpty || total == 0 ? "未讀" : "\(Int((Double(b.durChapterIndex + 1) / Double(total) * 100).rounded()))%", "已讀")]
+    if !i.updated.isEmpty { l.append((i.updated, "更新")) }
+    if let r = i.rating { l.append((String(format: "%.1f", r), "評分")) }
+    if !i.words.isEmpty { l.append((i.words, "字數")) }
+    if l.count < 5 { l.append(("\(saved)", "已下載")) }
+    return l
+  }
   private func stat(_ v: String, _ t: String) -> some View {
     VStack(spacing: 2) {
-      Text(tr(v)).fs(18, .bold).lineLimit(1)
+      Text(tr(v)).fs(18, .bold).lineLimit(1).minimumScaleFactor(0.6).padding(.horizontal, 4)
       Text(tr(t)).fs(11).fg(cs.soft)
     }.frame(maxWidth: .infinity)
   }

@@ -34,6 +34,8 @@ print([x['udid'] for k in sorted(d) if 'iOS' in k for x in d[k] if x['name'].sta
 fi
 run explore; sleep 14; shot 1-explore
 run discover; sleep 3; shot 1b-entry; sleep 2.5; for i in home done fresh rank category settings; do shot 1b-$i; sleep 6.6; done; sleep 7
+run similar; sleep 9; shot 1d-similar; sleep 5
+run bubble; sleep 8; shot R-bubble; sleep 3.5; shot R-bubble-pic; sleep 2.5; shot R-bubble-set; sleep 6
 run mixaidoku; sleep 7; shot 1c-home; sleep 6; shot 1c-category; sleep 9
 for m in photo photoscroll; do run $m; sleep 9; shot R-$m; sleep 5; shot R-$m-set; sleep 6; done
 run detail; sleep 12; shot 2-detail
@@ -77,4 +79,4 @@ DATA=$(xcrun simctl get_app_container "$UDID" $ID data)
 cp "$DATA/Documents/smoke.txt" shots/ ; cat shots/uifail.txt >> shots/smoke.txt 2>/dev/null; cat shots/smoke.txt
 ls -la ~/Library/Logs/DiagnosticReports/ 2>/dev/null | grep -i yueduo && cp ~/Library/Logs/DiagnosticReports/Yueduo* shots/ && echo "FAIL 閃退" >> shots/smoke.txt
 kill $SERVER
-! grep FAIL shots/smoke.txt && [ $(grep -c DONE shots/smoke.txt) -ge 52 ]
+! grep FAIL shots/smoke.txt && [ $(grep -c DONE shots/smoke.txt) -ge 54 ]

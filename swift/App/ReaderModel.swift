@@ -88,6 +88,7 @@ final class ReaderModel: ObservableObject {
   @Published private(set) var dark: Bool
   @Published private(set) var mode: Mode
   @Published private(set) var style = PageStyle()
+  private(set) var bubble = BubbleStyle.saved
   /// 目前這頁的書籤
   @Published private(set) var mark: Bookmark?
   /// 正在唸這本書
@@ -234,6 +235,7 @@ final class ReaderModel: ObservableObject {
     n.indent = !raw || paraIndent(book)
     n.font = CustomFonts.usable(p.string("readerFont")) ?? CustomFonts.usable(p.string("appFont"))
     n.scroll = mode == .scroll
+    n.bubble = bubble.metrics
     return n
   }
   var pad: CGFloat { Prefs.shared.num("padding") }
@@ -243,8 +245,9 @@ final class ReaderModel: ObservableObject {
     if closed { return }
     let d = ReaderTheme.isDark(app: appDark), t = ReaderTheme.of(d ? ReaderTheme.nightId : ReaderTheme.dayId)
     if d != dark { dark = d }
-    let recolor = t != theme
-    if recolor { theme = t }
+    let b = BubbleStyle.saved, recolor = t != theme || b != bubble
+    if t != theme { theme = t }
+    bubble = b
     let c = ChineseConvert.mode, m = Mode(rawValue: Prefs.shared.string("pageMode")) ?? .slide
     let old = mode
     if m != old {

@@ -101,8 +101,8 @@ final class DiscoverList: ObservableObject {
           if let l {
             got[i] = l
             if now[i].feed.sections.contains(.category) { for b in l { tags[Discover.key(b), default: []].insert(now[i].feed.key) } }
-            let rank = now[i].feed.sections.contains(.rank) && now[i].page == 1
-            for (n, b) in l.enumerated() { hot[Discover.key(b), default: 0] += rank ? max(0.2, 1 - Double(n) / 25) : 0.05 }
+            let f = now[i].feed, rank = f.sections.contains(.rank) && now[i].page == 1, plus = Discover.personal(f) ? 0.6 : f.sections.contains(.pick) ? 0.2 : 0.05
+            for (n, b) in l.enumerated() { hot[Discover.key(b), default: 0] += rank ? max(0.2, 1 - Double(n) / 25) : plus }
             // 先到的先顯示，這一批到齊前順序還會調整
             books = base + Discover.merge(now.indices.map { got[$0] ?? [] }, skip: skip)
           } else { error = e }
@@ -232,6 +232,11 @@ struct DiscoverSettings: View {
   }
 }
 
+@MainActor private func enter(_ b: Book) {
+  Discover.opened(b)
+  Nav.push { DetailView(book: b) }
+}
+
 /// 長按書：看詳情以外的快速操作
 private struct BookMenu: ViewModifier {
   let book: Book
@@ -279,7 +284,7 @@ private struct Tiles: View {
   var body: some View {
     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: 4), spacing: 14) {
       ForEach(books) { b in
-        Button { Nav.push { DetailView(book: b) } } label: {
+        Button { enter(b) } label: {
           VStack(alignment: .leading, spacing: 2) {
             FitCover(book: b)
             Text(b.name).fs(12.5, .semibold).lineLimit(1).padding(.top, 6)
@@ -312,10 +317,6 @@ private struct DiscoverHome: View {
   @State private var again = 0
   @State private var hated = -1
 
-  private var shelf: [Book] {
-    let l = app.books.filter { ($0.type == 3 ? 0 : $0.type) == type }
-    return l.isEmpty ? app.books : l
-  }
   private var dislikes: Int { Prefs.shared.list("discoverDislike")?.count ?? 0 }
   /// 每個書源各出一個最能代表的欄目：先推薦、再榜單，都沒有就第一個
   private var lead: [Discover.Feed] {
@@ -327,7 +328,7 @@ private struct DiscoverHome: View {
   private var ranks: [Discover.Feed] { sources.compactMap { s in feeds.first { $0.source.url == s.url && $0.sections.contains(.rank) } } }
 
   var body: some View {
-    let books = list.books, ranks = ranks, cats = Discover.grouped(feeds.filter { $0.sections.contains(.category) })
+    let books = list.books, ranks = ranks, picks = Discover.picks(feeds), cats = Discover.grouped(feeds.filter { $0.sections.contains(.category) })
     TopScroll {
       if books.isEmpty, star.isEmpty {
         if list.busy || !list.ended { Busy().frame(maxWidth: .infinity).padding(.top, 60) } else { EmptyHint(icon: "inbox_outlined", title: "沒有抓到書", message: list.error).frame(maxWidth: .infinity).padding(.top, 60) }
@@ -344,8 +345,9 @@ private struct DiscoverHome: View {
       }
       if !rest.isEmpty {
         SectionTitle("為你推薦") { if rest.count > 8 { Button { swap() } label: { IconLabel("refresh", "換一批") }.buttonStyle(FilledStyle(kind: .text, height: 32)) } }
-        Tiles(books: Array(rest.dropFirst(shift).prefix(8)))
+        Tiles(books: batch)
       }
+      if !picks.isEmpty { SourcePicks(feeds: picks) }
       if !ranks.isEmpty {
         SectionTitle("熱榜") { Button(tr("完整榜單")) { go(.rank, "") }.buttonStyle(FilledStyle(kind: .text, height: 32)) }
         let r = min(rank, ranks.count - 1)
@@ -363,7 +365,10 @@ private struct DiscoverHome: View {
       }
     }
     .task(id: lead.map(\.id)) { await list.start(lead) }
-    .task(id: feeds.count) { await mine.start(Discover.favorites(feeds, Discover.Taste(shelf, dislike: Discover.disliked))) }
+    .task(id: feeds.count) { 
+      let s = app.books, t = type
+      await mine.start(Discover.favorites(feeds, await Task.detached { Discover.taste(s, type: t) }.value))
+    }
     .task(id: "\(list.books.count)|\(mine.books.count)|\(list.busy)|\(mine.busy)|\(store.busy.count)|\(again)|\(dislikes)") { await think() }
   }
 
@@ -372,10 +377,10 @@ private struct DiscoverHome: View {
     let no = dislikes, changed = hated != no
     if settled, !changed { return }
     do { try await Task.sleep(nanoseconds: 300_000_000) } catch { return }
-    let l = Discover.merge([mine.books, list.books]), extra = mine.tags.merging(list.tags) { $0.union($1) }, s = shelf, hate = Discover.disliked, hot = mine.hot.merging(list.hot) { $0 + $1 }
+    let l = Discover.merge([mine.books, list.books]), extra = mine.tags.merging(list.tags) { $0.union($1) }, s = app.books, t = type, hot = mine.hot.merging(list.hot) { $0 + $1 }
     if l.isEmpty { return }
     let done = !list.busy && !mine.busy && store.busy.isEmpty
-    let p = await Task.detached { Discover.recommend(l, tags: extra, hot: hot, taste: Discover.Taste(s, dislike: hate)) }.value
+    let p = await Task.detached { Discover.recommend(l, tags: extra, hot: hot, fades: Discover.fades, taste: Discover.taste(s, type: t)) }.value
     if Task.isCancelled { return }
     hated = no
     if again == 0 || changed {
@@ -387,11 +392,13 @@ private struct DiscoverHome: View {
     let have = Set(star.map(\.book.id))
     rest = p.map(\.book).filter { !have.contains($0.id) }
     settled = done
+    if done { Discover.shown(star.map(\.book) + batch) }
   }
+  private var batch: [Book] { Array(rest.dropFirst(shift).prefix(8)) }
   /// 看完了就多抓一些再重新排
   private func swap() {
     shift += 8
-    if shift < rest.count { return }
+    if shift < rest.count { return Discover.shown(batch) }
     shift = 0
     Task {
       await list.more()
@@ -402,7 +409,7 @@ private struct DiscoverHome: View {
   }
   private func feature(_ p: Discover.Pick) -> some View {
     let b = p.book
-    return Button { Nav.push { DetailView(book: b) } } label: {
+    return Button { enter(b) } label: {
       HStack(alignment: .top, spacing: 14) {
         BookCover(book: b, width: 84)
         VStack(alignment: .leading, spacing: 5) {
@@ -414,6 +421,104 @@ private struct DiscoverHome: View {
       }.padding(14).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).background(cs.card.color, in: RoundedRectangle(cornerRadius: 22))
     }.buttonStyle(.plain).modifier(BookMenu(book: b))
   }
+}
+
+/// 書源自己的推薦欄
+private struct SourcePicks: View {
+  @Environment(\.cs) private var cs
+  let feeds: [Discover.Feed]
+  @StateObject private var list = DiscoverList()
+  @State private var at = 0
+  @State private var shift = 0
+  var body: some View {
+    let now = feeds[min(at, feeds.count - 1)]
+    VStack(alignment: .leading, spacing: 0) {
+      SectionTitle("書源推薦") { if list.books.count > 8 { Button { swap() } label: { IconLabel("refresh", "換一批") }.buttonStyle(FilledStyle(kind: .text, height: 32)) } }
+      if feeds.count > 1 {
+        ScrollView(.horizontal, showsIndicators: false) {
+          HStack(spacing: 8) {
+            ForEach(feeds.indices, id: \.self) { i in Chip(text: feeds.filter { $0.source.url == feeds[i].source.url }.count > 1 ? feeds[i].title : feeds[i].source.name, on: feeds[i].id == now.id) { at = i } }
+          }.padding(.horizontal, 16).padding(.bottom, 10)
+        }
+      }
+      if list.books.isEmpty {
+        Group { if list.ended, !list.busy { Text(list.error ?? tr("沒有抓到書")).fs(12.5).fg(cs.soft) } else { Spinner(size: 24, width: 2) } }.padding(24).frame(maxWidth: .infinity)
+      } else { Tiles(books: Array(list.books.dropFirst(shift).prefix(8))) }
+    }.task(id: now.id) {
+      shift = 0
+      await list.start([now])
+    }
+  }
+  private func swap() {
+    if shift + 8 < list.books.count { return shift += 8 }
+    Task {
+      let n = list.books.count
+      await list.more()
+      shift = list.books.count > n ? shift + 8 : 0
+    }
+  }
+}
+
+// MARK: 同類推薦
+
+/// 書籍詳情裡的同類推薦：這個書源，加上綜合發現已經載入過的書源
+struct SimilarBooks: View {
+  @Environment(\.cs) private var cs
+  let book: Book
+  @StateObject private var list = DiscoverList()
+  @State private var books: [Book]?
+  @State private var started = false
+
+  private var type: Int { book.type == 3 ? 0 : book.type }
+  /// 沒去過綜合發現就只連這個書源，免得看一本書卻連了一堆網站
+  private var sources: [BookSource] {
+    let l = Discover.chosen(AppState.shared.discoverSources, type: type), own = l.filter { $0.url == book.origin }
+    return own + l.filter { $0.url != book.origin && DiscoverStore.shared.feeds[$0.url] != nil }
+  }
+  var body: some View {
+    if !book.isLocal, books?.isEmpty != true, !sources.isEmpty {
+      VStack(alignment: .leading, spacing: 10) {
+        HStack {
+          Text(tr("同類推薦")).serif(17)
+          Spacer()
+          if let books, books.count > 6 { Button(tr("查看更多")) { Nav.push { SimilarList(books: books) } }.buttonStyle(FilledStyle(kind: .text, height: 32)) }
+        }.frame(height: 32).padding(.leading, 20).padding(.trailing, 8)
+        ScrollView(.horizontal, showsIndicators: false) {
+          HStack(alignment: .top, spacing: 14) {
+            if let books {
+              ForEach(books.prefix(12)) { b in
+                Button { enter(b) } label: {
+                  VStack(alignment: .leading, spacing: 2) {
+                    BookCover(book: b, width: 84)
+                    Text(b.name).fs(12.5, .semibold).lineLimit(1).padding(.top, 6)
+                    Text(b.author.isEmpty ? b.originName : b.author).fs(11).fg(cs.soft).lineLimit(1)
+                  }.frame(width: 84, alignment: .leading).contentShape(Rectangle())
+                }.buttonStyle(.plain)
+              }
+            } else { ForEach(0..<5, id: \.self) { _ in RoundedRectangle(cornerRadius: 6).fill(cs.card.color).frame(width: 84, height: 116) } }
+          }.padding(.horizontal, 20)
+        }.frame(height: 158, alignment: .top)
+      }.padding(.top, 18).onAppear {
+        if started { return }
+        started = true
+        // 推到下一頁也要讓它抓完
+        Task { await find() }
+      }
+    }
+  }
+  private func find() async {
+    let src = sources, st = DiscoverStore.shared, b = book
+    await st.load(src.filter { $0.url == b.origin })
+    let f = Discover.favorites(src.flatMap { st.feeds[$0.url] ?? [] }, Discover.Taste([Discover.only(b)]))
+    await list.start(Array(f.prefix(8)))
+    let l = list.books, tags = list.tags, hot = list.hot, have = Set(AppState.shared.books.map(Discover.key) + Discover.disliked.map(Discover.key))
+    let r = await Task.detached { Discover.similar(b, l, tags: tags, hot: hot, have: have) }.value
+    withAnimation(.easeOut(duration: 0.2)) { books = Array(r.prefix(60)) }
+  }
+}
+private struct SimilarList: View {
+  let books: [Book]
+  var body: some View { Page("同類推薦") { ScrollView { LazyVStack(spacing: 0) { ForEach(books) { DiscoverRow(book: $0) } }.padding(.bottom, 40) } } }
 }
 
 private struct RankTop: View {
@@ -440,7 +545,7 @@ private struct DiscoverRow: View {
   var body: some View {
     let on = app.books.contains { $0.id == book.id }
     let state = (Discover.finished(book) ?? (finished ? true : nil)).map { $0 ? "完結" : "連載中" }
-    Button { Nav.push { DetailView(book: book) } } label: {
+    Button { enter(book) } label: {
       HStack(spacing: 12) {
         if let rank { Text("\(rank)").fs(16, .heavy).fg(rank <= 3 ? cs.accent : cs.soft).frame(width: 26) }
         BookCover(book: book, width: rank == nil ? 60 : 46)

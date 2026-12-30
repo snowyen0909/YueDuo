@@ -211,7 +211,7 @@ class S(BaseHTTPRequestHandler):
         elif u.path == '/toc': r = [{'t': '第%d章 測試章節' % i, 'i': i} for i in range(1, 60)]
         elif u.path == '/c':
             i = int(q['i'][0])
-            r = {'c': ''.join('<p>第%d章的第%d段。這是一段自動產生的測試文字，用來確認分頁、標點「引號」與行距是否正常，換章時不應該出現空白頁。</p>' % (i, k) for k in range(1, 15))}
+            r = {'c': ''.join('<p>第%d章的第%d段。這是一段自動產生的測試文字，用來確認分頁、標點「引號」與行距是否正常，換章時不應該出現空白頁。</p>' % (i, k) for k in range(1, 15)) if i != 40 else ''.join('<p>第%d段有段評，看氣泡跟在句尾的樣子。<comment count="%s" ident="%s/w/1.html"/></p>' % (k, [3, 28, 456, 1200][k % 4], H) for k in range(1, 15))}
         else: r = {}
         b = raw or json.dumps(r, ensure_ascii=False).encode()
         self.send_response(200)

@@ -472,6 +472,10 @@ private struct MoreSheet: View {
         let m = model
         Nav.close { PatchSheet.open(m) }
       }
+      Row(icon: "chat_bubble_outline_rounded", title: "段評氣泡", trailing: { Icon("chevron_right") }) {
+        let t = model.theme
+        Nav.close { BubbleEditor.show(t) }
+      }
       Row(icon: "palette_outlined", title: "自訂背景與文字顏色", trailing: { Icon("chevron_right") }) {
         let d = model.dark
         Nav.close { ReaderColors.show(d) }

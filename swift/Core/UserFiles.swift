@@ -15,7 +15,7 @@ enum UserFiles {
   /// zip 裡的資料夾 → 這支手機上的位置。只認得這幾個，其他路徑不寫入
   private static func root(_ n: String) -> URL? {
     switch n {
-    case "books", "epub", "fonts", "cloned_refs", "splash", "reader_bg": return Paths.dir(n)
+    case "books", "epub", "fonts", "cloned_refs", "splash", "reader_bg", "bubble": return Paths.dir(n)
     case "cloned_voices": return LocalClone.root
     case "tts_voices": return OfflineVoice.root
     case "manga_models": return mangaModels
@@ -42,7 +42,7 @@ enum UserFiles {
   }
   /// 匯入的書、字體、聲音、開屏圖片
   static func imported(_ books: [Book]) -> [Item] {
-    var out = scan("fonts") + scan("cloned_refs") + scan("cloned_voices") + scan("splash") + scan("reader_bg")
+    var out = scan("fonts") + scan("cloned_refs") + scan("cloned_voices") + scan("splash") + scan("reader_bg") + scan("bubble")
     for b in books where b.isLocal {
       out += scan("books", ChapterStore.bookDir(b).lastPathComponent)
       let u = ChapterStore.epubURL(b)

@@ -1426,6 +1426,85 @@ final class CoreTests: XCTestCase {
     XCTAssertFalse(Discover.recommend([book("知更鳥的經紀人")], taste: no).contains { $0.book.name == "知更鳥的經紀人" })
   }
 
+  private func shelfBook(_ n: String, _ kind: String, read: Double = 0, at: Int = 0, total: Int = 0) -> Book {
+    var b = Book()
+    (b.name, b.author, b.kind, b.bookUrl, b.origin) = (n, "作者" + n, kind, n, n)
+    (b.lastReadTime, b.durChapterIndex, b.totalChapters) = (read, at, total)
+    return b
+  }
+
+  /// 看得久的比章數多的重要；翻幾章就放著的不算喜歡；少數口味也有名額；看過好幾天的退場
+  func testRecommendHabits() {
+    let now = Date(), ms = now.timeIntervalSince1970 * 1000, old = ms - 30 * 86400_000
+    let long = Discover.Taste([shelfBook("A", "歷史", read: ms, at: 50), shelfBook("B", "科幻", read: ms, at: 60)], seconds: ["A": 36000], now: now)
+    XCTAssertEqual(long.top, ["历史", "科幻"])
+    XCTAssertTrue(Discover.dropped(shelfBook("C", "", read: old, at: 3, total: 500), 300, now))
+    XCTAssertFalse(Discover.dropped(shelfBook("C", "", read: old, at: 3, total: 12), 300, now), "短篇")
+    XCTAssertFalse(Discover.dropped(shelfBook("C", "", read: old, at: 3, total: 500), 7200, now), "看很久")
+    XCTAssertFalse(Discover.dropped(shelfBook("C", "", read: ms, at: 3, total: 500), 60, now), "剛開始看")
+    XCTAssertEqual(Discover.Taste([shelfBook("A", "歷史", read: ms), shelfBook("C", "靈異", read: old, at: 2, total: 900)], now: now).top, ["历史"])
+    let past = Discover.Taste([], past: [shelfBook("D", "軍事", read: ms), shelfBook("E", "體育", read: ms)], seconds: ["D": 9000, "E": 900], now: now)
+    XCTAssertEqual(past.top, ["军事"], "移出書架但看很久的也算")
+    let two = Discover.Taste((0..<8).map { shelfBook("歷\($0)", "歷史", read: ms, at: 200) } + (0..<2).map { shelfBook("靈\($0)", "靈異", read: ms, at: 200) }, now: now)
+    XCTAssertEqual(two.groups["灵异"] ?? 0, 0.2, accuracy: 0.01)
+    let l = (0..<30).map { shelfBook("史\($0)", "歷史") } + (0..<30).map { shelfBook("鬼\($0)", "靈異") }
+    let n = Discover.recommend(l, taste: two).prefix(16).filter { $0.book.kind == "靈異" }.count
+    XCTAssertTrue((2...7).contains(n), "少數口味要有幾本，但不能反客為主：\(n)")
+    var s = Discover.Seen()
+    XCTAssertEqual(s.fade(100), 1)
+    s.show(100)
+    s.show(100)
+    XCTAssertEqual(s.fade(100), 1, "同一天不變")
+    XCTAssertEqual(s.fade(101), 0.75)
+    s.show(101)
+    s.show(102)
+    XCTAssertEqual(s.fade(103), 0, "三天都沒點")
+    XCTAssertEqual(s.fade(140), 1)
+    let k = Discover.key(l[0])
+    XCTAssertFalse(Discover.recommend(l, fades: [k: 0], taste: two).contains { Discover.key($0.book) == k })
+  }
+
+  func testDiscoverPicks() {
+    let s = BookSource(["bookSourceUrl": "a", "bookSourceName": "甲"]), k = { ExploreKind(title: $0, url: "/" + $0) }
+    let f = Discover.feeds(s, ["編輯推薦", "個性推薦(番茄)", "猜你喜歡", "熱門榜", "歷史", "靈異"].map(k))
+    XCTAssertEqual(Discover.picks(f).map(\.title), ["個性推薦(番茄)", "猜你喜歡"])
+    let ms = Date().timeIntervalSince1970 * 1000, t = Discover.Taste([shelfBook("A", "靈異", read: ms, at: 90)])
+    XCTAssertEqual(Discover.favorites(f, t).map(\.title), ["個性推薦(番茄)", "猜你喜歡", "靈異", "熱門榜"])
+    let me = shelfBook("我", "靈異,懸疑"), l = [shelfBook("我", "靈異"), shelfBook("無關", "體育"), shelfBook("一樣", "靈異,懸疑"), shelfBook("有點像", "靈異,都市"), shelfBook("在書架", "靈異")]
+    XCTAssertEqual(Discover.similar(me, l, have: [Discover.key(l[4])]).map(\.name), ["一樣", "有點像"])
+  }
+
+  /// 書源把狀態、評分、字數、時間混在標籤裡
+  func testBookInfo() {
+    let now = DateComponents(calendar: .current, year: 2026, month: 12, day: 30).date!
+    let i = Discover.info(shelfBook("a", "連載中,9.2,玄幻 熱血,162.5 万字,2026-11-20 10:11:12"), now: now)
+    XCTAssertEqual(i, Discover.Info(state: "連載中", words: "162 萬", updated: "11/20", rating: 9.2, tags: ["玄幻", "熱血"]))
+    let j = Discover.info(shelfBook("a", "已完結|0分|1.62 万字|都市|都市|2025年3月2日|3天前"), now: now)
+    XCTAssertEqual([j.state, j.words, j.updated], ["完結", "1.6 萬", "2025/3/2"])
+    XCTAssertNil(j.rating)
+    XCTAssertEqual(j.tags.first, "都市")
+    XCTAssertEqual(Discover.info(shelfBook("a", "")), Discover.Info())
+  }
+
+  func testBubbleStyle() {
+    let a = ParaComment(count: "3", url: "u", title: ""), b = ParaComment(count: "1200", url: "u", title: ""), d = BubbleStyle()
+    XCTAssertEqual(d.size(a, 20).width, 40.8, accuracy: 0.01, "預設跟原本一樣大")
+    XCTAssertEqual(d.size(a, 20).height, 21, accuracy: 0.01)
+    XCTAssertLessThan(d.size(a, 20).width, d.size(b, 20).width)
+    var s = BubbleStyle(["shape": "tail", "scale": 9, "color": 0xFF11_2233, "icon": false, "file": "../x"])
+    XCTAssertEqual(s.scale, 1.4)
+    XCTAssertEqual(s.file, "")
+    XCTAssertEqual(BubbleStyle(s.dict), s)
+    s.count = false
+    XCTAssertTrue(s.showsIcon)
+    var t = s
+    t.color = nil
+    XCTAssertEqual(s.metrics, t.metrics, "換顏色不用重排")
+    s.shape = .image
+    s.aspect = 2
+    XCTAssertEqual(s.size(a, 20).width, s.size(b, 20).height * 2, accuracy: 0.01)
+  }
+
   /// 沒有新書欄目時，靠章數、字數、完結標示判斷
   func testDiscoverFresh() {
     func book(_ last: String, _ kind: String = "", _ words: String = "", name: String = "書") -> Book {

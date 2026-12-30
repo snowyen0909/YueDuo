@@ -38,6 +38,8 @@ struct PageStyle: Hashable, Sendable {
   var indent = true
   /// 上下捲動：每一塊只有實際用到的高度，圖不獨佔一頁
   var scroll = false
+  /// 段評氣泡的大小
+  var bubble = BubbleStyle().metrics
   /// 文字區大小
   var width: CGFloat = 0
   var height: CGFloat = 0
@@ -193,10 +195,6 @@ enum Typesetter {
     return CGSize(width: w, height: h)
   }
 
-  static func badgeSize(_ c: ParaComment, _ fs: CGFloat) -> CGSize {
-    CGSize(width: min(max(fs * 0.9 + CGFloat(c.shown.count) * fs * 0.44 + 14, 36), 80), height: min(max(fs * 1.05, 20), 32))
-  }
-
   /// 可以在背景執行緒呼叫。[raw]：本機檔的原文，自帶縮排與空行
   /// 朗讀用的正文：每個字的位置和進度算法（ext）相同，看不到的東西用空白佔位
   static func spoken(_ blocks: [Block], extBase: Int = 0, raw: Bool = false) -> String {
@@ -277,7 +275,7 @@ enum Typesetter {
           paras.append(.init(start: str.length, ext: ext, lead: lead, len: clean.utf16.count))
           str.append(NSAttributedString(string: clean, attributes: bodyAttr))
           if let cmt {
-            let z = badgeSize(cmt, s.fontSize)
+            let z = s.bubble.size(cmt, s.fontSize)
             attach(Attachment(.badge(cmt), box: CGSize(width: z.width + 6, height: z.height), size: z), bodyAttr, ascent: CTFontGetAscent(body))
           }
           str.append(NSAttributedString(string: "\n", attributes: bodyAttr))

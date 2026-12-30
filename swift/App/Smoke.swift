@@ -458,6 +458,22 @@
           Smoke.report()
           return Smoke.note("DONE mixaidoku")
         }
+        if mode == "similar" {
+          let before = app.sources
+          app.sources = []
+          app.importSources(String(decoding: try await HTTP.data("http://127.0.0.1:8765/discover.json").0, as: UTF8.self))
+          let l = Discover.chosen(app.discoverSources, type: 0).filter { $0.url != "壞源" }, st = DiscoverStore.shared
+          await st.load(l)
+          guard let f = st.feeds["甲源"]?.first(where: { $0.title == "玄幻" }), var b = try await st.books(f, page: 1).first else { return Smoke.note("FAIL 甲源沒有書") }
+          b.kind = "連載中,9.2,玄幻 熱血,162.5 万字,2026-11-20 10:11:12"
+          detail = b
+          await sleep(9)
+          Smoke.note("SIMILAR \(Discover.info(b))")
+          app.sources = before
+          app.saveSources()
+          Smoke.report()
+          return Smoke.note("DONE similar")
+        }
         if mode.hasPrefix("discover") {
           // 從別頁返回時這個 task 會再跑一次，不能把畫面重設
           if app.sources.contains(where: { $0.url == "甲源" }), app.tab == 1 { return }
@@ -536,6 +552,31 @@
           ReaderTheme.pick(night ? ReaderTheme.night[0] : ReaderTheme.day[0], night: night)
           Smoke.report()
           return Smoke.note("DONE \(mode)")
+        }
+        if mode == "bubble" {
+          Prefs.shared.merge(["pageMode": "slide", "readerFollowApp": false, "readerNightMode": false, BubbleStyle.key: ["shape": "tail", "fill": 0.9, "color": 0xFFE07A5F] as [String: Any]])
+          guard var b = try await WebBook(s, on: .reader).search("測試").first else { return Smoke.note("FAIL 搜尋") }
+          b.durChapterIndex = 39
+          target = ReaderTarget(book: b)
+          await sleep(8)
+          let png = UIGraphicsImageRenderer(size: CGSize(width: 400, height: 300)).pngData { c in
+            UIColor(red: 0.55, green: 0.75, blue: 0.95, alpha: 1).setFill()
+            c.cgContext.fillEllipse(in: CGRect(x: 0, y: 0, width: 400, height: 300))
+          }
+          var k = BubbleStyle.saved
+          if k.shape != .tail { Smoke.note("FAIL 氣泡設定沒有存") }
+          try BubbleArt.add(png, &k)
+          k.color = nil
+          Prefs.shared.set(BubbleStyle.key, k.dict)
+          if BubbleStyle.saved.shape != .image || abs(k.aspect - 4 / 3) > 0.02 { Smoke.note("FAIL 自訂氣泡圖片 \(k.dict)") }
+          await sleep(3)
+          BubbleEditor.show(ReaderTheme.of(0))
+          await sleep(5)
+          try? FileManager.default.removeItem(at: k.url)
+          if BubbleStyle.saved.shape != .pill { Smoke.note("FAIL 圖不見了要還原成膠囊") }
+          Prefs.shared.set(BubbleStyle.key, nil)
+          Smoke.report()
+          return Smoke.note("DONE bubble")
         }
         if mode == "explore" {
           UserDefaults.standard.set(s.url, forKey: "exploreSource")

@@ -43,7 +43,7 @@ class TextCanvas: UIView {
       for (r, a) in p.items {
         let q = r.offsetBy(dx: o.x, dy: o.y)
         switch a.kind {
-        case .badge(let c): Self.badge(ctx, q, c, m.style.fontSize, fg)
+        case .badge(let c): BubbleArt.draw(ctx, q, c, m.style.fontSize, fg, m.bubble)
         case .card(let c): Self.card(ctx, q, c, fg)
         case .image(let n): if m.image(n) == nil { Self.icon("image_not_supported_outlined", 24, fg.alpha(0.4), CGPoint(x: q.midX - 12, y: q.midY - 12)) }
         }
@@ -51,7 +51,7 @@ class TextCanvas: UIView {
     }
   }
 
-  private static func icon(_ n: String, _ s: CGFloat, _ c: RGB, _ p: CGPoint) {
+  static func icon(_ n: String, _ s: CGFloat, _ c: RGB, _ p: CGPoint) {
     guard let u = iconMap[n].flatMap(UnicodeScalar.init), let f = UIFont(name: "YDIcons", size: s) else { return }
     (String(u) as NSString).draw(at: p, withAttributes: [.font: f, .foregroundColor: c.ui])
   }
@@ -65,13 +65,6 @@ class TextCanvas: UIView {
     line.ui.setStroke()
     p.lineWidth = 0.9
     p.stroke()
-  }
-  private static func badge(_ ctx: CGContext, _ r: CGRect, _ c: ParaComment, _ size: CGFloat, _ fg: RGB) {
-    box(ctx, r, r.height / 2, fg.alpha(0.08), fg.alpha(0.28))
-    let fs = min(max(size * 0.58, 10), 15), f = UIFont.systemFont(ofSize: fs, weight: .semibold)
-    let w = (c.shown as NSString).size(withAttributes: [.font: f]).width, x = r.midX - (w + fs + 3) / 2
-    icon("chat_bubble_outline_rounded", fs, fg.alpha(0.72), CGPoint(x: x, y: r.midY - fs / 2))
-    (c.shown as NSString).draw(at: CGPoint(x: x + fs + 3, y: r.midY - f.lineHeight / 2), withAttributes: [.font: f, .foregroundColor: fg.alpha(0.8).ui])
   }
   private static func card(_ ctx: CGContext, _ r: CGRect, _ c: CommentCard, _ fg: RGB) {
     box(ctx, r, 14, fg.alpha(0.07), fg.alpha(0.2))
