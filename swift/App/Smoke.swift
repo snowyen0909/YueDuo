@@ -464,7 +464,11 @@
           app.importSources(String(decoding: try await HTTP.data("http://127.0.0.1:8765/discover.json").0, as: UTF8.self))
           let l = Discover.chosen(app.discoverSources, type: 0).filter { $0.url != "壞源" }, st = DiscoverStore.shared
           await st.load(l)
-          guard let f = st.feeds["甲源"]?.first(where: { $0.title == "玄幻" }), var b = try await st.books(f, page: 1).first else { return Smoke.note("FAIL 甲源沒有書") }
+          guard let f = st.feeds["甲源"]?.first(where: { $0.title.hasPrefix("玄幻") }), var b = try? await st.books(f, page: 1).first else {
+            app.sources = before
+            app.saveSources()
+            return Smoke.note("FAIL 甲源沒有書")
+          }
           b.kind = "連載中,9.2,玄幻 熱血,162.5 万字,2026-11-20 10:11:12"
           detail = b
           await sleep(9)
