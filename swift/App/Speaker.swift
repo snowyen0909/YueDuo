@@ -108,6 +108,9 @@ final class Speaker: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesizerDelegat
   private var speed: Double { min(max(rate / 0.5, 0.5), 2.5) }
   private var pitch: Double { Prefs.shared.num("ttsPitch") }
   private var volume: Double { Prefs.shared.num("ttsVolume") }
+  /// 放大幾倍；超過 1 時系統語音也先錄成檔案才放大得了
+  private var boost: Double { min(max(Prefs.shared.num("ttsBoost"), 1), 3) }
+  private func direct(_ s: Speech) -> Bool { Voice.isSystem(s.voice) && boost <= 1 }
 
   // MARK: 合成
 
@@ -116,9 +119,14 @@ final class Speaker: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesizerDelegat
   private func clip(_ s: Speech, _ part: String) -> Task<URL, Error> {
     let k = key(s, part)
     if let t = clips[k] { return t }
-    let sp = speed, pi = pitch
+    let sp = speed, pi = pitch, sys = Voice.isSystem(s.voice) ? words(s, part) : nil
     let t = Task.detached(priority: .userInitiated) { () throws -> URL in
       let t0 = Date()
+      if let sys {
+        let u = await Self.folder.appendingPathComponent("\(UUID().uuidString).caf")
+        try await SystemClip.render(sys, to: u)
+        return u
+      }
       let (d, ext) = try await Voice.clip(s.voice, part, speed: sp, pitch: pi, delivery: s.delivery)
       Perf.add("語音合成", t0)
       let u = await Self.folder.appendingPathComponent("\(UUID().uuidString).\(ext)")
@@ -132,17 +140,20 @@ final class Speaker: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesizerDelegat
   }
 
   func prepare(_ s: Speech) {
-    if Voice.isSystem(s.voice) { return }
+    if direct(s) { return }
     let parts = Sentences.parts(s.text, max: Voice.limit(s.voice))
     for (i, p) in parts.enumerated() {
       let k = key(s, p), t = clip(s, p)
       if i == 0 {
-        Task { if let u = try? await t.value, ready[k] == nil, clips[k] != nil { ready[k] = load(u) } }
+        Task { if let u = try? await t.value, ready[k] == nil, clips[k] != nil { ready[k] = await load(u) } }
       }
     }
   }
-  private func load(_ u: URL) -> AVAudioPlayer? {
-    let p = try? AVAudioPlayer(contentsOf: u)
+  private func load(_ u: URL) async -> AVAudioPlayer? {
+    let g = boost, big = g > 1 ? await Task.detached(priority: .userInitiated) { Loudness.file(u, g) }.value : nil
+    let p = try? AVAudioPlayer(contentsOf: big ?? u)
+    // 播放器已經開著檔案，刪掉名字不影響播放
+    if let big { try? FileManager.default.removeItem(at: big) }
     p?.delegate = self
     p?.prepareToPlay()
     return p
@@ -153,7 +164,7 @@ final class Speaker: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesizerDelegat
   func speak(_ s: Speech) {
     halt()
     token += 1
-    if Voice.isSystem(s.voice) { return system(s) }
+    if direct(s) { return system(s) }
     let me = token, parts = Sentences.parts(s.text, max: Voice.limit(s.voice))
     let vol = volume * (Voice.acts(s.voice) ? 1 : Prosody(s.delivery).volumeFactor)
     Task {
@@ -163,7 +174,10 @@ final class Speaker: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesizerDelegat
           guard me == token else { return }
           if i + 1 < parts.count { _ = clip(s, parts[i + 1]) }
           let k = key(s, p)
-          guard let pl = ready.removeValue(forKey: k) ?? load(u) else { throw AppError("這段聲音播不出來") }
+          var got = ready.removeValue(forKey: k)
+          if got == nil { got = await load(u) }
+          guard me == token else { return }
+          guard let pl = got else { throw AppError("這段聲音播不出來") }
           player = pl
           pl.volume = Float(min(max(vol, 0), 1))
           let ok = await withCheckedContinuation { c in
@@ -177,7 +191,8 @@ final class Speaker: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesizerDelegat
         }
         if me == token { onDone() }
       } catch {
-        if me == token { onError(error.localizedDescription) }
+        // 有些系統語音不能錄，就不放大直接唸
+        if me == token { if Voice.isSystem(s.voice) { system(s) } else { onError(error.localizedDescription) } }
       }
     }
   }
@@ -188,14 +203,18 @@ final class Speaker: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesizerDelegat
   }
 
   private func system(_ s: Speech) {
-    let u = AVSpeechUtterance(string: s.text), p = Prosody(s.delivery)
+    let u = words(s, s.text)
+    u.volume = Float(min(max(volume * Prosody(s.delivery).volumeFactor, 0), 1))
+    utterance = u
+    synth.speak(u)
+  }
+  private func words(_ s: Speech, _ text: String) -> AVSpeechUtterance {
+    let u = AVSpeechUtterance(string: text), p = Prosody(s.delivery)
     u.voice = s.voice.hasPrefix("sys:") ? AVSpeechSynthesisVoice(identifier: s.voice.dropPrefix(4)) : nil
     if u.voice == nil { u.voice = AVSpeechSynthesisVoice(language: "zh-TW") }
     u.rate = Float(min(max(rate * p.rateFactor, 0.15), 1))
     u.pitchMultiplier = Float(min(max(pitch * p.pitchFactor, 0.5), 2))
-    u.volume = Float(min(max(volume * p.volumeFactor, 0), 1))
-    utterance = u
-    synth.speak(u)
+    return u
   }
 
   private func halt() {
@@ -209,6 +228,11 @@ final class Speaker: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesizerDelegat
   func stop() {
     token += 1
     halt()
+  }
+  /// 改了放大倍數：合成好的留著，只重新載入
+  func reload() {
+    stop()
+    ready = [:]
   }
   /// 不唸了：全部丟掉
   func reset() {

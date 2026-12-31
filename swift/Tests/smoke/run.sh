@@ -35,8 +35,8 @@ fi
 run explore; sleep 14; shot 1-explore
 run discover; sleep 3; shot 1b-entry; sleep 2.5; for i in home done fresh rank category settings; do shot 1b-$i; sleep 6.6; done; sleep 7
 run similar; sleep 9; shot 1d-similar; sleep 5
-run fanqie; sleep 3; shot 1e-fanqie-web; sleep 8; shot 1e-fanqie-list; sleep 9; shot 1e-fanqie-done; sleep 12
-run cover; sleep 10; shot 1f-vague; sleep 4; shot 1f-edit; sleep 5; shot 1f-cover; sleep 9; shot 1f-web; sleep 10
+run fanqie; sleep 4; shot 1e-fanqie-web; sleep 7; shot 1e-fanqie-list; sleep 6; shot 1e-fanqie-done; sleep 16
+run cover; sleep 10; shot 1f-vague; sleep 4; shot 1f-edit; sleep 5; shot 1f-cover; sleep 6; shot 1f-web; sleep 13
 run bubble; sleep 8; shot R-bubble; sleep 3.5; shot R-bubble-pic; sleep 2.5; shot R-bubble-set; sleep 6
 run mixaidoku; sleep 7; shot 1c-home; sleep 6; shot 1c-category; sleep 9
 for m in photo photoscroll; do run $m; sleep 9; shot R-$m; sleep 5; shot R-$m-set; sleep 6; done

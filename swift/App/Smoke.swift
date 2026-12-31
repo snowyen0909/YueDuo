@@ -1,3 +1,4 @@
+import AVFoundation
 #if DEBUG
   import SwiftUI
   import WebKit
@@ -481,8 +482,10 @@
         if mode == "fanqie" {
           FanqieModel.site = "http://127.0.0.1:8765"
           let n = app.books
+          let src = app.sources
+          if !src.contains(where: { $0.url == s.url }) { app.sources.append(s) }
           Nav.push { FanqieView() }
-          await sleep(9)
+          for _ in 0..<30 where FanqieModel.last?.phase != .list { await sleep(1) }
           guard let m = FanqieModel.last, m.phase == .list else { return Smoke.note("FAIL 番茄沒有列出書 \(String(describing: FanqieModel.last?.phase))") }
           Smoke.note("FANQIE \(m.books.count) 本，選了 \(m.picked.count)，\(m.books.first.map { "\($0.name) \($0.chapterTitle) \($0.id)" } ?? "")")
           await sleep(3)
@@ -494,6 +497,7 @@
           if m.phase != .done || !m.status.values.contains(.missing) || !m.status.values.contains(where: { if case .added(_, true, _) = $0 { return true } else { return false } }) { Smoke.note("FAIL 番茄配對 \(m.status)") }
           await sleep(5)
           app.books = n
+          app.sources = src
           await m.logout()
           Smoke.report()
           return Smoke.note("DONE fanqie")
@@ -661,7 +665,19 @@
               ListenPage.open(fromReader: true)
               await sleep(1.5)
               Smoke.note("SPEAK 頁面句子 \(a.sentence)")
-              if mode.hasSuffix("sheet") { ListenSheet.show(inPage: true) }
+              if mode.hasSuffix("sheet") {
+                Prefs.shared.set("ttsBoost", 2.0)
+                a.applyBoost()
+                ListenSheet.show(inPage: true)
+                let f = FileManager.default.temporaryDirectory.appendingPathComponent("boost.caf"), u = AVSpeechUtterance(string: "測試放大音量。")
+                do {
+                  try await SystemClip.render(u, to: f)
+                  Smoke.note("BOOST 系統語音可放大 \(Loudness.file(f, 2) != nil)")
+                } catch { Smoke.note("BOOST 這台不能錄：\(error.localizedDescription)") }
+                await sleep(3)
+                Smoke.note("BOOST 朗讀 \(a.active) 句 \(a.index) 錯=\(a.error ?? "無")")
+                Prefs.shared.set("ttsBoost", 1.0)
+              }
               if mode.hasSuffix("pick") { VoicePicker.show() }
             }
             await sleep(9)

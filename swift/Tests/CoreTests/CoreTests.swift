@@ -1,3 +1,4 @@
+import AVFoundation
 import CoreText
 import Network
 import WebKit
@@ -1526,6 +1527,29 @@ final class CoreTests: XCTestCase {
     var x = Book()
     x.origin = "乙"
     XCTAssertEqual(Discover.usual(s, [x]).map(\.url), ["乙", "甲"])
+  }
+
+  /// 放大：小聲的照倍數放大，大聲的壓在上限內
+  func testLoudness() throws {
+    let rate = 24000.0, n = 24000
+    var x = (0..<n).map { i in Float(sin(Double(i) * 0.1)) * (i < n / 2 ? 0.1 : 0.8) }
+    let old = x
+    x.withUnsafeMutableBufferPointer { Loudness.boost([$0.baseAddress!], n, 3, rate: rate) }
+    XCTAssertLessThanOrEqual(x.map(abs).max()!, 0.98)
+    XCTAssertEqual(x[1000], old[1000] * 3, accuracy: 0.001)
+    XCTAssertGreaterThan(x[(n * 3 / 4)...].map(abs).max()!, 0.9)
+    // 真的寫成檔案再讀回來
+    let f = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1)!, b = AVAudioPCMBuffer(pcmFormat: f, frameCapacity: 4800)!
+    b.frameLength = 4800
+    for i in 0..<4800 { b.floatChannelData![0][i] = 0.2 }
+    let u = FileManager.default.temporaryDirectory.appendingPathComponent("loud-\(UUID().uuidString).wav")
+    do { try AVAudioFile(forWriting: u, settings: f.settings).write(from: b) }
+    let out = try XCTUnwrap(Loudness.file(u, 2)), r = try AVAudioFile(forReading: out)
+    XCTAssertEqual(r.length, 4800)
+    let c = AVAudioPCMBuffer(pcmFormat: r.processingFormat, frameCapacity: 4800)!
+    try r.read(into: c)
+    XCTAssertEqual(c.floatChannelData![0][2400], 0.4, accuracy: 0.01)
+    XCTAssertNil(Loudness.file(u, 1))
   }
 
   func testBubbleStyle() {

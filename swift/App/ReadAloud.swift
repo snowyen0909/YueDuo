@@ -167,6 +167,10 @@ final class ReadAloud: ObservableObject {
     speaker.reset()
     speak()
   }
+  func applyBoost() {
+    speaker.reload()
+    if active, !paused, !loading { speak() }
+  }
   func applyMix() { if active { activate() } }
 
   // MARK: 定時

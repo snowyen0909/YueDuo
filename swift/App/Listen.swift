@@ -297,6 +297,16 @@ struct ListenSheet: View {
         Icon(follow ? "volume_mute_outlined" : vol <= 0.01 ? "volume_off_outlined" : "volume_up_outlined", 19).fg(cs.soft)
         YDSlider(value: Binding(get: { follow ? 1 : vol }, set: { Prefs.shared.set("ttsVolume", $0) }), range: 0...1) { aloud.applyRate() }.disabled(follow).opacity(follow ? 0.45 : 1)
       }.padding(.horizontal, 12).frame(height: 42).background(cs.deep.color, in: Capsule())
+      HStack(spacing: 8) {
+        Text(tr("放大音量")).fs(14, .semibold)
+        Spacer(minLength: 0)
+        ForEach(Loudness.steps, id: \.self) { x in
+          Chip(text: x == 1 ? "關" : String(format: x == 1.5 ? "%.1f×" : "%.0f×", x), on: abs(Prefs.shared.num("ttsBoost") - x) < 0.01) {
+            Prefs.shared.set("ttsBoost", x)
+            aloud.applyBoost()
+          }
+        }
+      }.padding(.top, 10)
       Button { HighlightSheet.show() } label: {
         HStack(spacing: 10) {
           Icon("edit_outlined", 19)
