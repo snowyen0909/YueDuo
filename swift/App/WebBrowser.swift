@@ -208,9 +208,15 @@ final class WebTab: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelega
     weak var to: WebTab?
     func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) { to?.userContentController(c, didReceive: m) }
   }
+  #if DEBUG
+    static weak var last: WebTab?
+  #endif
   override init() {
     web = WKWebView()
     super.init()
+    #if DEBUG
+      Self.last = self
+    #endif
     build()
     AdBlocker.shared.prepare()
     // 規則準備好時換上；已經開著的網頁下次載入才生效

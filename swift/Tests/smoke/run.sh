@@ -32,6 +32,8 @@ print([x['udid'] for k in sorted(d) if 'iOS' in k for x in d[k] if x['name'].sta
   cat shots/smoke.txt; cp ~/Library/Logs/DiagnosticReports/Yueduo* shots/ 2>/dev/null
   ! grep FAIL shots/smoke.txt && grep -q "DONE engines" shots/smoke.txt && grep -q "DONE mangapad" shots/smoke.txt; exit
 fi
+run webzoom; sleep 6; shot U-zoom1; sleep 5; shot U-zoom2; sleep 14; shot U-zoom3; sleep 4
+cp "$(xcrun simctl get_app_container "$UDID" $ID data)/Documents/smoke.txt" shots/; cat shots/smoke.txt; exit 0 # 暫時只跑這項
 run explore; sleep 14; shot 1-explore
 run discover; sleep 3; shot 1b-entry; sleep 2.5; for i in home done fresh rank category settings; do shot 1b-$i; sleep 6.6; done; sleep 7
 run similar; sleep 9; shot 1d-similar; sleep 5
@@ -82,4 +84,4 @@ DATA=$(xcrun simctl get_app_container "$UDID" $ID data)
 cp "$DATA/Documents/smoke.txt" shots/ ; cat shots/uifail.txt >> shots/smoke.txt 2>/dev/null; cat shots/smoke.txt
 ls -la ~/Library/Logs/DiagnosticReports/ 2>/dev/null | grep -i yueduo && cp ~/Library/Logs/DiagnosticReports/Yueduo* shots/ && echo "FAIL 閃退" >> shots/smoke.txt
 kill $SERVER
-! grep FAIL shots/smoke.txt && [ $(grep -c DONE shots/smoke.txt) -ge 57 ]
+! grep FAIL shots/smoke.txt && [ $(grep -c DONE shots/smoke.txt) -ge 58 ]

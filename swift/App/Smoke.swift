@@ -204,6 +204,43 @@ import AVFoundation
           Smoke.report()
           return Smoke.note("DONE \(mode)")
         }
+        if mode == "webzoom" {
+          let u = "http://127.0.0.1:8765/w/3.html"
+          Task { @MainActor in
+            await sleep(1)
+            Nav.push { WebBrowserView(url: u) }
+            await sleep(6)
+            guard let tab = WebTab.last else { return Smoke.note("FAIL 沒有瀏覽器") }
+            func size(_ n: String) async -> Double {
+              let r = (try? await tab.web.evaluateJavaScript("(function(){var p=document.querySelector('#content p'),r=document.createRange();r.setStart(p.firstChild,0);r.setEnd(p.firstChild,1);var b=r.getBoundingClientRect();return [b.width,visualViewport.scale,visualViewport.width,document.documentElement.clientWidth,innerWidth]})()") as? [Double]) ?? []
+              // 一個字在螢幕上實際多寬
+              let w = r.count > 2 ? r[0] * Double(tab.web.bounds.width) / r[2] : 0
+              Smoke.note("ZOOM \(n) 字寬 \(w) \(r) 高 \(tab.web.scrollView.contentSize.height) 縮放 \(tab.web.scrollView.zoomScale)")
+              return w
+            }
+            let a = await size("原本")
+            WebData.setZoom(u, 150)
+            tab.applyZoom()
+            await sleep(2)
+            let b = await size("150%")
+            await sleep(3)
+            tab.open("http://127.0.0.1:8765/w/2.html")
+            await sleep(3)
+            let c = await size("換頁後")
+            if abs(b / a - 1.5) > 0.1 || abs(c / a - 1.5) > 0.1 { Smoke.note("FAIL 網頁縮放") }
+            await sleep(3)
+            #if DEBUG
+              tab.web.pageZoom = 1
+              _ = try? await tab.web.evaluateJavaScript("document.documentElement.style.zoom='1.5';0")
+              await sleep(1)
+              _ = await size("樣式縮放")
+            #endif
+            await sleep(4)
+            WebData.setZoom(u, 100)
+            Smoke.note("DONE webzoom")
+          }
+          return
+        }
         if mode == "audio" || mode == "video" {
           app.importSources(String(decoding: try await HTTP.data("http://127.0.0.1:8765/media.json").0, as: UTF8.self))
           guard let s = app.sources.first(where: { $0.type == (mode == "audio" ? 1 : 4) }), let b = try await WebBook(s, on: .reader).search("測").first else { return Smoke.note("FAIL 影音書源") }
@@ -255,20 +292,6 @@ import AVFoundation
             _ = try await web.evaluateJavaScript("document.body.insertAdjacentHTML('beforeend', '<div>請先登入</div>'); true")
             if try await web.evaluateJavaScript(BrowserRequest.automaticParagraphs) is String { Smoke.note("FAIL 網頁登入提示應停留") }
             else { Smoke.note("WEB 登入提示停留通過") }
-            let zu = "http://127.0.0.1:8765/w/3.html", tab = WebTab()
-            tab.web.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
-            tab.open(zu)
-            await sleep(3)
-            let w1 = tab.web.scrollView.contentSize.height
-            WebData.setZoom(zu, 150)
-            tab.applyZoom()
-            await sleep(1)
-            let w2 = tab.web.scrollView.contentSize.height, c = (try? await tab.web.evaluateJavaScript("document.documentElement.clientWidth") as? Double) ?? 0
-            tab.open("http://127.0.0.1:8765/w/2.html")
-            await sleep(3)
-            Smoke.note("ZOOM \(tab.web.pageZoom) 高 \(w1) → \(w2) 版面寬 \(c)")
-            if abs(tab.web.pageZoom - 1.5) > 0.01 || w2 < w1 * 1.4 { Smoke.note("FAIL 網頁縮放") }
-            WebData.setZoom(zu, 100)
             let d = String(decoding: try await HTTP.data("http://127.0.0.1:8765/w/3.html").0, as: UTF8.self)
             let (b, l, i) = try await WebReader.book("http://127.0.0.1:8765/w/3.html", d)
             Smoke.note("WEB \(b.name) \(l.count) 章 第 \(i)")
