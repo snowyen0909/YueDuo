@@ -480,6 +480,9 @@ import AVFoundation
           return Smoke.note("DONE similar")
         }
         if mode == "fanqie" {
+          // 推入新頁後這個 task 會被取消，等待要放在外面
+          Task { @MainActor in
+          do {
           FanqieModel.site = "http://127.0.0.1:8765"
           let n = app.books
           let src = app.sources
@@ -501,6 +504,9 @@ import AVFoundation
           await m.logout()
           Smoke.report()
           return Smoke.note("DONE fanqie")
+          } catch { Smoke.note("FAIL 番茄 \(error)") }
+          }
+          return
         }
         if mode == "cover" {
           let before = app.sources
