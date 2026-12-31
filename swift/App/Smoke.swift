@@ -208,8 +208,14 @@ import AVFoundation
           app.importSources(String(decoding: try await HTTP.data("http://127.0.0.1:8765/media.json").0, as: UTF8.self))
           guard let s = app.sources.first(where: { $0.type == (mode == "audio" ? 1 : 4) }), let b = try await WebBook(s, on: .reader).search("測").first else { return Smoke.note("FAIL 影音書源") }
           app.addBook(b)
+          if mode == "audio" { Prefs.shared.set("mediaBoost", 2.0) }
           target = ReaderTarget(book: b)
           await sleep(9)
+          if mode == "audio" {
+            Prefs.shared.set("mediaBoost", 1.0)
+            let n = MediaModel.latest?.loud.runs ?? 0
+            Smoke.note(n > 0 ? "BOOST 有聲書放大處理了 \(n) 段" : "FAIL 有聲書放大沒有作用")
+          }
           let m = MediaModel.latest
           Smoke.note("MEDIA \(mode) 播放=\(m?.playing ?? false) 位置 \(m?.position ?? -1)/\(m?.duration ?? -1) 錯=\(m?.error ?? "無")")
           if (m?.position ?? 0) < 1 { Smoke.note("FAIL \(mode) 沒有播放") }
@@ -249,6 +255,20 @@ import AVFoundation
             _ = try await web.evaluateJavaScript("document.body.insertAdjacentHTML('beforeend', '<div>請先登入</div>'); true")
             if try await web.evaluateJavaScript(BrowserRequest.automaticParagraphs) is String { Smoke.note("FAIL 網頁登入提示應停留") }
             else { Smoke.note("WEB 登入提示停留通過") }
+            let zu = "http://127.0.0.1:8765/w/3.html", tab = WebTab()
+            tab.web.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+            tab.open(zu)
+            await sleep(3)
+            let w1 = (try? await tab.web.evaluateJavaScript("innerWidth") as? Double) ?? 0
+            WebData.setZoom(zu, 150)
+            tab.applyZoom()
+            await sleep(1)
+            let w2 = (try? await tab.web.evaluateJavaScript("innerWidth") as? Double) ?? 0
+            tab.open("http://127.0.0.1:8765/w/2.html")
+            await sleep(3)
+            Smoke.note("ZOOM \(tab.web.pageZoom) 寬 \(w1) → \(w2)")
+            if abs(tab.web.pageZoom - 1.5) > 0.01 || w2 > w1 * 0.75 { Smoke.note("FAIL 網頁縮放") }
+            WebData.setZoom(zu, 100)
             let d = String(decoding: try await HTTP.data("http://127.0.0.1:8765/w/3.html").0, as: UTF8.self)
             let (b, l, i) = try await WebReader.book("http://127.0.0.1:8765/w/3.html", d)
             Smoke.note("WEB \(b.name) \(l.count) 章 第 \(i)")

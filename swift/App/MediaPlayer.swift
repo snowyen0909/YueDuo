@@ -36,7 +36,7 @@ final class MediaModel: ObservableObject {
   private var itemWatch: [AnyCancellable] = []
   private var temp: URL?
   private var boost = false
-  private let loud = AudioBoost()
+  let loud = AudioBoost()
   private var interrupted = false
 
   init(_ t: ReaderTarget) {

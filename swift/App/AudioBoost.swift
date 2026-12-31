@@ -4,10 +4,13 @@ import MediaToolbox
 /// 有聲書放大音量：播放時在聲音輸出前放大，大聲處自動壓住
 final class AudioBoost {
   final class State {
-    var gain: Float = 1, live = Loudness.Live(), rate = 44100.0, usable = false
+    var gain: Float = 1, live = Loudness.Live(), rate = 44100.0, usable = false, runs = 0
   }
   private let state = State()
   var gain: Double { get { Double(state.gain) } set { state.gain = Float(newValue) } }
+
+  /// 測試用：處理過幾段
+  var runs: Int { state.usable ? state.runs : 0 }
 
   /// 回傳接不接得上；即時串流（m3u8）沒有可以處理的音軌
   @MainActor func attach(_ item: AVPlayerItem) async -> Bool {
@@ -26,6 +29,7 @@ final class AudioBoost {
       process: { tap, n, _, list, got, flags in
         if MTAudioProcessingTapGetSourceAudio(tap, n, list, flags, nil, got) != noErr { return }
         let s = Unmanaged<State>.fromOpaque(MTAudioProcessingTapGetStorage(tap)).takeUnretainedValue()
+        s.runs += 1
         if s.usable { s.live.run(UnsafeMutableAudioBufferListPointer(list), s.gain, rate: s.rate) }
       })
     // 不同版本的 SDK 回傳型別不一樣

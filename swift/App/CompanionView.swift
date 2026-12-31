@@ -5,8 +5,16 @@ import UIKit
 struct Duoyue: View {
   var full = false
   private static func load(_ n: String) -> UIImage { Bundle.main.url(forResource: n, withExtension: "png").flatMap { UIImage(contentsOfFile: $0.path) } ?? UIImage() }
-  private static let head = load("duoyue_head"), body = load("duoyue")
-  var body: some View { Image(uiImage: full ? Self.body : Self.head).resizable().scaledToFit().accessibilityLabel(tr("多閱")) }
+  private static let head = load("duoyue_head"), whole = load("duoyue")
+  @Environment(\.cs) private var cs
+  var body: some View {
+    if full { Image(uiImage: Self.whole).resizable().scaledToFit().accessibilityLabel(tr("多閱")) } else {
+      ZStack(alignment: .bottom) {
+        cs.tint.color
+        Image(uiImage: Self.head).resizable().scaledToFit()
+      }.aspectRatio(1, contentMode: .fit).clipShape(Circle()).accessibilityLabel(tr("多閱"))
+    }
+  }
 }
 
 @MainActor
