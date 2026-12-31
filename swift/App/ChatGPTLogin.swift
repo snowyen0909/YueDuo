@@ -64,7 +64,13 @@ final class ChatGPTLogin: NSObject, ASWebAuthenticationPresentationContextProvid
     t.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: NWEndpoint.Port(rawValue: p)!)
     guard let l = try? NWListener(using: t) else { return false }
     let first = Locked<CheckedContinuation<Bool, Never>?>(nil)
-    func tell(_ ok: Bool) { first.with { c in let x = c; c = nil; return x }?.resume(returning: ok) }
+    let tell: @Sendable (Bool) -> Void = { ok in
+      let c = first.with { c -> CheckedContinuation<Bool, Never>? in
+        defer { c = nil }
+        return c
+      }
+      c?.resume(returning: ok)
+    }
     let ok = await withCheckedContinuation { (c: CheckedContinuation<Bool, Never>) in
       first.with { $0 = c }
       l.newConnectionHandler = { [weak self] c in
