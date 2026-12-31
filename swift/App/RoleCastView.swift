@@ -160,20 +160,23 @@ struct AIServiceSheet: View {
   @State private var base = Prefs.shared.string("ttsAiBaseUrl")
   @State private var key = Prefs.shared.string("ttsAiApiKey")
   @State private var model = Prefs.shared.string("ttsAiModel")
-  @MainActor static func show() { Sheet.show(0.62) { AIServiceSheet() } }
+  @MainActor static func show() { Sheet.show(0.75) { AIServiceSheet() } }
   var body: some View {
-    let p = Prefs.shared, l = AIProvider.usable, sel = p.string("ttsAiProviderId")
+    let p = Prefs.shared, l = AIProvider.usable, sel = p.string("ttsAiProviderId"), gpt = ChatGPT.account != nil
     ScrollView {
       VStack(alignment: .leading, spacing: 12) {
         Text(tr("AI 服務")).fs(17, .bold)
-        if !l.isEmpty {
-          Text(tr("共用已設定的 AI 服務")).fs(12.5, .semibold)
+        ChatGPTCard()
+        if !l.isEmpty || gpt {
+          Text(tr("使用哪個")).fs(12.5, .semibold)
           Wrap {
+            if gpt { Chip(text: "ChatGPT", on: sel == ChatGPT.providerId) { p.set("ttsAiProviderId", ChatGPT.providerId) } }
             ForEach(l) { x in Chip(text: x.name.isEmpty ? x.model : x.name, on: sel == x.id || (sel.isEmpty && x.id == l[0].id && base.isEmpty)) { p.set("ttsAiProviderId", x.id) } }
             Chip(text: "自訂獨立端點", on: sel == "_custom") { p.set("ttsAiProviderId", "_custom") }
           }
         }
-        if l.isEmpty || sel == "_custom" {
+        if sel == "_custom" || l.isEmpty && !gpt {
+          if !gpt, l.isEmpty { Text(tr("或是自己填 API")).fs(12.5, .semibold) }
           Labeled("Base URL") { TextField("https://api.deepseek.com/v1", text: $base).keyboardType(.URL) }
           Labeled("API Key（本機 Ollama 可留空）") { SecureField("", text: $key) }
           Labeled("模型名稱") { TextField("deepseek-chat / gpt-4o-mini", text: $model) }

@@ -5,6 +5,8 @@ import UIKit
 struct ReaderScreen: View {
   @EnvironmentObject private var app: AppState
   @Environment(\.cs) private var cs
+  /// 螢幕現在的實際亮度
+  @State private var light = Double(UIScreen.main.brightness)
   @StateObject private var model: ReaderModel
   /// 拖曳章節滑桿時停在哪章
   @State private var seek: Int?
@@ -47,8 +49,9 @@ struct ReaderScreen: View {
     // 只有按返回才算離開；被別頁蓋住不收
     .onDisappear { Brightness.restore() }
     .onChange(of: model.current.chapter) { _ in attemptedPage = nil }
+    .onReceive(NotificationCenter.default.publisher(for: UIScreen.brightnessDidChangeNotification)) { _ in light = Double(UIScreen.main.brightness) }
     .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
-      Brightness.restore()
+      Brightness.leave()
       model.flush()
       model.left()
     }
@@ -246,7 +249,7 @@ struct ReaderScreen: View {
             p.set("readerBrightness", nil)
             Brightness.apply()
           }
-          YDSlider(value: Binding(get: { Brightness.saved ?? Double(UIScreen.main.brightness) }, set: {
+          YDSlider(value: Binding(get: { Brightness.saved ?? light }, set: {
             p.set("readerBrightness", $0)
             Brightness.apply()
           }), range: 0...1)

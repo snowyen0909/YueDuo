@@ -44,6 +44,7 @@ enum AICast {
 
   static var config: (base: String, key: String, model: String, label: String)? {
     let p = Prefs.shared, pick = p.string("ttsAiProviderId").trimmed, l = AIProvider.usable
+    if pick == ChatGPT.providerId, ChatGPT.account != nil { return (ChatGPT.providerId, "", ChatGPT.model, "ChatGPT" + (ChatGPT.model.isEmpty ? "" : " · " + ChatGPT.model)) }
     if !pick.isEmpty, pick != "_custom", let a = l.first(where: { $0.id == pick }) { return (a.base, a.key, a.model, a.name.isEmpty ? a.model : a.name) }
     let u = p.string("ttsAiBaseUrl").trimmed, m = p.string("ttsAiModel").trimmed
     if !u.isEmpty, !m.isEmpty { return (u, p.string("ttsAiApiKey").trimmed, m, m) }
@@ -227,7 +228,7 @@ enum AICast {
   }
 
   private static func perform(_ b: String, _ chapter: Int, _ content: String, _ previous: String?) async throws -> ChapterDialogue {
-    guard let cfg = config else { throw AppError("請先設定 AI 服務（可共用漫畫翻譯的 AI 或於此頁獨立填寫）") }
+    guard config != nil else { throw AppError("請先設定 AI 服務（可共用漫畫翻譯的 AI 或於此頁獨立填寫）") }
     let q = quotes(content), key = "\(b)|\(hash(content))"
     if q.isEmpty {
       let d = ChapterDialogue(hash: hash(content), lines: [])
@@ -240,21 +241,9 @@ enum AICast {
       tail = d.lines.suffix(4).filter { $0.end <= s.length }.map { ($0.speaker, s.substring(with: NSRange(location: $0.start, length: $0.end - $0.start))) }
     }
     var known = roster(b), lines: [DialogueLine] = []
-    let base = cfg.base.removing("/+$"), url = base.hasSuffix("/chat/completions") ? base : base + "/chat/completions"
-    var h = ["Content-Type": "application/json"]
-    if !cfg.key.isEmpty { h["Authorization"] = "Bearer \(cfg.key)" }
     for w in windows(content, q) {
-      let body: [String: Any] = [
-        "model": cfg.model, "temperature": 0,
-        "messages": [
-          ["role": "system", "content": systemPrompt(emotion)], ["role": "user", "content": payload(w, known: known, previous: tail)],
-        ],
-      ]
-      let (d, code, _, _) = try await HTTP.data(url, method: "POST", body: JSON.string(body), headers: h, timeout: 60)
-      let text = String(decoding: d, as: UTF8.self)
-      if code >= 400 { throw AppError("AI 分析失敗（HTTP \(code)）：\(text.prefix(160))") }
-      let msg = ((JSON.parse(text) as? [String: Any])?["choices"] as? [[String: Any]])?.first?["message"] as? [String: Any]
-      let r = try parse(JSON.text(msg?["content"]), text: content, known: known, chapter: chapter)
+      let out = try await AIChat.send(systemPrompt(emotion), [(true, payload(w, known: known, previous: tail))], temperature: 0)
+      let r = try parse(out, text: content, known: known, chapter: chapter)
       for c in r.characters { if let i = known.firstIndex(where: { $0.name == c.name }) { known[i] = known[i].merged(c) } else { known.append(c) } }
       for x in w.quotes {
         let m = r.lines[x.id]

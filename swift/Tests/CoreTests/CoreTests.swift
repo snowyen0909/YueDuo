@@ -1596,6 +1596,32 @@ final class CoreTests: XCTestCase {
     XCTAssertEqual(WebData.zoom(u), 100)
   }
 
+  func testChatGPT() throws {
+    XCTAssertEqual(ChatGPT.challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"), "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM", "RFC 7636 的範例")
+    let new = ChatGPT.Attempt(port: 1455, device: .init(client: "", host: "h")), q = URLComponents(url: new.url, resolvingAgainstBaseURL: false)!.queryItems!
+    func v(_ k: String) -> String? { q.first { $0.name == k }?.value }
+    XCTAssertEqual([v("client_id"), v("redirect_uri"), v("agent_name_hint"), v("ext_agent_host_id")], ["dynamic_agent_client", "http://127.0.0.1:1455/auth/callback", "YueDuo", "h"])
+    let r = try new.accept("/auth/callback?code=c&state=\(new.state)&client_id=oaiapp_1")
+    XCTAssertEqual([r.code, r.client], ["c", "oaiapp_1"])
+    XCTAssertThrowsError(try new.accept("/auth/callback?code=c&state=bad&client_id=oaiapp_1"))
+    XCTAssertThrowsError(try new.accept("/auth/callback?error=access_denied&state=\(new.state)"))
+    let old = ChatGPT.Attempt(port: 1455, device: .init(client: "oaiapp_1", host: "h"))
+    XCTAssertFalse(old.url.absoluteString.contains("agent_name_hint"))
+    XCTAssertEqual(try old.accept("/auth/callback?code=c&state=\(old.state)").client, "oaiapp_1")
+    XCTAssertThrowsError(try old.accept("/auth/callback?code=c&state=\(old.state)&client_id=oaiapp_2"))
+    func jwt(_ m: [String: Any]) -> String { "x." + ChatGPT.base64url(Data(JSON.string(m).utf8)) + ".x" }
+    let good: [String: Any] = ["iss": ChatGPT.issuer, "aud": "oaiapp_1", "exp": 2_000_000_000, "nonce": "n", "sub": "u", "email": "a@b.c"], now = Date(timeIntervalSince1970: 1_800_000_000)
+    XCTAssertEqual(try ChatGPT.claims(jwt(good), client: "oaiapp_1", nonce: "n", now: now).email, "a@b.c")
+    for (k, x) in ["iss": "https://evil", "aud": "other", "exp": 1, "nonce": "m"] as [String: Any] { XCTAssertThrowsError(try ChatGPT.claims(jwt(good.merging([k: x]) { $1 }), client: "oaiapp_1", nonce: "n", now: now), k) }
+    var o = ChatGPT.Reader()
+    try o.line("data: {\"type\":\"response.output_text.delta\",\"delta\":\"好\"}")
+    XCTAssertFalse(o.done)
+    try o.line("data: {\"type\":\"response.completed\"}")
+    XCTAssertTrue(o.done && o.text == "好")
+    XCTAssertThrowsError(try o.line("data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"code\":\"subscription_sharing_usage_limit_exceeded\"}}}")) { XCTAssertTrue($0.localizedDescription.contains("額度")) }
+    XCTAssertFalse(ChatGPT.body("m", "s", [(true, "a")]).contains("temperature"))
+  }
+
   func testBubbleStyle() {
     let a = ParaComment(count: "3", url: "u", title: ""), b = ParaComment(count: "1200", url: "u", title: ""), d = BubbleStyle()
     XCTAssertEqual(d.size(a, 20).width, 40.8, accuracy: 0.01, "預設跟原本一樣大")

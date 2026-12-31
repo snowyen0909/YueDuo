@@ -97,7 +97,10 @@ struct TapZoneView: View {
 final class VolumeKeys {
   private static var stack: [VolumeKeys] = []
   private static var watch: NSKeyValueObservation?
-  private static var base: Float = 0.5, original: Float = 0.5, resetting = false
+  /// base 是翻頁時停住的音量，original 是使用者自己的音量，last 是上一次看到的
+  private static var base: Float = 0.5, original: Float = 0.5, last: Float = 0.5, turned = Date.distantPast, ignore = Date.distantPast
+  /// 切到別的 App 或拉下控制中心時不管，讓使用者調自己的
+  private static var away = false, events: [NSObjectProtocol] = []
   private static let slider = MPVolumeView(frame: CGRect(x: -2000, y: -2000, width: 100, height: 40))
   /// 朗讀時音量鍵要拿來調音量
   static var paused = false { didSet { refresh() } }
@@ -113,43 +116,74 @@ final class VolumeKeys {
     Self.refresh()
   }
 
+  private static func listen() {
+    if !events.isEmpty { return }
+    func on(_ n: Notification.Name, _ f: @escaping @MainActor () -> Void) { events.append(NotificationCenter.default.addObserver(forName: n, object: nil, queue: .main) { _ in MainActor.assumeIsolated { f() } }) }
+    on(UIApplication.willResignActiveNotification) { away = true; refresh() }
+    on(UIApplication.didBecomeActiveNotification) { away = false; refresh() }
+    // 接上或拔掉耳機時音量本來就會跳，不是按鍵
+    on(AVAudioSession.routeChangeNotification) {
+      ignore = Date().addingTimeInterval(1)
+      DispatchQueue.main.asyncAfter(deadline: .now() + 1) { if watch != nil { settle() } }
+    }
+  }
   private static func refresh() {
-    let on = !stack.isEmpty && !paused
+    listen()
+    let on = !stack.isEmpty && !paused && !away
     if on == (watch != nil) { return }
     let s = AVAudioSession.sharedInstance()
     if !on {
       watch = nil
-      if abs(original - base) > 0.01, !paused { set(original) }
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { if watch == nil { slider.removeFromSuperview() } }
+      // 還給使用者原本的音量
+      if abs(s.outputVolume - original) > 0.01 { set(original) }
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { if watch == nil { slider.removeFromSuperview() } }
       return
     }
     // 不打斷正在放的音樂
     if s.category != .playback { try? s.setCategory(.ambient, options: .mixWithOthers) }
     try? s.setActive(true)
     Overlay.window?.insertSubview(slider, at: 0)
-    original = s.outputVolume
-    // 音量在最大或最小時按了不會變，先往中間挪一點
-    base = min(max(original, 0.1), 0.9)
-    resetting = true
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-      if watch != nil, abs(base - original) > 0.01 { set(base) }
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { resetting = false }
-    }
+    ignore = Date().addingTimeInterval(0.5)
+    settle()
     watch = s.observe(\.outputVolume, options: .new) { _, c in
       guard let v = c.newValue else { return }
       DispatchQueue.main.async { MainActor.assumeIsolated { changed(v) } }
     }
+    // 滑桿放進畫面後要等一下才能用
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { if watch != nil, abs(base - original) > 0.01 { set(base) } }
+  }
+  /// 記住使用者現在的音量；在最大或最小時按了不會變，翻頁期間先往中間挪一點
+  private static func settle() {
+    original = AVAudioSession.sharedInstance().outputVolume
+    last = original
+    base = min(max(original, 0.1), 0.9)
   }
   private static func changed(_ v: Float) {
-    if resetting || abs(v - base) < 0.01 { return }
+    let up = v > last
+    last = v
+    if watch == nil || abs(v - base) < 0.01 || Date() < ignore { return }
     // 彈窗蓋著時當一般音量鍵
-    if Overlay.covered { return base = min(max(v, 0.1), 0.9) }
-    stack.last?.turn(v < base)
-    resetting = true
+    if Overlay.covered {
+      original = v
+      return base = min(max(v, 0.1), 0.9)
+    }
+    // 每次都調回去；按得再快也不會真的改到音量
     set(base)
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { resetting = false }
+    if Date().timeIntervalSince(turned) < 0.1 { return }
+    turned = Date()
+    stack.last?.turn(!up)
   }
-  private static func set(_ v: Float) { slider.subviews.compactMap { $0 as? UISlider }.first?.value = v }
+  /// 系統偶爾會漏掉一次，隔一下沒到位就再調
+  private static func set(_ v: Float, again: Bool = true) {
+    guard let s = slider.subviews.compactMap({ $0 as? UISlider }).first else { return }
+    let on = watch != nil
+    s.value = v
+    s.sendActions(for: .valueChanged)
+    if !again { return }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+      if on == (watch != nil), v == (on ? base : original), abs(AVAudioSession.sharedInstance().outputVolume - v) > 0.01 { set(v, again: false) }
+    }
+  }
 }
 
 // MARK: - 亮度
@@ -158,8 +192,12 @@ final class VolumeKeys {
 @MainActor
 enum Brightness {
   private static var original: CGFloat?
+  /// 切出去時還原成多少；回來時不一樣，就是使用者在控制中心調過
+  private static var left: CGFloat?
   static var saved: Double? { (Prefs.shared.value("readerBrightness") as? NSNumber)?.doubleValue }
   static func apply() {
+    if let l = left, saved != nil, abs(UIScreen.main.brightness - l) > 0.02 { Prefs.shared.set("readerBrightness", nil) }
+    left = nil
     guard let b = saved else { return restore() }
     if original == nil { original = UIScreen.main.brightness }
     UIScreen.main.brightness = b
@@ -167,6 +205,11 @@ enum Brightness {
   static func restore() {
     if let o = original { UIScreen.main.brightness = o }
     original = nil
+  }
+  static func leave() {
+    if original == nil { return }
+    restore()
+    left = UIScreen.main.brightness
   }
 }
 

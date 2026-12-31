@@ -9,11 +9,12 @@ enum AIChat {
   /// 推理模型會把思考過程一起寫出來
   static func clean(_ s: String) -> String { s.removing("<think>[\\s\\S]*?</think>").trimmed }
 
-  static func send(_ system: String, _ turns: [(user: Bool, text: String)]) async throws -> String {
+  static func send(_ system: String, _ turns: [(user: Bool, text: String)], temperature: Double = 0.3) async throws -> String {
     guard let c = AICast.config else { throw AppError("還沒設定 AI 服務") }
+    if c.base == ChatGPT.providerId { return clean(try await ChatGPT.send(system, turns)) }
     var h = ["Content-Type": "application/json"]
     if !c.key.isEmpty { h["Authorization"] = "Bearer \(c.key)" }
-    var body: [String: Any] = ["model": c.model, "temperature": 0.3]
+    var body: [String: Any] = ["model": c.model, "temperature": temperature]
     var msgs: [[String: String]] = [["role": "system", "content": system]]
     for t in turns { msgs.append(["role": t.user ? "user" : "assistant", "content": t.text]) }
     body["messages"] = msgs
@@ -216,5 +217,7 @@ enum Companion {
     let r = try await AIChat.send(askPrompt(s.book), Array(history.suffix(6)) + [(user: true, text: question(q, l, notes: notes))])
     return cite(r, l)
   }
+  static var count: Int { KvStore.shared.all("companion_").keys.filter { $0.contains("_r") }.count }
+  static func clearAll() { for k in KvStore.shared.all("companion_").keys { KvStore.shared.put(k, nil) } }
   static func clear(_ b: Book) { for k in KvStore.shared.all(key(b, "")).keys { KvStore.shared.put(k, nil) } }
 }

@@ -204,6 +204,31 @@ import AVFoundation
           Smoke.report()
           return Smoke.note("DONE \(mode)")
         }
+        if mode == "chatgpt" {
+          Task { @MainActor in
+            ChatGPT.auth = "http://127.0.0.1:8765"
+            ChatGPT.api = "http://127.0.0.1:8765/v1"
+            Nav.push { CompanionSettings() }
+            await sleep(3)
+            AIServiceSheet.show()
+            await sleep(4)
+            do {
+              try await ChatGPTLogin.run { u in Task { _ = try? await URLSession.shared.data(from: u) } }
+              let a = try await AIChat.send("測試", [(true, "你好")])
+              Smoke.note("GPT \(ChatGPT.account?.email ?? "沒有帳號") \(AICast.config?.label ?? "") 回答：\(a)")
+              if a != "你好，我是多閱" || ChatGPT.device.client != "oaiapp_test" { Smoke.note("FAIL ChatGPT 登入") }
+            } catch { Smoke.note("FAIL ChatGPT 登入：\(error.localizedDescription)") }
+            Nav.close()
+            await sleep(1)
+            AIServiceSheet.show()
+            await sleep(5)
+            _ = await ChatGPT.signOut()
+            if ChatGPT.account != nil { Smoke.note("FAIL ChatGPT 沒有登出") }
+            Prefs.shared.merge(["ttsAiProviderId": "", "chatgptModel": ""])
+            Smoke.note("DONE chatgpt")
+          }
+          return
+        }
         if mode == "webzoom" {
           let u = "http://127.0.0.1:8765/w/3.html"
           Task { @MainActor in
