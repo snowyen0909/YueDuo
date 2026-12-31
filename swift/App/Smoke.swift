@@ -211,7 +211,7 @@ import AVFoundation
             Nav.push { WebBrowserView(url: u) }
             await sleep(6)
             guard let tab = WebTab.last else { return Smoke.note("FAIL 沒有瀏覽器") }
-            func size(_ n: String) async -> Double {
+            @MainActor func size(_ n: String) async -> Double {
               let r = (try? await tab.web.evaluateJavaScript("(function(){var p=document.querySelector('#content p'),r=document.createRange();r.setStart(p.firstChild,0);r.setEnd(p.firstChild,1);var b=r.getBoundingClientRect();return [b.width,visualViewport.scale,visualViewport.width,document.documentElement.clientWidth,innerWidth]})()") as? [Double]) ?? []
               // 一個字在螢幕上實際多寬
               let w = r.count > 2 ? r[0] * Double(tab.web.bounds.width) / r[2] : 0
