@@ -209,32 +209,31 @@ import AVFoundation
           Task { @MainActor in
             await sleep(1)
             Nav.push { WebBrowserView(url: u) }
-            await sleep(6)
+            await sleep(2)
             guard let tab = WebTab.last else { return Smoke.note("FAIL 沒有瀏覽器") }
             @MainActor func size(_ n: String) async -> Double {
-              let r = (try? await tab.web.evaluateJavaScript("(function(){var p=document.querySelector('#content p'),r=document.createRange();r.setStart(p.firstChild,0);r.setEnd(p.firstChild,1);var b=r.getBoundingClientRect();return [b.width,visualViewport.scale,visualViewport.width,document.documentElement.clientWidth,innerWidth]})()") as? [Double]) ?? []
-              // 一個字在螢幕上實際多寬
-              let w = r.count > 2 ? r[0] * Double(tab.web.bounds.width) / r[2] : 0
-              Smoke.note("ZOOM \(n) 字寬 \(w) \(r) 高 \(tab.web.scrollView.contentSize.height) 縮放 \(tab.web.scrollView.zoomScale)")
-              return w
+              for _ in 0..<20 where tab.web.isLoading || tab.web.scrollView.contentSize.height < 10 { await sleep(1) }
+              await sleep(1.5)
+              let w = (try? await tab.web.evaluateJavaScript("document.documentElement.clientWidth") as? Double) ?? 0, h = Double(tab.web.scrollView.contentSize.height)
+              Smoke.note("ZOOM \(n) 版面寬 \(w) 高 \(h) 畫面 \(tab.web.scrollView.zoomScale)")
+              return h
             }
-            let a = await size("原本")
+            let a = await size("100%")
+            await sleep(3)
             WebData.setZoom(u, 150)
             tab.applyZoom()
-            await sleep(2)
             let b = await size("150%")
             await sleep(3)
             tab.open("http://127.0.0.1:8765/w/2.html")
-            await sleep(3)
+            await sleep(1)
             let c = await size("換頁後")
-            if abs(b / a - 1.5) > 0.1 || abs(c / a - 1.5) > 0.1 { Smoke.note("FAIL 網頁縮放") }
             await sleep(3)
-            #if DEBUG
-              tab.web.pageZoom = 1
-              _ = try? await tab.web.evaluateJavaScript("document.documentElement.style.zoom='1.5';0")
-              await sleep(1)
-              _ = await size("樣式縮放")
-            #endif
+            WebData.setZoom(u, 100)
+            tab.applyZoom()
+            let d = await size("還原")
+            // 放大 1.5 倍又重排，高度大約是平方
+            if a < 100 || b < a * 1.8 || c < a * 1.8 || abs(d - a) > a * 0.1 { Smoke.note("FAIL 網頁縮放") }
+            NotificationCenter.default.post(name: Smoke.menu, object: 7)
             await sleep(4)
             WebData.setZoom(u, 100)
             Smoke.note("DONE webzoom")

@@ -302,13 +302,15 @@ final class WebTab: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelega
 
   // MARK: 網頁
 
+  /// 用網頁樣式縮放，文字會重新排。WKWebView 的 pageZoom 遇到手機版網頁會再縮回去，等於沒放大
   func applyZoom() {
-    let z = CGFloat(WebData.zoom(web.url?.absoluteString ?? url)) / 100
-    if abs(web.pageZoom - z) > 0.001 { web.pageZoom = z }
+    let z = WebData.zoom(web.url?.absoluteString ?? url)
+    js("(function(){var e=document.documentElement;if(!e)return;if(\(z)===100){if(e.__ydZoom){e.style.zoom='';e.__ydZoom=0;}}else{e.style.zoom='\(Double(z) / 100)';e.__ydZoom=1;}})()")
   }
   func webView(_ w: WKWebView, didCommit n: WKNavigation!) { applyZoom() }
   func webView(_ w: WKWebView, didFinish n: WKNavigation!) {
     applyBlocks()
+    applyZoom()
     if blocking { js(Self.pick) }
     if hidden { return }
     WebData.visit(title, url)
@@ -411,6 +413,9 @@ struct WebBrowserView: View {
       tab.onPick = { s, t in picked(s, t) }
     }
     .onChange(of: tab.url) { _ in if !typing { addr = shown } }
+    #if DEBUG
+      .onReceive(NotificationCenter.default.publisher(for: Smoke.menu)) { n in if n.object as? Int == 7 { menu(false) } }
+    #endif
     .onChange(of: typing) { on in addr = on ? tab.url : shown }
   }
 
@@ -424,7 +429,7 @@ struct WebBrowserView: View {
         Button { read() } label: {
           HStack(spacing: 6) {
             Icon("chrome_reader_mode_outlined", 18)
-            Text(tr("閱讀模式")).fs(14, .semibold)
+            Text(tr("閱讀模式")).fs(14, .semibold).lineLimit(1).fixedSize()
           }.fg(on ? .white : cs.soft).padding(.horizontal, 16).frame(height: 38).background((on ? cs.accent : cs.deep).color, in: Capsule())
         }.buttonStyle(.plain).disabled(!on)
         IconButton("library_add_outlined", "加入書架") { Task { await shelf() } }.disabled(!on).frame(maxWidth: .infinity)
