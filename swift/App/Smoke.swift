@@ -259,15 +259,15 @@ import AVFoundation
             tab.web.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
             tab.open(zu)
             await sleep(3)
-            let w1 = (try? await tab.web.evaluateJavaScript("innerWidth") as? Double) ?? 0
+            let w1 = tab.web.scrollView.contentSize.height
             WebData.setZoom(zu, 150)
             tab.applyZoom()
             await sleep(1)
-            let w2 = (try? await tab.web.evaluateJavaScript("innerWidth") as? Double) ?? 0
+            let w2 = tab.web.scrollView.contentSize.height, c = (try? await tab.web.evaluateJavaScript("document.documentElement.clientWidth") as? Double) ?? 0
             tab.open("http://127.0.0.1:8765/w/2.html")
             await sleep(3)
-            Smoke.note("ZOOM \(tab.web.pageZoom) 寬 \(w1) → \(w2)")
-            if abs(tab.web.pageZoom - 1.5) > 0.01 || w2 > w1 * 0.75 { Smoke.note("FAIL 網頁縮放") }
+            Smoke.note("ZOOM \(tab.web.pageZoom) 高 \(w1) → \(w2) 版面寬 \(c)")
+            if abs(tab.web.pageZoom - 1.5) > 0.01 || w2 < w1 * 1.4 { Smoke.note("FAIL 網頁縮放") }
             WebData.setZoom(zu, 100)
             let d = String(decoding: try await HTTP.data("http://127.0.0.1:8765/w/3.html").0, as: UTF8.self)
             let (b, l, i) = try await WebReader.book("http://127.0.0.1:8765/w/3.html", d)

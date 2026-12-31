@@ -189,7 +189,7 @@ struct CompanionView: View {
             Button { UIPasteboard.general.string = m.recap; app.show("已複製") } label: { IconLabel("copy", "複製") }
           }.buttonStyle(FilledStyle(kind: .text, height: 36))
         }
-      }.padding(EdgeInsets(top: 14, leading: 20, bottom: 30, trailing: 20))
+      }.frame(maxWidth: .infinity, alignment: .leading).padding(EdgeInsets(top: 14, leading: 20, bottom: 30, trailing: 20))
     }
   }
   private func start() {
