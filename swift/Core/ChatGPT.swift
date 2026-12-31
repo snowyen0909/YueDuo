@@ -182,6 +182,8 @@ enum ChatGPT {
     return (m?["models"] as? [[String: Any]] ?? []).filter { JSON.text($0["visibility"]) == "list" }.compactMap { x in filled(x["slug"]).map { Model(id: $0, name: filled(x["display_name"]) ?? $0) } }
   }
   static var model: String { Prefs.shared.string("chatgptModel") }
+  static var label: String { filled(Prefs.shared.string("chatgptModelName")) ?? model }
+  static func use(_ m: Model?) { Prefs.shared.merge(["chatgptModel": m?.id ?? "", "chatgptModelName": m?.name ?? ""]) }
   static func models() async throws -> [Model] {
     let t = try await call("/models", nil)
     let l = models(t)
@@ -253,8 +255,9 @@ enum ChatGPT {
   static func send(_ system: String, _ turns: [(user: Bool, text: String)]) async throws -> String {
     var m = model
     if m.isEmpty {
-      m = try await models()[0].id
-      Prefs.shared.set("chatgptModel", m)
+      let first = try await models()[0]
+      use(first)
+      m = first.id
     }
     return try await call("/responses", body(m, system, turns))
   }

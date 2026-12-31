@@ -44,7 +44,7 @@ enum AICast {
 
   static var config: (base: String, key: String, model: String, label: String)? {
     let p = Prefs.shared, pick = p.string("ttsAiProviderId").trimmed, l = AIProvider.usable
-    if pick == ChatGPT.providerId, ChatGPT.account != nil { return (ChatGPT.providerId, "", ChatGPT.model, "ChatGPT" + (ChatGPT.model.isEmpty ? "" : " · " + ChatGPT.model)) }
+    if pick == ChatGPT.providerId, ChatGPT.account != nil { return (ChatGPT.providerId, "", ChatGPT.model, "ChatGPT" + (ChatGPT.label.isEmpty ? "" : " · " + ChatGPT.label)) }
     if !pick.isEmpty, pick != "_custom", let a = l.first(where: { $0.id == pick }) { return (a.base, a.key, a.model, a.name.isEmpty ? a.model : a.name) }
     let u = p.string("ttsAiBaseUrl").trimmed, m = p.string("ttsAiModel").trimmed
     if !u.isEmpty, !m.isEmpty { return (u, p.string("ttsAiApiKey").trimmed, m, m) }

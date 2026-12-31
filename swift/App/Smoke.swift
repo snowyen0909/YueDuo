@@ -209,7 +209,7 @@ import AVFoundation
             ChatGPT.auth = "http://127.0.0.1:8765"
             ChatGPT.api = "http://127.0.0.1:8765/v1"
             Nav.push { CompanionSettings() }
-            await sleep(3)
+            await sleep(9)
             AIServiceSheet.show()
             await sleep(4)
             do {
@@ -224,7 +224,7 @@ import AVFoundation
             await sleep(5)
             _ = await ChatGPT.signOut()
             if ChatGPT.account != nil { Smoke.note("FAIL ChatGPT 沒有登出") }
-            Prefs.shared.merge(["ttsAiProviderId": "", "chatgptModel": ""])
+            Prefs.shared.merge(["ttsAiProviderId": "", "chatgptModel": "", "chatgptModelName": ""])
             Smoke.note("DONE chatgpt")
           }
           return

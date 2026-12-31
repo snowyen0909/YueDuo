@@ -38,7 +38,7 @@ run similar; sleep 9; shot 1d-similar; sleep 5
 run fanqie; sleep 4; shot 1e-fanqie-web; sleep 7; shot 1e-fanqie-list; sleep 6; shot 1e-fanqie-done; sleep 16
 run cover; sleep 10; shot 1f-vague; sleep 4; shot 1f-edit; sleep 5; shot 1f-cover; sleep 6; shot 1f-web; sleep 13
 run companion; sleep 10.6; shot 1g-menu; sleep 0.8; shot 1g-menu2; sleep 0.8; shot 1g-menu3; sleep 2.5; shot 1g-welcome; sleep 9; shot 1g-recap; sleep 6; shot 1g-ask; sleep 14
-run chatgpt; sleep 5; shot 1i-duoyue; sleep 3.5; shot 1i-ai; sleep 5; shot 1i-ai2; sleep 9
+run chatgpt; sleep 6; shot 1i-duoyue; sleep 6; shot 1i-ai; sleep 5; shot 1i-ai2; sleep 9
 run bubble; sleep 8; shot R-bubble; sleep 3.5; shot R-bubble-pic; sleep 2.5; shot R-bubble-set; sleep 6
 run mixaidoku; sleep 7; shot 1c-home; sleep 6; shot 1c-category; sleep 9
 for m in photo photoscroll; do run $m; sleep 9; shot R-$m; sleep 5; shot R-$m-set; sleep 6; done

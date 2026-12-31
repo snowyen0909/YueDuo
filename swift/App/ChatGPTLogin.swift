@@ -145,7 +145,7 @@ struct ChatGPTCard: View {
             Text(tr("模型")).fs(14)
             Spacer()
             if busy { Spinner(size: 16, width: 2) }
-            Text(models.first { $0.id == ChatGPT.model }?.name ?? (ChatGPT.model.isEmpty ? tr("自動") : ChatGPT.model)).fs(14).fg(cs.soft)
+            Text(ChatGPT.label.isEmpty ? tr("自動") : ChatGPT.label).fs(14).fg(cs.soft)
             Icon("chevron_right", 18).fg(cs.soft)
           }.frame(height: 36).contentShape(Rectangle())
         }.buttonStyle(.plain)
@@ -166,7 +166,7 @@ struct ChatGPTCard: View {
       do {
         try await ChatGPTLogin.run()
         models = (try? await ChatGPT.models()) ?? []
-        if !models.contains(where: { $0.id == ChatGPT.model }) { Prefs.shared.set("chatgptModel", models.first?.id ?? "") }
+        if !models.contains(where: { $0.id == ChatGPT.model }) { ChatGPT.use(models.first) }
         app.show("已登入 ChatGPT")
       } catch is CancellationError {} catch { app.show(error.localizedDescription) }
       busy = false
@@ -190,7 +190,7 @@ struct ChatGPTCard: View {
       do {
         let l = try await ChatGPT.models()
         models = l
-        Sheet.pick(l.map { ($0.id == ChatGPT.model ? "radio_button_checked" : "radio_button_unchecked", $0.name) }) { Prefs.shared.set("chatgptModel", l[$0].id) }
+        Sheet.pick(l.map { ($0.id == ChatGPT.model ? "radio_button_checked" : "radio_button_unchecked", $0.name) }) { ChatGPT.use(l[$0]) }
       } catch { app.show(error.localizedDescription) }
       busy = false
       tick += 1
