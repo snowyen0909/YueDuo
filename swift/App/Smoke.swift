@@ -508,39 +508,6 @@ import AVFoundation
           }
           return
         }
-        if mode == "companion" {
-          Prefs.shared.merge(["pageMode": "slide", "readerFollowApp": false, "readerNightMode": false, "ttsAiProviderId": "_custom", "ttsAiBaseUrl": "http://127.0.0.1:8765/v1", "ttsAiModel": "mock", "companionOK": false])
-          guard var b = try await WebBook(s, on: .reader).search("測試").first else { return Smoke.note("FAIL 搜尋") }
-          b.durChapterIndex = 18
-          Companion.clear(b)
-          Task { @MainActor in
-            await sleep(9)
-            NotificationCenter.default.post(name: Smoke.menu, object: 1)
-            await sleep(3)
-            NotificationCenter.default.post(name: Smoke.menu, object: 6)
-            await sleep(4)
-            Prefs.shared.set("companionOK", true)
-            guard let m = CompanionModel.current else { return Smoke.note("FAIL 多閱沒有開") }
-            Smoke.note("DUOYUE 第 \(m.span.chapter + 1) 章 看過 \(m.span.partial.count) 字 從 \(m.from) 要問 \(Companion.cost(m.span, from: m.from)) 次")
-            m.make()
-            for _ in 0..<40 where m.step != nil { await sleep(1) }
-            if !m.recap.hasPrefix("【一句話】") { Smoke.note("FAIL 前情提要 \(m.recap) \(m.error ?? "")") }
-            if Companion.cost(m.span, from: m.from) > 2 { Smoke.note("FAIL 筆記沒有存下來") }
-            await sleep(4)
-            Nav.close()
-            await sleep(1)
-            m.ask("那個護衛是誰？")
-            CompanionView.show(m.span, ask: true)
-            for _ in 0..<30 where m.thinking { await sleep(1) }
-            if m.turns.last?.sources.count != 2 || m.turns.last?.text.contains("think") != false { Smoke.note("FAIL 問多閱 \(m.turns.last?.text ?? "") \(m.turns.last?.sources.count ?? 0)") }
-            await sleep(5)
-            Prefs.shared.merge(["ttsAiProviderId": "", "ttsAiBaseUrl": "", "ttsAiModel": ""])
-            Smoke.report()
-            Smoke.note("DONE companion")
-          }
-          target = ReaderTarget(book: b)
-          return
-        }
         if mode == "cover" {
           let before = app.sources
           app.sources = []
@@ -645,6 +612,39 @@ import AVFoundation
           ReaderTheme.pick(night ? ReaderTheme.night[0] : ReaderTheme.day[0], night: night)
           Smoke.report()
           return Smoke.note("DONE \(mode)")
+        }
+        if mode == "companion" {
+          Prefs.shared.merge(["pageMode": "slide", "readerFollowApp": false, "readerNightMode": false, "ttsAiProviderId": "_custom", "ttsAiBaseUrl": "http://127.0.0.1:8765/v1", "ttsAiModel": "mock", "companionOK": false])
+          guard var b = try await WebBook(s, on: .reader).search("測試").first else { return Smoke.note("FAIL 搜尋") }
+          b.durChapterIndex = 18
+          Companion.clear(b)
+          Task { @MainActor in
+            await sleep(9)
+            NotificationCenter.default.post(name: Smoke.menu, object: 1)
+            await sleep(3)
+            NotificationCenter.default.post(name: Smoke.menu, object: 6)
+            await sleep(4)
+            Prefs.shared.set("companionOK", true)
+            guard let m = CompanionModel.current else { return Smoke.note("FAIL 多閱沒有開") }
+            Smoke.note("DUOYUE 第 \(m.span.chapter + 1) 章 看過 \(m.span.partial.count) 字 從 \(m.from) 要問 \(Companion.cost(m.span, from: m.from)) 次")
+            m.make()
+            for _ in 0..<40 where m.step != nil { await sleep(1) }
+            if !m.recap.hasPrefix("【一句話】") { Smoke.note("FAIL 前情提要 \(m.recap) \(m.error ?? "")") }
+            if Companion.cost(m.span, from: m.from) > 2 { Smoke.note("FAIL 筆記沒有存下來") }
+            await sleep(4)
+            Nav.close()
+            await sleep(1)
+            m.ask("那個護衛是誰？")
+            CompanionView.show(m.span, ask: true)
+            for _ in 0..<30 where m.thinking { await sleep(1) }
+            if m.turns.last?.sources.count != 2 || m.turns.last?.text.contains("think") != false { Smoke.note("FAIL 問多閱 \(m.turns.last?.text ?? "") \(m.turns.last?.sources.count ?? 0)") }
+            await sleep(5)
+            Prefs.shared.merge(["ttsAiProviderId": "", "ttsAiBaseUrl": "", "ttsAiModel": ""])
+            Smoke.report()
+            Smoke.note("DONE companion")
+          }
+          target = ReaderTarget(book: b)
+          return
         }
         if mode == "bubble" {
           Prefs.shared.merge(["pageMode": "slide", "readerFollowApp": false, "readerNightMode": false, BubbleStyle.key: ["shape": "tail", "fill": 0.9, "color": 0xFFE07A5F] as [String: Any]])
