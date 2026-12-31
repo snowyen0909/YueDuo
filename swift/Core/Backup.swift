@@ -129,7 +129,9 @@ enum Backup {
   static func saveCover(_ b: Book, _ d: Data, ext: String) throws -> String {
     guard Pictures.size(d) != nil else { throw AppError("不是圖片") }
     let dir = filesDir.appendingPathComponent("custom_covers/\(b.bookUrl.md5)")
-    try? FileManager.default.removeItem(at: dir)
+    // 還沒按儲存前，原本那張要留著
+    let keep = customCover(b)?.lastPathComponent
+    for f in (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [] where f.lastPathComponent != keep { try? FileManager.default.removeItem(at: f) }
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     let e = ext.lowercased().removing("[^a-z0-9]"), n = "custom_cover_\(Int(Date().timeIntervalSince1970 * 1000)).\(e.isEmpty ? "jpg" : e)"
     try d.write(to: dir.appendingPathComponent(n))

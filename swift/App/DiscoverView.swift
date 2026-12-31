@@ -461,27 +461,26 @@ private struct SourcePicks: View {
 
 // MARK: 同類推薦
 
-/// 書籍詳情裡的同類推薦：這個書源，加上綜合發現已經載入過的書源
+/// 書籍詳情裡的同類推薦：先看這個書源、同作者和已經載入過的書源；不夠再多問幾個常用的；真的沒有就列熱門書
 struct SimilarBooks: View {
   @Environment(\.cs) private var cs
   let book: Book
   @StateObject private var list = DiscoverList()
   @State private var books: [Book]?
+  @State private var title = "同類推薦"
   @State private var started = false
+  /// 這次開 App 找過的，再進來不用重找
+  private static var done: [String: (title: String, books: [Book])] = [:]
 
   private var type: Int { book.type == 3 ? 0 : book.type }
-  /// 沒去過綜合發現就只連這個書源，免得看一本書卻連了一堆網站
-  private var sources: [BookSource] {
-    let l = Discover.chosen(AppState.shared.discoverSources, type: type), own = l.filter { $0.url == book.origin }
-    return own + l.filter { $0.url != book.origin && DiscoverStore.shared.feeds[$0.url] != nil }
-  }
+  private var all: [BookSource] { Discover.chosen(AppState.shared.discoverSources, type: type) }
   var body: some View {
-    if !book.isLocal, books?.isEmpty != true, !sources.isEmpty {
+    if book.shelfKind != .pdf, books?.isEmpty != true, books != nil || !all.isEmpty || AppState.shared.source(book.origin) != nil {
       VStack(alignment: .leading, spacing: 10) {
         HStack {
-          Text(tr("同類推薦")).serif(17)
+          Text(tr(title)).serif(17)
           Spacer()
-          if let books, books.count > 6 { Button(tr("查看更多")) { Nav.push { SimilarList(books: books) } }.buttonStyle(FilledStyle(kind: .text, height: 32)) }
+          if let books, books.count > 6 { Button(tr("查看更多")) { Nav.push { SimilarList(title: title, books: books) } }.buttonStyle(FilledStyle(kind: .text, height: 32)) }
         }.frame(height: 32).padding(.leading, 20).padding(.trailing, 8)
         ScrollView(.horizontal, showsIndicators: false) {
           HStack(alignment: .top, spacing: 14) {
@@ -501,24 +500,71 @@ struct SimilarBooks: View {
       }.padding(.top, 18).onAppear {
         if started { return }
         started = true
+        if let d = Self.done[book.id] { return (title, books) = (d.title, d.books) }
         // 推到下一頁也要讓它抓完
         Task { await find() }
       }
     }
   }
+
   private func find() async {
-    let src = sources, st = DiscoverStore.shared, b = book
-    await st.load(src.filter { $0.url == b.origin })
-    let f = Discover.favorites(src.flatMap { st.feeds[$0.url] ?? [] }, Discover.Taste([Discover.only(b)]))
-    await list.start(Array(f.prefix(8)))
-    let l = list.books, tags = list.tags, hot = list.hot, have = Set(AppState.shared.books.map(Discover.key) + Discover.disliked.map(Discover.key))
-    let r = await Task.detached { Discover.similar(b, l, tags: tags, hot: hot, have: have) }.value
+    let app = AppState.shared, st = DiscoverStore.shared, b = book, all = self.all
+    let usual = Discover.usual(all, app.books).filter { $0.url != b.origin }
+    async let mine = Self.sameAuthor(b, app.source(b.origin) ?? usual.first)
+    let me = await Self.describe(b, Discover.usual(app.sources.filter { $0.enabled && !$0.searchUrl.isEmpty && $0.type == b.type && $0.url != b.origin }, app.books))
+    let taste = Discover.Taste([Discover.only(me)]), have = Set(app.books.map(Discover.key) + Discover.disliked.map(Discover.key) + [Discover.key(b)])
+    var src = all.filter { $0.url == b.origin }
+    await st.load(src)
+    src += usual.filter { st.feeds[$0.url] != nil }
+    var feeds = Array(Discover.favorites(src.flatMap { st.feeds[$0.url] ?? [] }, taste).prefix(8))
+    await list.start(feeds)
+    let own = await mine
+    func match() async -> [Book] {
+      let l = own + list.books, tags = list.tags, hot = list.hot
+      return await Task.detached { Discover.similar(me, l, tags: tags, hot: hot, have: have) }.value
+    }
+    var r = await match()
+    let more = Array(usual.filter { st.feeds[$0.url] == nil }.prefix(3))
+    if r.count < 6, !more.isEmpty {
+      await st.load(more)
+      src += more
+      let old = Set(feeds.map(\.id))
+      feeds += Discover.favorites(more.flatMap { st.feeds[$0.url] ?? [] }, taste).filter { !old.contains($0.id) }.prefix(8)
+      await list.start(feeds)
+      r = await match()
+    }
+    if r.isEmpty {
+      // 沒有同類就不假裝，改列這個書源的熱門書
+      let f = src.flatMap { st.feeds[$0.url] ?? [] }, top = f.filter { $0.sections.contains(.rank) } + Discover.picks(f)
+      let old = Set(list.books.map(Discover.key))
+      let hot = DiscoverList()
+      if old.count < 12 { await hot.start(Array(top.prefix(3))) }
+      r = (hot.books + list.books).reduce(into: [Book]()) { l, x in if !have.contains(Discover.key(x)), !l.contains(where: { Discover.key($0) == Discover.key(x) }) { l.append(x) } }
+      if !r.isEmpty { title = "大家也在看" }
+    }
     withAnimation(.easeOut(duration: 0.2)) { books = Array(r.prefix(60)) }
+    if !r.isEmpty { Self.done[b.id] = (title, Array(r.prefix(60))) }
+  }
+  private static func sameAuthor(_ b: Book, _ s: BookSource?) async -> [Book] {
+    let a = SearchRank.author(b.author)
+    guard let s, a.count > 1, !["佚名", "未知", "匿名"].contains(b.author.trimmed), !s.searchUrl.isEmpty else { return [] }
+    let l = (try? await Discover.limited(12) { try await Discover.search(s, b.author.trimmed) }) ?? []
+    return l.filter { SearchRank.author($0.author) == a }
+  }
+  /// 看不出題材時，問最多三個書源同一本書的標籤
+  private static func describe(_ b: Book, _ l: [BookSource]) async -> Book {
+    if !Discover.vague(b) { return b }
+    var got: [Book] = []
+    await withTaskGroup(of: [Book].self) { g in
+      for (i, s) in l.prefix(3).enumerated() { g.addTask { (try? await Discover.limited(10) { try await Discover.search(s, b.name.trimmed, i) }) ?? [] } }
+      for await x in g { got += x }
+    }
+    return Discover.borrow(b, got)
   }
 }
 private struct SimilarList: View {
-  let books: [Book]
-  var body: some View { Page("同類推薦") { ScrollView { LazyVStack(spacing: 0) { ForEach(books) { DiscoverRow(book: $0) } }.padding(.bottom, 40) } } }
+  let title: String, books: [Book]
+  var body: some View { Page(title) { ScrollView { LazyVStack(spacing: 0) { ForEach(books) { DiscoverRow(book: $0) } }.padding(.bottom, 40) } } }
 }
 
 private struct RankTop: View {

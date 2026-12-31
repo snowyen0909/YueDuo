@@ -343,9 +343,8 @@ struct ChangeSourceView: View {
 
   private func run() async {
     if total > 0 { return }
-    let b = book, app = AppState.shared, q = b.name.trimmed
-    var jobs: [(String) async throws -> [Book]] = app.sources.filter { $0.enabled && !$0.searchUrl.isEmpty && $0.type == b.type }.enumerated().map { i, s in { try await WebBook(s, on: ScriptWorker.search[i % ScriptWorker.search.count]).search($0) } }
-    if b.type == 0 || b.type == 2 { jobs += app.aidoku.filter { $0.enabled && $0.novel == (b.type == 0) }.map { s in { k in try await AidokuRuntime.$quiet.withValue(true) { try await Aidoku.find(s, k) } } } }
+    let b = book, q = b.name.trimmed
+    let jobs = sameBookJobs(b)
     total = jobs.count
     if jobs.isEmpty { return done = 0 }
     await withTaskGroup(of: [(Int, Book)].self) { g in
@@ -403,7 +402,8 @@ struct BookEditor: View {
             VStack(alignment: .leading, spacing: 4) {
               Text(tr("書籍封面")).fs(15, .bold)
               Text(tr(local ? "已套用本機圖片（支援備份）" : b.coverUrl.isEmpty ? "使用預設線裝封面" : "使用網路圖片封面")).fs(12.5).fg(cs.soft)
-              HStack(spacing: 8) {
+              Wrap(spacing: 8, run: 8) {
+                Button { CoverFinder.show(b) { d in setCover(d, "jpg") } } label: { IconLabel("travel_explore", "找封面") }.buttonStyle(FilledStyle(kind: .neutral, height: 36))
                 Button { pickCover() } label: { IconLabel("photo_library_outlined", "選擇圖片") }.buttonStyle(FilledStyle(kind: .neutral, height: 36))
                 if !b.coverUrl.isEmpty { Button(tr("清除")) { b.coverUrl = ""; url = "" }.buttonStyle(FilledStyle(kind: .outline, height: 36)) }
               }.padding(.top, 6)
@@ -448,8 +448,11 @@ struct BookEditor: View {
   private func pickCover() {
     Files.pick([.image]) { l in
       guard let u = l.first else { return }
-      do { b.coverUrl = try Backup.saveCover(book, try Data(contentsOf: u), ext: u.pathExtension); url = "" } catch { Overlay.toast("選取圖片失敗：\(error.localizedDescription)") }
+      do { setCover(try Data(contentsOf: u), u.pathExtension) } catch { Overlay.toast("選取圖片失敗：\(error.localizedDescription)") }
     }
+  }
+  private func setCover(_ d: Data, _ ext: String) {
+    do { b.coverUrl = try Backup.saveCover(book, d, ext: ext); url = "" } catch { Overlay.toast("選取圖片失敗：\(error.localizedDescription)") }
   }
   private func save() {
     b.name = b.name.trimmed

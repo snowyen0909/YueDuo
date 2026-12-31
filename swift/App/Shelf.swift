@@ -175,7 +175,10 @@ struct ShelfView: View {
                 SectionLabel(date)
                 Text(tr(greeting)).fs(24, .heavy).tracking(0.5)
               }.frame(maxWidth: .infinity, alignment: .leading)
-              RoundButton(icon: "note_add_outlined", label: "匯入本機書籍") { importLocalBooks() }
+              Menu {
+                Button(tr("匯入本機書籍")) { importLocalBooks() }
+                Button(tr("匯入番茄書架")) { Nav.push { FanqieView() } }
+              } label: { Icon("note_add_outlined", 22).fg(cs.ink).frame(width: 44, height: 44).background(cs.card.color, in: Circle()).overlay { Circle().stroke(cs.line.color, lineWidth: 1) } }.accessibilityLabel(tr("匯入書籍"))
               RoundButton(icon: "search", label: "搜尋") { Nav.push { SearchView() } }
             }.padding(EdgeInsets(top: 18, leading: 22, bottom: 6, trailing: 14))
           }
@@ -184,6 +187,7 @@ struct ShelfView: View {
               Wrap(spacing: 10, run: 10) {
                 Button { Nav.push { SearchView() } } label: { IconLabel("search", "搜尋書籍") }.buttonStyle(FilledStyle())
                 Button { importLocalBooks() } label: { IconLabel("note_add_outlined", "匯入本機書籍") }.buttonStyle(FilledStyle(kind: .outline))
+                Button { Nav.push { FanqieView() } } label: { IconLabel("library_add_outlined", "匯入番茄書架") }.buttonStyle(FilledStyle(kind: .outline))
               }
             }.padding(.top, 90)
           } else {

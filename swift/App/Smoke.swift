@@ -478,6 +478,52 @@
           Smoke.report()
           return Smoke.note("DONE similar")
         }
+        if mode == "fanqie" {
+          FanqieModel.site = "http://127.0.0.1:8765"
+          let n = app.books
+          Nav.push { FanqieView() }
+          await sleep(9)
+          guard let m = FanqieModel.last, m.phase == .list else { return Smoke.note("FAIL 番茄沒有列出書 \(String(describing: FanqieModel.last?.phase))") }
+          Smoke.note("FANQIE \(m.books.count) 本，選了 \(m.picked.count)，\(m.books.first.map { "\($0.name) \($0.chapterTitle) \($0.id)" } ?? "")")
+          await sleep(3)
+          m.picked.formUnion(m.books.filter(\.onShelf).map(\.id))
+          m.start()
+          for _ in 0..<40 where m.phase != .done { await sleep(1) }
+          let new = app.books.filter { b in !n.contains { $0.id == b.id } }
+          Smoke.note("FANQIE 匯入 \(new.map { "\($0.name)@\($0.durChapterIndex)\($0.durChapterTitle)" })")
+          if m.phase != .done || !m.status.values.contains(.missing) || !m.status.values.contains(where: { if case .added(_, true, _) = $0 { return true } else { return false } }) { Smoke.note("FAIL 番茄配對 \(m.status)") }
+          await sleep(5)
+          app.books = n
+          await m.logout()
+          Smoke.report()
+          return Smoke.note("DONE fanqie")
+        }
+        if mode == "cover" {
+          let before = app.sources
+          app.sources = []
+          app.importSources(String(decoding: try await HTTP.data("http://127.0.0.1:8765/discover.json").0, as: UTF8.self))
+          var b = Book()
+          (b.name, b.author, b.bookUrl, b.origin, b.originName) = ("沒標籤的書", "孤單作者", "http://127.0.0.1:8765/b?id=x", "甲源", "甲源")
+          detail = b
+          await sleep(10)
+          CoverFinder.engines[0].url = "http://127.0.0.1:8765/imgs?q="
+          var got = 0
+          BookEditor.show(b) { _, _ in }
+          await sleep(3)
+          CoverFinder.show(b) { got = $0.count }
+          await sleep(6)
+          Nav.close()
+          await sleep(2)
+          CoverFinder.show(b, web: true) { got = $0.count }
+          await sleep(5)
+          await CoverFinder.press?()
+          await sleep(4)
+          if got < 1000 { Smoke.note("FAIL 長按圖片沒有存成封面 \(got)") }
+          app.sources = before
+          app.saveSources()
+          Smoke.report()
+          return Smoke.note("DONE cover")
+        }
         if mode.hasPrefix("discover") {
           // 從別頁返回時這個 task 會再跑一次，不能把畫面重設
           if app.sources.contains(where: { $0.url == "甲源" }), app.tab == 1 { return }

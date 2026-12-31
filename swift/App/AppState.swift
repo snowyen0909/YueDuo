@@ -177,6 +177,13 @@ final class AppState: ObservableObject {
     saveBooks()
   }
 
+  /// 一次匯入很多本時，彼此照最近閱讀排，都放在原本的書前面
+  func importBook(_ b: Book, among ids: Set<String>) {
+    if books.contains(where: { $0.id == b.id }) { return }
+    books.insert(b, at: books.firstIndex { !ids.contains($0.id) || $0.lastReadTime < b.lastReadTime } ?? books.count)
+    saveBooks()
+  }
+
   func removeBook(_ b: Book) {
     books.removeAll { $0.id == b.id }
     saveBooks()

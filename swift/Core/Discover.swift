@@ -491,6 +491,29 @@ enum Discover {
     return b
   }
 
+  /// 看不出是什麼題材（書源沒給標籤，簡介也看不出來）
+  static func vague(_ b: Book) -> Bool { !tags(b).contains { !common.contains($0) } }
+  /// 借別的書源同一本書的標籤和簡介，只拿來比對
+  static func borrow(_ b: Book, _ l: [Book]) -> Book {
+    var b = b
+    for c in l where ChangeSource.score(b, c) == 2 {
+      if !c.kind.isEmpty { b.kind += (b.kind.isEmpty ? "" : ",") + c.kind }
+      if b.intro.isEmpty { b.intro = c.intro }
+      if !vague(b) { break }
+    }
+    return b
+  }
+  /// 書架上最常用的書源排前面
+  static func usual(_ l: [BookSource], _ shelf: [Book]) -> [BookSource] {
+    let n = Dictionary(shelf.map { ($0.origin, 1) }, uniquingKeysWith: +)
+    return l.enumerated().sorted { (n[$1.element.url] ?? 0, $0.offset) < (n[$0.element.url] ?? 0, $1.offset) }.map(\.element)
+  }
+  /// 用書源搜尋；[i] 錯開執行緒
+  static func search(_ s: BookSource, _ k: String, _ i: Int = 0) async throws -> [Book] {
+    if let a = Aidoku.source(s.url) { return try await AidokuRuntime.$quiet.withValue(true) { try await Aidoku.find(a, k) } }
+    return try await WebBook(s, on: ScriptWorker.search[i % ScriptWorker.search.count]).search(k)
+  }
+
   /// 說過不喜歡的書
   static var disliked: [Book] { (Prefs.shared.list("discoverDislike") ?? []).compactMap { ($0 as? [String: Any]).map { Book($0) } } }
   static func dislike(_ b: Book) {

@@ -1486,6 +1486,48 @@ final class CoreTests: XCTestCase {
     XCTAssertEqual(Discover.info(shelfBook("a", "")), Discover.Info())
   }
 
+  /// 番茄書架：編號很長不能失真、沒讀過的不能當成第一章、短劇不要
+  func testFanqie() throws {
+    let shelf = try Fanqie.shelf(#"{"code":0,"data":{"book_shelf_info":[{"book_id":7143038691944959011,"book_type":0},{"book_id":"2","book_type":"1"},{"book_id":3,"book_type":2},{"book_id":0},{"book_id":5}]}}"#)
+    XCTAssertEqual(shelf.map(\.id), ["7143038691944959011", "2", "5"])
+    XCTAssertEqual(shelf[1].type, 1)
+    XCTAssertThrowsError(try Fanqie.shelf(#"{"code":-1,"message":"请先登录"}"#)) { XCTAssertTrue($0 is Fanqie.NeedLogin) }
+    XCTAssertThrowsError(try Fanqie.shelf("<html>")) { XCTAssertFalse($0 is Fanqie.NeedLogin) }
+    let (h, next) = try Fanqie.history(#"{"code":0,"data":{"has_more":true,"next_offset":500,"data_list":[{"book_id":9,"book_id_str":"9","read_timestamp_ms":3000},{"book_id":5,"read_timestamp_ms":"9000"},{"book_id":6,"is_delete":true}]}}"#)
+    XCTAssertEqual(h.map(\.id), ["9", "5"])
+    XCTAssertEqual(next, 500)
+    let p = try Fanqie.progress(#"{"code":0,"data":[{"book_id":7143038691944959011,"index":0,"item_id":43,"read_timestamp":7},{"book_id":5,"item_id":"0"}]}"#)
+    XCTAssertEqual(p["7143038691944959011"], Fanqie.Progress(item: "43", at: 7000))
+    let ask = Fanqie.ask(shelf + (100..<160).map { Fanqie.Item(id: "\($0)") }, p)
+    XCTAssertEqual(ask.count, 2)
+    XCTAssertTrue(ask[0].contains(#""7143038691944959011""#) && ask[0].contains(#""43""#))
+    let d = try Fanqie.details(#"{"code":0,"data":{"detail_list":[{"book_id":7143038691944959011,"book_name":"甲","item_show_title":"第43章 新章","real_chapter_order":"43","serial_count":"120"},{"book_id":5,"book_name":"乙","item_show_title":"第1章","real_chapter_order":1},{"book_id":2,"book_name":"丙"},{"book_id":9,"book_name":"短劇","genre":205}]}}"#)
+    let l = Fanqie.merge(shelf: shelf, history: h, progress: p, details: d)
+    XCTAssertEqual(l.map(\.name), ["乙", "甲", "丙"], "最近看的在前面")
+    XCTAssertEqual([l[1].chapter, l[1].total], [43, 120])
+    XCTAssertFalse(l[0].known, "沒有進度不能當成讀到第一章")
+    XCTAssertEqual(l[1].book.durChapterIndex, 42)
+    XCTAssertTrue(Fanqie.sure(l[1], "第四十三章 新章" , total: 500) == false && Fanqie.sure(l[1], "第43章　新章！", total: 500) && Fanqie.sure(l[1], "第43章 改名了", total: 500))
+    XCTAssertFalse(Fanqie.sure(l[1], "第44章", total: 120))
+    let s = ["甲", "乙", "番茄小說"].map { BookSource(["bookSourceUrl": $0, "bookSourceName": $0]) }
+    XCTAssertEqual(Fanqie.order(s, used: ["乙": 3]).map(\.name), ["番茄小說", "乙", "甲"])
+  }
+
+  /// 書源沒給標籤時借別家的
+  func testBorrowTags() {
+    let b = shelfBook("無名", "連載")
+    XCTAssertTrue(Discover.vague(b))
+    var c = shelfBook("無名", "靈異,懸疑"), d = shelfBook("別本", "體育")
+    (c.author, d.author) = (b.author, b.author)
+    let r = Discover.borrow(b, [d, c])
+    XCTAssertFalse(Discover.vague(r))
+    XCTAssertFalse(r.kind.contains("體育"))
+    let s = ["甲", "乙"].map { BookSource(["bookSourceUrl": $0]) }
+    var x = Book()
+    x.origin = "乙"
+    XCTAssertEqual(Discover.usual(s, [x]).map(\.url), ["乙", "甲"])
+  }
+
   func testBubbleStyle() {
     let a = ParaComment(count: "3", url: "u", title: ""), b = ParaComment(count: "1200", url: "u", title: ""), d = BubbleStyle()
     XCTAssertEqual(d.size(a, 20).width, 40.8, accuracy: 0.01, "預設跟原本一樣大")

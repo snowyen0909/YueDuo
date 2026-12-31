@@ -25,7 +25,7 @@ def dsource(name, kinds, path='/dl'):
     return {'bookSourceUrl': name, 'bookSourceName': name, 'bookSourceType': 0, 'enabled': True, 'enabledExplore': True,
             'exploreUrl': json.dumps([{'title': t, 'url': '' if not u else H + path + '?s=%s&k=%d&page={{page}}' % (name, i)} for i, (t, u) in enumerate(kinds)], ensure_ascii=False),
             'ruleExplore': {'bookList': '$.data', 'name': '$.name', 'author': '$.author', 'intro': '$.intro', 'kind': '$.kind', 'lastChapter': '$.last', 'bookUrl': H + '/b?id={{$.id}}'},
-            'ruleSearch': {}, 'ruleBookInfo': {}, 'ruleToc': {}, 'ruleContent': {}}
+            'searchUrl': H + '/ds?s=' + name + '&q={{key}}', 'ruleSearch': {'bookList': '$.data', 'name': '$.name', 'author': '$.author', 'kind': '$.kind', 'coverUrl': '$.cover', 'bookUrl': H + '/b?id={{$.id}}'}, 'ruleBookInfo': {}, 'ruleToc': {}, 'ruleContent': {}}
 DISCOVER = [dsource('甲源', [('編輯推薦', 1), ('人氣榜', 1), ('月票榜', 1), ('完本精選', 1), ('男頻', 0)] + [(t, 1) for t in '玄幻 仙俠 都市 歷史 科幻 遊戲 懸疑 軍事 體育 武俠 奇幻 靈異 輕小說'.split()] + [('女頻', 0), ('玄幻', 1), ('言情', 1)]),
             dsource('乙源', [('🔥热门榜', 1), ('完结小说', 1), ('玄幻小说', 1), ('都市', 1), ('穿越', 1)]),
             dsource('壞源', [('推薦', 1)])]
@@ -45,6 +45,9 @@ def zipped(files):
     return b.getvalue()
 
 
+COVER = png(210, 290, lambda x, y: (60 + y // 3, 90, 150 - x // 3))
+# 假的番茄書架：編號 → 書名
+FQ = {'71%017d' % i: '測試小說 10%d' % i for i in range(1, 7)}
 PIC = png(300, 200, lambda x, y: (x * 255 // 300, y * 255 // 200, 140))
 P = lambda k, n: ''.join('<p>這是第%d章的第%d段測試文字，確認插圖前後的文字位置正常。</p>' % (k, i) for i in range(1, n))
 EPUB = zipped({
@@ -123,6 +126,10 @@ class S(BaseHTTPRequestHandler):
         self.wfile.write(b)
 
     def do_POST(self):
+        if self.path == '/api/bookshelf/multidetail':
+            l = json.loads(self.rfile.read(int(self.headers['Content-Length'])))['books']
+            return self.html(200, json.dumps({'code': 0, 'data': {'detail_list': [{'book_id': int(x['book_id']), 'book_name': FQ.get(x['book_id'], '番茄獨有的書 ' + x['book_id'][-2:]), 'thumb_url': H + '/cover.png', 'serial_count': '59',
+                'item_show_title': '第%s章 測試章節' % (x['item_id'][-2:] if x['item_id'] != '0' else '1'), 'real_chapter_order': int(x['item_id'][-2:]), 'genre': '0'} for x in l]}}))
         k = parse_qs(self.rfile.read(int(self.headers['Content-Length'])).decode(), encoding='gbk')['keyboard'][0]
         print('GB', k, flush=True)
         wait, GBTIME[0] = time.time() - GBTIME[0] < 3, time.time()
@@ -130,6 +137,17 @@ class S(BaseHTTPRequestHandler):
         self.html(200, BK([('斗罗大陆同人(全本)', '甲', '简介')] if k == '斗罗' else []), 'gbk')
 
     def do_GET(self):
+        if self.path == '/bookshelf': return self.html(200, '<h2>假的番茄官網</h2><script>setTimeout(function(){document.cookie="sessionid=test;path=/"},3000)</script>')
+        if self.path.startswith('/reading/bookapi/bookshelf/info'): return self.html(200, json.dumps({'code': 0, 'data': {'book_shelf_info': [{'book_id': int(i), 'book_type': 0} for i in list(FQ)[:4] + ['7100000000000000099']]}}))
+        if self.path.startswith('/reading/bookapi/read_history'): return self.html(200, json.dumps({'code': 0, 'data': {'has_more': False, 'data_list': [{'book_id_str': i, 'read_timestamp_ms': 1790000000000 - n * 86400000, 'book_type': 0} for n, i in enumerate(FQ)]}}))
+        if self.path == '/api/reader/book/progress': return self.html(200, json.dumps({'code': 0, 'data': [{'book_id': int(i), 'item_id': '71%02d' % (12 + n), 'index': 0, 'read_timestamp': 1790000000 - n * 86400} for n, i in enumerate(list(FQ)[:2])]}))
+        if self.path.startswith('/imgs'): return self.html(200, '<meta name=viewport content="width=device-width"><a class="iusc" href="#" m=\'{"murl":"%s/cover.png"}\'><img src="%s/cover.png" width=160 height=220></a>' % (H, H))
+        if self.path.startswith('/cover.png'):
+            self.send_response(200)
+            self.send_header('Content-Type', 'image/png')
+            self.send_header('Content-Length', str(len(COVER)))
+            self.end_headers()
+            return self.wfile.write(COVER)
         if self.path.startswith('/junk'):
             return self.html(200, BK([('無敵贅婿 %d' % i, '乙', '熱門') for i in range(6)] + [('鬥羅大陸同人', '', '有封面')] + [('鬥羅之%s' % n, '戊%s' % n, t) for n, t in (('一', '小舞、比比東登場'), ('二', '比比東跟千仞雪'), ('三', '遇見比比東，再訪小舞'))] + [('穿越日記', '丙', '主角來到斗罗的世界'), ('鬥羅', '丁', '書名完全相同')] if 'p=1' in self.path else []))
         if self.path == '/ads.html': return self.html(200, '<body><p id="ok">正文</p><div id="box" class="bottom-ad">廣告</div><div id="mine" class="yd-test-ad">廣告二</div><script src="/ad/banner.js"></script></body>')
@@ -194,6 +212,7 @@ class S(BaseHTTPRequestHandler):
             p = int(q.get('page', ['1'])[0])
             r = {'data': [{'id': p * 100 + i, 'name': '測試小說 %d' % (p * 100 + i), 'author': '測試作者', 'intro': '這是自動產生的簡介，用來看清單排版。' * 2} for i in range(12)]}
         elif u.path == '/discover.json': r = DISCOVER
+        elif u.path == '/ds': r = {'data': [{'id': 'q' + q['s'][0], 'name': '沒標籤的書' if q['q'][0] != '孤單作者' else '孤單的另一本', 'author': '孤單作者', 'kind': '靈異,連載', 'cover': H + '/cover.png?' + q['s'][0]}]}
         elif u.path == '/dl':
             p, n, k = int(q.get('page', ['1'])[0]), q['s'][0], int(q['k'][0])
             words = '長夜 星河 山海 風雪 舊城 白鹿 青燈 孤島 雲中 渡口 殘陽 春水'.split()
