@@ -483,7 +483,7 @@ import AVFoundation
           FanqieModel.site = "http://127.0.0.1:8765"
           let n = app.books
           let src = app.sources
-          if !src.contains(where: { $0.url == s.url }) { app.sources.append(s) }
+          app.importSources(String(decoding: try await HTTP.data("http://127.0.0.1:8765/source.json").0, as: UTF8.self))
           Nav.push { FanqieView() }
           for _ in 0..<30 where FanqieModel.last?.phase != .list { await sleep(1) }
           guard let m = FanqieModel.last, m.phase == .list else { return Smoke.note("FAIL 番茄沒有列出書 \(String(describing: FanqieModel.last?.phase))") }
