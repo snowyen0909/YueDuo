@@ -231,8 +231,8 @@ import AVFoundation
             WebData.setZoom(u, 100)
             tab.applyZoom()
             let d = await size("還原")
-            // 放大 1.5 倍又重排，高度大約是平方
-            if a < 100 || b < a * 1.8 || c < a * 1.8 || abs(d - a) > a * 0.1 { Smoke.note("FAIL 網頁縮放") }
+            // 至少跟著變高；每段行數沒變時是 1.5 倍
+            if a < 100 || b < a * 1.35 || c < a * 1.35 || abs(d - a) > a * 0.1 { Smoke.note("FAIL 網頁縮放") }
             NotificationCenter.default.post(name: Smoke.menu, object: 7)
             await sleep(4)
             WebData.setZoom(u, 100)

@@ -32,15 +32,12 @@ print([x['udid'] for k in sorted(d) if 'iOS' in k for x in d[k] if x['name'].sta
   cat shots/smoke.txt; cp ~/Library/Logs/DiagnosticReports/Yueduo* shots/ 2>/dev/null
   ! grep FAIL shots/smoke.txt && grep -q "DONE engines" shots/smoke.txt && grep -q "DONE mangapad" shots/smoke.txt; exit
 fi
-run webzoom; for i in 1 2 3 4 5 6; do sleep 4.5; shot U-zoom$i; done; sleep 9
-run companion; for i in 1 2 3 4 5 6 7; do sleep 2; shot 1h-$i; done; sleep 25
-cp "$(xcrun simctl get_app_container "$UDID" $ID data)/Documents/smoke.txt" shots/; cat shots/smoke.txt; exit 0 # 暫時只跑這項
 run explore; sleep 14; shot 1-explore
 run discover; sleep 3; shot 1b-entry; sleep 2.5; for i in home done fresh rank category settings; do shot 1b-$i; sleep 6.6; done; sleep 7
 run similar; sleep 9; shot 1d-similar; sleep 5
 run fanqie; sleep 4; shot 1e-fanqie-web; sleep 7; shot 1e-fanqie-list; sleep 6; shot 1e-fanqie-done; sleep 16
 run cover; sleep 10; shot 1f-vague; sleep 4; shot 1f-edit; sleep 5; shot 1f-cover; sleep 6; shot 1f-web; sleep 13
-run companion; sleep 11.7; shot 1g-menu; sleep 3; shot 1g-welcome; sleep 9; shot 1g-recap; sleep 6; shot 1g-ask; sleep 14
+run companion; sleep 10.6; shot 1g-menu; sleep 0.8; shot 1g-menu2; sleep 0.8; shot 1g-menu3; sleep 2.5; shot 1g-welcome; sleep 9; shot 1g-recap; sleep 6; shot 1g-ask; sleep 14
 run bubble; sleep 8; shot R-bubble; sleep 3.5; shot R-bubble-pic; sleep 2.5; shot R-bubble-set; sleep 6
 run mixaidoku; sleep 7; shot 1c-home; sleep 6; shot 1c-category; sleep 9
 for m in photo photoscroll; do run $m; sleep 9; shot R-$m; sleep 5; shot R-$m-set; sleep 6; done
@@ -68,6 +65,7 @@ run ads; sleep 40; shot Z-ads-a; sleep 4; shot Z-ads-b; sleep 14
 run search; sleep 10; shot Y-search1; sleep 5; shot Y-search2; sleep 3
 run font; sleep 9; shot W-font-read; sleep 4; shot W-font-set; sleep 4; shot W-history; sleep 6
 run curlback; sleep 11; for i in 1 2 3; do shot V-curl$i; sleep 1; done; sleep 9
+run webzoom; sleep 8; shot U-zoom1; sleep 6; shot U-zoom2; sleep 13
 for m in audio video rss web webread editor transset voices2 clone; do run $m; sleep 10; shot U-$m; sleep 5; done
 run me; sleep 9; shot L-me
 run select; sleep 9; shot M-select
