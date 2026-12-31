@@ -141,6 +141,8 @@ final class TapTests: XCTestCase {
     row.tap()
     let arrow = app.buttons["返回"]
     XCTAssertTrue(arrow.waitForExistence(timeout: 8), "要進到閱讀紀錄")
+    // 換頁動畫停了才滑
+    sleep(2)
     back()
     XCTAssertTrue(arrow.waitForNonExistence(timeout: 8), "要滑離閱讀紀錄")
     XCTAssertTrue(row.waitForExistence(timeout: 8) && row.isHittable, "要滑回我的")
