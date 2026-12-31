@@ -7,7 +7,7 @@ final class Prefs: @unchecked Sendable {
   static let defaults: [String: Any] = [
     "showContinueCard": true, "bookOpenAnim": true, "fontSize": 19.0, "preloadChapters": 1, "lineHeight": 1.8, "paraSpacing": 0.6, "padding": 22.0,
     "readerTheme": 0, "readerFollowApp": true, "askAddToShelf": true, "pageMode": "slide", "autoReadSec": 15.0, "autoScrollSpeed": 30.0,
-    "ttsRate": 0.5, "ttsPitch": 1.0, "ttsVolume": 1.0, "ttsBoost": 1.0, "ttsVolumeFollowSystem": true, "ttsSentenceMode": false, "ttsHighlightStyle": "text",
+    "ttsRate": 0.5, "ttsPitch": 1.0, "ttsVolume": 1.0, "ttsBoost": 1.0, "mediaBoost": 1.0, "browserZoom": 100, "readerCompanion": true, "companionOK": false, "ttsVolumeFollowSystem": true, "ttsSentenceMode": false, "ttsHighlightStyle": "text",
     "ttsHighlightColor": 0, "ttsMixWithOthers": false, "ttsRoleMode": false, "ttsAiDialogue": false, "ttsEmotionMode": true, "ttsAutoCast": true,
     "ttsPronunciation": "[]", "ttsDialogueVoice": "", "themeMode": "system", "appLanguage": "system", "appFont": "", "readerFont": "",
     "shelfLayout": "grid", "shelfSize": 1, "webdavUrl": "", "webdavUser": "", "webdavPass": "", "syncProgress": true,

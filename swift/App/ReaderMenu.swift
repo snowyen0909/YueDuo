@@ -25,6 +25,11 @@ struct ReaderScreen: View {
       VStack(spacing: 0) {
         topBar.offset(y: model.menu ? 0 : -200)
         Spacer(minLength: 0).allowsHitTesting(false)
+        if Prefs.shared.bool("readerCompanion"), !model.panel, !model.chapters.isEmpty {
+          Button { companion() } label: {
+            Duoyue().frame(width: 46, height: 46).padding(5).background { Circle().fill(cs.card.color).shadow(color: .black.opacity(0.2), radius: 7, y: 3) }
+          }.buttonStyle(Press()).frame(maxWidth: .infinity, alignment: .trailing).padding(.trailing, 6).padding(.bottom, 12).offset(x: model.menu ? 0 : 120)
+        }
         bottomBar.offset(y: model.menu ? 0 : 620)
       }
       .padding(.horizontal, 12).padding(.top, 8).padding(.bottom, 12)
@@ -58,6 +63,7 @@ struct ReaderScreen: View {
         if n.object as? Int == 3 { more() }
         if n.object as? Int == 4 { pageSettings() }
         if n.object as? Int == 5 { model.speak() }
+        if n.object as? Int == 6 { companion() }
       }
     #endif
   }
@@ -78,6 +84,9 @@ struct ReaderScreen: View {
     Button(action: f) { Text(tr(t)).fs(13).fg(cs.bg).padding(.horizontal, 14).padding(.vertical, 8).background(cs.ink.alpha(0.88).color, in: Capsule()) }.buttonStyle(.plain)
   }
 
+  private func companion() {
+    CompanionView.show(.init(book: model.book, source: model.source, chapters: model.chapters, chapter: model.current.chapter, partial: model.readSoFar))
+  }
   private func leave() {
     model.close()
     closeReader(model.book)
@@ -455,6 +464,7 @@ private struct MoreSheet: View {
           IconButton("add_circle_outline", "多一點") { p.set("preloadChapters", Self.steps[Self.steps[k] == n ? k + 1 : k]) }.disabled(k == Self.steps.count - 1)
         }
       })
+      toggle("auto_awesome_outlined", "多閱", "選單旁的前情提要與問答", "readerCompanion")
       toggle("brightness_6_outlined", "跟隨 App 的日夜模式", "和 App 一起切換日夜", "readerFollowApp")
       toggle("volume_up_outlined", "音量鍵翻頁", "音量－下一頁，＋上一頁", "volumeKeyTurn")
       Row(icon: "translate", title: "簡繁轉換", subtitle: "再點一次取消", trailing: {

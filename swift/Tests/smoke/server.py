@@ -130,6 +130,13 @@ class S(BaseHTTPRequestHandler):
             l = json.loads(self.rfile.read(int(self.headers['Content-Length'])))['books']
             return self.html(200, json.dumps({'code': 0, 'data': {'detail_list': [{'book_id': int(x['book_id']), 'book_name': FQ.get(x['book_id'], '番茄獨有的書 ' + x['book_id'][-2:]), 'thumb_url': H + '/cover.png', 'serial_count': '59',
                 'item_show_title': '第%s章 測試章節' % (x['item_id'][-2:] if x['item_id'] != '0' else '1'), 'real_chapter_order': int(x['item_id'][-2:]), 'genre': '0'} for x in l]}}))
+        if self.path == '/v1/chat/completions':
+            m = json.loads(self.rfile.read(int(self.headers['Content-Length'])))['messages']
+            s, u = m[0]['content'], m[-1]['content']
+            leak = '第20章' in u or '第21章' in u
+            print('AI', len(m), len(u), 'LEAK' if leak else '', flush=True)
+            t = '【一句話】\n主角剛到城裡。\n【劇情回顧】\n・離開村子，路上遇到商隊\n・在城門被攔下，靠信物過關\n【人物現況】\n・小明：住進客棧\n【還沒解開的事】\n・信物是誰給的' if '【一句話】' in s else '<think>想</think>他是商隊的護衛〔2〕，之前也幫過主角〔1〕。' if '〔編號〕' in s else '主角離開村子，遇到商隊。'
+            return self.html(200, json.dumps({'choices': [{'message': {'content': ('洩漏後文 ' if leak else '') + t}}]}))
         k = parse_qs(self.rfile.read(int(self.headers['Content-Length'])).decode(), encoding='gbk')['keyboard'][0]
         print('GB', k, flush=True)
         wait, GBTIME[0] = time.time() - GBTIME[0] < 3, time.time()
@@ -138,7 +145,7 @@ class S(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == '/bookshelf': return self.html(200, '<h2>假的番茄官網</h2><script>setTimeout(function(){document.cookie="sessionid=test;path=/"},3000)</script>')
-        if self.path.startswith('/reading/bookapi/bookshelf/info'): return self.html(200, json.dumps({'code': 0, 'data': {'book_shelf_info': [{'book_id': int(i), 'book_type': 0} for i in list(FQ)[:4] + ['7100000000000000099']]}}))
+        if self.path.startswith('/reading/bookapi/bookshelf/info'): return self.html(200, json.dumps({'code': 0, 'data': {'book_shelf_info': [{'book_id': int(i), 'book_type': 0, 'group_name': '假資料夾' if i < '7100000000000000003' else ''} for i in list(FQ)[:4] + ['7100000000000000099']]}}))
         if self.path.startswith('/reading/bookapi/read_history'): return self.html(200, json.dumps({'code': 0, 'data': {'has_more': False, 'data_list': [{'book_id_str': i, 'read_timestamp_ms': 1790000000000 - n * 86400000, 'book_type': 0} for n, i in enumerate(FQ)]}}))
         if self.path == '/api/reader/book/progress': return self.html(200, json.dumps({'code': 0, 'data': [{'book_id': int(i), 'item_id': '71%02d' % (12 + n), 'index': 0, 'read_timestamp': 1790000000 - n * 86400} for n, i in enumerate(list(FQ)[:2])]}))
         if self.path.startswith('/imgs'): return self.html(200, '<meta name=viewport content="width=device-width"><a class="iusc" href="#" m=\'{"murl":"%s/cover.png"}\'><img src="%s/cover.png" width=160 height=220></a>' % (H, H))

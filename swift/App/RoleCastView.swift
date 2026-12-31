@@ -154,8 +154,8 @@ struct RoleCastView: View {
   }
 }
 
-/// AI 配音導演用哪個服務；可以共用漫畫翻譯設好的
-private struct AIServiceSheet: View {
+/// AI 配音導演和多閱用哪個服務；可以共用漫畫翻譯設好的
+struct AIServiceSheet: View {
   @EnvironmentObject private var app: AppState
   @State private var base = Prefs.shared.string("ttsAiBaseUrl")
   @State private var key = Prefs.shared.string("ttsAiApiKey")
@@ -165,7 +165,7 @@ private struct AIServiceSheet: View {
     let p = Prefs.shared, l = AIProvider.usable, sel = p.string("ttsAiProviderId")
     ScrollView {
       VStack(alignment: .leading, spacing: 12) {
-        Text(tr("AI 配音導演服務")).fs(17, .bold)
+        Text(tr("AI 服務")).fs(17, .bold)
         if !l.isEmpty {
           Text(tr("共用已設定的 AI 服務")).fs(12.5, .semibold)
           Wrap {

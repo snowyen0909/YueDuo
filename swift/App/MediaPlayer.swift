@@ -36,6 +36,7 @@ final class MediaModel: ObservableObject {
   private var itemWatch: [AnyCancellable] = []
   private var temp: URL?
   private var boost = false
+  private let loud = AudioBoost()
   private var interrupted = false
 
   init(_ t: ReaderTarget) {
@@ -335,6 +336,7 @@ final class MediaModel: ObservableObject {
       if player.currentItem !== item { throw CancellationError() }
     }
     if item.status == .failed { throw item.error ?? AppError("無法播放") }
+    if !video { await amplify(item, quiet: true) }
     let c = NotificationCenter.default
     c.publisher(for: .AVPlayerItemDidPlayToEndTime, object: item).receive(on: DispatchQueue.main).sink { [weak self] _ in self?.ended() }.store(in: &itemWatch)
     c.publisher(for: .AVPlayerItemFailedToPlayToEndTime, object: item).receive(on: DispatchQueue.main).sink { [weak self] n in
@@ -380,6 +382,22 @@ final class MediaModel: ObservableObject {
   }
 
   // MARK: 控制
+
+  /// 沒開放大時完全不插手
+  private func amplify(_ item: AVPlayerItem, quiet: Bool) async {
+    let g = min(max(Prefs.shared.num("mediaBoost"), 1), 3)
+    loud.gain = g
+    if g <= 1 { return }
+    if !(await loud.attach(item)) {
+      log("放大音量：這個串流不能處理")
+      if !quiet { AppState.shared.show("這個串流不能放大音量") }
+    }
+  }
+  func setBoost(_ g: Double) {
+    Prefs.shared.set("mediaBoost", g)
+    guard let i = player.currentItem else { return }
+    Task { await amplify(i, quiet: false) }
+  }
 
   private func ended() {
     ReadingStats.shared.chapter()
@@ -602,6 +620,10 @@ struct AudioScreen: View {
       }.padding(.horizontal, 12).padding(.top, 8)
       HStack(spacing: 16) {
         Button { m.speed = Self.speeds[((Self.speeds.firstIndex(of: m.speed) ?? 1) + 1) % Self.speeds.count] } label: { IconLabel("speed", "\(speedText(m.speed))x") }
+        let b = Prefs.shared.num("mediaBoost")
+        Menu {
+          ForEach(Loudness.steps, id: \.self) { x in Button((abs(b - x) < 0.01 ? "✓ " : "") + Loudness.label(x)) { m.setBoost(x) } }
+        } label: { IconLabel("volume_up_outlined", b > 1 ? Loudness.label(b) : "放大音量") }
         Button { MediaToc.show(m) } label: { IconLabel("format_list_bulleted", "章節") }
       }.buttonStyle(FilledStyle(kind: .text)).padding(.vertical, 12)
     }.background(cs.bg.color.ignoresSafeArea())

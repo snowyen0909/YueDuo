@@ -301,7 +301,7 @@ struct ListenSheet: View {
         Text(tr("放大音量")).fs(14, .semibold)
         Spacer(minLength: 0)
         ForEach(Loudness.steps, id: \.self) { x in
-          Chip(text: x == 1 ? "關" : String(format: x == 1.5 ? "%.1f×" : "%.0f×", x), on: abs(Prefs.shared.num("ttsBoost") - x) < 0.01) {
+          Chip(text: Loudness.label(x), on: abs(Prefs.shared.num("ttsBoost") - x) < 0.01) {
             Prefs.shared.set("ttsBoost", x)
             aloud.applyBoost()
           }

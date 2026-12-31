@@ -21,7 +21,11 @@ final class FanqieModel: NSObject, ObservableObject, WKNavigationDelegate, WKUID
   @Published var picked: Set<String> = []
   @Published var status: [String: Status] = [:]
   @Published var use: Set<String> = []
-  @Published var folder = false
+  /// 匯入後放哪：照番茄的資料夾、全部放一個、不放
+  enum Folder: Int, CaseIterable { case same, one, none }
+  @Published var folder = Folder.none
+  /// 番茄那邊的資料夾，照書架上出現的順序
+  var groups: [String] { books.reduce(into: [String]()) { l, b in if b.onShelf, !b.group.isEmpty, !l.contains(b.group) { l.append(b.group) } } }
   private var tried = "", job: Task<Void, Never>?, watch: Task<Void, Never>?, added: Set<String> = []
 
   func open() {
@@ -96,6 +100,8 @@ final class FanqieModel: NSObject, ObservableObject, WKNavigationDelegate, WKUID
       if l.isEmpty { throw AppError("番茄書架和閱讀紀錄都是空的") }
       Log.add("番茄：書架 \(shelf.count)、紀錄 \(old.count)、進度 \(progress.count)、詳情 \(details.count)")
       books = l
+      folder = groups.isEmpty ? .none : .same
+      Log.add("番茄資料夾：\(groups.count) 個")
       picked = Set(l.filter { $0.onShelf && mine($0) == nil }.map(\.id))
       phase = .list
     } catch {
@@ -192,7 +198,7 @@ final class FanqieModel: NSObject, ObservableObject, WKNavigationDelegate, WKUID
   }
   private func put(_ b: Book, _ f: FanqieBook, sure: Bool, note: String) {
     var b = b
-    if folder { b.group = "番茄小說" }
+    b.group = folder == .same ? f.group : folder == .one ? "番茄小說" : ""
     AppState.shared.importBook(b, among: added)
     added.insert(b.id)
     status[f.id] = .added(b, sure: sure, note: note)
@@ -240,10 +246,17 @@ struct FanqieView: View {
   @EnvironmentObject private var app: AppState
   @StateObject private var m = FanqieModel()
   @State private var history = false
+  /// 只看哪個資料夾；nil 是全部
+  @State private var group: String?
 
+  private func pickFolderMode() {
+    let l = FanqieModel.Folder.allCases.filter { $0 != .same || !m.groups.isEmpty }, now = m.folder
+    Sheet.pick(l.map { ($0 == now ? "radio_button_checked" : "radio_button_unchecked", Self.folders[$0.rawValue]) }) { m.folder = l[$0] }
+  }
+  private static let folders = ["照番茄的資料夾", "都放「番茄小說」", "不放資料夾"]
   private var shown: [FanqieBook] {
     if m.phase == .running || m.phase == .done { return m.books.filter { m.status[$0.id] != nil } }
-    return m.books.filter { $0.onShelf != history }
+    return m.books.filter { $0.onShelf != history && (history || group == nil || $0.group == group) }
   }
   var body: some View {
     Page("匯入番茄書架", actions: {
@@ -281,7 +294,18 @@ struct FanqieView: View {
           }
           HStack(spacing: 8) {
             Button { Sheet.show(0.7) { FanqieSources(m: m) } } label: { IconLabel("source_outlined", tr("用 ") + "\(m.use.count)" + tr(" 個書源配對")) }.buttonStyle(FilledStyle(kind: .neutral, height: 36))
-            Chip(text: "放進資料夾", on: m.folder) { m.folder.toggle() }
+            Button { pickFolderMode() } label: {
+              IconLabel("folder_outlined", Self.folders[m.folder.rawValue])
+            }.buttonStyle(FilledStyle(kind: .neutral, height: 36))
+          }
+          if !history, !m.groups.isEmpty {
+            ScrollView(.horizontal, showsIndicators: false) {
+              HStack(spacing: 8) {
+                Chip(text: "全部", on: group == nil) { group = nil }
+                ForEach(m.groups, id: \.self) { g in Chip(text: "\(g) \(m.books.filter { $0.group == g }.count)", on: group == g) { group = g } }
+                if m.books.contains(where: { $0.onShelf && $0.group.isEmpty }) { Chip(text: "未分類", on: group == "") { group = "" } }
+              }
+            }
           }
         }.padding(EdgeInsets(top: 8, leading: 20, bottom: 10, trailing: 12))
       } else {

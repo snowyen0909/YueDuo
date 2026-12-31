@@ -11,6 +11,8 @@ struct FanqieBook: Identifiable, Hashable, Sendable {
   /// 毫秒；0 是沒讀過或網站沒給
   var readAt = 0.0
   var onShelf = false
+  /// 番茄書架上的資料夾
+  var group = ""
 
   var known: Bool { chapter > 0 || !chapterTitle.isEmpty }
   /// 拿去各書源找同一本用的
@@ -32,7 +34,7 @@ enum Fanqie {
   static func historyPath(_ offset: Int) -> String { "/reading/bookapi/read_history/list/v:version/?\(query)" + (offset > 0 ? "&offset=\(offset)" : "") }
 
   struct NeedLogin: LocalizedError { var errorDescription: String? { "還沒登入番茄小說" } }
-  struct Item: Hashable, Sendable { var id: String, type = 0, at = 0.0 }
+  struct Item: Hashable, Sendable { var id: String, type = 0, at = 0.0, group = "" }
   struct Progress: Hashable, Sendable { var item = "", at = 0.0 }
 
   private static func num(_ v: Any?) -> Double { (v as? NSNumber)?.doubleValue ?? Double(JSON.text(v)) ?? 0 }
@@ -62,7 +64,7 @@ enum Fanqie {
     let l = d as? [Any] ?? (d as? [String: Any])?["book_shelf_info"] as? [Any] ?? []
     return l.compactMap { x in
       guard let m = x as? [String: Any], let i = id(m), let t = type(m["book_type"]) else { return nil }
-      return Item(id: i, type: t)
+      return Item(id: i, type: t, group: JSON.text(m["group_name"]).trimmed)
     }
   }
   /// 這一頁的紀錄，和下一頁從哪裡開始
@@ -114,6 +116,7 @@ enum Fanqie {
       b.type = x.type == 1 ? 1 : s("genre") == "1" || ["1", "2"].contains(s("comic_book_type")) ? 2 : 0
       b.total = Int(num(m["serial_count"]))
       b.onShelf = on.contains(x.id)
+      b.group = x.group
       let p = progress[x.id]
       b.readAt = max(p?.at ?? 0, at[x.id] ?? 0)
       // 沒有進度時網站會拿第一章來填，不能當成讀過；進度裡的 index 也不是章數

@@ -296,6 +296,11 @@ final class WebTab: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelega
 
   // MARK: 網頁
 
+  func applyZoom() {
+    let z = CGFloat(WebData.zoom(web.url?.absoluteString ?? url)) / 100
+    if abs(web.pageZoom - z) > 0.001 { web.pageZoom = z }
+  }
+  func webView(_ w: WKWebView, didCommit n: WKNavigation!) { applyZoom() }
   func webView(_ w: WKWebView, didFinish n: WKNavigation!) {
     applyBlocks()
     if blocking { js(Self.pick) }
@@ -493,6 +498,7 @@ struct WebBrowserView: View {
             tab.web.reload()
           } }
         }
+        if !home { ZoomRow(tab: tab) }
         if !home {
           ListRow(icon: marked ? "star" : "star_border", title: marked ? "取消收藏" : "收藏這個網頁") { Nav.close {
             WebData.toggleMark(t, u)
@@ -533,5 +539,27 @@ struct WebBrowserView: View {
         Text(s).fs(11).lineLimit(1).opacity(0.6)
       }
     }
+  }
+}
+
+/// 選單裡的縮放：－ 100% ＋，點數字回到預設
+private struct ZoomRow: View {
+  @Environment(\.cs) private var cs
+  let tab: WebTab
+  @State private var n = 100
+  var body: some View {
+    HStack(spacing: 4) {
+      Icon("text_fields").fg(cs.ink).frame(width: 24)
+      Text(tr("網頁縮放")).fs(15.5).padding(.leading, 12)
+      Spacer()
+      IconButton("remove_circle_outline", "縮小") { set(n - 10) }.disabled(n <= 50)
+      Button { set(Prefs.shared.int("browserZoom")) } label: { Text("\(n)%").fs(15, .semibold).monospacedDigit().frame(width: 58, height: 40).contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityLabel(tr("還原縮放"))
+      IconButton("add_circle_outline", "放大") { set(n + 10) }.disabled(n >= 200)
+    }.padding(.leading, 20).padding(.trailing, 10).frame(height: 56).onAppear { n = WebData.zoom(tab.url) }
+  }
+  private func set(_ v: Int) {
+    n = min(max(v, 50), 200)
+    WebData.setZoom(tab.url, n)
+    tab.applyZoom()
   }
 }

@@ -741,6 +741,13 @@ final class ReaderModel: ObservableObject {
     remark()
   }
 
+  /// 目前這章看到這一頁為止的字，後面的不算
+  var readSoFar: String {
+    guard let l = layouts[current.chapter], let a = at, l.length > 0 else { return "" }
+    let n = current.page + spread, e = mode == .scroll ? a + 300 : n < l.pages.count ? l.pages[n].start : l.length
+    return l.text.substring(to: min(max(e, 0), l.length)).replacingOccurrences(of: "\u{FFFC}", with: "")
+  }
+
   // MARK: 朗讀
 
   /// 從目前這頁、或指定的字開始唸

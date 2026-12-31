@@ -167,6 +167,10 @@ struct BrowserSettings: View {
         SectionTitle("瀏覽")
         GroupCard {
           ListRow(title: "搜尋引擎", trailing: { value(WebData.engine.name) }) { choose(WebData.engines.map { ($0.key, $0.name) }, "searchEngine", WebData.engine.key) }
+          ListRow(title: "預設縮放", trailing: { value("\(Prefs.shared.int("browserZoom"))%") }) {
+            let l = [75, 90, 100, 110, 125, 150, 175, 200], z = Prefs.shared.int("browserZoom")
+            Sheet.pick(l.map { ($0 == z ? "radio_button_checked" : "radio_button_unchecked", "\($0)%") }) { Prefs.shared.set("browserZoom", l[$0]) }
+          }
           ListRow(title: "網頁版本", trailing: { value(browserDesktop ? "電腦版" : "手機版") }) {
             Sheet.pick([(browserDesktop ? "radio_button_unchecked" : "radio_button_checked", "手機版"), (browserDesktop ? "radio_button_checked" : "radio_button_unchecked", "電腦版")]) { Prefs.shared.set("browserDesktop", $0 == 1) }
           }

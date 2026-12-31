@@ -1489,7 +1489,7 @@ final class CoreTests: XCTestCase {
 
   /// 番茄書架：編號很長不能失真、沒讀過的不能當成第一章、短劇不要
   func testFanqie() throws {
-    let shelf = try Fanqie.shelf(#"{"code":0,"data":{"book_shelf_info":[{"book_id":7143038691944959011,"book_type":0},{"book_id":"2","book_type":"1"},{"book_id":3,"book_type":2},{"book_id":0},{"book_id":5}]}}"#)
+    let shelf = try Fanqie.shelf(#"{"code":0,"data":{"book_shelf_info":[{"book_id":7143038691944959011,"book_type":0,"group_name":"玄幻"},{"book_id":"2","book_type":"1"},{"book_id":3,"book_type":2},{"book_id":0},{"book_id":5}]}}"#)
     XCTAssertEqual(shelf.map(\.id), ["7143038691944959011", "2", "5"])
     XCTAssertEqual(shelf[1].type, 1)
     XCTAssertThrowsError(try Fanqie.shelf(#"{"code":-1,"message":"请先登录"}"#)) { XCTAssertTrue($0 is Fanqie.NeedLogin) }
@@ -1506,6 +1506,7 @@ final class CoreTests: XCTestCase {
     let l = Fanqie.merge(shelf: shelf, history: h, progress: p, details: d)
     XCTAssertEqual(l.map(\.name), ["乙", "甲", "丙"], "最近看的在前面")
     XCTAssertEqual([l[1].chapter, l[1].total], [43, 120])
+    XCTAssertEqual(l.map(\.group), ["", "玄幻", ""])
     XCTAssertFalse(l[0].known, "沒有進度不能當成讀到第一章")
     XCTAssertEqual(l[1].book.durChapterIndex, 42)
     XCTAssertTrue(Fanqie.sure(l[1], "第四十三章 新章" , total: 500) == false && Fanqie.sure(l[1], "第43章　新章！", total: 500) && Fanqie.sure(l[1], "第43章 改名了", total: 500))
@@ -1550,6 +1551,49 @@ final class CoreTests: XCTestCase {
     try r.read(into: c)
     XCTAssertEqual(c.floatChannelData![0][2400], 0.4, accuracy: 0.01)
     XCTAssertNil(Loudness.file(u, 1))
+  }
+
+  func testCompanion() {
+    XCTAssertEqual(Companion.blocks(8, 18), [5..<10, 10..<15, 15..<18])
+    XCTAssertEqual(Companion.blocks(0, 0), [])
+    XCTAssertEqual(Companion.pieces("一二三\n四五\n六七八九十", max: 4), ["一二三", "四五", "六七八九", "十"])
+    let l = [Companion.Passage(chapter: 0, title: "第1章", text: "林動走進青陽鎮。"), .init(chapter: 1, title: "第2章", text: "蕭炎拿出玄重尺。"), .init(chapter: 2, title: "第3章", text: "今天天氣很好。"), .init(chapter: 3, title: "第4章", text: "林動和林青檀回家。")]
+    XCTAssertEqual(Companion.search("林动是谁？", l).map(\.chapter), [0, 3], "簡繁都找得到，照故事順序")
+    XCTAssertEqual(Companion.search("什麼？", l), [])
+    let a = Companion.cite("他是林家的人〔4〕，到過鎮上[1, 4]。亂編〔9〕", l)
+    XCTAssertEqual(a.text, "他是林家的人〔1〕，到過鎮上〔2〕〔1〕。亂編")
+    XCTAssertEqual(a.sources.map(\.chapter), [3, 0])
+    XCTAssertEqual(AIChat.clean("<think>想\n想</think>\n好"), "好")
+    XCTAssertEqual(AIChat.url("https://a/v1/"), "https://a/v1/chat/completions")
+    let b = shelfBook("甲", "")
+    XCTAssertTrue(Companion.askPrompt(b).contains("不要說出"))
+  }
+
+  /// 邊播邊放大：分段送進來也一樣，不超過上限
+  func testLoudnessLive() {
+    let f = AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 2)!
+    var live = Loudness.Live(), last: Float = 0, top: Float = 0
+    for n in 0..<60 {
+      let b = AVAudioPCMBuffer(pcmFormat: f, frameCapacity: 1024)!
+      b.frameLength = 1024
+      let v: Float = n < 40 ? 0.1 : 0.8
+      for c in 0..<2 { for i in 0..<1024 { b.floatChannelData![c][i] = v } }
+      live.run(UnsafeMutableAudioBufferListPointer(b.mutableAudioBufferList), 3, rate: 44100)
+      if n == 39 { last = b.floatChannelData![1][1000] }
+      for i in 0..<1024 { top = max(top, b.floatChannelData![0][i]) }
+    }
+    XCTAssertEqual(last, 0.3, accuracy: 0.01)
+    XCTAssertLessThanOrEqual(top, 0.991)
+  }
+
+  func testWebZoom() {
+    let u = "https://zoom.example.com/a"
+    XCTAssertEqual(WebData.zoom(u), 100)
+    WebData.setZoom(u, 150)
+    XCTAssertEqual(WebData.zoom("https://zoom.example.com/b"), 150)
+    XCTAssertEqual(WebData.zoom("https://other.example.com"), 100)
+    WebData.setZoom(u, 100)
+    XCTAssertEqual(WebData.zoom(u), 100)
   }
 
   func testBubbleStyle() {

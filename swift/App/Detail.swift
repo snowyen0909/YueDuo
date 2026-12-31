@@ -40,6 +40,15 @@ struct DetailView: View {
           }.padding(.vertical, 14).background(cs.card.color, in: RoundedRectangle(cornerRadius: 16)).padding(EdgeInsets(top: 18, leading: 20, bottom: 0, trailing: 20))
           if !b.isLocal || b.type == 0 { offline(b, total) }
           if !b.intro.isEmpty { summary(b) }
+          if let chapters, forgotten(b, chapters.count) {
+            Button { CompanionView.show(.init(book: b, source: app.source(b.origin), chapters: chapters, chapter: b.durChapterIndex)) } label: {
+              HStack(spacing: 12) {
+                Duoyue().frame(width: 40, height: 40)
+                Text(tr("好幾天沒看了，要回顧一下前情嗎？")).fs(14).frame(maxWidth: .infinity, alignment: .leading)
+                Icon("chevron_right", 20).fg(cs.soft)
+              }.padding(.horizontal, 14).padding(.vertical, 10).background(cs.card.color, in: RoundedRectangle(cornerRadius: 16)).contentShape(Rectangle())
+            }.buttonStyle(Press()).padding(EdgeInsets(top: 14, leading: 20, bottom: 0, trailing: 20))
+          }
           // 詳情載入後才知道題材
           if chapters != nil || error != nil { SimilarBooks(book: b).id(b.id) }
           if let error {
@@ -84,6 +93,12 @@ struct DetailView: View {
         if !b.originName.isEmpty { Text(tr("來源：") + b.originName).fs(12).fg(cs.soft).lineLimit(1).padding(.top, 8) }
       }.frame(maxWidth: .infinity, alignment: .leading)
     }.padding(EdgeInsets(top: 4, leading: 20, bottom: 22, trailing: 20)).background(cs.deep.color)
+  }
+  /// 看到一半、好幾天沒看的小說
+  private func forgotten(_ b: Book, _ n: Int) -> Bool {
+    if b.type != 0 && b.type != 3 || b.shelfKind == .pdf || !Prefs.shared.bool("readerCompanion") { return false }
+    let days = (Date().timeIntervalSince1970 - b.lastReadTime / 1000) / 86400
+    return b.durChapterIndex > 0 && b.durChapterIndex < n && b.lastReadTime > 0 && days > 3
   }
   /// 書源有給的才列；太擠時不列已下載（下面的離線快取看得到）
   private func stats(_ b: Book, _ total: Int) -> [(String, String)] {

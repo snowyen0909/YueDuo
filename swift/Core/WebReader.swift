@@ -340,6 +340,14 @@ enum WebData {
     m[host(url)] = l.isEmpty ? nil : l
     save("blocks", m)
   }
+  /// 網頁縮放（百分比），每個網站各自記
+  static func zoom(_ url: String) -> Int { min(max(((raw["zoom"] as? [String: Any])?[host(url)] as? NSNumber)?.intValue ?? Prefs.shared.int("browserZoom"), 50), 200) }
+  static func setZoom(_ url: String, _ n: Int) {
+    if host(url).isEmpty { return }
+    var m = raw["zoom"] as? [String: Any] ?? [:]
+    m[host(url)] = n == Prefs.shared.int("browserZoom") ? nil : n
+    save("zoom", m)
+  }
   /// 手動遮蔽過的網站 → 區塊數
   static var blockedHosts: [(host: String, count: Int)] { (raw["blocks"] as? [String: Any] ?? [:]).map { ($0.key, ($0.value as? [Any])?.count ?? 0) }.sorted { $0.0 < $1.0 } }
 
