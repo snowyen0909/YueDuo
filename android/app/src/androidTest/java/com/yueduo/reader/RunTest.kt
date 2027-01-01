@@ -556,7 +556,7 @@ class RunTest {
     assertTrue(main { aloud.paused })
     main { aloud.stop() }; rest(1200)
     assertEquals(0, main { Nav.layers.size })
-    tap("我的"); rest(500); tap("朗讀聲音"); rest(900)
+    tap("我的"); rest(500); reveal("朗讀聲音"); tap("朗讀聲音"); rest(900)
     shot("90-voices")
     main { com.yueduo.reader.play.voicePicker() }; rest(900)
     shot("91-voice-picker")
@@ -1130,190 +1130,220 @@ class RunTest {
     ctx.startActivity(Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     rest(1500)
 
+    val bad = ArrayList<String>()
+    fun part(name: String, f: () -> Unit) { try { f() } catch (e: Throwable) { shot("fail-${bad.size}"); note("FAIL $name：${e.message}"); bad += name }; clean(); rest(400) }
+
     // 推薦、書源推薦、我的口味
-    text("今日精選"); wait("要有為你推薦", 25_000) { true }; text("為你推薦"); rest(6000)
-    shot("140-discover")
-    reveal("書源推薦"); rest(1500)
-    shot("141-source-picks")
-    main { Nav.push { com.yueduo.reader.ui.TasteView(0) } }
-    text("題材"); rest(1200)
-    shot("142-taste")
-    desc("加題材").click(); text("想多看的題材"); rest(600)
-    shot("143-taste-add")
-    clean(); rest(400)
-    note("TASTE OK")
+    part("推薦、書源推薦、我的口味") {
+      if (look(By.text("漫畫"), 2500) != null) { tap("漫畫"); rest(700); low("小說"); rest(900) }
+      text("今日精選"); text("為你推薦"); rest(6000)
+      shot("140-discover")
+      reveal("書源推薦"); rest(1500)
+      shot("141-source-picks")
+      main { Nav.push { com.yueduo.reader.ui.TasteView(0) } }
+      text("題材"); rest(1200)
+      shot("142-taste")
+      desc("加題材").click(); text("想多看的題材"); rest(600)
+      shot("143-taste-add")
+      clean(); rest(400)
+      note("TASTE OK")
+    }
 
     // 詳情：資訊列、同類推薦
-    val hit = later { Discover.search(src, "歷史書3") }.first { it.name == "歷史書3" }
-    main { AppState.add(hit.copy(durChapterIndex = 11, durChapterTitle = "第12章 標題12", lastReadTime = System.currentTimeMillis() - 5 * 86_400_000L)); Nav.push { com.yueduo.reader.ui.DetailView(AppState.books[0]) } }
-    text("同類推薦"); rest(5000)
-    text("評分"); text("好幾天沒看了，要回顧一下前情嗎？")
-    shot("144-detail-similar")
-    clean()
+    part("詳情") {
+      val hit = later { Discover.search(src, "歷史書3") }.first { it.name == "歷史書3" }
+      main { AppState.add(hit.copy(durChapterIndex = 11, durChapterTitle = "第12章 標題12", lastReadTime = System.currentTimeMillis() - 5 * 86_400_000L)); Nav.push { com.yueduo.reader.ui.DetailView(AppState.books[0]) } }
+      text("同類推薦"); rest(5000)
+      text("評分"); text("好幾天沒看了，要回顧一下前情嗎？")
+      shot("144-detail-similar")
+      clean()
+    }
 
     // 多閱：沒設定 → 設定 → 前情提要 → 問答
-    main { Nav.push { com.yueduo.reader.ui.CompanionSettings() } }
-    text("測試連線"); rest(900)
-    shot("145-companion-settings")
-    main { Prefs.merge(mapOf("ttsAiProviderId" to "_custom", "ttsAiBaseUrl" to "$at/ai/v1", "ttsAiModel" to "m1")) }
-    rest(500); tap("測試連線"); wait("連線測試要送出") { told.isNotEmpty() }; rest(900)
-    shot("146-ai-test")
-    clean()
-    main { com.yueduo.reader.reader.openBook(AppState.books.first { it.name == "歷史書3" }) }
-    rest(3500)
-    shot("147-bubbles")
-    dev.click(w / 2, h / 2); rest(900)
-    shot("148-reader-menu")
-    desc("多閱").click(); text("開始使用"); rest(900)
-    shot("149-companion-welcome")
-    tap("開始使用"); tap("幫我回顧")
-    text("林動正在找失蹤的鐘。"); rest(800)
-    shot("150-recap")
-    assertFalse("還沒看的不能送出去", told.any { "第13章的第" in it })
-    tap("問多閱"); text("剛剛發生了什麼事？"); rest(500)
-    tap("剛剛發生了什麼事？"); text("鐘聲一共響了七下〔1〕。"); rest(700)
-    shot("151-ask")
-    clean(); rest(600)
-    note("COMPANION OK")
+    part("多閱") {
+      main { Nav.push { com.yueduo.reader.ui.CompanionSettings() } }
+      text("測試連線"); rest(900)
+      shot("145-companion-settings")
+      main { Prefs.merge(mapOf("ttsAiProviderId" to "_custom", "ttsAiBaseUrl" to "$at/ai/v1", "ttsAiModel" to "m1")) }
+      rest(500); tap("測試連線"); wait("連線測試要送出") { told.isNotEmpty() }; rest(900)
+      shot("146-ai-test")
+      clean()
+      main { com.yueduo.reader.reader.openBook(AppState.books.first { it.name == "歷史書3" }) }
+      rest(3500)
+      shot("147-bubbles")
+      dev.click(w / 2, h / 2); rest(900)
+      shot("148-reader-menu")
+      desc("多閱").click(); text("開始使用"); rest(900)
+      shot("149-companion-welcome")
+      tap("開始使用"); tap("幫我回顧")
+      text("林動正在找失蹤的鐘。"); rest(800)
+      shot("150-recap")
+      assertFalse("還沒看的不能送出去", told.any { "第13章的第" in it })
+      tap("問多閱"); text("剛剛發生了什麼事？"); rest(500)
+      tap("剛剛發生了什麼事？"); text("鐘聲一共響了七下〔1〕。"); rest(700)
+      shot("151-ask")
+      clean(); rest(600)
+      note("COMPANION OK")
+    }
 
     // 段評：點氣泡開網頁、換樣子
-    main { Prefs.set(BubbleStyle.KEY, mapOf("shape" to "tail", "fill" to 0.7, "color" to 0xFF2E7D5BL)); com.yueduo.reader.reader.openBook(AppState.books.first { it.name == "歷史書3" }) }
-    rest(3000)
-    shot("152-bubble-tail")
-    main { com.yueduo.reader.reader.bubbleSheet(com.yueduo.reader.ui.ReaderTheme.of(com.yueduo.reader.ui.ReaderTheme.dayId)) }
-    text("跟隨文字"); rest(700)
-    shot("153-bubble-sheet")
-    clean()
-    main { com.yueduo.reader.reader.showComments("$at/cmt", "段評") }; rest(2500)
-    shot("154-comments")
-    clean(); main { Prefs.set(BubbleStyle.KEY, null) }; rest(500)
+    part("段評") {
+      main { Prefs.set(BubbleStyle.KEY, mapOf("shape" to "tail", "fill" to 0.7, "color" to 0xFF2E7D5BL)); com.yueduo.reader.reader.openBook(AppState.books.first { it.name == "歷史書3" }) }
+      rest(3000)
+      shot("152-bubble-tail")
+      main { com.yueduo.reader.reader.bubbleSheet(com.yueduo.reader.ui.ReaderTheme.of(com.yueduo.reader.ui.ReaderTheme.dayId)) }
+      text("跟隨文字"); rest(700)
+      shot("153-bubble-sheet")
+      clean()
+      main { com.yueduo.reader.reader.showComments("$at/cmt", "段評") }; rest(2500)
+      shot("154-comments")
+      clean(); main { Prefs.set(BubbleStyle.KEY, null) }; rest(500)
+    }
 
     // AI 推書
-    main { Nav.push { com.yueduo.reader.ui.AIPickView() } }
-    tap("可以參考"); text("想看什麼樣的書？"); rest(600)
-    shot("155-aipick")
-    tap("節奏快、主角聰明的"); text("這幾本節奏都很快。")
-    wait("找完要停") { !com.yueduo.reader.ui.AIPickModel.busy }; rest(900)
-    shot("156-aipick-result")
-    assertEquals(listOf("不存在的書"), main { com.yueduo.reader.ui.AIPickModel.rounds.last().missing })
-    assertTrue(told.last { "幫讀者找書" in it }.contains("常看的歷史書"))
-    clean()
-    note("AIPICK OK")
+    part("AI 推書") {
+      main { Nav.push { com.yueduo.reader.ui.AIPickView() } }
+      tap("可以參考"); text("想看什麼樣的書？"); rest(600)
+      shot("155-aipick")
+      tap("節奏快、主角聰明的"); text("這幾本節奏都很快。")
+      wait("找完要停") { !com.yueduo.reader.ui.AIPickModel.busy }; rest(900)
+      shot("156-aipick-result")
+      assertEquals(listOf("不存在的書"), main { com.yueduo.reader.ui.AIPickModel.rounds.last().missing })
+      assertTrue(told.last { "幫讀者找書" in it }.contains("常看的歷史書"))
+      clean()
+      note("AIPICK OK")
+    }
 
     // 收起來的頁面：在「我的」最上面，返回鍵和標題同一排；書源檢測
-    main { AppState.tab = 5 }; rest(1000)
-    shot("157-mine")
-    tap("書源"); rest(1000)
-    shot("158-hidden-sources")
-    desc("檢測書源").click(); text("檢測書源"); rest(500)
-    val bad = BookSource(mapOf("bookSourceUrl" to "$at/none", "bookSourceName" to "壞掉的站", "searchUrl" to "/zzz?q={{key}}", "ruleSearch" to rows))
-    clean()
-    main { AppState.saveSource(bad, null); Nav.push { com.yueduo.reader.ui.SourceCheckView(listOf(src, bad)) } }
-    tap("開始"); wait("檢測要做完", 60_000) { com.yueduo.reader.ui.SourceCheckModel.total == 2 && !com.yueduo.reader.ui.SourceCheckModel.running }; rest(900)
-    shot("159-check")
-    val res = main { com.yueduo.reader.ui.SourceCheckModel.results }
-    note("CHECK ${res[src.url]} ${res[bad.url]}")
-    assertEquals(SourceCheck.State.OK, res[src.url]!!.state)
-    assertEquals(SourceCheck.State.FAIL, res[bad.url]!!.state)
-    clean(); main { AppState.deleteSources(setOf(bad.url)) }
+    part("收起來的頁面") {
+      main { AppState.tab = 5 }; rest(1000)
+      shot("157-mine")
+      tap("書源"); rest(1000)
+      shot("158-hidden-sources")
+      desc("檢測書源").click(); text("檢測書源"); rest(500)
+      val bad = BookSource(mapOf("bookSourceUrl" to "$at/none", "bookSourceName" to "壞掉的站", "searchUrl" to "/zzz?q={{key}}", "ruleSearch" to rows))
+      clean()
+      main { AppState.saveSource(bad, null); Nav.push { com.yueduo.reader.ui.SourceCheckView(listOf(src, bad)) } }
+      tap("開始"); wait("檢測要做完", 60_000) { com.yueduo.reader.ui.SourceCheckModel.total == 2 && !com.yueduo.reader.ui.SourceCheckModel.running }; rest(900)
+      shot("159-check")
+      val res = main { com.yueduo.reader.ui.SourceCheckModel.results }
+      note("CHECK ${res[src.url]} ${res[bad.url]}")
+      assertEquals(SourceCheck.State.OK, res[src.url]!!.state)
+      assertEquals(SourceCheck.State.FAIL, res[bad.url]!!.state)
+      clean(); main { AppState.deleteSources(setOf(bad.url)) }
+    }
 
     // 訂閱源管理
-    val rss = main { RssSource.all }
-    main { RssSource.save((1..6).map { RssSource(mapOf("sourceUrl" to "$at/rss$it", "sourceName" to "訂閱站$it", "sourceGroup" to if (it % 2 == 0) "漫畫" else "新聞", "enabled" to (it != 3))) }); AppState.changed(); AppState.tab = 5 }
-    rest(600); tap("訂閱"); rest(900)
-    shot("160-rss")
-    desc("管理訂閱源").click(); text("管理訂閱源"); rest(700)
-    shot("161-rss-manage")
-    tap("漫畫"); rest(500); desc("多選整理").click(); rest(300); desc("全選／取消全選").click(); rest(500)
-    shot("162-rss-select")
-    text("已選 3")
-    clean(); main { RssSource.save(rss); AppState.changed() }
-    note("RSS OK")
+    part("訂閱源管理") {
+      val rss = main { RssSource.all }
+      main { RssSource.save((1..6).map { RssSource(mapOf("sourceUrl" to "$at/rss$it", "sourceName" to "訂閱站$it", "sourceGroup" to if (it % 2 == 0) "漫畫" else "新聞", "enabled" to (it != 3))) }); AppState.changed(); AppState.tab = 5 }
+      rest(600); tap("訂閱"); rest(900)
+      shot("160-rss")
+      desc("管理訂閱源").click(); text("管理訂閱源"); rest(700)
+      shot("161-rss-manage")
+      tap("漫畫"); rest(500); desc("多選整理").click(); rest(300); desc("全選／取消全選").click(); rest(500)
+      shot("162-rss-select")
+      text("已選 3")
+      clean(); main { RssSource.save(rss); AppState.changed() }
+      note("RSS OK")
+    }
 
     // 番茄
-    main { com.yueduo.reader.ui.FanqieModel.site = at; Nav.push { com.yueduo.reader.ui.FanqieView() } }
-    look(By.textContains("匯入 "), 30_000); rest(1200)
-    shot("163-fanqie")
-    val fm = main { com.yueduo.reader.ui.FanqieModel.last!! }
-    assertEquals(listOf("歷史書3", "看過的書", "找不到的書"), main { fm.books.map { it.name } })
-    main { AppState.remove(AppState.books.filter { it.name == "歷史書3" }); fm.use = setOf(src.url); fm.picked = setOf("11", "12"); fm.start() }
-    wait("番茄要配對完", 60_000) { fm.phase == com.yueduo.reader.ui.FanqieModel.Phase.DONE }; rest(900)
-    shot("164-fanqie-done")
-    main { AppState.books.first { it.name == "歷史書3" } }.let { assertEquals(11, it.durChapterIndex); assertEquals("追更", it.group) }
-    clean(); main { com.yueduo.reader.ui.FanqieModel.site = Fanqie.SITE }
-    note("FANQIE OK")
+    part("番茄") {
+      main { com.yueduo.reader.ui.FanqieModel.site = at; Nav.push { com.yueduo.reader.ui.FanqieView() } }
+      look(By.textContains("匯入 "), 30_000); rest(1200)
+      shot("163-fanqie")
+      val fm = main { com.yueduo.reader.ui.FanqieModel.last!! }
+      assertEquals(listOf("歷史書3", "看過的書", "找不到的書"), main { fm.books.map { it.name } })
+      main { AppState.remove(AppState.books.filter { it.name == "歷史書3" }); fm.use = setOf(src.url); fm.picked = setOf("11", "12"); fm.start() }
+      wait("番茄要配對完", 60_000) { fm.phase == com.yueduo.reader.ui.FanqieModel.Phase.DONE }; rest(900)
+      shot("164-fanqie-done")
+      main { AppState.books.first { it.name == "歷史書3" } }.let { assertEquals(11, it.durChapterIndex); assertEquals("追更", it.group) }
+      clean(); main { com.yueduo.reader.ui.FanqieModel.site = Fanqie.SITE }
+      note("FANQIE OK")
+    }
 
     // 找封面：書源、網頁長按
-    var cover: ByteArray? = null
-    main { com.yueduo.reader.ui.CoverFinder.engines = listOf("測試" to "$at/imgs?q="); com.yueduo.reader.ui.CoverFinder.show(AppState.books.first { it.name == "歷史書3" }) { cover = it } }
-    rest(4000)
-    shot("165-cover")
-    low("網頁"); rest(3000)
-    shot("166-cover-web")
-    main { com.yueduo.reader.ui.CoverFinder.press!!() }
-    wait("長按要拿到圖") { cover != null }
-    clean()
-    note("COVER OK")
+    part("找封面") {
+      var cover: ByteArray? = null
+      main { com.yueduo.reader.ui.CoverFinder.engines = listOf("測試" to "$at/imgs?q="); com.yueduo.reader.ui.CoverFinder.show(AppState.books.first { it.name == "歷史書3" }) { cover = it } }
+      rest(4000)
+      shot("165-cover")
+      low("網頁"); rest(3000)
+      shot("166-cover-web")
+      main { com.yueduo.reader.ui.CoverFinder.press!!() }
+      wait("長按要拿到圖") { cover != null }
+      clean()
+      note("COVER OK")
+    }
 
     // 小說翻譯
-    put("《Rain》作者：Ann.txt", ("Chapter 1 The Station\n" + List(25) { "Mary stood in front of the station and watched the rain fall all afternoon, number $it." }.joinToString("\n") + "\nChapter 2 The Bell\n" + List(25) { "The bell rang seven times and nobody in the town looked up, number $it." }.joinToString("\n")).toByteArray())
-    main { com.yueduo.reader.reader.openBook(AppState.books[0]) }; rest(2500)
-    dev.click(w / 2, h / 2); rest(700)
-    shot("167-foreign")
-    tap("翻譯"); rest(500); dev.click(w / 2, h / 2); rest(3500)
-    shot("168-translated")
-    val rain = main { AppState.books.first { it.name == "Rain" } }
-    wait("譯文要存起來") { ChapterStore.dir(rain).listFiles()!!.any { it.extension == "tr" } }
-    main { Prefs.merge(mapOf("novelTransMode" to "both", "novelTransEngine" to "ai")) }
-    clean(); main { com.yueduo.reader.reader.openBook(rain) }; rest(4500)
-    shot("169-translated-both")
-    main { Prefs.merge(mapOf("novelTransMode" to null, "novelTransEngine" to null)) }; clean()
-    assertTrue("AI 翻譯有送出去", told.any { "小說譯者" in it })
-    note("TRANS OK")
+    part("小說翻譯") {
+      put("《Rain》作者：Ann.txt", ("Chapter 1 The Station\n" + List(25) { "Mary stood in front of the station and watched the rain fall all afternoon, number $it." }.joinToString("\n") + "\nChapter 2 The Bell\n" + List(25) { "The bell rang seven times and nobody in the town looked up, number $it." }.joinToString("\n")).toByteArray())
+      main { com.yueduo.reader.reader.openBook(AppState.books[0]) }; rest(2500)
+      dev.click(w / 2, h / 2); rest(700)
+      shot("167-foreign")
+      tap("翻譯"); rest(500); dev.click(w / 2, h / 2); rest(3500)
+      shot("168-translated")
+      val rain = main { AppState.books.first { it.name == "Rain" } }
+      wait("譯文要存起來") { ChapterStore.dir(rain).listFiles()!!.any { it.extension == "tr" } }
+      main { Prefs.merge(mapOf("novelTransMode" to "both", "novelTransEngine" to "ai")) }
+      clean(); main { com.yueduo.reader.reader.openBook(rain) }; rest(4500)
+      shot("169-translated-both")
+      main { Prefs.merge(mapOf("novelTransMode" to null, "novelTransEngine" to null)) }; clean()
+      assertTrue("AI 翻譯有送出去", told.any { "小說譯者" in it })
+      note("TRANS OK")
+    }
 
     // 短劇：直式影片、上滑換集、選集
-    val d = Book(name = "短劇測試", author = "", bookUrl = "$at/sb", tocUrl = "$at/sb", origin = drama.url, originName = "短劇站", type = 4, intro = "落魄千金重生歸來。")
-    main { AppState.add(d); com.yueduo.reader.reader.openBook(d) }
-    rest(7000)
-    shot("170-short")
-    hold(w * 0.5f, h * 0.7f, w * 0.5f, h * 0.4f, "171-short-drag")
-    rest(2500)
-    shot("172-short-next")
-    assertEquals("上滑要到第二集", 1, main { AppState.books.first { it.name == "短劇測試" }.durChapterIndex })
-    tap("選集・共 45 集"); rest(900)
-    shot("173-short-list")
-    dev.pressBack(); rest(500); dev.pressBack(); rest(900)
-    clean()
-    note("SHORT OK")
+    part("短劇") {
+      val d = Book(name = "短劇測試", author = "", bookUrl = "$at/sb", tocUrl = "$at/sb", origin = drama.url, originName = "短劇站", type = 4, intro = "落魄千金重生歸來。")
+      main { AppState.add(d); com.yueduo.reader.reader.openBook(d) }
+      rest(7000)
+      shot("170-short")
+      hold(w * 0.5f, h * 0.7f, w * 0.5f, h * 0.4f, "171-short-drag")
+      rest(2500)
+      shot("172-short-next")
+      assertEquals("上滑要到第二集", 1, main { AppState.books.first { it.name == "短劇測試" }.durChapterIndex })
+      tap("選集・共 45 集"); rest(900)
+      shot("173-short-list")
+      dev.pressBack(); rest(500); dev.pressBack(); rest(900)
+      clean()
+      note("SHORT OK")
+    }
 
     // 瀏覽器：影片用播放器開、漫畫網頁、縮放
-    main { Nav.push { com.yueduo.reader.browser.WebBrowserView("$at/vid") } }
-    look(By.text("用播放器開"), 20_000) ?: run { shot("missing"); fail("沒偵測到網頁影片") }
-    shot("174-web-video")
-    tap("用播放器開"); rest(5000)
-    shot("175-web-video-player")
-    dev.pressBack(); rest(1500)
-    assertTrue("網頁影片要記住位置", main { WebVideo.position("$at/vid") } > 300)
-    clean()
-    main { Nav.push { com.yueduo.reader.browser.WebBrowserView("$at/wm/1") } }; rest(3000)
-    desc("更多").click(); text("網頁縮放"); repeat(3) { desc("放大").click(); rest(300) }; rest(500)
-    shot("176-zoom")
-    dev.pressBack(); rest(900)
-    shot("177-zoomed")
-    tap("閱讀模式"); rest(4500)
-    shot("178-web-manga")
-    for (i in 1..6) { dev.swipe(w / 2, (h * 0.8f).toInt(), w / 2, (h * 0.2f).toInt(), 8); SystemClock.sleep(600) }
-    rest(2500)
-    shot("179-web-manga-next")
-    clean()
-    note("WEB OK")
+    part("瀏覽器") {
+      main { Nav.push { com.yueduo.reader.browser.WebBrowserView("$at/vid") } }
+      look(By.text("用播放器開"), 20_000) ?: run { shot("missing"); fail("沒偵測到網頁影片") }
+      shot("174-web-video")
+      tap("用播放器開"); rest(5000)
+      shot("175-web-video-player")
+      dev.pressBack(); rest(1500)
+      assertTrue("網頁影片要記住位置", main { WebVideo.position("$at/vid") } > 300)
+      clean()
+      main { Nav.push { com.yueduo.reader.browser.WebBrowserView("$at/wm/1") } }; rest(3000)
+      desc("更多").click(); text("網頁縮放"); repeat(3) { desc("放大").click(); rest(300) }; rest(500)
+      shot("176-zoom")
+      dev.pressBack(); rest(900)
+      shot("177-zoomed")
+      tap("閱讀模式"); rest(4500)
+      shot("178-web-manga")
+      for (i in 1..6) { dev.swipe(w / 2, (h * 0.8f).toInt(), w / 2, (h * 0.2f).toInt(), 8); SystemClock.sleep(600) }
+      rest(2500)
+      shot("179-web-manga-next")
+      clean()
+      note("WEB OK")
+    }
 
     // 放大音量
-    main { Prefs.set("ttsBoost", 2.0); com.yueduo.reader.play.highlightSheet() }; rest(700); clean()
-    val m = main { com.yueduo.reader.play.Booster.attach(0.coerceAtLeast(ctx.getSystemService(android.media.AudioManager::class.java).generateAudioSessionId()), 2.0) }
-    note("BOOST ${m != null}")
-    m?.release()
-    main { Prefs.set("ttsBoost", 1.0) }
+    part("放大音量") {
+      main { Prefs.set("ttsBoost", 2.0); com.yueduo.reader.play.highlightSheet() }; rest(700); clean()
+      val m = main { com.yueduo.reader.play.Booster.attach(0.coerceAtLeast(ctx.getSystemService(android.media.AudioManager::class.java).generateAudioSessionId()), 2.0) }
+      note("BOOST ${m != null}")
+      m?.release()
+      main { Prefs.set("ttsBoost", 1.0) }
+    }
 
     for (l in Log.all.takeLast(40)) note("LOG $l")
     main {
@@ -1326,5 +1356,6 @@ class RunTest {
     note("DONE6")
     Http.base = old
     web.shutdown()
+    assertEquals(emptyList<String>(), bad)
   }
 }

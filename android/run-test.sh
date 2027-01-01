@@ -7,9 +7,10 @@ adb shell settings put secure immersive_mode_confirmations confirmed
 adb install -r -g $A/debug/app-debug.apk && adb install -r $A/androidTest/debug/app-debug-androidTest.apk || exit 1
 adb logcat -c
 adb shell rm -rf /sdcard/Android/data/$P/files/shots
-adb shell am instrument -w $P.test/androidx.test.runner.AndroidJUnitRunner | tee result.txt
+adb shell am instrument -w ${1:+-e class com.yueduo.reader.RunTest#$1} $P.test/androidx.test.runner.AndroidJUnitRunner | tee result.txt
 mkdir -p shots
 adb pull /sdcard/Android/data/$P/files/shots/. shots
+[ -n "$1" ] && { adb logcat -d -v time > shots/logcat.txt; cp result.txt shots/; grep -q "OK (1 test)" result.txt; exit; }
 # 真正要給人裝的是壓縮過的版本：蓋上去，開 App、開書、翻頁，看有沒有閃退
 adb install -r $A/release/app-release.apk || echo "正式版裝不上" >> result.txt
 adb shell am start -W -n $P/com.yueduo.reader.MainActivity | grep -E "Status|TotalTime" | tee -a shots/log.txt
