@@ -102,7 +102,7 @@ fun ShortScreen(m: MediaModel, leave: () -> Unit, full: () -> Unit) {
         }
         if (up) {
           val p = y + v.calculateVelocity().y * 0.15f
-          val go = if (p < -high * 0.28f) 1 else if (p > high * 0.28f) -1 else 0
+          val go = if (p < -high * 0.2f) 1 else if (p > high * 0.2f) -1 else 0
           if (go != 0 && m.index + go in m.chapters.indices) jump(m.index + go) else { if (go == 1) Toast.show("已經是最後一集"); scope.launch { drag.animateTo(0f, tween(220, easing = easeOut)) } }
         } else target?.let(m::to)
         target = null

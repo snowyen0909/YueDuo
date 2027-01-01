@@ -60,7 +60,7 @@ class RunTest {
   private fun find(t: String) = look(By.text(t)) ?: run { shot("missing"); fail("找不到「$t」"); throw Error() }
   /** 畫面剛好重畫時找到的元件會失效，再找一次 */
   /** 頁面比較長時往下捲著找 */
-  private fun reveal(t: String) { for (i in 0..5) { if (look(By.text(t), if (i == 0) 4000 else 1200) != null) return; dev.swipe(w / 2, h * 6 / 10, w / 2, h * 3 / 10, 24); rest(700) } }
+  private fun reveal(t: String) { for (i in 0..5) { val o = look(By.text(t), if (i == 0) 4000 else 1200); /* 壓在導覽列下面的也要再捲 */ if (o != null && runCatching { o.visibleCenter.y < h * 0.82 }.getOrDefault(false)) return; dev.swipe(w / 2, h * 6 / 10, w / 2, h * 3 / 10, 24); rest(700) } }
   private fun tap(t: String) { for (i in 0..4) { if (runCatching { text(t).click() }.isSuccess) return; rest(300) }; text(t).click() }
   /** 同樣的字有好幾個時，點最下面那個 */
   private fun low(t: String) { for (i in 0..5) { text(t); if (runCatching { dev.findObjects(By.text(t)).maxBy { it.visibleCenter.y }.click() }.isSuccess) return; rest(300) }; fail("點不到「$t」") }
