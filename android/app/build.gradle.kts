@@ -21,7 +21,7 @@ android {
     targetSdk = 36
     versionName = "2.4.0"
     // 測試版填 1、2、3…；正式版清空
-    val beta = "3"
+    val beta = ""
     versionCode = 24000 - if (beta.isEmpty()) 0 else 100 - beta.toInt()
     buildConfigField("String", "BETA", "\"$beta\"")
     manifestPlaceholders["label"] = if (beta.isEmpty()) "閱多" else "閱多 B$beta"
