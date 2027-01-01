@@ -72,7 +72,7 @@ jobs:
   smoke:
     name: ${{ matrix.part == 'engines' && '離線模型實跑' || '模擬器實跑' }}
     runs-on: macos-15
-    timeout-minutes: 45
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:

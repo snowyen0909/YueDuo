@@ -134,7 +134,7 @@ class S(BaseHTTPRequestHandler):
             m = json.loads(self.rfile.read(int(self.headers['Content-Length'])))['messages']
             s, u = m[0]['content'], m[-1]['content']
             if '幫讀者找書' in s: return self.html(200, json.dumps({'choices': [{'message': {'content': '```json\n' + json.dumps({'reply': '輕鬆的末世文，這幾本節奏都不錯。', 'books': [
-                {'name': '《測試小說 103》', 'author': '測試作者', 'type': '小說', 'why': '主角樂觀，囤貨過日子'}, {'name': '測試小說 105', 'author': '', 'type': '小說', 'why': '基地經營，沒有虐點'}, {'name': '不存在的書', 'author': '某人', 'type': '小說', 'why': 'x'}], 'words': ['末世', '囤貨']}, ensure_ascii=False) + '\n```'}}]}))
+                {'name': '《測試小說 110》', 'author': '測試作者', 'type': '小說', 'why': '主角樂觀，囤貨過日子'}, {'name': '測試小說 111', 'author': '', 'type': '小說', 'why': '基地經營，沒有虐點'}, {'name': '不存在的書', 'author': '某人', 'type': '小說', 'why': 'x'}], 'words': ['末世', '囤貨']}, ensure_ascii=False) + '\n```'}}]}))
             if '小說譯者' in s:
                 l = json.loads(u)['lines']
                 print('TR', len(l), flush=True)

@@ -265,7 +265,7 @@ import AVFoundation
               for _ in 0..<40 where AIPickModel.shared.busy { await sleep(1) }
               let r = AIPickModel.shared.rounds.last
               Smoke.note("AIPICK \(r?.books.map { "\($0.book.name)\($0.loose ? "~" : "")" } ?? []) 沒有 \(r?.missing ?? []) \(r?.text ?? "")")
-              if r?.books.prefix(2).map(\.book.name) != ["測試小說 103", "測試小說 105"] || r?.missing != ["不存在的書"] { Smoke.note("FAIL AI 推書") }
+              if r?.books.prefix(2).map(\.book.name) != ["測試小說 110", "測試小說 111"] || r?.missing != ["不存在的書"] { Smoke.note("FAIL AI 推書") }
               await snap("n-aipick", 1)
               await back()
               for b in app.books where !old.contains(where: { $0.id == b.id }) { app.removeBook(b) }
