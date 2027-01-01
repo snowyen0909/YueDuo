@@ -7,6 +7,7 @@ import AVFoundation
   enum Smoke {
     static let turn = Notification.Name("smoke.turn")
     /// 0 收起、1 選單、2 設定面板、3 更多設定、4 翻頁設定
+    static var ran = false
     static let menu = Notification.Name("smoke.menu")
     static var mode: String? { ProcessInfo.processInfo.environment["YD_SMOKE"] }
     static func note(_ s: String) {
@@ -205,6 +206,9 @@ import AVFoundation
           return Smoke.note("DONE \(mode)")
         }
         if mode == "batch" {
+          // 返回時這一頁會重新出現，不要再跑一次
+          if Smoke.ran { return }
+          Smoke.ran = true
           Task { @MainActor in
             let H = "http://127.0.0.1:8765"
             /// run.sh 看到 SHOT 就截圖
