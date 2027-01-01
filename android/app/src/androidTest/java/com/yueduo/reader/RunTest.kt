@@ -1223,7 +1223,7 @@ class RunTest {
       desc("檢測書源").click(); text("檢測書源"); rest(500)
       val bad = BookSource(mapOf("bookSourceUrl" to "$at/none", "bookSourceName" to "壞掉的站", "searchUrl" to "/zzz?q={{key}}", "ruleSearch" to rows))
       clean()
-      main { AppState.saveSource(bad, null); Nav.push { com.yueduo.reader.ui.SourceCheckView(listOf(src, bad)) } }
+      main { AppState.saveSource(bad, null); Nav.push { com.yueduo.reader.ui.SourceCheckView(listOf(src, bad)) } }; rest(1000)
       tap("開始"); wait("檢測要做完", 60_000) { com.yueduo.reader.ui.SourceCheckModel.total == 2 && !com.yueduo.reader.ui.SourceCheckModel.running }; rest(900)
       shot("159-check")
       val res = main { com.yueduo.reader.ui.SourceCheckModel.results }
