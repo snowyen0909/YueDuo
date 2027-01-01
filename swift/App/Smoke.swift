@@ -209,7 +209,7 @@ import AVFoundation
             do {
               let old = app.sources
               app.sources = []
-              for f in ["source", "search", "discover"] { app.importSources(String(decoding: try await HTTP.data("http://127.0.0.1:8765/\(f).json").0, as: UTF8.self)) }
+              for f in ["source", "manga", "search", "discover"] { app.importSources(String(decoding: try await HTTP.data("http://127.0.0.1:8765/\(f).json").0, as: UTF8.self)) }
               app.importSources(#"[{"bookSourceUrl":"http://127.0.0.1:9","bookSourceName":"關站的","searchUrl":"/s?q={{key}}","ruleSearch":{"bookList":"$"}}]"#)
               Nav.push { SourceCheckView(sources: app.sources) }
               await sleep(1)
@@ -221,6 +221,7 @@ import AVFoundation
               if m.running || r("測試聚合源")?.state != .ok || r("漫畫測試源")?.state != .ok || r("要驗證站")?.state != .verify || r("關站的")?.state != .fail || r("甲源")?.state != .fail { Smoke.note("FAIL 書源檢測") }
               await sleep(4)
               app.sources = old
+              app.editSources([]) { _ in }
               Nav.push { CompanionSettings() }
               await sleep(5)
             } catch { Smoke.note("FAIL 書源檢測：\(error)") }

@@ -205,7 +205,7 @@ struct AIServiceForm: View {
         }
       }
     }
-    Labeled("API 網址（Base URL）") { TextField("https://api.deepseek.com/v1", text: $base).keyboardType(.URL).onChange(of: base) { _ in save() } }
+    Labeled("API 網址（Base URL）") { TextField("", text: $base, prompt: Text(verbatim: "https://api.deepseek.com/v1")).keyboardType(.URL).onChange(of: base) { _ in save() } }
     Labeled("API Key（本機 Ollama 可留空）") {
       HStack(spacing: 0) {
         Group { if hide { SecureField("", text: $key) } else { TextField("", text: $key) } }.onChange(of: key) { _ in save() }
