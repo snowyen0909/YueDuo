@@ -78,8 +78,8 @@ targets:
         PRODUCT_NAME: YueduoSwift
         MARKETING_VERSION: "2.4.0"
         # 第幾個測試版；每交一版加一，正式版兩個都清空
-        YD_BETA: "1"
-        YD_NAME_TAG: " B1"
+        YD_BETA: "2"
+        YD_NAME_TAG: " B2"
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon

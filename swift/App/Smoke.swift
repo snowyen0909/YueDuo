@@ -239,7 +239,7 @@ import AVFoundation
               Nav.push { SourcesView().environment(\.tabBack, true) }
               await snap("n-hidden")
               await back()
-              for h in [AnyView(LookHub()), AnyView(RulesHub()), AnyView(TranslateHub())].enumerated() {
+              for h in [AnyView(NovelTransSettings())].enumerated() {
                 Nav.push { h.element }
                 await snap("n-hub\(h.offset)", 2)
                 await back()

@@ -57,20 +57,17 @@ struct NovelTransForm: View {
   }
 }
 
-/// 我的 → 翻譯
-struct TranslateHub: View {
+/// 我的 → 小說翻譯
+struct NovelTransSettings: View {
   @EnvironmentObject private var app: AppState
   @Environment(\.cs) private var cs
   var body: some View {
-    Page("翻譯") {
+    Page("小說翻譯") {
       ListPage {
-        SectionTitle("小說")
         VStack(alignment: .leading, spacing: 12) {
           NovelTransForm()
           Text(tr("看外文小說時，點選單上方的「翻譯」開啟。")).fs(12.5).fg(cs.soft)
-        }.padding(16).background(cs.card.color, in: RoundedRectangle(cornerRadius: 20)).padding(.horizontal, 16)
-        SectionTitle("漫畫")
-        MineGroup { MineRow("auto_fix_high_outlined", "漫畫翻譯", MangaTrans.summary) { Nav.push { MangaTranslateView() } } }
+        }.padding(16).background(cs.card.color, in: RoundedRectangle(cornerRadius: 20)).padding(.horizontal, 16).padding(.top, 8)
       }
     }
   }

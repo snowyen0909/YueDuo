@@ -20,11 +20,20 @@ struct SettingsView: View {
           MineRow("download_outlined", "下載管理", bytes.map(sizeText) ?? "") { Nav.push { DownloadsView() } }
         }
         MineGroup {
-          MineRow("contrast", "外觀", note: "配色、字體、開屏圖片、導覽列、語言") { Nav.push { LookHub() } }
-          MineRow("auto_awesome_outlined", "多閱 AI", Prefs.shared.bool("readerCompanion") ? "開啟" : "關閉", note: "AI 推書、前情提要、AI 服務") { Nav.push { CompanionSettings() } }
-          MineRow("translate_outlined", "翻譯", note: "小說、漫畫") { Nav.push { TranslateHub() } }
+          MineRow("contrast", "外觀與配色", ["light": "日間", "dark": "夜間"][Prefs.shared.string("themeMode")] ?? "跟隨系統") { Nav.push { AppearanceView() } }
+          MineRow("font_download_outlined", "字體設定", CustomFonts.all.first { $0.family == Prefs.shared.string("readerFont") }?.name ?? "系統字體") { Nav.push { FontView() } }
+          MineRow("photo_library_outlined", "開屏圖片", Prefs.shared.bool("splashOn") ? "" : "關閉") { Nav.push { SplashSettings() } }
+          MineRow("auto_stories_outlined", "多閱 AI", Prefs.shared.bool("readerCompanion") ? AICast.config?.label ?? "未設定" : "關閉") { Nav.push { CompanionSettings() } }
+          MineRow("translate_outlined", "介面語言", AppLocale.label) { language() }
+          MineRow("auto_fix_high_outlined", "漫畫翻譯", MangaTrans.summary) { Nav.push { MangaTranslateView() } }
+          MineRow("menu_book_outlined", "小說翻譯", NovelTrans.ai ? "AI 翻譯" : "Google 翻譯") { Nav.push { NovelTransSettings() } }
           MineRow("headphones_outlined", "朗讀聲音", Voice.name(Voice.current)) { Nav.push { VoicesView() } }
-          MineRow("tune", "內容與規則", note: "淨化規則、TXT 目錄、綜合發現、瀏覽器") { Nav.push { RulesHub() } }
+          MineRow("notes", "淨化規則", "\(ReplaceRules.all.filter(\.enabled).count) 條") { Nav.push { ReplaceRulesView() } }
+          MineRow("travel_explore_outlined", "瀏覽器", AdBlocker.on ? "去廣告" : "") { Nav.push { BrowserSettings() } }
+          let off = Discover.blocked.intersection(app.discoverSources.map(\.url)).count
+          MineRow("auto_awesome_outlined", "綜合發現", off == 0 ? "" : "關閉 \(off) 個書源") { Nav.push { DiscoverSettings() } }
+          MineRow("format_list_numbered", "TXT 目錄規則") { Nav.push { TxtTocRulesView() } }
+          MineRow("space_dashboard_outlined", "調整導覽列") { Nav.push { NavTabsView() } }
         }
         MineGroup {
           MineRow("cloud_outlined", "備份與 iCloud 同步", Prefs.shared.bool("autoBackup") ? "自動備份" : "") { Nav.push { BackupView() } }
@@ -42,49 +51,7 @@ struct SettingsView: View {
       Tabs.page(tab).environment(\.tabBack, true)
     }
   }
-}
 
-struct MineGroup<V: View>: View {
-  @ViewBuilder let content: () -> V
-  var body: some View { GroupCard(radius: 16, content: content).padding(.bottom, 14) }
-}
-struct MineRow: View {
-  @Environment(\.cs) private var cs
-  let icon: String, title: String
-  var value = "", note: String?
-  let tap: () -> Void
-  init(_ i: String, _ t: String, _ v: String = "", note n: String? = nil, tap f: @escaping () -> Void) { (icon, title, value, note, tap) = (i, t, v, n, f) }
-  var body: some View {
-    Button(action: tap) {
-      HStack(spacing: 15) {
-        Icon(icon, 21).fg(cs.accent)
-        VStack(alignment: .leading, spacing: 2) {
-          Text(tr(title)).fs(15)
-          if let note { Text(tr(note)).fs(12).fg(cs.soft).lineLimit(1) }
-        }.frame(maxWidth: .infinity, alignment: .leading)
-        Text(tr(value)).fs(12.5).fg(cs.soft).lineLimit(1).frame(maxWidth: 140, alignment: .trailing).fixedSize(horizontal: true, vertical: false)
-        Icon("chevron_right", 20).fg(cs.soft.alpha(0.6)).padding(.leading, -9)
-      }.padding(.horizontal, 16).frame(height: note == nil ? 50 : 60).contentShape(Rectangle())
-    }.buttonStyle(Press())
-  }
-}
-
-/// 我的 → 外觀
-struct LookHub: View {
-  @EnvironmentObject private var app: AppState
-  var body: some View {
-    Page("外觀") {
-      ListPage {
-        MineGroup {
-          MineRow("contrast", "外觀與配色", ["light": "日間", "dark": "夜間"][Prefs.shared.string("themeMode")] ?? "跟隨系統") { Nav.push { AppearanceView() } }
-          MineRow("font_download_outlined", "字體設定", CustomFonts.all.first { $0.family == Prefs.shared.string("readerFont") }?.name ?? "系統字體") { Nav.push { FontView() } }
-          MineRow("photo_library_outlined", "開屏圖片", Prefs.shared.bool("splashOn") ? "" : "關閉") { Nav.push { SplashSettings() } }
-          MineRow("space_dashboard_outlined", "調整導覽列") { Nav.push { NavTabsView() } }
-          MineRow("translate_outlined", "介面語言", AppLocale.label) { language() }
-        }.padding(.top, 8)
-      }
-    }
-  }
   private func language() {
     Sheet.show {
       VStack(spacing: 0) {
@@ -96,21 +63,25 @@ struct LookHub: View {
   }
 }
 
-/// 我的 → 內容與規則
-struct RulesHub: View {
-  @EnvironmentObject private var app: AppState
+struct MineGroup<V: View>: View {
+  @ViewBuilder let content: () -> V
+  var body: some View { GroupCard(radius: 16, content: content).padding(.bottom, 14) }
+}
+struct MineRow: View {
+  @Environment(\.cs) private var cs
+  let icon: String, title: String
+  var value = ""
+  let tap: () -> Void
+  init(_ i: String, _ t: String, _ v: String = "", tap f: @escaping () -> Void) { (icon, title, value, tap) = (i, t, v, f) }
   var body: some View {
-    let off = Discover.blocked.intersection(app.discoverSources.map(\.url)).count
-    Page("內容與規則") {
-      ListPage {
-        MineGroup {
-          MineRow("notes", "淨化規則", "\(ReplaceRules.all.filter(\.enabled).count) 條") { Nav.push { ReplaceRulesView() } }
-          MineRow("format_list_numbered", "TXT 目錄規則") { Nav.push { TxtTocRulesView() } }
-          MineRow("explore_outlined", "綜合發現", off == 0 ? "" : "關閉 \(off) 個書源") { Nav.push { DiscoverSettings() } }
-          MineRow("travel_explore_outlined", "瀏覽器", AdBlocker.on ? "去廣告" : "") { Nav.push { BrowserSettings() } }
-        }.padding(.top, 8)
-      }
-    }
+    Button(action: tap) {
+      HStack(spacing: 15) {
+        Icon(icon, 21).fg(cs.accent)
+        Text(tr(title)).fs(15).frame(maxWidth: .infinity, alignment: .leading)
+        Text(tr(value)).fs(12.5).fg(cs.soft).lineLimit(1).frame(maxWidth: 140, alignment: .trailing).fixedSize(horizontal: true, vertical: false)
+        Icon("chevron_right", 20).fg(cs.soft.alpha(0.6)).padding(.leading, -9)
+      }.padding(.horizontal, 16).frame(height: 50).contentShape(Rectangle())
+    }.buttonStyle(Press())
   }
 }
 
