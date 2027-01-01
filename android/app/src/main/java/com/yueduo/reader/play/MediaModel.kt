@@ -165,7 +165,7 @@ class MediaModel(b: Book) : NowPlaying.Owner {
       val f = try { MediaUrl.load(b, s, l, i) {} } catch (e: CancellationException) { throw e } catch (_: Exception) { return@launch }
       if (me != work || closed || !short || ahead != null) return@launch
       val d = Deck()
-      d.requests.setDefaultRequestProperties(agent(f.headers.filterKeys { it.lowercase() !in setOf("accept", "accept-encoding", "host") }))
+      d.requests.setDefaultRequestProperties(manners(f.headers)[manner])
       d.player.setMediaItem(item(f.url, ""))
       d.player.prepare()
       ahead = Ahead(i, d)
@@ -285,12 +285,12 @@ class MediaModel(b: Book) : NowPlaying.Owner {
       p.file?.let { temp = it; ready(android.net.Uri.fromFile(it).toString(), emptyMap(), "", 25); return true }
       u = p.url; h = p.headers; kind = p.kind
     }
-    val full = agent(h.filterKeys { it.lowercase() !in setOf("accept", "accept-encoding", "host") })
-    val plain = full.filterKeys { it.lowercase() !in setOf("referer", "origin") }
+    val ways = manners(h)
     var last: Exception = AppError("無法播放")
-    for ((n, x) in listOf("書源標頭" to full, "不帶 Referer" to plain, "直接連線" to emptyMap())) {
-      if (n == "不帶 Referer" && plain.size == full.size) continue
-      try { ready(u, x, kind, if (video) 35 else 25); log("$n：成功"); return false } catch (e: CancellationException) { throw e } catch (e: Exception) { last = e; log("$n：失敗 ${why(e)}") }
+    for ((i, x) in ways.withIndex()) {
+      if (i == 1 && ways[1].size == ways[0].size) continue
+      val n = listOf("書源標頭", "不帶 Referer", "直接連線")[i]
+      try { ready(u, x, kind, if (video) 35 else 25); log("$n：成功"); manner = i; return false } catch (e: CancellationException) { throw e } catch (e: Exception) { last = e; log("$n：失敗 ${why(e)}") }
     }
     if (video) throw last
     log("改成下載後播放")
@@ -299,6 +299,13 @@ class MediaModel(b: Book) : NowPlaying.Owner {
     temp = f
     ready(android.net.Uri.fromFile(f).toString(), emptyMap(), "", 25)
     return true
+  }
+  /** 哪一種標頭連得上；下一集先用同一種 */
+  private var manner = 0
+  private fun manners(h: Map<String, String>): List<Map<String, String>> {
+    // 標頭只能是英數符號，書源寫了中文就整個連不上
+    val full = agent(h.filter { (k, v) -> k.lowercase() !in setOf("accept", "accept-encoding", "host") && v.all { it == '\t' || it in ' '..'~' } })
+    return listOf(full, full.filterKeys { it.lowercase() !in setOf("referer", "origin") }, emptyMap())
   }
   private fun agent(h: Map<String, String>) = if (h.keys.any { it.equals("user-agent", true) }) h else h + ("User-Agent" to Http.userAgent)
 

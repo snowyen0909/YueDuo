@@ -116,7 +116,7 @@ fun SourcesView() {
         }
       }
     }
-    if (s == null && all.isNotEmpty()) Row(Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = 16.dp, bottom = 90.dp).shadow(6.dp, RoundedCornerShape(16.dp)).background(cs.ink, RoundedCornerShape(16.dp)).tap { importMenu() }.height(56.dp).padding(horizontal = 18.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) { Icon("add", 18f, cs.bg); T("匯入書源", 14f, 700, cs.bg) }
+    if (s == null && all.isNotEmpty()) Row(Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = 16.dp, bottom = if (LocalTabBack.current) 20.dp else 90.dp).shadow(6.dp, RoundedCornerShape(16.dp)).background(cs.ink, RoundedCornerShape(16.dp)).tap { importMenu() }.height(56.dp).padding(horizontal = 18.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) { Icon("add", 18f, cs.bg); T("匯入書源", 14f, 700, cs.bg) }
   }
 }
 private fun export(l: List<BookSource>) { if (l.isNotEmpty()) Files.save("書源_${l.size}個.json") { o -> o.write(Json.pretty(l.map { it.raw }).toByteArray()) } }

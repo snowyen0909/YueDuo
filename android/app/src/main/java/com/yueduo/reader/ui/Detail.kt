@@ -134,7 +134,7 @@ fun DetailView(start: Book) {
           if (l.size < 5) l += if (b.isLocal) "本機" to "來源" else "$done" to "已下載"
           l.forEachIndexed { i, (v, t) ->
             if (i > 0) Box(Modifier.size(0.6.dp, 30.dp).background(cs.line))
-            Column(Modifier.weight(1f).padding(horizontal = 2.dp), Arrangement.spacedBy(2.dp), Alignment.CenterHorizontally) { T(v, if (l.size > 4 && v.length > 5) 14f else 18f, 700, lines = 1); T(t, 11f, color = cs.soft) }
+            Column(Modifier.weight(1f).padding(horizontal = 2.dp), Arrangement.spacedBy(2.dp), Alignment.CenterHorizontally) { T(v, if (l.size < 5 || v.length < 6) 18f else if (v.length < 8) 14f else 11.5f, 700, lines = 1); T(t, 11f, color = cs.soft) }
           }
         }
         if (!b.isLocal || b.type == 0) Column(Modifier.padding(20.dp, 12.dp, 20.dp, 0.dp).fillMaxWidth().background(cs.card, RoundedCornerShape(16.dp)).padding(16.dp, 12.dp, 8.dp, 12.dp), Arrangement.spacedBy(10.dp)) {

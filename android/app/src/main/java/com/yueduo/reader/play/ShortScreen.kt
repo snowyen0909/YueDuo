@@ -51,12 +51,13 @@ fun ShortScreen(m: MediaModel, leave: () -> Unit, full: () -> Unit) {
     val wide = constraints.maxWidth.toFloat()
     val i = m.index
     for (k in listOf(i - 1, i, i + 1)) if (k == i || k in m.chapters.indices) key(k) {
-      Box(Modifier.fillMaxSize().graphicsLayer { translationY = (k - m.index) * high + drag.value }.background(Color.Black).clipToBounds(), Alignment.Center) {
+      Box(Modifier.fillMaxSize().graphicsLayer { // 留一點點在畫面裡，下一集的畫面才會先畫好
+        translationY = (k - m.index) * (high - 1) + drag.value }.background(Color.Black).clipToBounds(), Alignment.Center) {
         val d = if (k == i) m.deck else m.ahead?.takeIf { it.index == k }?.deck ?: m.behind?.takeIf { it.index == k }?.deck
         if (d == null) BookCover(m.book, 120.dp, Modifier.alpha(0.5f), 10.dp, false) else if (!m.full) key(d) { Screen(d, if (k == i) m.aspect else d.player.videoSize.let { if (it.height > 0) it.width.toFloat() / it.height else m.aspect }) }
       }
     }
-    fun jump(n: Int) { scope.launch { drag.snapTo(drag.value + (n - m.index) * high); m.play(n); drag.animateTo(0f, tween(260, easing = easeOut)) } }
+    fun jump(n: Int) { scope.launch { drag.snapTo(drag.value + (n - m.index) * (high - 1)); m.play(n); drag.animateTo(0f, tween(260, easing = easeOut)) } }
     // 上下換集、左右調進度、點一下暫停、按住兩倍速
     Box(Modifier.fillMaxSize().pointerInput(high, wide) {
       awaitEachGesture {

@@ -1162,10 +1162,10 @@ class RunTest {
     // 多閱：沒設定 → 設定 → 前情提要 → 問答
     part("多閱") {
       main { Nav.push { com.yueduo.reader.ui.CompanionSettings() } }
-      text("測試連線"); rest(900)
+      text("多閱 AI"); rest(900)
       shot("145-companion-settings")
       main { Prefs.merge(mapOf("ttsAiProviderId" to "_custom", "ttsAiBaseUrl" to "$at/ai/v1", "ttsAiModel" to "m1")) }
-      rest(500); tap("測試連線"); wait("連線測試要送出") { told.isNotEmpty() }; rest(900)
+      rest(500); reveal("測試連線"); tap("測試連線"); wait("連線測試要送出") { told.isNotEmpty() }; rest(900)
       shot("146-ai-test")
       clean()
       main { com.yueduo.reader.reader.openBook(AppState.books.first { it.name == "歷史書3" }) }
@@ -1304,6 +1304,7 @@ class RunTest {
       hold(w * 0.5f, h * 0.7f, w * 0.5f, h * 0.4f, "171-short-drag")
       rest(2500)
       shot("172-short-next")
+      assertTrue("要接上先載好的那一集", Log.all.any { "接上準備好" in it })
       assertEquals("上滑要到第二集", 1, main { AppState.books.first { it.name == "短劇測試" }.durChapterIndex })
       tap("選集・共 45 集"); rest(900)
       shot("173-short-list")
@@ -1317,10 +1318,9 @@ class RunTest {
       main { Nav.push { com.yueduo.reader.browser.WebBrowserView("$at/vid") } }
       look(By.text("用播放器開"), 20_000) ?: run { shot("missing"); fail("沒偵測到網頁影片") }
       shot("174-web-video")
-      tap("用播放器開"); rest(5000)
+      tap("用播放器開"); wait("網頁影片要記住位置", 30_000) { WebVideo.position("$at/vid") > 300 }
       shot("175-web-video-player")
       dev.pressBack(); rest(1500)
-      assertTrue("網頁影片要記住位置", main { WebVideo.position("$at/vid") } > 300)
       clean()
       main { Nav.push { com.yueduo.reader.browser.WebBrowserView("$at/wm/1") } }; rest(3000)
       desc("更多").click(); text("網頁縮放"); repeat(3) { desc("放大").click(); rest(300) }; rest(500)
