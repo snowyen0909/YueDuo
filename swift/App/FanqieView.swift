@@ -1,3 +1,4 @@
+import Photos
 import SwiftUI
 import WebKit
 
@@ -26,6 +27,12 @@ final class FanqieModel: NSObject, ObservableObject, WKNavigationDelegate, WKUID
   @Published var folder = Folder.none
   /// 番茄那邊的資料夾，照書架上出現的順序
   var groups: [String] { books.reduce(into: [String]()) { l, b in if b.onShelf, !b.group.isEmpty, !l.contains(b.group) { l.append(b.group) } } }
+  /// 只要哪幾個資料夾；空的是全部。「」是沒放資料夾的
+  @Published private(set) var chosen: Set<String> = []
+  /// 登入頁的 QR 碼出來了
+  @Published var qr = false
+  /// 登入成功後回過書架頁的那次登入
+  private var sent = ""
   private var tried = "", job: Task<Void, Never>?, watch: Task<Void, Never>?, added: Set<String> = []
 
   func open() {
@@ -35,21 +42,76 @@ final class FanqieModel: NSObject, ObservableObject, WKNavigationDelegate, WKUID
     web.uiDelegate = self
     // 手機版網頁只會叫人下載 App，沒有登入
     web.customUserAgent = desktopUA
-    if let u = URL(string: Self.site + "/bookshelf") { web.load(URLRequest(url: u)) }
+    web.configuration.userContentController.addUserScript(WKUserScript(source: Fanqie.loginJS, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
     let l = sources
     for t in 0...2 { use.formUnion(l.filter { $0.type == t }.prefix(4).map(\.url)) }
     watch = Task { [weak self] in
+      // 登入過就直接去書架
+      let c = await self?.session() ?? ""
+      self?.sent = c
+      self?.go(c.isEmpty ? Fanqie.loginPath : "/bookshelf")
       while !Task.isCancelled {
         try? await Task.sleep(nanoseconds: 1_200_000_000)
         guard let self, !Task.isCancelled else { return }
         if self.phase != .web || self.web.isLoading { continue }
-        // 只看登入了沒
-        let host = URL(string: Self.site)?.host ?? "", all = await self.web.configuration.websiteDataStore.httpCookieStore.allCookies()
-        guard let c = all.first(where: { $0.name == "sessionid" && !$0.value.isEmpty && $0.domain.hasSuffix(host) }), c.value != self.tried else { continue }
-        self.tried = c.value
+        let has = !(await self.qrData()).isEmpty
+        if has != self.qr { self.qr = has }
+        let c = await self.session()
+        if c.isEmpty || c == self.tried { continue }
+        // 登入好了，先回書架頁再讀
+        if c != self.sent {
+          self.sent = c
+          self.go("/bookshelf")
+          continue
+        }
+        self.tried = c
         await self.read(auto: true)
       }
     }
+  }
+  private func go(_ path: String) {
+    qr = false
+    if let u = URL(string: Self.site + path) { web.load(URLRequest(url: u)) }
+  }
+  /// 只看登入了沒
+  private func session() async -> String {
+    let host = URL(string: Self.site)?.host ?? "", all = await web.configuration.websiteDataStore.httpCookieStore.allCookies()
+    return all.first { $0.name == "sessionid" && !$0.value.isEmpty && $0.domain.hasSuffix(host) }?.value ?? ""
+  }
+  private func qrData() async -> String { (try? await web.evaluateJavaScript(Fanqie.qrJS)) as? String ?? "" }
+  /// 放大並留白邊，從相簿掃才認得出來
+  func qrImage() async -> Data? {
+    guard let d = (await qrData()).split(separator: ",").last.flatMap({ Data(base64Encoded: String($0)) }), let i = UIImage(data: d)?.cgImage else { return nil }
+    let n = 1024.0, edge = 96.0, f = UIGraphicsImageRendererFormat()
+    f.scale = 1
+    f.opaque = true
+    let all = CGRect(x: 0, y: 0, width: n + edge * 2, height: n + edge * 2)
+    return UIGraphicsImageRenderer(bounds: all, format: f).pngData { c in
+      UIColor.white.setFill()
+      c.fill(all)
+      c.cgContext.interpolationQuality = .none
+      UIImage(cgImage: i).draw(in: all.insetBy(dx: edge, dy: edge))
+    }
+  }
+  @discardableResult func saveQR() async -> Bool {
+    guard let d = await qrImage() else {
+      AppState.shared.show("QR 碼還沒出現")
+      return false
+    }
+    do {
+      let ok = try await Self.keep(d)
+      AppState.shared.show(ok ? "已存到相簿，用番茄小說從相簿掃描" : "請到系統設定允許「閱多」加入照片")
+      return ok
+    } catch {
+      AppState.shared.show(error.localizedDescription)
+      return false
+    }
+  }
+  private nonisolated static func keep(_ d: Data) async throws -> Bool {
+    let s = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+    guard s == .authorized || s == .limited else { return false }
+    try await PHPhotoLibrary.shared().performChanges { @Sendable in PHAssetCreationRequest.forAsset().addResource(with: .photo, data: d, options: nil) }
+    return true
   }
   deinit { watch?.cancel() }
 
@@ -102,21 +164,31 @@ final class FanqieModel: NSObject, ObservableObject, WKNavigationDelegate, WKUID
       books = l
       folder = groups.isEmpty ? .none : .same
       Log.add("番茄資料夾：\(groups.count) 個")
-      picked = Set(l.filter { $0.onShelf && mine($0) == nil }.map(\.id))
+      choose([])
       phase = .list
     } catch {
       phase = .web
+      if error is Fanqie.NeedLogin, web.url?.path != Fanqie.loginPath { go(Fanqie.loginPath) }
       if !(auto && error is Fanqie.NeedLogin) { AppState.shared.show(error.localizedDescription) }
     }
   }
+  /// 換資料夾時重新勾選：只勾選中的資料夾裡、自己書架上還沒有的
+  func choose(_ l: Set<String>) {
+    chosen = l
+    let shelf = books.filter(\.onShelf), new = Set(shelf.filter { inside($0) && mine($0) == nil }.map(\.id))
+    picked = picked.subtracting(shelf.map(\.id)).union(new)
+  }
+  func inside(_ b: FanqieBook) -> Bool { chosen.isEmpty || chosen.contains(b.group) }
   func logout() async {
     let store = web.configuration.websiteDataStore, host = URL(string: Self.site)?.host ?? "", types = WKWebsiteDataStore.allWebsiteDataTypes()
     await store.removeData(ofTypes: types, for: await store.dataRecords(ofTypes: types).filter { host.hasSuffix($0.displayName) })
     tried = ""
+    sent = ""
     books = []
+    picked = []
     status = [:]
     phase = .web
-    if let u = URL(string: Self.site + "/bookshelf") { web.load(URLRequest(url: u)) }
+    go(Fanqie.loginPath)
   }
 
   // MARK: 配對
@@ -246,17 +318,16 @@ struct FanqieView: View {
   @EnvironmentObject private var app: AppState
   @StateObject private var m = FanqieModel()
   @State private var history = false
-  /// 只看哪個資料夾；nil 是全部
-  @State private var group: String?
 
   private func pickFolderMode() {
     let l = FanqieModel.Folder.allCases.filter { $0 != .same || !m.groups.isEmpty }, now = m.folder
     Sheet.pick(l.map { ($0 == now ? "radio_button_checked" : "radio_button_unchecked", Self.folders[$0.rawValue]) }) { m.folder = l[$0] }
   }
+  private func pickFolders() { Sheet.show(0.7) { FanqieFolders(m: m) } }
   private static let folders = ["照番茄的資料夾", "都放「番茄小說」", "不放資料夾"]
   private var shown: [FanqieBook] {
     if m.phase == .running || m.phase == .done { return m.books.filter { m.status[$0.id] != nil } }
-    return m.books.filter { $0.onShelf != history && (history || group == nil || $0.group == group) }
+    return m.books.filter { $0.onShelf != history && (history || m.inside($0)) }
   }
   var body: some View {
     Page("匯入番茄書架", actions: {
@@ -265,7 +336,10 @@ struct FanqieView: View {
     }) {
       ZStack {
         VStack(spacing: 0) {
-          Text(tr("登入後會自動讀取。登入資訊只留在這個網頁裡。")).fs(12.5).fg(cs.soft).padding(.horizontal, 20).padding(.vertical, 8).frame(maxWidth: .infinity, alignment: .leading)
+          HStack(spacing: 10) {
+            Text(tr("用番茄小說掃描登入，之後會自動讀取。登入資訊只留在這個網頁裡。")).fs(12.5).fg(cs.soft).frame(maxWidth: .infinity, alignment: .leading)
+            if m.qr { Button(tr("存 QR 碼")) { Task { await m.saveQR() } }.buttonStyle(FilledStyle(kind: .neutral, height: 36)) }
+          }.padding(.horizontal, 20).padding(.vertical, 8)
           WebContainer(web: m.web).ignoresSafeArea(edges: .bottom)
         }.opacity(m.phase == .web ? 1 : 0).allowsHitTesting(m.phase == .web)
         if m.phase == .loading {
@@ -278,6 +352,7 @@ struct FanqieView: View {
     }
     // 離開這頁也會把剩下的配對完
     .onAppear { m.open() }
+    .onChange(of: m.phase) { p in if p == .list, !m.groups.isEmpty { pickFolders() } }
   }
 
   private var list: some View {
@@ -292,21 +367,13 @@ struct FanqieView: View {
             let ids = Set(l.map(\.id)), all = !ids.isEmpty && ids.isSubset(of: m.picked)
             Button(tr(all ? "取消全選" : "全選")) { if all { m.picked.subtract(ids) } else { m.picked.formUnion(ids) } }.buttonStyle(FilledStyle(kind: .text, height: 34))
           }
-          HStack(spacing: 8) {
+          ScrollView(.horizontal, showsIndicators: false) { HStack(spacing: 8) {
+            if !history, !m.groups.isEmpty { Button { pickFolders() } label: { IconLabel("checklist", m.chosen.isEmpty ? tr("全部資料夾") : m.chosen.count == 1 ? filled(m.chosen.first) ?? tr("未分類") : "\(m.chosen.count)" + tr(" 個資料夾")) }.buttonStyle(FilledStyle(kind: .neutral, height: 36)) }
             Button { Sheet.show(0.7) { FanqieSources(m: m) } } label: { IconLabel("source_outlined", tr("用 ") + "\(m.use.count)" + tr(" 個書源配對")) }.buttonStyle(FilledStyle(kind: .neutral, height: 36))
             Button { pickFolderMode() } label: {
               IconLabel("folder_outlined", Self.folders[m.folder.rawValue])
             }.buttonStyle(FilledStyle(kind: .neutral, height: 36))
-          }
-          if !history, !m.groups.isEmpty {
-            ScrollView(.horizontal, showsIndicators: false) {
-              HStack(spacing: 8) {
-                Chip(text: "全部", on: group == nil) { group = nil }
-                ForEach(m.groups, id: \.self) { g in Chip(text: "\(g) \(m.books.filter { $0.group == g }.count)", on: group == g) { group = g } }
-                if m.books.contains(where: { $0.onShelf && $0.group.isEmpty }) { Chip(text: "未分類", on: group == "") { group = "" } }
-              }
-            }
-          }
+          } }
         }.padding(EdgeInsets(top: 8, leading: 20, bottom: 10, trailing: 12))
       } else {
         let done = l.filter { if case .added = m.status[$0.id] { return true } else { return m.status[$0.id] == .missing } }.count, bad = l.filter { m.status[$0.id] == .missing }.count
@@ -380,6 +447,35 @@ struct FanqieView: View {
     case .added(let k, _, _): Nav.push { DetailView(book: k) }
     case .missing: m.manual(b)
     default: break
+    }
+  }
+}
+
+/// 選番茄的哪幾個資料夾要匯入
+private struct FanqieFolders: View {
+  @Environment(\.cs) private var cs
+  @ObservedObject var m: FanqieModel
+  private func row(_ t: String, _ n: Int, _ on: Bool, _ f: @escaping () -> Void) -> some View {
+    ListRow(icon: on ? "check_box_rounded" : "check_box_outline_blank_rounded", iconColor: on ? cs.accent : nil, title: t, trailing: { Text("\(n)").fs(13).fg(cs.soft) }, tap: f)
+  }
+  private func flip(_ g: String) {
+    var l = m.chosen
+    if l.remove(g) == nil { l.insert(g) }
+    m.choose(l)
+  }
+  var body: some View {
+    let shelf = m.books.filter(\.onShelf), rest = shelf.filter(\.group.isEmpty).count
+    return VStack(alignment: .leading, spacing: 0) {
+      Text(tr("要匯入哪些資料夾")).fs(18, .heavy).padding(EdgeInsets(top: 0, leading: 20, bottom: 10, trailing: 20))
+      Line()
+      ScrollView {
+        LazyVStack(spacing: 0) {
+          row(tr("全部"), shelf.count, m.chosen.isEmpty) { m.choose([]) }
+          ForEach(m.groups, id: \.self) { g in row(g, shelf.filter { $0.group == g }.count, m.chosen.contains(g)) { flip(g) } }
+          if rest > 0 { row(tr("未分類"), rest, m.chosen.contains("")) { flip("") } }
+        }
+      }
+      Button(tr("選好了")) { Nav.close() }.buttonStyle(FilledStyle(wide: true)).padding(.horizontal, 20).padding(.vertical, 10)
     }
   }
 }

@@ -49,12 +49,12 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
   func applyTheme() { window?.overrideUserInterfaceStyle = ["light": .light, "dark": .dark][Prefs.shared.string("themeMode")] ?? .unspecified }
 }
 
-/// 測試版才有：B1、B2…
+/// 測試版才有：b1、b2…
 let betaTag = { () -> String in
   let b = Bundle.main.object(forInfoDictionaryKey: "YDBeta") as? String ?? ""
-  return b.isEmpty || b.hasPrefix("$") ? "" : "B" + b
+  return b.isEmpty || b.hasPrefix("$") ? "" : "b" + b
 }()
-var versionText: String { "v\(appVersion)" + (betaTag.isEmpty ? "" : " " + betaTag) }
+var versionText: String { "v\(appVersion)" + betaTag }
 let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
 let appBuild = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
 

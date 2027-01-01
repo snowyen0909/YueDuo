@@ -74,6 +74,8 @@ object Web {
       if (ua != null && ua != userAgentString) userAgentString = ua
     }
     CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+    // 沒指定的話網頁會以為畫面高度是 0，用整個畫面排版的網站就一片白
+    if (layoutParams == null) layoutParams = android.view.ViewGroup.LayoutParams(-1, -1)
     Unit
   }
   suspend fun WebView.js(code: String): String? = suspendCancellableCoroutine { c -> evaluateJavascript(code) { r -> if (c.isActive) c.resume(Json.parse(r ?: "null")?.let { Json.text(it) }) } }

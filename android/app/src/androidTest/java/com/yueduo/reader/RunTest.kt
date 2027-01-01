@@ -1059,6 +1059,7 @@ class RunTest {
         fun json(s: String) = MockResponse().setHeader("Content-Type", "application/json; charset=utf-8").setBody(s)
         fun row(i: Int, n: String, k: String) = "<div class='b'><a class='n' href='/b/$i'>$n</a><i>作者$i</i><img src='/i/$i.jpg'><p>這是《$n》的簡介，寫了一些故事開頭，主角在小鎮醒來。</p><s>$k</s><u>第60章 終點</u></div>"
         val kinds = listOf("歷史", "懸疑", "科幻", "體育")
+        val square by lazy { ByteArrayOutputStream().also { o -> Bitmap.createBitmap(512, 512, Bitmap.Config.ARGB_8888).also { b -> Canvas(b).run { drawColor(Color.WHITE); for (x in 0..7) for (y in 0..7) if ((x * 3 + y * 5) % 4 < 2) drawRect(x * 64f, y * 64f, x * 64f + 64, y * 64f + 64, Paint().apply { color = Color.BLACK }) } }.compress(Bitmap.CompressFormat.PNG, 100, o) }.toByteArray().let { android.util.Base64.encodeToString(it, android.util.Base64.NO_WRAP) } }
         return when {
           p == "/ai/v1/models" -> json("""{"data":[{"id":"m1"},{"id":"m2"}]}""")
           p.startsWith("/ai/v1/") -> {
@@ -1076,7 +1077,10 @@ class RunTest {
             json(Json.string(mapOf("choices" to listOf(mapOf("message" to mapOf("content" to t))))))
           }
           // 番茄
-          p == "/bookshelf" -> html("<h2>假的番茄登入頁</h2><button onclick=\"document.cookie='sessionid=x1; path=/'\">LOGIN</button><script>document.cookie='sessionid=x1; path=/'</script>")
+          p == "/bookshelf" -> html("<h2>假的番茄書架頁</h2>")
+          p == Fanqie.LOGIN -> html("""<style>body{margin:0;min-width:1280px}.writer-login{height:100vh;background:#333}.writer-login__content{height:100%;position:relative}.writer-login__content__form{position:absolute;left:732px;top:40%;width:428px;height:428px;background:#fff}</style>
+            <div class='writer-login'><div class='writer-login__background'>背景</div><div class='writer-login__content'><div class='writer-login__content__form slogin-pc-login-form'>
+            <span class='slogin-pc-form-header__title__tab'>验证码登录</span> <span class='slogin-pc-form-header__title__tab' onclick="document.getElementById('q').innerHTML='<img width=148 src=data:image/png;base64,$square>'">扫码登录</span><div id='q'></div></div></div></div>""")
           "bookshelf/info" in p -> json("""{"code":0,"data":{"book_shelf_info":[{"book_id":11,"group_name":"追更"},{"book_id":12}]}}""")
           p == Fanqie.PROGRESS -> json("""{"code":0,"data":[{"book_id":11,"item_id":"9","read_timestamp":1700000000}]}""")
           "read_history" in p -> json("""{"code":0,"data":{"has_more":false,"data_list":[{"book_id":13,"read_timestamp_ms":1600000000000}]}}""")
@@ -1250,12 +1254,26 @@ class RunTest {
 
     // 番茄
     part("番茄") {
-      main { com.yueduo.reader.ui.FanqieModel.site = at; Nav.push { com.yueduo.reader.ui.FanqieView() } }
-      look(By.textContains("匯入 "), 30_000); rest(1200)
-      shot("163-fanqie")
+      main { AppState.remove(AppState.books.filter { it.name == "歷史書3" }); com.yueduo.reader.ui.FanqieModel.site = at; Nav.push { com.yueduo.reader.ui.FanqieView() } }
+      text("存 QR 碼"); rest(1200)
+      shot("162b-fanqie-login")
       val fm = main { com.yueduo.reader.ui.FanqieModel.last!! }
+      val tall = later { with(com.yueduo.reader.browser.Web) { fm.web.js("document.querySelector('.writer-login').offsetHeight") } }
+      note("FANQIE 網頁高度 $tall")
+      assertTrue("網頁要知道畫面多高", (tall?.toDoubleOrNull() ?: 0.0) > 300)
+      assertEquals(1216, later { fm.qrImage() }!!.width)
+      tap("存 QR 碼"); text("已存到相簿，用番茄小說從相簿掃描")
+      main { fm.web.evaluateJavascript("document.cookie='sessionid=x1; path=/'", null) }
+      text("要匯入哪些資料夾"); rest(900)
+      shot("162c-fanqie-folders")
+      tap("追更"); rest(300)
+      assertEquals(setOf("11"), main { fm.picked })
+      assertTrue("要先回書架頁", main { fm.web.url!! }.endsWith("/bookshelf"))
+      tap("選好了"); rest(900)
+      shot("163-fanqie")
+      assertFalse("只看選的資料夾", dev.hasObject(By.text("找不到的書")))
       assertEquals(listOf("歷史書3", "看過的書", "找不到的書"), main { fm.books.map { it.name } })
-      main { AppState.remove(AppState.books.filter { it.name == "歷史書3" }); fm.use = setOf(src.url); fm.picked = setOf("11", "12"); fm.start() }
+      main { fm.use = setOf(src.url); fm.picked = setOf("11", "12"); fm.start() }
       wait("番茄要配對完", 60_000) { fm.phase == com.yueduo.reader.ui.FanqieModel.Phase.DONE }; rest(900)
       shot("164-fanqie-done")
       main { AppState.books.first { it.name == "歷史書3" } }.let { assertEquals(11, it.durChapterIndex); assertEquals("追更", it.group) }

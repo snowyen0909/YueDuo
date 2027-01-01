@@ -1,9 +1,21 @@
 package com.yueduo.reader.ui
 
 import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.ContentValues
 import android.content.Context
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Rect
+import android.os.Build
+import android.provider.MediaStore
 import android.webkit.*
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -38,7 +50,7 @@ class FanqieModel(ctx: Context) {
     webViewClient = object : WebViewClient() {
       override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest) = r.url.scheme !in setOf("http", "https", "about", "data", "blob")
       override fun onPageStarted(v: WebView, u: String?, i: android.graphics.Bitmap?) { ready = false }
-      override fun onPageFinished(v: WebView, u: String?) { ready = true }
+      override fun onPageFinished(v: WebView, u: String?) { ready = true; if (u != null && Fanqie.LOGIN in u) v.evaluateJavascript(Fanqie.LOGIN_JS, null) }
     }
   }
   private var ready = false
@@ -51,6 +63,12 @@ class FanqieModel(ctx: Context) {
   var folder by mutableStateOf(Folder.NONE)
   /** 番茄那邊的資料夾，照書架上出現的順序 */
   val groups get() = books.filter { it.onShelf && it.group.isNotEmpty() }.map { it.group }.distinct()
+  /** 只要哪幾個資料夾；空的是全部。「」是沒放資料夾的 */
+  var chosen by mutableStateOf<Set<String>>(emptySet()); private set
+  /** 登入頁的 QR 碼出來了 */
+  var qr by mutableStateOf(false)
+  /** 登入成功後回過書架頁的那次登入 */
+  private var sent = ""
   private var tried = ""
   private var job: Job? = null
   private val added = HashSet<String>()
@@ -58,20 +76,60 @@ class FanqieModel(ctx: Context) {
 
   init {
     last = this
-    web.loadUrl("$site/bookshelf")
+    // 登入過就直接去書架
+    sent = session()
+    go(if (sent.isEmpty()) Fanqie.LOGIN else "/bookshelf")
     for (t in 0..2) use = use + sources.filter { it.type == t }.take(4).map { it.url }
     watch = AppState.scope.launch {
       while (true) {
         delay(1200)
         if (phase != Phase.WEB || !ready) continue
-        // 只看登入了沒
-        val c = CookieStore.parse(CookieManager.getInstance().getCookie(site) ?: "")["sessionid"] ?: ""
+        qr = qrData().isNotEmpty()
+        val c = session()
         if (c.isEmpty() || c == tried) continue
+        // 登入好了，先回書架頁再讀
+        if (c != sent) { sent = c; go("/bookshelf"); continue }
         tried = c
         read(true)
       }
     }
   }
+  private fun go(path: String) { qr = false; ready = false; web.loadUrl(site + path) }
+  /** 只看登入了沒 */
+  private fun session() = CookieStore.parse(CookieManager.getInstance().getCookie(site) ?: "")["sessionid"] ?: ""
+  private suspend fun qrData() = with(Web) { web.js(Fanqie.QR_JS) } ?: ""
+  /** 放大並留白邊，從相簿掃才認得出來 */
+  suspend fun qrImage(): Bitmap? {
+    val d = qrData().substringAfter(',', "")
+    if (d.isEmpty()) return null
+    return withContext(Dispatchers.Default) {
+      runCatching {
+        val b = android.util.Base64.decode(d, 0)
+        val i = BitmapFactory.decodeByteArray(b, 0, b.size)!!
+        Bitmap.createBitmap(1216, 1216, Bitmap.Config.ARGB_8888).also { o -> Canvas(o).run { drawColor(-1); drawBitmap(i, null, Rect(96, 96, 1120, 1120), Paint().apply { isFilterBitmap = false }) } }
+      }.getOrNull()
+    }
+  }
+  suspend fun saveQR(a: Activity) {
+    val b = qrImage() ?: return Toast.show("QR 碼還沒出現")
+    if (Build.VERSION.SDK_INT < 29 && a.checkSelfPermission(WRITE) != PackageManager.PERMISSION_GRANTED) { a.requestPermissions(arrayOf(WRITE), 8); return Toast.show("允許後再按一次") }
+    val ok = withContext(Dispatchers.IO) {
+      runCatching {
+        val r = a.contentResolver
+        val v = ContentValues().apply { put(MediaStore.Images.Media.DISPLAY_NAME, "yueduo-qr-${System.currentTimeMillis()}.png"); put(MediaStore.Images.Media.MIME_TYPE, "image/png") }
+        val u = r.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v)!!
+        r.openOutputStream(u)!!.use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+      }.onFailure { Log.add("存 QR 碼：${it.message}") }.getOrDefault(false)
+    }
+    Toast.show(if (ok) "已存到相簿，用番茄小說從相簿掃描" else "存不進相簿，請改用截圖")
+  }
+  /** 換資料夾時重新勾選：只勾選中的資料夾裡、自己書架上還沒有的 */
+  fun choose(l: Set<String>) {
+    chosen = l
+    val shelf = books.filter { it.onShelf }
+    picked = picked - shelf.map { it.id }.toSet() + shelf.filter { inside(it) && mine(it) == null }.map { it.id }
+  }
+  fun inside(b: FanqieBook) = chosen.isEmpty() || b.group in chosen
   /** 離開這頁也會把剩下的配對完 */
   fun close() { watch.cancel(); web.stopLoading(); web.destroy(); if (last === this) last = null }
 
@@ -116,9 +174,9 @@ class FanqieModel(ctx: Context) {
       Log.add("番茄：書架 ${shelf.size}、紀錄 ${old.size}、進度 ${progress.size}、詳情 ${details.size}")
       books = l
       folder = if (groups.isEmpty()) Folder.NONE else Folder.SAME
-      picked = l.filter { it.onShelf && mine(it) == null }.map { it.id }.toSet()
+      choose(emptySet())
       phase = Phase.LIST
-    } catch (e: CancellationException) { throw e } catch (e: Exception) { phase = Phase.WEB; if (!(auto && e is Fanqie.NeedLogin)) Toast.show(e.say) }
+    } catch (e: CancellationException) { throw e } catch (e: Exception) { phase = Phase.WEB; if (e is Fanqie.NeedLogin && Fanqie.LOGIN !in (web.url ?: "")) go(Fanqie.LOGIN); if (!(auto && e is Fanqie.NeedLogin)) Toast.show(e.say) }
   }
   fun logout() {
     val m = CookieManager.getInstance()
@@ -126,10 +184,12 @@ class FanqieModel(ctx: Context) {
     for (k in CookieStore.parse(m.getCookie(site) ?: "").keys) { m.setCookie(site, "$k=; Max-Age=0; path=/"); m.setCookie(site, "$k=; Max-Age=0; path=/; domain=.$h") }
     WebStorage.getInstance().deleteOrigin(site)
     tried = ""
+    sent = ""
     books = emptyList()
+    picked = emptySet()
     status = emptyMap()
     phase = Phase.WEB
-    web.loadUrl("$site/bookshelf")
+    go(Fanqie.LOGIN)
   }
 
   // MARK: 配對
@@ -208,6 +268,7 @@ class FanqieModel(ctx: Context) {
     /** 測試時換成假網站 */
     var site = Fanqie.SITE
     var last: FanqieModel? = null
+    private const val WRITE = android.Manifest.permission.WRITE_EXTERNAL_STORAGE
   }
 }
 
@@ -220,13 +281,17 @@ fun FanqieView() {
   DisposableEffect(Unit) { onDispose { m.close() } }
   DisposableEffect(m.phase) { view.keepScreenOn = m.phase == FanqieModel.Phase.RUNNING; onDispose { view.keepScreenOn = false } }
   val p = m.phase
+  LaunchedEffect(p) { if (p == FanqieModel.Phase.LIST && m.groups.isNotEmpty()) fanqieFolders(m) }
   Page("匯入番茄書架", actions = {
     if (p == FanqieModel.Phase.WEB) { YDButton("讀取書架", height = 38) { scope.launch { m.read() } }; Spacer(Modifier.width(6.dp)) }
     if (p == FanqieModel.Phase.LIST || p == FanqieModel.Phase.DONE) YDButton("登出番茄", ButtonKind.TEXT, height = 38) { m.logout() }
   }) {
     Box(Modifier.fillMaxSize()) {
       Column(Modifier.fillMaxSize().navigationBarsPadding().imePadding().alpha(if (p == FanqieModel.Phase.WEB) 1f else 0f)) {
-        T("登入後會自動讀取。登入資訊只留在這個網頁裡。", 12.5f, color = cs.soft, modifier = Modifier.padding(20.dp, 8.dp))
+        Row(Modifier.padding(20.dp, 8.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+          T("用番茄小說掃描登入，之後會自動讀取。登入資訊只留在這個網頁裡。", 12.5f, color = cs.soft, modifier = Modifier.weight(1f))
+          if (m.qr) YDButton("存 QR 碼", ButtonKind.NEUTRAL, height = 36) { (ctx as? Activity)?.let { a -> scope.launch { m.saveQR(a) } } }
+        }
         AndroidView({ m.web }, Modifier.fillMaxSize())
       }
       if (p == FanqieModel.Phase.LOADING) Column(Modifier.fillMaxSize().background(cs.bg).block(), Arrangement.spacedBy(14.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) { Spinner(); T(m.note, 14f, color = cs.soft) }
@@ -238,10 +303,8 @@ fun FanqieView() {
 private fun FanqieList(m: FanqieModel) {
   AppState.tick
   var history by remember { mutableStateOf(false) }
-  /** 只看哪個資料夾；null 是全部 */
-  var group by remember { mutableStateOf<String?>(null) }
   val picking = m.phase == FanqieModel.Phase.LIST
-  val l = if (!picking) m.books.filter { it.id in m.status } else m.books.filter { it.onShelf != history && (history || group == null || it.group == group) }
+  val l = if (!picking) m.books.filter { it.id in m.status } else m.books.filter { it.onShelf != history && (history || m.inside(it)) }
   Column(Modifier.fillMaxSize().background(cs.bg).block()) {
     if (picking) Column(Modifier.padding(20.dp, 8.dp, 12.dp, 10.dp), Arrangement.spacedBy(10.dp)) {
       Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -252,14 +315,10 @@ private fun FanqieList(m: FanqieModel) {
         val all = ids.isNotEmpty() && m.picked.containsAll(ids)
         YDButton(if (all) "取消全選" else "全選", ButtonKind.TEXT, height = 34) { m.picked = if (all) m.picked - ids else m.picked + ids }
       }
-      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (!history && m.groups.isNotEmpty()) YDButton(if (m.chosen.isEmpty()) "全部資料夾" else if (m.chosen.size == 1) m.chosen.first().ifEmpty { "未分類" } else "${m.chosen.size} 個資料夾", ButtonKind.NEUTRAL, icon = "checklist", height = 36) { fanqieFolders(m) }
         YDButton("${m.use.size} 個書源", ButtonKind.NEUTRAL, icon = "source_outlined", height = 36) { fanqieSources(m) }
         YDButton(m.folder.label, ButtonKind.NEUTRAL, icon = "folder_outlined", height = 36) { val f = FanqieModel.Folder.entries.filter { it != FanqieModel.Folder.SAME || m.groups.isNotEmpty() }; Sheet.pick(f.map { null to it.label }, f.indexOf(m.folder)) { m.folder = f[it] } }
-      }
-      if (!history && m.groups.isNotEmpty()) androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        item { Chip("全部", group == null) { group = null } }
-        items(m.groups) { g -> Chip("$g ${m.books.count { it.group == g }}", group == g) { group = g } }
-        if (m.books.any { it.onShelf && it.group.isEmpty() }) item { Chip("未分類", group == "") { group = "" } }
       }
     } else {
       val bad = l.count { m.status[it.id] == FanqieModel.Status.Missing }
@@ -294,6 +353,22 @@ private fun FanqieRow(m: FanqieModel, b: FanqieBook, picking: Boolean) {
     else when (s) { FanqieModel.Status.Finding -> Spinner(18.dp, 2.dp); FanqieModel.Status.Missing -> T("手動找", 13f, 700, cs.accent); is FanqieModel.Status.Added -> Icon("chevron_right", 20f, cs.soft); else -> {} }
   }
 }
+/** 選番茄的哪幾個資料夾要匯入 */
+private fun fanqieFolders(m: FanqieModel) = Sheet.show(0.7f) {
+  val shelf = m.books.filter { it.onShelf }
+  val rest = shelf.count { it.group.isEmpty() }
+  fun flip(g: String) = m.choose(if (g in m.chosen) m.chosen - g else m.chosen + g)
+  T("要匯入哪些資料夾", 18f, 800, modifier = Modifier.padding(20.dp, 0.dp, 20.dp, 10.dp))
+  Line()
+  LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
+    item { FolderRow("全部", shelf.size, m.chosen.isEmpty()) { m.choose(emptySet()) } }
+    items(m.groups) { g -> FolderRow(g, shelf.count { it.group == g }, g in m.chosen) { flip(g) } }
+    if (rest > 0) item { FolderRow("未分類", rest, "" in m.chosen) { flip("") } }
+  }
+  Box(Modifier.padding(20.dp, 10.dp)) { YDButton("選好了", modifier = Modifier.fillMaxWidth()) { Nav.close() } }
+}
+@Composable
+private fun FolderRow(t: String, n: Int, on: Boolean, f: () -> Unit) = ListRow(t, icon = if (on) "check_box_rounded" else "check_box_outline_blank_rounded", iconColor = if (on) cs.accent else null, trailing = { T("$n", 13f, color = cs.soft) }, tap = f)
 /** 選要拿哪些書源來配對，由上往下找 */
 private fun fanqieSources(m: FanqieModel) = Sheet.show(0.7f) {
   Column(Modifier.padding(20.dp, 0.dp, 20.dp, 10.dp), Arrangement.spacedBy(4.dp)) { T("配對書源", 18f, 800); T("由上往下找，找到就停。選越多越慢。", 12.5f, color = cs.soft) }

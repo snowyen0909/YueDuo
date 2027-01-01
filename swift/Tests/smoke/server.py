@@ -49,6 +49,7 @@ COVER = png(210, 290, lambda x, y: (60 + y // 3, 90, 150 - x // 3))
 # 假的番茄書架：編號 → 書名
 FQ = {'71%017d' % i: '測試小說 10%d' % i for i in range(1, 7)}
 PIC = png(300, 200, lambda x, y: (x * 255 // 300, y * 255 // 200, 140))
+SQUARE = __import__('base64').b64encode(png(512, 512, lambda x, y: (0, 0, 0) if (x // 64 * 3 + y // 64 * 5) % 4 < 2 else (255, 255, 255))).decode()
 P = lambda k, n: ''.join('<p>這是第%d章的第%d段測試文字，確認插圖前後的文字位置正常。</p>' % (k, i) for i in range(1, n))
 EPUB = zipped({
     'META-INF/container.xml': '<container><rootfiles><rootfile full-path="O/c.opf"/></rootfiles></container>',
@@ -150,7 +151,11 @@ class S(BaseHTTPRequestHandler):
         self.html(200, BK([('斗罗大陆同人(全本)', '甲', '简介')] if k == '斗罗' else []), 'gbk')
 
     def do_GET(self):
-        if self.path == '/bookshelf': return self.html(200, '<h2>假的番茄官網</h2><script>setTimeout(function(){document.cookie="sessionid=test;path=/"},3000)</script>')
+        if self.path == '/bookshelf': return self.html(200, '<h2>假的番茄書架頁</h2>')
+        # 和官網同樣的類別名稱、同樣給電腦看的排版；5 秒後當作掃碼登入了
+        if self.path == '/main/writer/login': return self.html(200, '<meta name=viewport content="width=device-width"><style>body{margin:0;min-width:1280px}.writer-login{height:100vh;background:#333}.writer-login__content{height:100%;position:relative}.writer-login__content__form{position:absolute;left:732px;top:40%;width:428px;height:428px;background:#fff}</style>'
+            '<div class="writer-login"><div class="writer-login__background">背景</div><div class="writer-login__content"><div class="writer-login__content__form slogin-pc-login-form">'
+            '<span class="slogin-pc-form-header__title__tab">验证码登录</span> <span class="slogin-pc-form-header__title__tab" onclick="document.getElementById(\'q\').innerHTML=\'<img width=148 src=data:image/png;base64,' + SQUARE + '>\';setTimeout(function(){document.cookie=\'sessionid=test;path=/\'},6000)">扫码登录</span><div id="q"></div></div></div></div>')
         if self.path.startswith('/reading/bookapi/bookshelf/info'): return self.html(200, json.dumps({'code': 0, 'data': {'book_shelf_info': [{'book_id': int(i), 'book_type': 0, 'group_name': '假資料夾' if i < '7100000000000000003' else ''} for i in list(FQ)[:4] + ['7100000000000000099']]}}))
         if self.path.startswith('/reading/bookapi/read_history'): return self.html(200, json.dumps({'code': 0, 'data': {'has_more': False, 'data_list': [{'book_id_str': i, 'read_timestamp_ms': 1790000000000 - n * 86400000, 'book_type': 0} for n, i in enumerate(FQ)]}}))
         if self.path == '/api/reader/book/progress': return self.html(200, json.dumps({'code': 0, 'data': [{'book_id': int(i), 'item_id': '71%02d' % (12 + n), 'index': 0, 'read_timestamp': 1790000000 - n * 86400} for n, i in enumerate(list(FQ)[:2])]}))

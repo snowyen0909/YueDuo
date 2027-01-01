@@ -295,8 +295,7 @@ private fun AboutView() {
 }
 
 /** 測試版才有：B1、B2… */
-val betaTag = BuildConfig.BETA.let { if (it.isEmpty()) "" else "B$it" }
-val versionText = "v${BuildConfig.VERSION_NAME}" + if (betaTag.isEmpty()) "" else " $betaTag"
+val versionText = "v${BuildConfig.VERSION_NAME}"
 private const val REPO = "https://github.com/snowyen0909/YueDuo"
 private const val CREDITS = """本專案以 GNU GPL-3.0 授權開源，按「現狀」提供，不附帶任何擔保。
 $REPO

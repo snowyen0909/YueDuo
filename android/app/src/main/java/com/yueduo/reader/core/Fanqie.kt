@@ -10,6 +10,21 @@ data class FanqieBook(val id: String, val name: String, val author: String = "",
 /** 讀番茄網頁版給登入者自己的書架、閱讀紀錄和進度。只讀不改，也不碰內文 */
 object Fanqie {
   const val SITE = "https://fanqienovel.com"
+  /** 作家專區的登入頁有 QR 碼，和讀者網頁是同一個帳號、同一個網域 */
+  const val LOGIN = "/main/writer/login"
+  /** 登入頁是給電腦看的：切到掃碼，只留登入框並放大 */
+  const val LOGIN_JS = """(function(){if(window.__ydq||location.pathname.indexOf('/writer/login')<0)return;window.__ydq=1;var n=0,t=setInterval(function(){
+if(++n>80)return clearInterval(t);
+var f=document.querySelector('.slogin-pc-login-form');if(!f)return;
+var k=[].filter.call(f.querySelectorAll('.slogin-pc-form-header__title__tab'),function(e){return /扫码|掃碼/.test(e.textContent);})[0];if(!k)return;
+clearInterval(t);
+var v=document.querySelector('meta[name=viewport]');if(!v){v=document.createElement('meta');v.name='viewport';document.head.appendChild(v);}v.content='width=460';
+var s=document.createElement('style');s.textContent='html,body{background:#fff!important;min-width:0!important;overflow-x:hidden!important}.writer-login>*:not(.writer-login__content),.muye-header-nav{display:none!important}.writer-login__content__form{position:fixed!important;left:16px!important;top:12px!important;right:auto!important;margin:0!important;transform:none!important;z-index:9!important}';
+document.head.appendChild(s);k.click();},250);})()"""
+  /** 登入框裡的 QR 碼圖（data: 網址）；還沒出來是空的 */
+  const val QR_JS = """(function(){var f=document.querySelector('.slogin-pc-login-form');if(!f)return '';var i=[].filter.call(f.querySelectorAll('img,canvas'),function(e){var w=e.naturalWidth||e.width,h=e.naturalHeight||e.height;return w>=100&&w===h;})[0];if(!i)return '';
+if(i.src&&i.src.indexOf('data:image')===0)return i.src;
+try{if(i.toDataURL)return i.toDataURL('image/png');var c=document.createElement('canvas');c.width=i.naturalWidth;c.height=i.naturalHeight;c.getContext('2d').drawImage(i,0,0);return c.toDataURL('image/png');}catch(e){return '';}})()"""
   private const val QUERY = "aid=1967&iid=0&version_code=57700&update_version_code=57700"
   const val SHELF = "/reading/bookapi/bookshelf/info/v:version/?$QUERY"
   const val PROGRESS = "/api/reader/book/progress"

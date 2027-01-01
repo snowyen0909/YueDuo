@@ -14,6 +14,7 @@ l=[x['udid'] for k in sorted(d) if 'iOS' in k for x in d[k] if x['name'].startsw
 print(l[-1])")
 xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b > /dev/null
 xcrun simctl install "$UDID" "$APP"
+xcrun simctl privacy "$UDID" grant photos-add $ID
 shot() { xcrun simctl io "$UDID" screenshot "shots/$1.png" > /dev/null 2>&1; }
 run() { xcrun simctl terminate "$UDID" $ID 2>/dev/null; SIMCTL_CHILD_YD_SMOKE=$1 xcrun simctl launch "$UDID" $ID; }
 if [ "$1" = engines ]; then
@@ -35,7 +36,7 @@ fi
 run explore; sleep 14; shot 1-explore
 run discover; sleep 3; shot 1b-entry; sleep 2.5; for i in home done fresh rank category settings; do shot 1b-$i; sleep 6.6; done; sleep 7
 run similar; sleep 9; shot 1d-similar; sleep 5
-run fanqie; sleep 4; shot 1e-fanqie-web; sleep 7; shot 1e-fanqie-list; sleep 6; shot 1e-fanqie-done; sleep 16
+run fanqie; sleep 5; shot 1e-fanqie-web; sleep 3; shot 1e-fanqie-web2; sleep 5; shot 1e-fanqie-folders; sleep 3; shot 1e-fanqie-list; sleep 7; shot 1e-fanqie-done; sleep 20
 run cover; sleep 10; shot 1f-vague; sleep 4; shot 1f-edit; sleep 5; shot 1f-cover; sleep 6; shot 1f-web; sleep 13
 run companion; sleep 10.6; shot 1g-menu; sleep 0.8; shot 1g-menu2; sleep 0.8; shot 1g-menu3; sleep 2.5; shot 1g-welcome; sleep 9; shot 1g-recap; sleep 6; shot 1g-ask; sleep 14
 # 畫面好了 App 會寫一行 SHOT

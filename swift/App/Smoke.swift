@@ -687,10 +687,21 @@ import AVFoundation
           let src = app.sources
           app.importSources(String(decoding: try await HTTP.data("http://127.0.0.1:8765/source.json").0, as: UTF8.self))
           Nav.push { FanqieView() }
+          for _ in 0..<10 where FanqieModel.last?.qr != true { await sleep(0.5) }
+          let qr = await FanqieModel.last?.qrImage()
+          Smoke.note("FANQIE QR \(UIImage(data: qr ?? Data())?.size.width ?? 0)")
+          if UIImage(data: qr ?? Data())?.size.width != 1216 { Smoke.note("FAIL 番茄 QR 碼拿不到") }
+          if await FanqieModel.last?.saveQR() != true { Smoke.note("FAIL 番茄 QR 碼存不進相簿") }
           for _ in 0..<30 where FanqieModel.last?.phase != .list { await sleep(1) }
           guard let m = FanqieModel.last, m.phase == .list else { return Smoke.note("FAIL 番茄沒有列出書 \(String(describing: FanqieModel.last?.phase))") }
           Smoke.note("FANQIE \(m.books.count) 本，選了 \(m.picked.count)，\(m.books.first.map { "\($0.name) \($0.chapterTitle) \($0.id)" } ?? "")")
           await sleep(3)
+          if m.web.url?.path != "/bookshelf" { Smoke.note("FAIL 番茄登入後沒回書架頁 \(String(describing: m.web.url))") }
+          m.choose(["假資料夾"])
+          await sleep(1.5)
+          if m.picked.count != m.books.filter({ $0.group == "假資料夾" }).count { Smoke.note("FAIL 番茄資料夾 \(m.picked)") }
+          Nav.close()
+          await sleep(1.5)
           m.picked.formUnion(m.books.filter(\.onShelf).map(\.id))
           m.start()
           for _ in 0..<40 where m.phase != .done { await sleep(1) }
