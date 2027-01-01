@@ -1671,6 +1671,83 @@ final class CoreTests: XCTestCase {
     XCTAssertEqual(p.pages.count, c + 1)
   }
 
+  func testWebManga() async throws {
+    let u = "https://m.test/c/12.html"
+    let page = { (x: String) in "<title>第3話_某站</title><img src='/logo.png'><div class='list'>\(x)</div><a href='/c/13.html'>下一話</a><a href='/b/'>目錄</a>" }
+    let lazy = page((1...6).map { "<div><img src='/img/loading.gif' data-original='//cdn.test/a/\($0).jpg'></div>" }.joined())
+    XCTAssertEqual(WebManga.images(lazy, u), (1...6).map { "https://cdn.test/a/\($0).jpg" })
+    let p = WebReader.analyze(lazy, u)
+    XCTAssertEqual([p.next, p.toc], ["https://m.test/c/13.html", "https://m.test/b/"])
+    XCTAssertTrue(!p.nextIsPage && WebManga.looks(lazy, p))
+    let thumbs = page((1...9).map { "<a href='/b/\($0)'><img src='/t/\($0).jpg'></a>" }.joined())
+    XCTAssertEqual(WebManga.images(thumbs, u), [], "縮圖列表不是漫畫")
+    let script = "<body><script>var imgs=[\((1...5).map { "\"https:\\/\\/cdn.test\\/x\\/\($0).webp\"" }.joined(separator: ","))]</script></body>"
+    XCTAssertEqual(WebManga.images(script, u).count, 5)
+    let novel = "<div id='content'>" + String(repeating: "<p>窗外下著雨，遠處傳來一陣腳步聲，他停了下來。</p>", count: 60) + "<img src='/i/1.jpg'><img src='/i/2.jpg'><img src='/i/3.jpg'></div>"
+    XCTAssertFalse(WebManga.looks(novel, WebReader.analyze(novel, u)), "有插圖的小說還是小說")
+    XCTAssertTrue(WebManga.looks((1...5).map { BookChapter(title: "第\($0)話", url: "", index: 0) }))
+    XCTAssertFalse(WebManga.looks((1...5).map { BookChapter(title: "第\($0)章 話說", url: "", index: 0) }))
+  }
+
+  func testWebVideo() throws {
+    XCTAssertEqual(WebVideo.pick("blob:https://v.test/1", ["https://ads.test/ads/a.mp4", "https://c.test/index.m3u8?k=1", "https://c.test/720/index.m3u8"]), "https://c.test/index.m3u8?k=1")
+    XCTAssertEqual(WebVideo.pick("https://c.test/a.mp4", ["https://c.test/b.m3u8"]), "https://c.test/a.mp4")
+    XCTAssertNil(WebVideo.pick("blob:x", ["https://c.test/a.js"]))
+    let (b, l) = WebVideo.book(.init(url: "https://c.test/index.m3u8?k=1", frame: "https://p.test/play?id=2"), page: "https://v.test/9", title: "片名", headers: ["User-Agent": "UA", "Cookie": "a=1; b=2"])
+    let (u, h) = try MediaURL.resolve(l[0].url, b.bookUrl)
+    XCTAssertEqual(u, "https://c.test/index.m3u8?k=1")
+    XCTAssertEqual(h, ["User-Agent": "UA", "Cookie": "a=1; b=2", "Referer": "https://p.test/play?id=2", "Origin": "https://p.test"])
+  }
+
+  func testNovelTrans() {
+    XCTAssertTrue(NovelTrans.foreign([String(repeating: "彼女は駅の前に立っていた。", count: 5)]))
+    XCTAssertTrue(NovelTrans.foreign([String(repeating: "She stood in front of the station. ", count: 5)]))
+    XCTAssertFalse(NovelTrans.foreign([String(repeating: "她站在車站前面，說了一聲 Hello。", count: 9)]))
+    let l: [Block] = [.text("一"), .image("x"), .text(""), .text("二"), .text("三")]
+    XCTAssertEqual(NovelTrans.source(l), ["一", "", "二", "三"])
+    let s = NovelTrans.Saved(title: "", text: ["A", "", "B", ""], full: true)
+    XCTAssertEqual(NovelTrans.apply(l, s, both: false, raw: false).0, [.text("A"), .image("x"), .text(""), .text("B"), .text("三")])
+    let (b, old) = NovelTrans.apply(l, s, both: true, raw: false)
+    XCTAssertEqual(b, [.text("一"), .text("A"), .image("x"), .text(""), .text("二"), .text("B"), .text("三")])
+    XCTAssertEqual(old, [0, 4])
+    XCTAssertEqual(NovelTrans.chunks(["aaa", "", "bbb", "ccc"], count: 9, chars: 6), [[0, 2], [3]])
+  }
+
+  func testAIPick() {
+    let r = AIPick.parse("好的\n```json\n{\"reply\":\"來了\",\"books\":[{\"name\":\"《末日樂園》\",\"author\":\"甲\",\"type\":\"小說\",\"why\":\"w\"},{\"name\":\"末日乐园\"},{\"name\":\"某漫\",\"type\":\"漫畫\"}],\"words\":[\"末世\",\"\"]}\n```")
+    XCTAssertEqual(r.text, "來了")
+    XCTAssertEqual(r.ideas.map(\.name), ["末日樂園", "某漫"])
+    XCTAssertEqual(r.ideas.map(\.kind), [0, 2])
+    XCTAssertEqual(r.words, ["末世"])
+    XCTAssertEqual(AIPick.parse("抱歉").text, "抱歉")
+    func b(_ n: String, _ a: String) -> Book { Book(["name": n, "author": a, "bookUrl": n + a]) }
+    let l = [b("末日乐园同人", "甲"), b("末日乐园", "乙"), b("末日乐园", "甲")]
+    XCTAssertEqual(AIPick.match(r.ideas[0], l)?.author, "甲")
+    XCTAssertNil(AIPick.match(r.ideas[0], [l[1]]), "同名不同作者")
+    let t = Discover.Taste([shelfBook("A", "靈異", read: Date().timeIntervalSince1970 * 1000, at: 90)])
+    XCTAssertTrue(AIPick.ask("q", taste: t).contains("《A》"))
+    XCTAssertFalse(AIPick.ask("q", taste: nil).contains("《A》"))
+  }
+
+  func testTasteTuning() {
+    let ms = Date().timeIntervalSince1970 * 1000
+    var t = Discover.Taste([shelfBook("A", "靈異", read: ms, at: 90), shelfBook("B", "歷史", read: ms, at: 90)])
+    t.adjust(["灵异": 0, "科幻": 2])
+    XCTAssertEqual(Set(t.top), ["历史", "科幻"])
+    XCTAssertEqual(t.rows.first { $0.tag == "历史" }?.books, ["B"])
+    let l = (0..<12).map { shelfBook("史\($0)", "歷史") } + [shelfBook("鬼", "靈異"), shelfBook("科", "科幻")]
+    let p = Discover.recommend(l, taste: t)
+    XCTAssertFalse(p.contains { $0.book.name == "鬼" }, "不推的題材不能出現")
+    XCTAssertTrue(p.contains { $0.book.name == "科" })
+    let only = Discover.Taste([shelfBook("B", "歷史", read: ms, at: 90)])
+    var new = shelfBook("新", "體育")
+    new.coverUrl = "https://x/1.jpg"
+    let m = Discover.mix(Discover.recommend(l.filter { $0.kind == "歷史" } + [new], taste: only), taste: only)
+    XCTAssertEqual(m.firstIndex { $0.new == "体育" }, 7)
+    XCTAssertEqual(m.count, 13)
+    XCTAssertEqual(Discover.wishes(only, day: 0).map(\.word).last, "历史")
+  }
+
   func testSourceCheck() {
     let a = BookSource(["bookSourceUrl": "a"]), b = BookSource(["bookSourceUrl": "b", "loginUrl": "https://x/login", "ruleSearch": ["checkKeyWord": "劍來"]])
     XCTAssertEqual(SourceCheck.words(a), ["我的", "重生"])

@@ -13,12 +13,14 @@ struct RssIcon: View {
 struct RssView: View {
   @EnvironmentObject private var app: AppState
   @Environment(\.cs) private var cs
+  @Environment(\.tabBack) private var hosted
   @State private var list = RssSource.all
   var body: some View {
     let l = list.filter(\.enabled)
     VStack(spacing: 0) {
       HStack(spacing: 0) {
-        Text(tr("訂閱")).serif(30).tracking(1).padding(.leading, 16)
+        TabBack()
+        Text(tr("訂閱")).serif(30).tracking(1).padding(.leading, hosted ? 4 : 16)
         Spacer()
         IconButton("add", "匯入訂閱源") { importRss() }
         IconButton("tune", "管理訂閱源") { Nav.push { RssManage() } }
@@ -78,31 +80,130 @@ struct RssManage: View {
   @Environment(\.cs) private var cs
   @EnvironmentObject private var app: AppState
   @State private var list = RssSource.all
+  @State private var q = ""
+  @State private var group = ""
+  /// nil 不在多選
+  @State private var sel: Set<String>?
+
+  private static func groups(_ s: RssSource) -> [String] { s.group.splitting("[,;，；]").map(\.trimmed).filter { !$0.isEmpty } }
+  private var shown: [RssSource] {
+    let k = q.trimmed
+    return list.filter { s in
+      if group == "__off" { return !s.enabled }
+      if !group.isEmpty, !Self.groups(s).contains(group) { return false }
+      return k.isEmpty || [s.name, s.url, s.group].contains { $0.localizedCaseInsensitiveContains(k) }
+    }
+  }
+
   var body: some View {
-    Page("管理訂閱源") {
-      if list.isEmpty { EmptyHint(icon: "rss_feed", title: "還沒有訂閱源") } else {
-        ListPage {
-          GroupCard {
-            ForEach(list) { s in
-              SwipeDelete(delete: { set(list.filter { $0.url != s.url }) }) {
-                HStack(spacing: 14) {
-                  RssIcon(s: s, size: 36)
-                  VStack(alignment: .leading, spacing: 3) {
-                    Text(s.name).fs(16, .semibold).lineLimit(1)
-                    Text([s.group, s.url].filter { !$0.isEmpty }.joined(separator: "・")).fs(12).fg(cs.soft).lineLimit(1)
-                  }.frame(maxWidth: .infinity, alignment: .leading)
-                  YDSwitch(on: Binding(get: { s.enabled }, set: { v in set(list.map { x in
-                    var x = x
-                    if x.url == s.url { x.enabled = v }
-                    return x
-                  }) }))
-                }.padding(.horizontal, 18).frame(height: 62)
-              }
+    let l = shown
+    VStack(spacing: 0) {
+      if let sel { selectBar(sel, l) } else { bar(l) }
+      if list.isEmpty { EmptyHint(icon: "rss_feed", title: "還沒有訂閱源") { Button { importRss() } label: { IconLabel("add", "匯入訂閱源") }.buttonStyle(FilledStyle()) } } else {
+        InputBox(icon: "search") { TextField(tr("搜尋 \(list.count) 個訂閱源（啟用 \(list.filter(\.enabled).count)）"), text: $q).autocorrectionDisabled().textInputAutocapitalization(.never) }.padding(EdgeInsets(top: 4, leading: 16, bottom: 8, trailing: 16))
+        ScrollView(.horizontal, showsIndicators: false) {
+          HStack(spacing: 8) { ForEach(chips, id: \.self) { g in Chip(text: g.isEmpty ? "全部" : g == "__off" ? "已停用" : g, on: group == g) { group = g } } }.padding(.horizontal, 16).padding(.vertical, 1)
+        }
+        ScrollView {
+          LazyVStack(spacing: 0) {
+            ForEach(l) { s in
+              row(s)
+              if s.url != l.last?.url { Line(indent: 68) }
             }
-          }.padding(.top, 8)
+          }.background(cs.card.color).clipShape(RoundedRectangle(cornerRadius: 20)).padding(EdgeInsets(top: 8, leading: 16, bottom: 60, trailing: 16))
         }
       }
+    }.background(cs.bg.color.ignoresSafeArea()).onReceive(app.objectWillChange) { _ in DispatchQueue.main.async {
+      let n = RssSource.all
+      if n.map(\.url) != list.map(\.url) { list = n }
+    } }
+  }
+  private var chips: [String] {
+    var out = [""]
+    for g in list.flatMap(Self.groups) where !out.contains(g) { out.append(g) }
+    return out + ["__off"]
+  }
+
+  private func bar(_ l: [RssSource]) -> some View {
+    HStack(spacing: 0) {
+      IconButton("arrow_back_ios_new", "返回", size: 20) { Nav.pop() }
+      Text(tr("管理訂閱源")).fs(20, .heavy).padding(.leading, 4)
+      Spacer()
+      IconButton("add", "匯入訂閱源") { importRss() }
+      IconButton("checklist", "多選整理") { sel = [] }.disabled(list.isEmpty)
+      More {
+        Button(tr("啟用目前清單")) { edit(Set(l.map(\.url))) { $0.enabled = true } }
+        Button(tr("停用目前清單")) { edit(Set(l.map(\.url))) { $0.enabled = false } }
+        Button(tr("匯出目前清單成檔案")) { save(l) }
+        Divider()
+        Button(tr("刪除所有停用的訂閱源")) { remove(Set(list.filter { !$0.enabled }.map(\.url))) }
+      }
+    }.padding(.horizontal, 6).frame(height: 56)
+  }
+  private func selectBar(_ s: Set<String>, _ l: [RssSource]) -> some View {
+    let urls = Set(l.map(\.url)), chosen = list.filter { s.contains($0.url) }
+    func act(_ f: () -> Void) { if chosen.isEmpty { app.show("還沒有選訂閱源") } else { f() } }
+    return HStack(spacing: 0) {
+      IconButton("close", "取消") { sel = nil }
+      Text(tr("已選 \(s.count)")).fs(20, .heavy)
+      Spacer()
+      IconButton("select_all", "全選／取消全選") { sel = urls.isSubset(of: s) ? s.subtracting(urls) : s.union(urls) }
+      IconButton("delete_outline", "刪除", color: cs.error) { act { remove(s) } }
+      More {
+        Button(tr("啟用")) { act { edit(s) { $0.enabled = true } } }
+        Button(tr("停用")) { act { edit(s) { $0.enabled = false } } }
+        Button(tr("設定分組")) { act { Dialog.prompt("設定 \(chosen.count) 個訂閱源的分組", chosen[0].group, hint: "多個分組用逗號分隔，留空＝不分組", allowEmpty: true) { g in edit(s) { $0.raw["sourceGroup"] = g.trimmed } } } }
+        Button(tr("移到最前面")) { act { set(chosen + list.filter { !s.contains($0.url) }) } }
+        Button(tr("匯出成檔案")) { act { save(chosen) } }
+      }
+    }.padding(.horizontal, 6).frame(height: 56)
+  }
+  private func row(_ s: RssSource) -> some View {
+    let on = sel?.contains(s.url) ?? false
+    return HStack(spacing: 14) {
+      if sel != nil { Icon(on ? "check_box_rounded" : "check_box_outline_blank_rounded").fg(on ? cs.accent : cs.soft) }
+      RssIcon(s: s, size: 36)
+      VStack(alignment: .leading, spacing: 3) {
+        Text(s.name).fs(16, .semibold).lineLimit(1)
+        Text([s.group, s.url].filter { !$0.isEmpty }.joined(separator: "・")).fs(12).fg(cs.soft).lineLimit(1)
+      }.frame(maxWidth: .infinity, alignment: .leading)
+      if sel == nil { YDSwitch(on: Binding(get: { s.enabled }, set: { v in edit([s.url]) { $0.enabled = v } })) }
+    }.padding(.horizontal, 18).frame(height: 62).contentShape(Rectangle())
+      .onTapGesture { if sel != nil { toggle(s.url) } else { menu(s) } }
+      .onLongPressGesture { if sel == nil { sel = [s.url] } }
+  }
+  private func toggle(_ u: String) { if sel!.remove(u) == nil { sel!.insert(u) } }
+  private func menu(_ s: RssSource) {
+    Sheet.show {
+      VStack(spacing: 0) {
+        ListRow(title: s.name, subtitle: s.url, lines: 3)
+        Line()
+        ListRow(icon: "checklist", title: "多選") { Nav.close { sel = [s.url] } }
+        ListRow(icon: "link", title: "複製網址") { Nav.close { UIPasteboard.general.string = s.url; app.show("已複製") } }
+        ListRow(icon: "save_outlined", title: "匯出成檔案") { Nav.close { save([s]) } }
+        DangerRow(icon: "delete_outline", title: "刪除") { Nav.close { remove([s.url]) } }
+      }.padding(.bottom, 8)
     }
+  }
+
+  private func edit(_ u: Set<String>, _ f: (inout RssSource) -> Void) {
+    set(list.map { x in
+      var x = x
+      if u.contains(x.url) { f(&x) }
+      return x
+    })
+  }
+  private func remove(_ u: Set<String>) {
+    if u.isEmpty { return app.show("沒有停用的訂閱源") }
+    Dialog.confirm("刪除 \(u.count) 個訂閱源？", "刪除後無法復原（可以重新匯入）。", ok: "刪除", danger: true) {
+      set(list.filter { !u.contains($0.url) })
+      sel = nil
+    }
+  }
+  private func save(_ l: [RssSource]) {
+    if l.isEmpty { return }
+    let d = (try? JSONSerialization.data(withJSONObject: l.map(\.raw), options: [.prettyPrinted, .withoutEscapingSlashes])) ?? Data()
+    Files.save("訂閱源_\(l.count)個.json", d) { app.show("已匯出 \(l.count) 個訂閱源") }
   }
   private func set(_ l: [RssSource]) {
     list = l

@@ -23,7 +23,19 @@ final class MediaModel: ObservableObject {
   @Published private(set) var download: Double?
   @Published var speed = 1.0 { didSet { if playing, !boost { player.rate = Float(speed) } } }
   let video: Bool
-  let player = AVPlayer()
+  @Published private(set) var player = AVPlayer()
+  /// 短劇模式：直式、上下滑換集
+  @Published private(set) var short = false
+  @Published private(set) var portrait = false
+  private var picked = false
+  /// 換集前看的是哪一集
+  private var shown = 0
+  /// 先準備好的下一集
+  struct Ahead { var index: Int, player: AVPlayer, item: AVPlayerItem, time = Date() }
+  @Published private(set) var ahead: Ahead?
+  /// 剛滑走的那一集，等動畫走完再收
+  @Published private(set) var behind: Ahead?
+  var web: Bool { book.origin == WebVideo.origin }
   private(set) var detail = ""
 
   private var work = 0
@@ -33,6 +45,7 @@ final class MediaModel: ObservableObject {
   private var saved = -1
   private var clock: Any?
   private var watch: [AnyCancellable] = []
+  private var playerWatch: AnyCancellable?
   private var itemWatch: [AnyCancellable] = []
   private var temp: URL?
   private var boost = false
@@ -47,18 +60,13 @@ final class MediaModel: ObservableObject {
     VolumeKeys.paused = true
     session(true)
     if !video { remote() }
-    ReadingStats.shared.start(book, media: true)
-    clock = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 4), queue: .main) { [weak self] t in MainActor.assumeIsolated { self?.tick(t.seconds) } }
-    player.publisher(for: \.timeControlStatus).receive(on: DispatchQueue.main).sink { [weak self] s in
-      guard let self, !self.closed else { return }
-      let on = s != .paused
-      self.buffering = s == .waitingToPlayAtSpecifiedRate
-      if on == self.playing { return }
-      self.playing = on
-      ReadingStats.shared.setPlaying(on)
-      if !on { self.save() }
-      self.nowPlaying()
-    }.store(in: &watch)
+    if video {
+      let s = KvStore.shared.get(shortKey)
+      picked = s != nil
+      short = s.map { $0 == "1" } ?? [book.kind, book.originName, source?.group ?? ""].joined(separator: " ").matches("短[剧劇]")
+    }
+    if !web { ReadingStats.shared.start(book, media: true) }
+    hook()
     let c = NotificationCenter.default
     c.publisher(for: UIApplication.willResignActiveNotification).sink { [weak self] _ in self?.save() }.store(in: &watch)
     c.publisher(for: AVAudioSession.interruptionNotification).receive(on: DispatchQueue.main).sink { [weak self] n in
@@ -69,7 +77,7 @@ final class MediaModel: ObservableObject {
         if o.contains(.shouldResume) { self.resume() }
       }
     }.store(in: &watch)
-    Task { await start(chosen: t.chosen) }
+    Task { await start(chosen: t.chosen, toc: t.localToc) }
     #if DEBUG
       Self.latest = self
     #endif
@@ -77,9 +85,88 @@ final class MediaModel: ObservableObject {
 
   private var source: BookSource? { AppState.shared.source(book.origin) }
 
-  private func start(chosen: Bool) async {
+  /// 換播放器（短劇接到準備好的下一集）時也要重接
+  private func hook() {
+    clock = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 4), queue: .main) { [weak self] t in MainActor.assumeIsolated { self?.tick(t.seconds) } }
+    playerWatch = player.publisher(for: \.timeControlStatus).receive(on: DispatchQueue.main).sink { [weak self] s in
+      guard let self, !self.closed else { return }
+      let on = s != .paused
+      self.buffering = s == .waitingToPlayAtSpecifiedRate
+      if on == self.playing { return }
+      self.playing = on
+      ReadingStats.shared.setPlaying(on)
+      if !on { self.save() }
+      self.nowPlaying()
+    }
+  }
+  private func unhook() {
+    if let clock { player.removeTimeObserver(clock) }
+    clock = nil
+    playerWatch = nil
+  }
+
+  // MARK: 短劇
+
+  private var shortKey: String { "short_" + book.id.md5 }
+  func setShort(_ on: Bool) {
+    picked = true
+    short = on
+    KvStore.shared.put(shortKey, on ? "1" : "0")
+    if on { prepare() } else { ahead = nil }
+  }
+  /// 先把下一集載好，滑過去就能播
+  private func prepare() {
+    let i = index + 1, me = work
+    guard short, video, !closed, chapters.indices.contains(i), ahead?.index != i else { return }
+    ahead = nil
+    let b = book, s = source, l = chapters
+    Task {
+      try? await Task.sleep(nanoseconds: 800_000_000)
+      guard me == work, !closed, short, let (u, h) = try? await MediaURL.load(b, s, l, i, { _ in }), me == work, !closed, short, let url = URL(string: u) else { return }
+      let item = AVPlayerItem(asset: AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": Self.clean(h)]))
+      item.audioTimePitchAlgorithm = .timeDomain
+      item.preferredForwardBufferDuration = 8
+      ahead = Ahead(index: i, player: AVPlayer(playerItem: item), item: item)
+    }
+  }
+  private static func clean(_ h: [String: String]) -> [String: String] {
+    var x = h.filter { !["accept", "accept-encoding", "host"].contains($0.key.lowercased()) }
+    if !x.keys.contains(where: { $0.lowercased() == "user-agent" }) { x["User-Agent"] = HTTP.userAgent }
+    return x
+  }
+  /// 有準備好就直接換過去；放太久網址可能過期
+  private func takeAhead(_ i: Int) -> Bool {
+    guard let a = ahead, a.index == i, a.item.status == .readyToPlay, Date().timeIntervalSince(a.time) < 480 else { return false }
+    unhook()
+    player.pause()
+    if let old = player.currentItem {
+      let b = Ahead(index: shown, player: player, item: old)
+      behind = b
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+        b.player.replaceCurrentItem(with: nil)
+        if self?.behind?.player === b.player { self?.behind = nil }
+      }
+    }
+    player = a.player
+    ahead = nil
+    a.item.preferredForwardBufferDuration = 0
+    hook()
+    follow(a.item)
+    let d = a.item.duration.seconds
+    duration = d.isFinite ? d : 0
+    loading = false
+    saving = true
+    resume()
+    save(0)
+    log("接上準備好的這一集")
+    prepare()
+    return true
+  }
+
+  private func start(chosen: Bool, toc: [BookChapter]?) async {
     let b = book
-    var l = await Task.detached { ChapterStore.loadToc(b) }.value ?? []
+    var l = toc ?? []
+    if l.isEmpty { l = await Task.detached { ChapterStore.loadToc(b) }.value ?? [] }
     if l.isEmpty {
       do {
         let (i, c) = try await BookLoader.update(b, source, on: .reader)
@@ -116,6 +203,7 @@ final class MediaModel: ObservableObject {
     let me = work
     saving = false
     saved = -1
+    shown = index
     index = i
     loading = true
     error = nil
@@ -123,10 +211,12 @@ final class MediaModel: ObservableObject {
     position = at
     duration = 0
     detail = ""
-    player.pause()
-    player.replaceCurrentItem(with: nil)
     itemWatch = []
     drop()
+    if !resume, takeAhead(i) { return }
+    ahead = nil
+    player.pause()
+    player.replaceCurrentItem(with: nil)
     let b = book, s = source, l = chapters
     log("第 \(i + 1) \(video ? "集" : "章")：\(l[i].title)")
     Task {
@@ -145,6 +235,7 @@ final class MediaModel: ObservableObject {
         save(to)
         self.resume()
         if !video, !local { fixDuration(u, h, me) }
+        prepare()
       } catch {
         guard me == work else { return }
         log("錯誤：\(error.localizedDescription)")
@@ -171,8 +262,7 @@ final class MediaModel: ObservableObject {
       (u, h, kind) = (p.url, p.headers, p.kind)
     }
     guard let url = URL(string: u) else { throw AppError("播放網址不對") }
-    var full = h.filter { !["accept", "accept-encoding", "host"].contains($0.key.lowercased()) }
-    if !full.keys.contains(where: { $0.lowercased() == "user-agent" }) { full["User-Agent"] = HTTP.userAgent }
+    let full = Self.clean(h)
     let plain = full.filter { !["referer", "origin"].contains($0.key.lowercased()) }
     var last: Error = AppError("無法播放")
     for (n, x) in [("書源標頭", full), ("不帶 Referer", plain), ("直接連線", [:])] where n != "不帶 Referer" || plain.count != full.count {
@@ -337,6 +427,10 @@ final class MediaModel: ObservableObject {
     }
     if item.status == .failed { throw item.error ?? AppError("無法播放") }
     if !video { await amplify(item, quiet: true) }
+    follow(item)
+  }
+  private func follow(_ item: AVPlayerItem) {
+    itemWatch = []
     let c = NotificationCenter.default
     c.publisher(for: .AVPlayerItemDidPlayToEndTime, object: item).receive(on: DispatchQueue.main).sink { [weak self] _ in self?.ended() }.store(in: &itemWatch)
     c.publisher(for: .AVPlayerItemFailedToPlayToEndTime, object: item).receive(on: DispatchQueue.main).sink { [weak self] n in
@@ -346,6 +440,14 @@ final class MediaModel: ObservableObject {
       self.error = self.friendly(e)
     }.store(in: &itemWatch)
     item.publisher(for: \.duration).receive(on: DispatchQueue.main).sink { [weak self] d in if d.seconds.isFinite, d.seconds > 0 { self?.duration = d.seconds } }.store(in: &itemWatch)
+    if video {
+      item.publisher(for: \.presentationSize).receive(on: DispatchQueue.main).sink { [weak self] z in
+        guard let self, z.width > 0, z.height > 0 else { return }
+        self.portrait = z.height > z.width
+        // 直式影片自動用短劇模式；自己選過的照選的
+        if self.portrait, !self.picked, !self.short, !self.web { self.setShort(true) }
+      }.store(in: &itemWatch)
+    }
   }
 
   /// 伺服器沒給總長度時進度條不能拖：背景下載完換成本機檔
@@ -438,6 +540,7 @@ final class MediaModel: ObservableObject {
     book.durChapterPos = Int((s ?? position) * 1000)
     book.totalChapters = chapters.count
     book.lastReadTime = Date().timeIntervalSince1970 * 1000
+    if web { return WebVideo.save(book.bookUrl, duration > 0 && Double(book.durChapterPos) / 1000 > duration - 5 ? 0 : book.durChapterPos) }
     AppState.shared.saveProgress(book)
   }
 
@@ -460,12 +563,27 @@ final class MediaModel: ObservableObject {
     }
   }
 
+  /// 加入或移出書架
+  func shelf() {
+    let app = AppState.shared, b = book
+    if app.books.contains(where: { $0.id == b.id }) {
+      app.removedInReader.insert(b.id)
+      app.removeBook(b)
+      app.show("已移出書架")
+    } else {
+      app.removedInReader.remove(b.id)
+      app.addBook(b)
+      app.show("已加入書架")
+    }
+  }
+
   func close() {
     if closed { return }
     save()
     closed = true
     work += 1
-    if let clock { player.removeTimeObserver(clock) }
+    unhook()
+    ahead = nil
     player.pause()
     player.replaceCurrentItem(with: nil)
     watch = []
@@ -544,18 +662,11 @@ private struct MediaBar: View {
       }
       Text(b.name).fs(20, .heavy).lineLimit(1).padding(.leading, 4)
       Spacer(minLength: 4)
-      IconButton(on ? "library_add_check" : "library_add_outlined", on ? "移出書架" : "加入書架", color: on ? cs.accent : cs.ink) {
-        if on {
-          app.removedInReader.insert(b.id)
-          app.removeBook(b)
-          app.show("已移出書架")
-        } else {
-          app.removedInReader.remove(b.id)
-          app.addBook(b)
-          app.show("已加入書架")
-        }
+      if m.video { IconButton("phone_iphone_outlined", "短劇模式") { m.setShort(true) } }
+      if !m.web {
+        IconButton(on ? "library_add_check" : "library_add_outlined", on ? "移出書架" : "加入書架", color: on ? cs.accent : cs.ink) { m.shelf() }
+        IconButton("swap_horiz", "換源") { ChangeSourceView.show(b) { m.change($0) } }
       }
-      IconButton("swap_horiz", "換源") { ChangeSourceView.show(b) { m.change($0) } }
       if !m.video { IconButton("receipt_long_outlined", "聽書紀錄") { Nav.push { LogView() } } }
     }.padding(.horizontal, 6).frame(height: 56)
       .onAppear { Nav.onSwipe {
@@ -565,7 +676,7 @@ private struct MediaBar: View {
   }
 }
 @MainActor
-private func showDetail(_ m: MediaModel) {
+func showDetail(_ m: MediaModel) {
   let t = m.detail
   Dialog.show("詳細資訊", actions: [.init(title: "複製") { UIPasteboard.general.string = t }, .init(title: "關閉", filled: true)]) { Text(t).fs(12).textSelection(.enabled) }
 }
@@ -651,7 +762,7 @@ private struct MediaToc: View {
 
 // MARK: - 影片
 
-private struct VideoLayer: UIViewRepresentable {
+struct VideoLayer: UIViewRepresentable {
   final class V: UIView {
     override class var layerClass: AnyClass { AVPlayerLayer.self }
     var l: AVPlayerLayer { layer as! AVPlayerLayer }
@@ -672,6 +783,9 @@ struct VideoScreen: View {
   init(target: ReaderTarget) { _m = StateObject(wrappedValue: MediaModel(target)) }
 
   var body: some View {
+    Group { if m.short { ShortScreen(m: m) { full() } } else { plain } }.statusBarHidden(m.short)
+  }
+  private var plain: some View {
     GeometryReader { g in
       let l = m.chapters, i = m.index
       VStack(spacing: 0) {
@@ -680,12 +794,13 @@ struct VideoScreen: View {
         HStack(spacing: 0) {
           VStack(alignment: .leading, spacing: 2) {
             Text(l.indices.contains(i) ? l[i].title : "").fs(17, .semibold).lineLimit(2)
-            Text(tr("\(m.book.originName)・共 \(l.count) 集")).fs(13).fg(cs.soft).lineLimit(1)
+            Text(m.web ? m.book.originName : tr("\(m.book.originName)・共 \(l.count) 集")).fs(13).fg(cs.soft).lineLimit(1)
           }.frame(maxWidth: .infinity, alignment: .leading)
           SpeedMenu(m: m, color: cs.ink)
           IconButton("skip_next", "下一集") { m.play(i + 1) }.disabled(i + 1 >= l.count)
         }.padding(EdgeInsets(top: 14, leading: 16, bottom: 4, trailing: 8))
         Line().padding(.vertical, 8)
+        if m.web { Spacer() } else {
         Text(tr("選集")).fs(14, .semibold).fg(cs.soft).frame(maxWidth: .infinity, alignment: .leading).padding(EdgeInsets(top: 0, leading: 16, bottom: 8, trailing: 16))
         ScrollViewReader { r in
           ScrollView {
@@ -696,6 +811,7 @@ struct VideoScreen: View {
               }
             }.padding(EdgeInsets(top: 0, leading: 16, bottom: 24, trailing: 16))
           }.onChange(of: l.count) { _ in r.scrollTo(i, anchor: .center) }
+        }
         }
       }
     }.background(cs.bg.color.ignoresSafeArea())
@@ -727,7 +843,7 @@ enum Orientation {
   }
 }
 
-private struct SpeedMenu: View {
+struct SpeedMenu: View {
   @ObservedObject var m: MediaModel
   let color: RGB
   var body: some View {
@@ -743,7 +859,7 @@ private struct SpeedMenu: View {
 }
 
 /// 畫面、手勢、控制列；一般與全螢幕共用
-private struct VideoPanel: View {
+struct VideoPanel: View {
   @ObservedObject var m: MediaModel
   let full: Bool
   let toggleFull: () -> Void

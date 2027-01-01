@@ -284,7 +284,7 @@ func read(_ t: ReaderTarget, fromShelf: Bool = false) {
 func askAddToShelf(_ b: Book) {
   let app = AppState.shared
   if app.removedInReader.remove(b.id) != nil { return }
-  if b.isLocal || !Prefs.shared.bool("askAddToShelf") || app.books.contains(where: { $0.id == b.id }) { return }
+  if b.isLocal || b.origin == WebVideo.origin || !Prefs.shared.bool("askAddToShelf") || app.books.contains(where: { $0.id == b.id }) { return }
   final class Box: ObservableObject { @Published var never = false }
   struct Never: View {
     @ObservedObject var box: Box

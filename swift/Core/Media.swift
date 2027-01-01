@@ -41,6 +41,7 @@ enum MediaURL {
 
   /// 每次都重新向書源要（簽名常常有時效），失敗才用上次存的
   static func load(_ b: Book, _ s: BookSource?, _ l: [BookChapter], _ i: Int, _ log: @escaping @Sendable (String) -> Void) async throws -> (url: String, headers: [String: String]) {
+    if b.origin == WebVideo.origin { return try resolve(l[i].url, b.bookUrl) }
     let ch = l[i], file = ChapterStore.bookDir(b).appendingPathComponent(ch.url.md5 + ".txt")
     var raw = "", err: Error?
     if let s { do { raw = try await WebBook(s, on: .reader).raw(ch, book: b) } catch {

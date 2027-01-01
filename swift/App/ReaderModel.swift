@@ -121,6 +121,18 @@ final class ReaderModel: ObservableObject {
   private var raw: Bool { book.isLocal && !LocalBook.isEPUB(book) }
   /// 對照書源原版（不用匯入的替換章節）
   @Published private(set) var original = false
+  /// 這本書要翻譯
+  @Published private(set) var translate = false
+  /// 這一章不是中文，可以翻
+  @Published private(set) var foreign = false
+  /// 正在翻這一章（第幾塊, 共幾塊）
+  @Published private(set) var transStep: (now: Int, total: Int)?
+  private var transJobs: Set<Int> = []
+  /// 已經排好、還沒翻的章節
+  private var todo: [Int: [String]] = [:]
+  private var titles: [Int: String] = [:]
+  /// 換成譯文後要回到的位置（佔整章的幾成）
+  private var pendingShare: Double?
   private var images: [String: CGImage] = [:]
   private var convert = ""
   /// App 現在是不是夜間
@@ -158,6 +170,7 @@ final class ReaderModel: ObservableObject {
     theme = ReaderTheme.of(d ? ReaderTheme.nightId : ReaderTheme.dayId)
     mode = Mode(rawValue: Prefs.shared.string("pageMode")) ?? .slide
     convert = ChineseConvert.mode
+    translate = NovelTrans.on(t.book)
     style = look(style)
     UIApplication.shared.isIdleTimerDisabled = true
     watch = AppState.shared.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] in self?.sync() }
@@ -303,6 +316,7 @@ final class ReaderModel: ObservableObject {
 
   func title(_ i: Int) -> String {
     guard chapters.indices.contains(i) else { return "" }
+    if let t = titles[i] { return t }
     let title = ReplaceRules.title(book, chapters[i].title)
     return ChineseConvert.shared.convert(book.origin == WebReader.origin ? WebReader.displayTitle(title) : title, convert)
   }
@@ -322,6 +336,10 @@ final class ReaderModel: ObservableObject {
         guard g == generation else { return }
         let epub = LocalBook.isEPUB(b) ? try await ChapterStore.shared.epub(b) : nil
         let dir = b.isLocal ? ChapterStore.bookDir(b) : nil
+        let text = await Task.detached(priority: preload ? .utility : .userInitiated) { ChapterText.ready(b, list[i], blocks, raw: raw, convert: cv, original: orig) }.value
+        guard g == generation else { return }
+        if i == current.chapter { foreign = text.foreign }
+        titles[i] = text.translated ? text.title : nil
         func layout(_ pics: [String: Data]) async -> (ChapterLayout, @Sendable (String) -> Data?) {
           let find: @Sendable (String) -> Data? = { name in
             if let d = epub?.data(name) ?? pics[name] { return d }
@@ -329,11 +347,7 @@ final class ReaderModel: ObservableObject {
             return try? Data(contentsOf: dir.appendingPathComponent(name.dropPrefix(10)))
           }
           let l = await Task.detached(priority: preload ? .utility : .userInitiated) {
-            let title = ReplaceRules.title(b, list[i].title)
-            let (body, skipped) = ChapterText.withoutTitle(ReplaceRules.content(b, blocks, raw: raw), title, raw)
-            let text = cv.isEmpty ? body : body.map { x in if case .text(let t) = x { return .text(ChineseConvert.shared.convert(t, cv)) } else { return x } }
-            let heading = b.origin == WebReader.origin ? WebReader.displayTitle(title) : title
-            return Typesetter.layout(title: ChineseConvert.shared.convert(heading, cv), blocks: text, style: s, extBase: skipped, raw: raw, imageData: find)
+            Typesetter.layout(title: text.title, blocks: text.blocks, style: s, extBase: text.skipped, raw: raw, imageData: find)
           }.value
           return (l, find)
         }
@@ -361,6 +375,8 @@ final class ReaderModel: ObservableObject {
         layouts[i] = l
         await decodeImages(l, find, generation: g)
         guard g == generation else { return }
+        todo[i] = text.todo.isEmpty ? nil : text.todo
+        if !text.todo.isEmpty { translate(i, text.todo) }
       } catch {
         guard g == generation else { return }
         errors[i] = error.localizedDescription
@@ -410,10 +426,15 @@ final class ReaderModel: ObservableObject {
         current.page = screen(l.page(at: at))
         scrollAt = at
         pendingPos = nil
+      } else if let s = pendingShare {
+        let at = min(Int(s * Double(l.length)), max(l.length - 1, 0))
+        current.page = screen(l.page(at: at))
+        scrollAt = at
       } else if current.page >= l.pages.count {
         current.page = lastPage(l)
       }
       failure = nil
+      pendingShare = nil
     }
     if i == current.chapter { locate() }
     onReady?(i)
@@ -426,6 +447,7 @@ final class ReaderModel: ObservableObject {
   /// 前後章先抓好、排好，翻到交界時就是真正的頁面；再照設定多抓幾章
   private func around() {
     let i = current.chapter
+    for k in [i, i + 1] { if let t = todo[k], layouts[k] != nil { translate(k, t) } }
     if i == chapters.count - 1, book.origin == WebReader.origin, book.tocUrl.isEmpty { extend() }
     let n = min(max(Prefs.shared.int("preloadChapters"), 0), 50)
     if n > 0 {
@@ -670,6 +692,48 @@ final class ReaderModel: ObservableObject {
   // MARK: 替換章節
 
   func patched(_ i: Int) -> Bool { chapters.indices.contains(i) && ChapterPatches.replacement(book, chapters[i]) != nil }
+  // MARK: 翻譯
+
+  /// 先看原文，翻好再換上；下一章也先翻
+  private func translate(_ i: Int, _ src: [String]) {
+    let near = i == current.chapter || i == current.chapter + 1 && Prefs.shared.bool("novelTransPreload")
+    guard translate, near, !closed, chapters.indices.contains(i), transJobs.insert(i).inserted else { return }
+    let b = book, c = chapters[i], g = generation
+    if i == current.chapter { transStep = (0, 1) }
+    Task {
+      var failed: Error?
+      do { _ = try await NovelTrans.run(b, c, src) { n, all in Task { @MainActor in if self.current.chapter == i, self.transJobs.contains(i) { self.transStep = (n, all) } } } } catch { failed = error }
+      transJobs.remove(i)
+      if i == current.chapter || transJobs.isEmpty { transStep = nil }
+      guard !closed, translate, g == generation else { return }
+      if let failed {
+        if i == current.chapter { AppState.shared.show("翻譯失敗：\(failed.localizedDescription)") }
+        return
+      }
+      guard let old = layouts[i] else { return }
+      if i == current.chapter { pendingShare = Double(at ?? 0) / Double(max(old.length, 1)) }
+      layouts[i] = nil
+      load(i, preload: i != current.chapter)
+    }
+  }
+  func setTranslate(_ on: Bool) {
+    translate = on
+    NovelTrans.set(book, on)
+    retranslate()
+  }
+  /// 換引擎、換顯示方式
+  func retranslate() {
+    guard chapters.indices.contains(current.chapter) else { return }
+    if let l = layouts[current.chapter] { pendingShare = Double(at ?? 0) / Double(max(l.length, 1)) }
+    transJobs = []
+    transStep = nil
+    titles = [:]
+    todo = [:]
+    drop()
+    load(current.chapter)
+    onStyle?(false)
+  }
+
   func toggleOriginal() {
     original.toggle()
     drop()

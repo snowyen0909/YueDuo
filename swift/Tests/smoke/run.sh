@@ -38,6 +38,14 @@ run similar; sleep 9; shot 1d-similar; sleep 5
 run fanqie; sleep 4; shot 1e-fanqie-web; sleep 7; shot 1e-fanqie-list; sleep 6; shot 1e-fanqie-done; sleep 16
 run cover; sleep 10; shot 1f-vague; sleep 4; shot 1f-edit; sleep 5; shot 1f-cover; sleep 6; shot 1f-web; sleep 13
 run companion; sleep 10.6; shot 1g-menu; sleep 0.8; shot 1g-menu2; sleep 0.8; shot 1g-menu3; sleep 2.5; shot 1g-welcome; sleep 9; shot 1g-recap; sleep 6; shot 1g-ask; sleep 14
+# 畫面好了 App 會寫一行 SHOT
+run batch
+sleep 3; LOG="$(xcrun simctl get_app_container "$UDID" $ID data)/Documents/smoke.txt"; LAST=""
+for i in $(seq 1 300); do
+  S=$(grep "^SHOT" "$LOG" | tail -1 | cut -d' ' -f2)
+  if [ -n "$S" ] && [ "$S" != "$LAST" ]; then shot "$S"; LAST="$S"; fi
+  grep -q "DONE batch" "$LOG" && break; sleep 0.7
+done
 run srccheck
 LOG="$(xcrun simctl get_app_container "$UDID" $ID data)/Documents/smoke.txt"
 for i in $(seq 1 70); do sleep 1; grep -q "CHECK 關站的" "$LOG" && break; done; shot 1i-check; sleep 6; shot 1i-duoyue; sleep 6
@@ -86,4 +94,4 @@ DATA=$(xcrun simctl get_app_container "$UDID" $ID data)
 cp "$DATA/Documents/smoke.txt" shots/ ; cat shots/uifail.txt >> shots/smoke.txt 2>/dev/null; cat shots/smoke.txt
 ls -la ~/Library/Logs/DiagnosticReports/ 2>/dev/null | grep -i yueduo && cp ~/Library/Logs/DiagnosticReports/Yueduo* shots/ && echo "FAIL 閃退" >> shots/smoke.txt
 kill $SERVER
-! grep FAIL shots/smoke.txt && [ $(grep -c DONE shots/smoke.txt) -ge 59 ]
+! grep FAIL shots/smoke.txt && [ $(grep -c DONE shots/smoke.txt) -ge 60 ]

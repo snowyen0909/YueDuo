@@ -76,7 +76,10 @@ actor Pictures {
         return d
       }
       let t0 = Date()
-      let d = try await Self.fetch(r, book)
+      let url = r.url
+      let tell: @Sendable (Double) -> Void = { PictureProgress.set(url, $0) }
+      defer { PictureProgress.set(url, nil) }
+      let d = try await HTTP.$progress.withValue(tell) { try await Self.fetch(r, book) }
       Perf.add("漫畫圖片下載", t0)
       try? d.write(to: f, options: .atomic)
       return d
@@ -156,4 +159,11 @@ actor Pictures {
       if sum > limit { try? FileManager.default.removeItem(at: u) }
     }
   }
+}
+
+/// 漫畫每張圖下載到幾成；畫面自己來看，不用一直通知
+enum PictureProgress {
+  private static let all = Locked<[String: Double]>([:])
+  static func set(_ u: String, _ v: Double?) { all.with { $0[u] = v } }
+  static func get(_ u: String) -> Double? { all.with { $0[u] } }
 }

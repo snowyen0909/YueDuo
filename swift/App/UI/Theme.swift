@@ -138,6 +138,15 @@ struct CS: Equatable {
   static let update = RGB(0xFFB4532A)
 }
 
+/// 分頁從「我的」打開時，標題列自己放返回鍵
+private struct TabBackKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues {
+  var tabBack: Bool {
+    get { self[TabBackKey.self] }
+    set { self[TabBackKey.self] = newValue }
+  }
+}
+
 private struct CSKey: EnvironmentKey { static let defaultValue = CS(.paper, dark: false) }
 extension EnvironmentValues {
   var cs: CS {

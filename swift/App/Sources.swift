@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 struct SourcesView: View {
   @Environment(\.cs) private var cs
   @EnvironmentObject var app: AppState
+  @Environment(\.tabBack) private var hosted
   @State private var q = ""
   @State private var group = ""
   @State private var showHidden = false
@@ -47,14 +48,15 @@ struct SourcesView: View {
     .overlay(alignment: .bottomTrailing) {
       if sel == nil, !app.sources.isEmpty {
         Button { importMenu() } label: { IconLabel("add", "匯入書源").fs(14, .bold).fg(cs.bg).padding(.horizontal, 18).frame(height: 56).background(cs.ink.color, in: RoundedRectangle(cornerRadius: 16)).shadow(color: .black.opacity(0.2), radius: 6, y: 3) }
-          .buttonStyle(.plain).padding(.trailing, 16).padding(.bottom, 90)
+          .buttonStyle(.plain).padding(.trailing, 16).padding(.bottom, hosted ? 20 : 90)
       }
     }
   }
 
   private func bar(_ l: [BookSource]) -> some View {
     HStack(spacing: 0) {
-      Text(tr("書源")).fs(24, .heavy).padding(.leading, 16)
+      TabBack()
+      Text(tr("書源")).fs(24, .heavy).padding(.leading, hosted ? 4 : 16)
       Spacer()
       IconButton("extension_outlined", "Aidoku 漫畫源") { Nav.push { AidokuSourcesView() } }
       IconButton("speed", "檢測書源") { check(l) }.disabled(l.isEmpty)

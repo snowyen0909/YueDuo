@@ -204,6 +204,134 @@ import AVFoundation
           Smoke.report()
           return Smoke.note("DONE \(mode)")
         }
+        if mode == "batch" {
+          Task { @MainActor in
+            let H = "http://127.0.0.1:8765"
+            /// run.sh 看到 SHOT 就截圖
+            @MainActor func snap(_ n: String, _ s: Double = 3) async {
+              await sleep(s)
+              Smoke.note("SHOT \(n)")
+              await sleep(4)
+            }
+            @MainActor func back() async {
+              Nav.pop()
+              await sleep(1)
+            }
+            @MainActor func load(_ f: String) async throws { app.importSources(String(decoding: try await HTTP.data("\(H)/\(f).json").0, as: UTF8.self)) }
+            do {
+              Prefs.shared.merge(["ttsAiProviderId": "_custom", "ttsAiBaseUrl": H + "/v1", "ttsAiModel": "mock", "aiPickShelf": "yes", "novelTransEngine": "ai", "novelTransMode": "both"])
+              // 訂閱源
+              let rss = RssSource.all
+              RssSource.save(RssSource.parse("[{\"sourceUrl\":\"\(H)/feed\",\"sourceName\":\"測試影視\",\"sourceGroup\":\"影視\",\"sortUrl\":\"電影::\(H)/feed\\n電視劇::\(H)/feed\\n綜藝::\(H)/feed\"},{\"sourceUrl\":\"\(H)/feed2\",\"sourceName\":\"另一個\",\"enabled\":false}]"))
+              Nav.push { RssArticles(s: RssSource.all[0]) }
+              await snap("n-rss", 4)
+              await back()
+              Nav.push { RssManage() }
+              await snap("n-rssmanage")
+              await back()
+              RssSource.save(rss)
+              // 收起來的書源頁
+              try await load("source")
+              Nav.push { SourcesView().environment(\.tabBack, true) }
+              await snap("n-hidden")
+              await back()
+              for h in [AnyView(LookHub()), AnyView(RulesHub()), AnyView(TranslateHub())].enumerated() {
+                Nav.push { h.element }
+                await snap("n-hub\(h.offset)", 2)
+                await back()
+              }
+              // 口味
+              let old = app.books
+              for (i, k) in ["末世,囤貨", "末世,喪屍", "歷史,權謀", "靈異,懸疑"].enumerated() {
+                var b = Book(["name": "口味書 \(i)", "author": "作者\(i)", "kind": k, "bookUrl": "taste\(i)", "origin": "假書源"])
+                b.lastReadTime = Date().timeIntervalSince1970 * 1000
+                b.durChapterIndex = 60
+                app.addBook(b)
+              }
+              Discover.tune("历史", 0.4)
+              Nav.push { TasteView(type: 0) }
+              await snap("n-taste")
+              await back()
+              Discover.tune("历史", 1)
+              // AI 推書
+              AIPickModel.shared.clear()
+              Nav.push { AIPickView() }
+              await snap("n-aipick0", 2)
+              AIPickModel.shared.ask("想看輕鬆的末世文")
+              for _ in 0..<40 where AIPickModel.shared.busy { await sleep(1) }
+              let r = AIPickModel.shared.rounds.last
+              Smoke.note("AIPICK \(r?.books.map { "\($0.book.name)\($0.loose ? "~" : "")" } ?? []) 沒有 \(r?.missing ?? []) \(r?.text ?? "")")
+              if r?.books.prefix(2).map(\.book.name) != ["測試小說 103", "測試小說 105"] || r?.missing != ["不存在的書"] { Smoke.note("FAIL AI 推書") }
+              await snap("n-aipick", 1)
+              await back()
+              for b in app.books where !old.contains(where: { $0.id == b.id }) { app.removeBook(b) }
+              // 網頁漫畫
+              let hm = String(decoding: try await HTTP.data(H + "/wm/2.html").0, as: UTF8.self), (wb, wl, wi) = try await WebReader.book(H + "/wm/2.html", hm)
+              let wt = try await WebManga.chapter(wl[wi])
+              Smoke.note("WEBMANGA 類型 \(wb.type) \(wl.count) 話 第 \(wi) 圖 \(wt.components(separatedBy: "\n").count)")
+              if wb.type != 2 || wl.count != 8 || wi != 1 || wt.components(separatedBy: "\n").count != 5 { Smoke.note("FAIL 網頁漫畫") }
+              ChapterStore.saveToc(wb, wl)
+              YueduoSwift.read(ReaderTarget(book: wb, chosen: true))
+              await snap("n-webmanga", 4)
+              await back()
+              // 網頁影片
+              Nav.push { WebBrowserView(url: H + "/vid") }
+              for _ in 0..<30 where WebTab.last?.video == nil { await sleep(1) }
+              Smoke.note("WEBVIDEO \(WebTab.last?.video?.url ?? "沒抓到")")
+              await snap("n-webvideo", 1)
+              if let v = WebTab.last?.video {
+                let (b, l) = WebVideo.book(v, page: H + "/vid", title: "測試影片頁", headers: ["User-Agent": "x"])
+                WebTab.last?.stopVideo()
+                var t = ReaderTarget(book: b)
+                t.localToc = l
+                YueduoSwift.read(t)
+                for _ in 0..<20 where (MediaModel.latest?.position ?? 0) < 1 { await sleep(1) }
+                if (MediaModel.latest?.position ?? 0) < 1 { Smoke.note("FAIL 網頁影片沒有播 \(MediaModel.latest?.error ?? "")") }
+                await snap("n-webplayer", 1)
+                MediaModel.latest?.close()
+                if WebVideo.position(H + "/vid") < 500 { Smoke.note("FAIL 網頁影片沒記住進度") }
+                await back()
+              } else { Smoke.note("FAIL 網頁影片沒抓到") }
+              await back()
+              // 短劇
+              try await load("short")
+              guard let s = app.sources.first(where: { $0.name == "測試短劇" }), let b = try await WebBook(s, on: .reader).search("測").first else { throw AppError("短劇書源") }
+              KvStore.shared.put("short_" + b.id.md5, nil)
+              YueduoSwift.read(ReaderTarget(book: b))
+              for _ in 0..<30 where (MediaModel.latest?.position ?? 0) < 1 || MediaModel.latest?.ahead?.item.status != .readyToPlay { await sleep(1) }
+              let m = MediaModel.latest
+              Smoke.note("SHORT 直式 \(m?.portrait ?? false) 短劇 \(m?.short ?? false) 下一集準備好 \(m?.ahead?.item.status == .readyToPlay) 位置 \(m?.position ?? -1)")
+              if m?.short != true || m?.ahead?.index != 1 { Smoke.note("FAIL 短劇模式 \(m?.error ?? "")") }
+              await snap("n-short", 1)
+              m?.play(1)
+              await sleep(1.5)
+              Smoke.note("SHORT 第 \(m?.index ?? -1) 集 位置 \(m?.position ?? -1)")
+              if m?.index != 1 || (m?.position ?? 0) < 0.5 || m?.detail.contains("接上") != true { Smoke.note("FAIL 短劇換集") }
+              NotificationCenter.default.post(name: Smoke.menu, object: 8)
+              await snap("n-shortlist", 1)
+              m?.close()
+              await back()
+              // 小說翻譯
+              let hj = String(decoding: try await HTTP.data(H + "/jp/2.html").0, as: UTF8.self), (jb, jl, ji) = try await WebReader.book(H + "/jp/2.html", hj)
+              ChapterStore.saveToc(jb, jl)
+              NovelTrans.clear(jb)
+              NovelTrans.set(jb, true)
+              YueduoSwift.read(ReaderTarget(book: jb, chosen: true))
+              await sleep(8)
+              let said = try await ChapterText.spoken(jb, nil, jl, ji)
+              Smoke.note("TRANS \(jb.type) 第 \(ji) 朗讀有譯文 \(said.contains("譯文")) 有原文 \(said.contains("美咲は"))")
+              if !said.contains("第 30 段的譯文") || said.contains("美咲は") { Smoke.note("FAIL 小說翻譯") }
+              await snap("n-trans", 1)
+              NotificationCenter.default.post(name: Smoke.menu, object: 1)
+              await snap("n-transmenu", 1)
+              await back()
+            } catch { Smoke.note("FAIL 新功能：\(error.localizedDescription)") }
+            Prefs.shared.merge(["ttsAiProviderId": "", "ttsAiBaseUrl": "", "ttsAiModel": "", "aiPickShelf": "", "novelTransEngine": "google", "novelTransMode": "only"])
+            Smoke.report()
+            Smoke.note("DONE batch")
+          }
+          return
+        }
         if mode == "srccheck" {
           Task { @MainActor in
             do {

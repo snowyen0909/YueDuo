@@ -11,34 +11,24 @@ struct SettingsView: View {
     Page("我的", back: false, big: true) {
       ListPage(bottom: 96) {
         WeekCard()
-        group {
-          row("schedule", "閱讀紀錄", "\(ReadingStats.shared.history().count) 本") { Nav.push { HistoryView() } }
-          row("bookmark_border", "書籤與劃線", "\(Bookmarks.shared.all.count)") { Nav.push { BookmarksView() } }
-          row("download_outlined", "下載管理", bytes.map(sizeText) ?? "") { Nav.push { DownloadsView() } }
+        // 從導覽列收起來的頁面放最上面
+        let hidden = Tabs.order.filter { Tabs.hidden.contains($0) && !Tabs.required($0) }
+        if !hidden.isEmpty { MineGroup { ForEach(hidden, id: \.self) { i in MineRow(Tabs.items[i].icon, Tabs.items[i].name) { Nav.push { Hidden(tab: i) } } } } }
+        MineGroup {
+          MineRow("schedule", "閱讀紀錄", "\(ReadingStats.shared.history().count) 本") { Nav.push { HistoryView() } }
+          MineRow("bookmark_border", "書籤與劃線", "\(Bookmarks.shared.all.count)") { Nav.push { BookmarksView() } }
+          MineRow("download_outlined", "下載管理", bytes.map(sizeText) ?? "") { Nav.push { DownloadsView() } }
         }
-        group {
-          row("contrast", "外觀與配色", ["light": "日間", "dark": "夜間"][Prefs.shared.string("themeMode")] ?? "跟隨系統") { Nav.push { AppearanceView() } }
-          row("font_download_outlined", "字體設定", CustomFonts.all.first { $0.family == Prefs.shared.string("readerFont") }?.name ?? "系統字體") { Nav.push { FontView() } }
-          row("photo_library_outlined", "開屏圖片", Prefs.shared.bool("splashOn") ? "" : "關閉") { Nav.push { SplashSettings() } }
-          row("auto_stories_outlined", "多閱 AI 設定", AICast.config?.label ?? "未設定") { Nav.push { CompanionSettings() } }
-          row("translate_outlined", "介面語言", AppLocale.label) { language() }
-          row("auto_fix_high_outlined", "漫畫翻譯", MangaTrans.summary) { Nav.push { MangaTranslateView() } }
-          row("headphones_outlined", "朗讀聲音", Voice.name(Voice.current)) { Nav.push { VoicesView() } }
-          row("notes", "淨化規則", "\(ReplaceRules.all.filter(\.enabled).count) 條") { Nav.push { ReplaceRulesView() } }
-          row("travel_explore_outlined", "瀏覽器", AdBlocker.on ? "去廣告" : "") { Nav.push { BrowserSettings() } }
-          let off = Discover.blocked.intersection(app.discoverSources.map(\.url)).count
-          row("auto_awesome_outlined", "綜合發現", off == 0 ? "" : "關閉 \(off) 個書源") { Nav.push { DiscoverSettings() } }
-          row("format_list_numbered", "TXT 目錄規則", "") { Nav.push { TxtTocRulesView() } }
-          row("space_dashboard_outlined", "調整導覽列", "") { Nav.push { NavTabsView() } }
+        MineGroup {
+          MineRow("contrast", "外觀", note: "配色、字體、開屏圖片、導覽列、語言") { Nav.push { LookHub() } }
+          MineRow("auto_awesome_outlined", "多閱 AI", Prefs.shared.bool("readerCompanion") ? "開啟" : "關閉", note: "AI 推書、前情提要、AI 服務") { Nav.push { CompanionSettings() } }
+          MineRow("translate_outlined", "翻譯", note: "小說、漫畫") { Nav.push { TranslateHub() } }
+          MineRow("headphones_outlined", "朗讀聲音", Voice.name(Voice.current)) { Nav.push { VoicesView() } }
+          MineRow("tune", "內容與規則", note: "淨化規則、TXT 目錄、綜合發現、瀏覽器") { Nav.push { RulesHub() } }
         }
-        group {
-          row("cloud_outlined", "備份與 iCloud 同步", Prefs.shared.bool("autoBackup") ? "自動備份" : "") { Nav.push { BackupView() } }
-          row("info_outline", "關於・日誌", "v\(appVersion)") { Nav.push { AboutView() } }
-        }
-        let hidden = Tabs.hidden.sorted().filter { !Tabs.required($0) && $0 != 4 }
-        if !hidden.isEmpty {
-          SectionTitle("已從導覽列隱藏")
-          GroupCard { ForEach(hidden, id: \.self) { i in ListRow(icon: Tabs.items[i].icon, title: Tabs.items[i].name, trailing: { Icon("chevron_right") }) { Nav.push { Hidden(tab: i) } } } }
+        MineGroup {
+          MineRow("cloud_outlined", "備份與 iCloud 同步", Prefs.shared.bool("autoBackup") ? "自動備份" : "") { Nav.push { BackupView() } }
+          MineRow("info_outline", "關於・日誌", versionText) { Nav.push { AboutView() } }
         }
       }
     }
@@ -49,25 +39,52 @@ struct SettingsView: View {
   private struct Hidden: View {
     let tab: Int
     var body: some View {
-      VStack(spacing: 0) {
-        HStack { IconButton("arrow_back_ios_new", "返回", size: 20) { Nav.pop() }; Spacer() }.padding(.horizontal, 6)
-        Tabs.page(tab)
+      Tabs.page(tab).environment(\.tabBack, true)
+    }
+  }
+}
+
+struct MineGroup<V: View>: View {
+  @ViewBuilder let content: () -> V
+  var body: some View { GroupCard(radius: 16, content: content).padding(.bottom, 14) }
+}
+struct MineRow: View {
+  @Environment(\.cs) private var cs
+  let icon: String, title: String
+  var value = "", note: String?
+  let tap: () -> Void
+  init(_ i: String, _ t: String, _ v: String = "", note n: String? = nil, tap f: @escaping () -> Void) { (icon, title, value, note, tap) = (i, t, v, n, f) }
+  var body: some View {
+    Button(action: tap) {
+      HStack(spacing: 15) {
+        Icon(icon, 21).fg(cs.accent)
+        VStack(alignment: .leading, spacing: 2) {
+          Text(tr(title)).fs(15)
+          if let note { Text(tr(note)).fs(12).fg(cs.soft).lineLimit(1) }
+        }.frame(maxWidth: .infinity, alignment: .leading)
+        Text(tr(value)).fs(12.5).fg(cs.soft).lineLimit(1).frame(maxWidth: 140, alignment: .trailing).fixedSize(horizontal: true, vertical: false)
+        Icon("chevron_right", 20).fg(cs.soft.alpha(0.6)).padding(.leading, -9)
+      }.padding(.horizontal, 16).frame(height: note == nil ? 50 : 60).contentShape(Rectangle())
+    }.buttonStyle(Press())
+  }
+}
+
+/// 我的 → 外觀
+struct LookHub: View {
+  @EnvironmentObject private var app: AppState
+  var body: some View {
+    Page("外觀") {
+      ListPage {
+        MineGroup {
+          MineRow("contrast", "外觀與配色", ["light": "日間", "dark": "夜間"][Prefs.shared.string("themeMode")] ?? "跟隨系統") { Nav.push { AppearanceView() } }
+          MineRow("font_download_outlined", "字體設定", CustomFonts.all.first { $0.family == Prefs.shared.string("readerFont") }?.name ?? "系統字體") { Nav.push { FontView() } }
+          MineRow("photo_library_outlined", "開屏圖片", Prefs.shared.bool("splashOn") ? "" : "關閉") { Nav.push { SplashSettings() } }
+          MineRow("space_dashboard_outlined", "調整導覽列") { Nav.push { NavTabsView() } }
+          MineRow("translate_outlined", "介面語言", AppLocale.label) { language() }
+        }.padding(.top, 8)
       }
     }
   }
-
-  private func group<V: View>(@ViewBuilder _ v: @escaping () -> V) -> some View { GroupCard(radius: 16, content: v).padding(.bottom, 14) }
-  private func row(_ i: String, _ t: String, _ v: String, _ f: @escaping () -> Void) -> some View {
-    Button(action: f) {
-      HStack(spacing: 15) {
-        Icon(i, 21).fg(cs.accent)
-        Text(tr(t)).fs(15).frame(maxWidth: .infinity, alignment: .leading)
-        Text(tr(v)).fs(12.5).fg(cs.soft).lineLimit(1).frame(maxWidth: 140, alignment: .trailing).fixedSize(horizontal: true, vertical: false)
-        Icon("chevron_right", 20).fg(cs.soft.alpha(0.6)).padding(.leading, -9)
-      }.padding(.horizontal, 16).frame(height: 50).contentShape(Rectangle())
-    }.buttonStyle(Press())
-  }
-
   private func language() {
     Sheet.show {
       VStack(spacing: 0) {
@@ -75,6 +92,24 @@ struct SettingsView: View {
           RadioRow(title: t, on: AppLocale.code == k) { Nav.close { Prefs.shared.set("appLanguage", k) } }
         }
       }.padding(.bottom, 8)
+    }
+  }
+}
+
+/// 我的 → 內容與規則
+struct RulesHub: View {
+  @EnvironmentObject private var app: AppState
+  var body: some View {
+    let off = Discover.blocked.intersection(app.discoverSources.map(\.url)).count
+    Page("內容與規則") {
+      ListPage {
+        MineGroup {
+          MineRow("notes", "淨化規則", "\(ReplaceRules.all.filter(\.enabled).count) 條") { Nav.push { ReplaceRulesView() } }
+          MineRow("format_list_numbered", "TXT 目錄規則") { Nav.push { TxtTocRulesView() } }
+          MineRow("explore_outlined", "綜合發現", off == 0 ? "" : "關閉 \(off) 個書源") { Nav.push { DiscoverSettings() } }
+          MineRow("travel_explore_outlined", "瀏覽器", AdBlocker.on ? "去廣告" : "") { Nav.push { BrowserSettings() } }
+        }.padding(.top, 8)
+      }
     }
   }
 }
@@ -520,7 +555,7 @@ struct AboutView: View {
         SectionTitle("關於")
         GroupCard {
           ListRow(icon: "auto_stories", iconColor: cs.accent, title: "閱多（YueDuo）", subtitle: "相容 Legado 與 Aidoku 書源 · GPL-3.0", trailing: { Icon("open_in_new", 18) }) { UIApplication.shared.open(URL(string: repo)!) }
-          ListRow(icon: "new_releases_outlined", title: "版本", trailing: { Text("\(appVersion)（\(appBuild)）").fs(14) })
+          ListRow(icon: "new_releases_outlined", title: "版本", trailing: { Text("\(versionText)（\(appBuild)）").fs(14) })
           ListRow(icon: "code_outlined", title: "開源專案與參考致謝", subtitle: "Legado、legado-ios、Aidoku、VeneraX 等", trailing: { Icon("chevron_right") }) { credits() }
           ListRow(icon: "balance_outlined", title: "開源協議", subtitle: "GNU GPL-3.0 與第三方套件授權", trailing: { Icon("chevron_right") }) {
             Dialog.message("開源協議（GPL-3.0）", tr("本專案依 GNU General Public License v3.0（GPL-3.0）授權開源。\n\n・可自由使用、研究、修改與散布原始碼。\n・公開散布修改後的衍生版本時，須維持 GPL-3.0 授權並保留原始版權聲明。\n・本軟體按「現狀」提供，不附帶任何擔保。\n\n完整授權全文請見專案根目錄 LICENSE 檔案。"))

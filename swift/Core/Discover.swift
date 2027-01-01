@@ -334,6 +334,8 @@ enum Discover {
     var book: Book
     /// 跟書架上哪一本像；空的是單純照好壞和書源順序
     var why = ""
+    /// 試新題材：書架上沒有的題材
+    var new = ""
   }
   /// 書架歸納出來的口味
   struct Taste: Sendable {
@@ -388,6 +390,41 @@ enum Discover {
       let all = max(groups.values.reduce(0, +), 0.001)
       groups = groups.mapValues { $0 / all }
     }
+    /// 完全不要的題材
+    fileprivate(set) var banned = Set<String>()
+    /// 照「我的口味」裡調的比重改：2 多推、0.4 少推、0 不推
+    mutating func adjust(_ m: [String: Double]) {
+      let most = max(tags.filter { !Discover.common.contains($0.key) }.values.max() ?? 0, 0.5)
+      for (x, v) in m {
+        if v == 0 {
+          banned.insert(x)
+          tags[x] = nil
+          groups[x] = nil
+        } else if v > 1 {
+          // 書架上沒有的題材也可以自己加
+          tags[x] = max((tags[x] ?? 0) * v, most * 0.8)
+          groups[x] = max((groups[x] ?? 0) * v, 0.15)
+        } else {
+          tags[x]? *= v
+          groups[x]? *= v
+        }
+      }
+      let all = groups.values.reduce(0, +)
+      if all > 0 { groups = groups.mapValues { $0 / all } }
+    }
+    /// 給「我的口味」看的：題材、佔多少、從哪幾本書看出來的
+    var rows: [(tag: String, share: Double, books: [String])] {
+      let l = tags.filter { !Discover.common.contains($0.key) && $0.key != "同人" }, full = max(l.values.max() ?? 0, 0.001)
+      return l.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }.map { x in
+        (x.key, x.value / full, shelf.filter { $0.tags.contains(x.key) }.sorted { $0.weight > $1.weight }.prefix(3).map(\.book.name))
+      }
+    }
+    /// 最常看的作者（原本的寫法）
+    var writers: [String] {
+      authors.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }.compactMap { a in shelf.first { SearchRank.author($0.book.author) == a.key }?.book.author.trimmed }.filter { !["佚名", "未知", "匿名"].contains($0) }
+    }
+    /// 讀得最多的書
+    var favorites: [String] { shelf.sorted { $0.weight > $1.weight }.map(\.book.name) }
     /// 最常看的題材
     var top: [String] { tags.filter { !Discover.common.contains($0.key) }.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }.map(\.key) }
   }
@@ -405,7 +442,9 @@ enum Discover {
       let k = n.count > 4 ? Int(n[4]) ?? 0 : 0
       return (k == 3 ? 0 : k) == t ? Book(["name": n[0], "author": n[1], "bookUrl": u, "lastReadTime": at]) : nil
     }
-    return Taste(same.isEmpty ? all : same, dislike: disliked, past: past, seconds: sec)
+    var out = Taste(same.isEmpty ? all : same, dislike: disliked, past: past, seconds: sec)
+    out.adjust(tuning)
+    return out
   }
 
   /// 書本身好不好：評分、上榜名次、資料齊不齊
@@ -421,7 +460,7 @@ enum Discover {
   /// 先挑真的跟書架同類的（光是都有穿越、系統不算），再比好壞；同一群口味、同書源、同作者的不會擠在一起
   static func recommend(_ l: [Book], tags extra: [String: Set<String>] = [:], hot: [String: Double] = [:], fades: [String: Double] = [:], taste: Taste) -> [Pick] {
     var seen = taste.have
-    let c = l.filter { fades[key($0)] != 0 && seen.insert(key($0)).inserted }, t = c.map { tags($0, extra[key($0)] ?? []) }, q = c.map { quality($0, hot: hot[key($0)] ?? 0) * (fades[key($0)] ?? 1) }
+    let c = l.filter { b in fades[key(b)] != 0 && seen.insert(key(b)).inserted && (taste.banned.isEmpty || tags(b, extra[key(b)] ?? []).isDisjoint(with: taste.banned)) }, t = c.map { tags($0, extra[key($0)] ?? []) }, q = c.map { quality($0, hot: hot[key($0)] ?? 0) * (fades[key($0)] ?? 1) }
     var df: [String: Double] = [:]
     for x in t { for k in x { df[k, default: 0] += 1 } }
     let full = max(taste.tags.values.max() ?? 0, 0.001), fullAuthor = max(taste.authors.values.max() ?? 0, 0.001)
@@ -476,6 +515,67 @@ enum Discover {
       used[group[i], default: 0] += 1
     }
     return out + c.indices.filter { !picked.contains($0) }.sorted { q[$0] == q[$1] ? $0 < $1 : q[$0] > q[$1] }.map { Pick(book: c[$0]) }
+  }
+
+  /// 每十本換一本書架上沒有的題材；每個題材只試一本
+  static func mix(_ l: [Pick], tags extra: [String: Set<String>] = [:], hot: [String: Double] = [:], taste: Taste, every n: Int = 10) -> [Pick] {
+    let known = Set(taste.tags.keys)
+    if known.isEmpty { return l }
+    var used = Set<String>(), new: [Pick] = []
+    for p in l.filter({ $0.why.isEmpty && !$0.book.coverUrl.isEmpty }).sorted(by: { quality($0.book, hot: hot[key($0.book)] ?? 0) > quality($1.book, hot: hot[key($1.book)] ?? 0) }) {
+      let t = tags(p.book, extra[key(p.book)] ?? []).subtracting(common)
+      guard let x = t.sorted().first(where: { themes.contains($0) || $0.hasPrefix("作品:") }), t.isDisjoint(with: known), used.insert(x).inserted else { continue }
+      new.append(Pick(book: p.book, new: x))
+      if new.count >= 12 { break }
+    }
+    let ids = Set(new.map(\.book.id))
+    var out = l.filter { !ids.contains($0.book.id) }, at = n - 3
+    for p in new where at <= out.count {
+      out.insert(p, at: at)
+      at += n
+    }
+    return out
+  }
+
+  // MARK: 我的口味
+
+  static var tuning: [String: Double] { Prefs.shared.map("discoverTaste").compactMapValues { ($0 as? NSNumber)?.doubleValue } }
+  static func tune(_ x: String, _ v: Double) {
+    var m = tuning
+    m[x] = v == 1 ? nil : v
+    Prefs.shared.set("discoverTaste", m)
+  }
+  /// 內部都用簡體比對，顯示時照介面語言
+  static func tagName(_ t: String) -> String {
+    let s = t.hasPrefix("作品:") ? String(t.dropFirst(3)) + "同人" : t
+    return AppLocale.simplified ? s : ChineseConvert.shared.convert(s, "s2tw")
+  }
+  static var allThemes: [String] { themes.filter { !common.contains($0) } }
+  static func undislike(_ b: Book) { Prefs.shared.set("discoverDislike", (Prefs.shared.list("discoverDislike") ?? []).filter { ($0 as? [String: Any]).map { Book($0) }.map { key($0) != key(b) } ?? true }) }
+
+  /// 分類和榜單以外的書：用口味去常用的書源搜。每天換一組
+  static func wishes(_ t: Taste, day: Int = Discover.day()) -> [(word: String, author: Bool)] {
+    func turn(_ l: [String], _ n: Int) -> [String] { l.isEmpty ? [] : (0..<min(n, l.count)).map { l[(day * n + $0) % l.count] } }
+    let a = turn(Array(t.writers.prefix(8)), 2).map { ($0, true) }, g = turn(Array(t.top.filter { $0 != "同人" }.prefix(6)), 2).map { ($0.hasPrefix("作品:") ? String($0.dropFirst(3)) : $0, false) }
+    return a + g
+  }
+  static func widen(_ t: Taste, _ src: [BookSource]) async -> [Book] {
+    let s = src.filter { !$0.searchUrl.trimmed.isEmpty }
+    if s.isEmpty { return [] }
+    var out: [Book] = []
+    await withTaskGroup(of: [Book].self) { g in
+      for (i, w) in wishes(t).enumerated() {
+        for k in 0..<min(2, s.count) {
+          let x = s[(i + k) % min(s.count, 4)]
+          g.addTask {
+            let l = (try? await limited(15) { try await search(x, w.word, i + k) }) ?? []
+            return w.author ? l.filter { SearchRank.author($0.author) == SearchRank.author(w.word) } : Array(l.filter { Discover.tags($0).contains { $0.hasSuffix(w.word) } || SearchRank.norm($0.name).contains(w.word) }.prefix(20))
+          }
+        }
+      }
+      for await l in g { out += l }
+    }
+    return out
   }
 
   /// 跟這本同類的；[have] 是不用再推的

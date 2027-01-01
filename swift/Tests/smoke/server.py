@@ -97,7 +97,7 @@ SEARCH = [G('簡體冷卻站', '/gb', ',{"method":"POST","body":"keyboard={{key}
 BK = lambda l: '<div class="books">' + ''.join('<div class="bk"><h3><a href="/b/%d.html">%s</a></h3><div class="booknews">作者：%s<label class="date">x</label></div><p>%s</p></div>' % (i, n, a, t) for i, (n, a, t) in enumerate(l)) + '</div>'
 GBTIME = [0]
 HERE = os.path.dirname(os.path.abspath(__file__))
-CLIP = {'/a.mp3': open(os.path.join(HERE, 'a.mp3'), 'rb').read(), '/v.mp4': open(os.path.join(HERE, 'v.mp4'), 'rb').read()}
+CLIP = {'/a.mp3': open(os.path.join(HERE, 'a.mp3'), 'rb').read(), '/v.mp4': open(os.path.join(HERE, 'v.mp4'), 'rb').read(), '/v2.mp4': open(os.path.join(HERE, 'v2.mp4'), 'rb').read()}
 RSS = '<?xml version="1.0"?><rss><channel><title>測試訂閱</title>' + ''.join(
     '<item><title>第 %d 則測試文章的標題，看看兩行的時候怎麼排</title><link>%s/w/%d.html</link><pubDate>2026-12-%02d</pubDate><description><![CDATA[<img src="%s/p/1/1.png">自動產生的摘要文字。]]></description></item>' % (i, H, i, i, H)
     for i in range(1, 9)) + '</channel></rss>'
@@ -133,6 +133,12 @@ class S(BaseHTTPRequestHandler):
         if self.path == '/v1/chat/completions':
             m = json.loads(self.rfile.read(int(self.headers['Content-Length'])))['messages']
             s, u = m[0]['content'], m[-1]['content']
+            if '幫讀者找書' in s: return self.html(200, json.dumps({'choices': [{'message': {'content': '```json\n' + json.dumps({'reply': '輕鬆的末世文，這幾本節奏都不錯。', 'books': [
+                {'name': '《測試小說 103》', 'author': '測試作者', 'type': '小說', 'why': '主角樂觀，囤貨過日子'}, {'name': '測試小說 105', 'author': '', 'type': '小說', 'why': '基地經營，沒有虐點'}, {'name': '不存在的書', 'author': '某人', 'type': '小說', 'why': 'x'}], 'words': ['末世', '囤貨']}, ensure_ascii=False) + '\n```'}}]}))
+            if '小說譯者' in s:
+                l = json.loads(u)['lines']
+                print('TR', len(l), flush=True)
+                return self.html(200, json.dumps({'choices': [{'message': {'content': json.dumps({'lines': [{'id': x['id'], 'text': '這是第 %d 段的譯文，少女站在車站前，看著落下來的雪，想起了那年冬天的約定。' % (x['id'] + 1)} for x in l], 'names': {'美咲': '美咲同學'}}, ensure_ascii=False)}}]}))
             leak = '第20章' in u or '第21章' in u
             print('AI', len(m), len(u), 'LEAK' if leak else '', flush=True)
             t = '【一句話】\n主角剛到城裡。\n【劇情回顧】\n・離開村子，路上遇到商隊\n・在城門被攔下，靠信物過關\n【人物現況】\n・小明：住進客棧\n【還沒解開的事】\n・信物是誰給的' if '【一句話】' in s else '<think>想</think>他是商隊的護衛〔2〕，之前也幫過主角〔1〕。' if '〔編號〕' in s else '主角離開村子，遇到商隊。'
@@ -206,6 +212,17 @@ class S(BaseHTTPRequestHandler):
             n = u.path[3:].split('.')[0]
             html = WEB(int(n)) if n else '<h1>網頁小說</h1><ul>' + ''.join('<li><a href="/w/%d.html">第%d章 測試</a></li>' % (i, i) for i in range(1, 30)) + '</ul>'
             raw = html.encode()
+        elif u.path.startswith('/wm/'):
+            n = u.path[4:].split('.')[0]
+            html = ('<title>第%s話 測試漫畫_某站</title><img src="/logo.png"><a href="/wm/">目錄</a><div id="c">' % n + ''.join('<div><img src="/loading.gif" data-src="/p/%d/%d.png"></div>' % (int(n) % 3, i) for i in range(1, 6)) + '</div><a href="/wm/%d.html">下一話</a>' % (int(n) + 1)) if n else '<h1>測試漫畫</h1><ul>' + ''.join('<li><a href="/wm/%d.html">第%d話</a></li>' % (i, i) for i in range(1, 9)) + '</ul>'
+            raw = html.encode()
+        elif u.path == '/vid':
+            html = '<meta name="viewport" content="width=device-width"><title>測試影片頁</title><h2>網頁影片</h2><video src="/v.mp4" width="320" height="180" muted autoplay playsinline controls></video>'
+            raw = html.encode()
+        elif u.path.startswith('/jp/'):
+            n = u.path[4:].split('.')[0]
+            html = ('<title>第%s章 雪の駅_某站</title><h1>第%s章 雪の駅</h1><a href="/jp/">目錄</a><div id="content">' % (n, n) + ''.join('<p>美咲は駅の前に立って、静かに降りてくる雪を見上げながら、あの冬の約束を思い出していた。%d</p>' % i for i in range(1, 31)) + '</div><a href="/jp/%d.html">下一章</a>' % (int(n) + 1)) if n else '<h1>雪の駅</h1><ul>' + ''.join('<li><a href="/jp/%d.html">第%d章 雪の駅</a></li>' % (i, i) for i in range(1, 9)) + '</ul>'
+            raw = html.encode()
         elif html: raw = html.encode()
         elif u.path == '/mc':
             raw = ('<div class="p">' + ''.join('<img data-src="/p/%s/%d.png">' % (q['c'][0], i) for i in range(1, 6)) + '</div>').encode()
@@ -228,9 +245,10 @@ class S(BaseHTTPRequestHandler):
         elif u.path == '/manga.json': r = MANGA
         elif u.path == '/search.json': r = SEARCH
         elif u.path == '/media.json': r = MEDIA
+        elif u.path == '/short.json': r = json.loads(json.dumps(MEDIA[1:], ensure_ascii=False).replace('測試影片', '測試短劇').replace('t=4', 't=5'))
         elif u.path == '/xl': r = [{'name': '測試有聲書' if q['t'][0] == '1' else '測試影片', 'author': '某主播', 'intro': '自動產生的簡介。', 'u': '/xt?t=' + q['t'][0]}]
         elif u.path == '/xt': r = [{'t': '第%d集' % (i + 1), 'u': '/xc?t=%s&i=%d' % (q['t'][0], i)} for i in range(12)]
-        elif u.path == '/xc': r = {'url': H + ('/a.mp3' if q['t'][0] == '1' else '/v.mp4')}
+        elif u.path == '/xc': r = {'url': H + {'1': '/a.mp3', '5': '/v2.mp4'}.get(q['t'][0], '/v.mp4')}
         elif u.path == '/ml': r = [{'name': '測試漫畫', 'u': '/mt'}]
         elif u.path == '/mt': r = [{'t': '第%d話' % (i + 1), 'u': '/mc?c=%d' % i} for i in range(3)]
         elif u.path == '/api/bzmhq/amp_comic_list': r = {'items': [{'comic_id': 'a%d' % i, 'topic_img': 'a.jpg', 'name': '熱門漫畫 %d' % i} for i in range(12)], 'next': 'more'}

@@ -24,6 +24,12 @@ struct ReaderScreen: View {
       if model.busy { Spinner() }
       if model.auto, !model.menu { autoPill.frame(maxHeight: .infinity, alignment: .bottom).padding(.bottom, 40) }
       if !model.menu { speech }
+      if let s = model.transStep, !model.menu {
+        HStack(spacing: 8) {
+          Spinner(size: 14, width: 2, value: s.total > 1 ? Double(s.now) / Double(s.total) : nil)
+          Text(tr("翻譯中")).fs(12.5)
+        }.padding(.horizontal, 12).padding(.vertical, 7).background(cs.card.alpha(0.95).color, in: Capsule()).frame(maxHeight: .infinity, alignment: .top).padding(.top, 10).allowsHitTesting(false)
+      }
       VStack(spacing: 0) {
         topBar.offset(y: model.menu ? 0 : -200)
         Spacer(minLength: 0).allowsHitTesting(false)
@@ -153,6 +159,11 @@ struct ReaderScreen: View {
       if seek == nil, model.patched(i) {
         Button { model.toggleOriginal() } label: {
           Text(tr(model.original ? "原版" : "未刪減")).fs(11.5, .semibold).fg(model.original ? cs.soft : cs.accent).padding(.horizontal, 8).frame(height: 28).background((model.original ? cs.deep : cs.tint).color, in: RoundedRectangle(cornerRadius: 8))
+        }.buttonStyle(.plain).padding(.trailing, 2)
+      }
+      if model.foreign || model.translate {
+        Button { if model.translate { NovelTransSheet.show(model) } else { model.setTranslate(true) } } label: {
+          Text(tr("翻譯")).fs(11.5, .semibold).fg(model.translate ? cs.accent : cs.soft).padding(.horizontal, 8).frame(height: 28).background((model.translate ? cs.tint : cs.deep).color, in: RoundedRectangle(cornerRadius: 8))
         }.buttonStyle(.plain).padding(.trailing, 2)
       }
       ForEach(Self.buttons.filter { on.contains($0.key) }, id: \.key) { button($0.key) }
@@ -467,7 +478,7 @@ private struct MoreSheet: View {
           IconButton("add_circle_outline", "多一點") { p.set("preloadChapters", Self.steps[Self.steps[k] == n ? k + 1 : k]) }.disabled(k == Self.steps.count - 1)
         }
       })
-      toggle("auto_awesome_outlined", "多閱", "選單旁的前情提要與問答", "readerCompanion")
+      toggle("auto_awesome_outlined", "多閱", "前情提要、問答與 AI 推書", "readerCompanion")
       toggle("brightness_6_outlined", "跟隨 App 的日夜模式", "和 App 一起切換日夜", "readerFollowApp")
       toggle("volume_up_outlined", "音量鍵翻頁", "音量－下一頁，＋上一頁", "volumeKeyTurn")
       Row(icon: "translate", title: "簡繁轉換", subtitle: "再點一次取消", trailing: {
@@ -476,6 +487,10 @@ private struct MoreSheet: View {
           ForEach([("s2tw", "繁體"), ("t2s", "簡體")], id: \.0) { x in Chip(text: x.1, on: m == x.0) { p.set("chineseConvert", m == x.0 ? "" : x.0) } }
         }
       })
+      Row(icon: "translate_outlined", title: "小說翻譯", subtitle: model.translate ? "這本書會翻成中文" : nil, trailing: { Icon("chevron_right") }) {
+        let m = model
+        Nav.close { NovelTransSheet.show(m) }
+      }
       Row(icon: "cleaning_services_outlined", title: "淨化規則", subtitle: "已啟用 \(ReplaceRules.all.filter(\.enabled).count) 條", trailing: { Icon("chevron_right") }) {
         let m = model
         Nav.close { Nav.push { ReplaceRulesView().onDisappear { m.reloadChapter(forget: false) } } }

@@ -42,7 +42,19 @@ enum HTTP {
     return URLSession(configuration: c)
   }
 
+  /// 下載到幾成；網站沒給大小時不會叫
+  @TaskLocal static var progress: (@Sendable (Double) -> Void)?
+
   final class NoRedirect: NSObject, URLSessionTaskDelegate {
+    private let tell: (@Sendable (Double) -> Void)?
+    private var watch: NSKeyValueObservation?
+    init(_ f: (@Sendable (Double) -> Void)? = nil) { tell = f }
+    func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) {
+      guard let tell else { return }
+      watch = task.progress.observe(\.fractionCompleted) { [weak task] p, _ in
+        if let n = task?.countOfBytesExpectedToReceive, n > 0 { tell(p.fractionCompleted) }
+      }
+    }
     func urlSession(
       _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
       completionHandler: @escaping (URLRequest?) -> Void
@@ -79,7 +91,7 @@ enum HTTP {
         r.httpBody = Data(b.utf8)
       }
       if let bytes, m == method { r.httpBody = bytes }
-      let (d, resp) = try await session.data(for: r, delegate: noRedirect)
+      let (d, resp) = try await session.data(for: r, delegate: progress.map { NoRedirect($0) } ?? noRedirect)
       guard let h = resp as? HTTPURLResponse else { throw AppError("沒有收到 HTTP 回應") }
       var hs: [String: String] = [:]
       for (k, v) in h.allHeaderFields { hs["\(k)".lowercased()] = "\(v)" }

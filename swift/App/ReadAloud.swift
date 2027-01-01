@@ -206,7 +206,7 @@ final class ReadAloud: ObservableObject {
     prefetched = nil
     Task {
       do {
-        let t = try await ChapterText.spoken(b, source, chapters, i)
+        let t = try await ChapterText.spoken(b, source, chapters, i, translate: true)
         guard me == work, active else { return }
         content = t
         lines = Self.split(t)
@@ -249,7 +249,7 @@ final class ReadAloud: ObservableObject {
       prefetched = n
       let me = work, old = content
       Task {
-        guard let t = try? await ChapterText.spoken(b, source, chapters, n) else { return prefetched = nil }
+        guard let t = try? await ChapterText.spoken(b, source, chapters, n, translate: true) else { return prefetched = nil }
         guard me == work, active, !paused else { return }
         analyze(n, t, previous: old)
         for l in Self.split(t).prefix(2) { speaker.prepare(segment(t, l).0) }

@@ -161,7 +161,7 @@ actor ChapterStore {
       if let t = try? String(contentsOf: file, encoding: .utf8), !t.isEmpty { return parse(t) }
       let t0 = Date()
       let t: String
-      if Aidoku.isAidoku(book.origin) { t = try await Aidoku.content(book, ch) } else {
+      if Aidoku.isAidoku(book.origin) { t = try await Aidoku.content(book, ch) } else if book.origin == WebReader.origin { t = try await WebManga.chapter(ch) } else {
         guard let source else { throw AppError("找不到這本書的書源") }
         t = try await WebBook(source, on: worker).images(ch, book: book, nextUrl: next).map(\.line).joined(separator: "\n")
         if t.isEmpty { throw AppError("這一話沒有圖片") }

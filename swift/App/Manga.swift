@@ -198,11 +198,29 @@ final class MangaModel: ObservableObject {
         }
       } catch { errors[i] = error.localizedDescription }
       loading.remove(i)
+      if i == chapters.count - 1, pages[i] != nil, book.origin == WebReader.origin, book.tocUrl.isEmpty { extend() }
       if i == current.chapter, let l = pages[i] {
         current.page = min(max(current.page, 0), l.count - 1)
         prefetch()
       }
       onReady?(i)
+    }
+  }
+
+  private var extending = false
+  /// 沒有目錄的網頁漫畫：沿著「下一話」接下去
+  private func extend() {
+    if extending { return }
+    extending = true
+    let l = chapters, b = book
+    Task {
+      defer { extending = false }
+      guard let c = await Task.detached(operation: { await WebManga.extend(l) }).value, chapters.count == l.count else { return }
+      chapters.append(c)
+      book.totalChapters = chapters.count
+      book.lastChapter = c.title
+      ChapterStore.saveToc(b, chapters)
+      onReady?(l.count - 1)
     }
   }
 
@@ -447,10 +465,86 @@ final class PictureView: UIView {
   }
 }
 
+/// 灰色的圈，下載多少填多少；網站沒給大小才轉
+final class LoadRing: UIView {
+  private let track = CAShapeLayer(), fill = CAShapeLayer()
+  private var link: CADisplayLink?
+  private var url = "", since = Date()
+  override init(frame: CGRect) {
+    super.init(frame: frame)
+    isUserInteractionEnabled = false
+    isHidden = true
+    for l in [track, fill] {
+      l.fillColor = nil
+      l.lineWidth = 3
+      layer.addSublayer(l)
+    }
+    fill.lineCap = .round
+    fill.strokeEnd = 0
+  }
+  required init?(coder: NSCoder) { fatalError() }
+  override var intrinsicContentSize: CGSize { CGSize(width: 30, height: 30) }
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    let p = UIBezierPath(arcCenter: .zero, radius: 13, startAngle: -.pi / 2, endAngle: .pi * 1.5, clockwise: true).cgPath
+    for l in [track, fill] {
+      l.path = p
+      l.position = CGPoint(x: bounds.midX, y: bounds.midY)
+    }
+  }
+  func start(_ u: String) {
+    track.strokeColor = UIColor.gray.withAlphaComponent(0.28).cgColor
+    fill.strokeColor = MangaLook.accent.cgColor
+    url = u
+    since = Date()
+    put(0, 0)
+    isHidden = false
+    if link == nil, window != nil { run() }
+  }
+  func stop() {
+    isHidden = true
+    link?.invalidate()
+    link = nil
+  }
+  private func run() {
+    final class Aim: NSObject {
+      weak var v: LoadRing?
+      @objc func tick() { v?.tick() }
+    }
+    let a = Aim()
+    a.v = self
+    link = CADisplayLink(target: a, selector: #selector(Aim.tick))
+    link?.preferredFrameRateRange = CAFrameRateRange(minimum: 10, maximum: 60, preferred: 30)
+    link?.add(to: .main, forMode: .common)
+  }
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    if window == nil {
+      link?.invalidate()
+      link = nil
+    } else if !isHidden, link == nil { run() }
+  }
+  private func put(_ v: CGFloat, _ angle: CGFloat) {
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    fill.strokeEnd = v
+    fill.transform = CATransform3DMakeRotation(angle, 0, 0, 1)
+    CATransaction.commit()
+  }
+  private func tick() {
+    let t = Date().timeIntervalSince(since)
+    if let v = PictureProgress.get(url), v > 0 {
+      let now = fill.strokeEnd
+      // 慢慢補上，不要一格一格跳
+      put(now + (CGFloat(v) - now) * 0.35, 0)
+    } else if t > 1.2 { put(0.22, CGFloat(t.truncatingRemainder(dividingBy: 1)) * 2 * .pi) }
+  }
+}
+
 /// 圖片加上載入中與重試；捲動和翻頁共用
 class PictureHost: UIView {
   let image = PictureView()
-  private let spinner = UIActivityIndicatorView(style: .medium)
+  private let spinner = LoadRing()
   private let retry = UIButton(type: .system)
   private var task: Task<Void, Never>?
   private var action: (() -> Void)?
@@ -477,7 +571,6 @@ class PictureHost: UIView {
         self.overlay()
       }
     }
-    spinner.color = .gray
     retry.titleLabel?.numberOfLines = 0
     retry.titleLabel?.textAlignment = .center
     retry.isHidden = true
@@ -514,14 +607,14 @@ class PictureHost: UIView {
     task = nil
     image.picture = nil
     retry.isHidden = true
-    spinner.stopAnimating()
+    spinner.stop()
   }
   func wait() {
     retry.isHidden = true
-    spinner.startAnimating()
+    spinner.start(ref?.url ?? "")
   }
   func fail(_ m: String, _ f: @escaping () -> Void) {
-    spinner.stopAnimating()
+    spinner.stop()
     action = f
     retry.setTitle(m + "\n\n點這裡重試", for: .normal)
     retry.isHidden = false
@@ -544,7 +637,7 @@ class PictureHost: UIView {
     }
   }
   private func set(_ p: Picture) {
-    spinner.stopAnimating()
+    spinner.stop()
     retry.isHidden = true
     image.picture = p
     onLoad?(p)

@@ -27,6 +27,15 @@ final class DiscoverStore: ObservableObject {
     do { feeds[s.url] = try await Discover.kinds(s, refresh: refresh) } catch { failed[s.url] = error.localizedDescription }
     busy.remove(s.url)
   }
+  /// 用口味去搜的結果，一天一次
+  private var wishes: [String: [Book]] = [:]
+  func widen(_ t: Discover.Taste, _ src: [BookSource], _ type: Int, _ shelf: [Book]) async -> [Book] {
+    let k = "\(type)|\(Discover.day())|\(Discover.wishes(t).map(\.word))"
+    if let l = wishes[k] { return l }
+    let l = await Discover.widen(t, Discover.usual(src, shelf))
+    if !l.isEmpty { wishes[k] = l }
+    return l
+  }
   /// 第一頁半小時內不重抓
   func books(_ f: Discover.Feed, page: Int) async throws -> [Book] {
     if page == 1, let c = pages[f.id], c.at.timeIntervalSinceNow > -1800 { return c.books }
@@ -154,6 +163,9 @@ struct DiscoverView: View {
         }.buttonStyle(.plain)
         if src.contains(where: { store.busy.contains($0.url) }) { Spinner(size: 16, width: 2).padding(.leading, 10) }
         Spacer()
+        if Prefs.shared.bool("readerCompanion") {
+          Button { Nav.push { AIPickView() } } label: { Duoyue().frame(width: 30, height: 30).frame(width: 40, height: 44).contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityLabel(tr("AI 推書"))
+        }
         IconButton("search", "搜尋", size: 22) { Nav.push { SearchView() } }
         IconButton("history", "閱讀紀錄", size: 22) { Nav.push { HistoryView() } }
         IconButton("refresh", "重新整理", size: 22) { Task { await store.load(src, refresh: true); round += 1 } }
@@ -219,6 +231,11 @@ struct DiscoverSettings: View {
         InputBox(icon: "search") { TextField(tr("搜尋書源"), text: $q) }.padding(.horizontal, 16)
         ScrollView {
           LazyVStack(spacing: 0) {
+            GroupCard {
+              ListRow(icon: "psychology_outlined", title: "我的口味", trailing: { Icon("chevron_right") }) { Nav.push { TasteView(type: now) } }
+              PrefSwitch("explore_outlined", "試新題材", "每 10 本換 1 本沒看過的", key: "discoverTry")
+              PrefSwitch("search", "擴大找書", "用口味去書源搜，不只看分類和榜單", key: "discoverWiden")
+            }.padding(.top, 10)
             SectionTitle("參與的書源") { Text("\(all.filter { !off.contains($0.url) }.count)／\(all.count)").fs(13).fg(cs.soft) }
             ForEach(shown, id: \.url) { s in
               let on = !off.contains(s.url), e = store.failed[s.url]
@@ -232,7 +249,7 @@ struct DiscoverSettings: View {
   }
 }
 
-@MainActor private func enter(_ b: Book) {
+@MainActor func enter(_ b: Book) {
   Discover.opened(b)
   Nav.push { DetailView(book: b) }
 }
@@ -281,6 +298,8 @@ private struct TopScroll<V: View>: View {
 private struct Tiles: View {
   @Environment(\.cs) private var cs
   let books: [Book]
+  /// 書的 id → 小標，例如「換口味・歷史」
+  var notes: [String: String] = [:]
   var body: some View {
     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: 4), spacing: 14) {
       ForEach(books) { b in
@@ -288,7 +307,7 @@ private struct Tiles: View {
           VStack(alignment: .leading, spacing: 2) {
             FitCover(book: b)
             Text(b.name).fs(12.5, .semibold).lineLimit(1).padding(.top, 6)
-            Text(b.author.isEmpty ? b.originName : b.author).fs(11).fg(cs.soft).lineLimit(1)
+            if let n = notes[b.id] { Text(n).fs(11, .semibold).fg(cs.accent).lineLimit(1) } else { Text(b.author.isEmpty ? b.originName : b.author).fs(11).fg(cs.soft).lineLimit(1) }
           }.contentShape(Rectangle())
         }.buttonStyle(.plain).modifier(BookMenu(book: b))
       }
@@ -310,14 +329,19 @@ private struct DiscoverHome: View {
   @StateObject private var mine = DiscoverList()
   @State private var star: [Discover.Pick] = []
   @State private var rest: [Book] = []
+  @State private var notes: [String: String] = [:]
+  /// 用口味搜來的
+  @State private var wide: [Book] = []
   @State private var top = 0
   @State private var shift = 0
   @State private var rank = 0
   @State private var settled = false
   @State private var again = 0
   @State private var hated = -1
+  @State private var used = 0
 
-  private var dislikes: Int { Prefs.shared.list("discoverDislike")?.count ?? 0 }
+  /// 不喜歡的書、調過的口味有變就重算
+  private var dislikes: Int { (Prefs.shared.list("discoverDislike")?.count ?? 0) &+ Discover.tuning.sorted { $0.key < $1.key }.description.hashValue &+ (Prefs.shared.bool("discoverTry") ? 1 : 0) }
   /// 每個書源各出一個最能代表的欄目：先推薦、再榜單，都沒有就第一個
   private var lead: [Discover.Feed] {
     sources.compactMap { s in
@@ -344,8 +368,13 @@ private struct DiscoverHome: View {
         HStack(spacing: 6) { ForEach(star.indices, id: \.self) { i in Capsule().fill((i == top ? cs.accent : cs.line).color).frame(width: i == top ? 18 : 6, height: 6) } }.frame(maxWidth: .infinity).padding(.top, 10)
       }
       if !rest.isEmpty {
-        SectionTitle("為你推薦") { if rest.count > 8 { Button { swap() } label: { IconLabel("refresh", "換一批") }.buttonStyle(FilledStyle(kind: .text, height: 32)) } }
-        Tiles(books: batch)
+        SectionTitle("為你推薦") {
+          HStack(spacing: 0) {
+            Button(tr("我的口味")) { Nav.push { TasteView(type: type) } }.buttonStyle(FilledStyle(kind: .text, height: 32))
+            if rest.count > 8 { Button { swap() } label: { IconLabel("refresh", "換一批") }.buttonStyle(FilledStyle(kind: .text, height: 32)) }
+          }
+        }
+        Tiles(books: batch, notes: notes)
       }
       if !picks.isEmpty { SourcePicks(feeds: picks) }
       if !ranks.isEmpty {
@@ -367,22 +396,26 @@ private struct DiscoverHome: View {
     .task(id: lead.map(\.id)) { await list.start(lead) }
     .task(id: feeds.count) { 
       let s = app.books, t = type
-      await mine.start(Discover.favorites(feeds, await Task.detached { Discover.taste(s, type: t) }.value))
+      let taste = await Task.detached { Discover.taste(s, type: t) }.value
+      await mine.start(Discover.favorites(feeds, taste))
+      if Prefs.shared.bool("discoverWiden"), wide.isEmpty, !sources.isEmpty { wide = await DiscoverStore.shared.widen(taste, sources, t, s) }
     }
-    .task(id: "\(list.books.count)|\(mine.books.count)|\(list.busy)|\(mine.busy)|\(store.busy.count)|\(again)|\(dislikes)") { await think() }
+    .task(id: "\(list.books.count)|\(mine.books.count)|\(list.busy)|\(mine.busy)|\(store.busy.count)|\(again)|\(dislikes)|\(wide.count)") { await think() }
   }
 
   /// 書源還在陸續載入時會重算幾次；都到齊就固定，往下捲不會讓上面跳動
   private func think() async {
     let no = dislikes, changed = hated != no
-    if settled, !changed { return }
+    if settled, !changed, wide.count == used { return }
     do { try await Task.sleep(nanoseconds: 300_000_000) } catch { return }
-    let l = Discover.merge([mine.books, list.books]), extra = mine.tags.merging(list.tags) { $0.union($1) }, s = app.books, t = type, hot = mine.hot.merging(list.hot) { $0 + $1 }
+    let w = wide, l = Discover.merge([mine.books, w, list.books]), extra = mine.tags.merging(list.tags) { $0.union($1) }, s = app.books, t = type, hot = mine.hot.merging(list.hot) { $0 + $1 }
     if l.isEmpty { return }
     let done = !list.busy && !mine.busy && store.busy.isEmpty
     let p = await Task.detached { Discover.recommend(l, tags: extra, hot: hot, fades: Discover.fades, taste: Discover.taste(s, type: t)) }.value
+    let all = Prefs.shared.bool("discoverTry") ? await Task.detached { Discover.mix(p, tags: extra, hot: hot, taste: Discover.taste(s, type: t)) }.value : p
     if Task.isCancelled { return }
     hated = no
+    used = w.count
     if again == 0 || changed {
       // 精選要有封面，也要真的跟書架同類；不夠才放寬
       let good = p.filter { !$0.book.coverUrl.isEmpty && !$0.why.isEmpty }, some = p.filter { !$0.book.coverUrl.isEmpty }
@@ -390,7 +423,8 @@ private struct DiscoverHome: View {
       top = min(top, max(star.count - 1, 0))
     }
     let have = Set(star.map(\.book.id))
-    rest = p.map(\.book).filter { !have.contains($0.id) }
+    rest = all.map(\.book).filter { !have.contains($0.id) }
+    notes = Dictionary(all.filter { !$0.new.isEmpty }.map { ($0.book.id, tr("換口味・") + Discover.tagName($0.new)) }) { a, _ in a }
     settled = done
     if done { Discover.shown(star.map(\.book) + batch) }
   }

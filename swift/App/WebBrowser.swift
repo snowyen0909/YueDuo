@@ -38,7 +38,10 @@ struct BrowserHome: View {
     let hide = browserIncognito, e = WebData.engine
     ListPage(bottom: 120) {
       HStack(spacing: 10) {
-        if search { Text(tr("瀏覽")).serif(30).tracking(1) }
+        if search {
+          TabBack().padding(.leading, -16)
+          Text(tr("瀏覽")).serif(30).tracking(1)
+        }
         Spacer()
         square(hide ? "visibility_off" : "visibility_off_outlined", hide ? "關閉無痕模式" : "無痕模式", hide) {
           Prefs.shared.set("browserIncognito", !hide)
@@ -200,6 +203,8 @@ final class WebTab: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelega
   @Published private(set) var forward = false
   @Published var blocking = false
   @Published var busy = false
+  /// 這一頁正在播的影片
+  @Published private(set) var video: WebVideo.Hit?
   var onPick: (String, String) -> Void = { _, _ in }
   private var hidden = false
   private var watch: [AnyCancellable] = []
@@ -232,6 +237,7 @@ final class WebTab: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelega
     if hidden { c.websiteDataStore = .nonPersistent() }
     c.allowsInlineMediaPlayback = true
     c.userContentController.add(w, name: "yd")
+    c.userContentController.addUserScript(WKUserScript(source: WebVideo.script, injectionTime: .atDocumentStart, forMainFrameOnly: false))
     let v = WKWebView(frame: .zero, configuration: c)
     v.navigationDelegate = self
     v.uiDelegate = self
@@ -267,6 +273,10 @@ final class WebTab: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelega
     web.customUserAgent = browserDesktop ? desktopUA : HTTP.userAgent
     web.reload()
   }
+  func stopVideo() {
+    web.pauseAllMediaPlayback()
+    js("window.__ydvStop&&window.__ydvStop()")
+  }
   func js(_ s: String) { web.evaluateJavaScript(s + ";0") }
   func html() async -> String { (try? await web.evaluateJavaScript("document.documentElement.outerHTML") as? String) ?? "" }
 
@@ -297,6 +307,11 @@ final class WebTab: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelega
     document.addEventListener('click',window.__ydClick,true);})()
     """
   func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
+    if let d = m.body as? [String: Any], d["ydv"] != nil {
+      let heard = (d["h"] as? [Any] ?? []).map { JSON.text($0) }
+      if let u = WebVideo.pick(JSON.text(d["u"]), heard) { video = WebVideo.Hit(url: u, frame: JSON.text(d["f"])) }
+      return
+    }
     if let l = m.body as? [String], l.count == 2, blocking { onPick(l[0], l[1]) }
   }
 
@@ -307,7 +322,21 @@ final class WebTab: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelega
     let z = WebData.zoom(web.url?.absoluteString ?? url)
     js("(function(){var e=document.documentElement;if(!e)return;if(\(z)===100){if(e.__ydZoom){e.style.zoom='';e.__ydZoom=0;}}else{e.style.zoom='\(Double(z) / 100)';e.__ydZoom=1;}})()")
   }
-  func webView(_ w: WKWebView, didCommit n: WKNavigation!) { applyZoom() }
+  func webView(_ w: WKWebView, didCommit n: WKNavigation!) {
+    video = nil
+    applyZoom()
+  }
+  /// 影片網址、網頁和瀏覽器身分，用播放器開要一樣的
+  func headers(for u: String) async -> [String: String] {
+    var h = ["User-Agent": web.customUserAgent ?? HTTP.userAgent]
+    let host = URL(string: u)?.host ?? ""
+    let l = await web.configuration.websiteDataStore.httpCookieStore.allCookies().filter { c in
+      let d = c.domain.hasPrefix(".") ? String(c.domain.dropFirst()) : c.domain
+      return host == d || host.hasSuffix("." + d)
+    }
+    if !l.isEmpty { h["Cookie"] = l.map { "\($0.name)=\($0.value)" }.joined(separator: "; ") }
+    return h
+  }
   func webView(_ w: WKWebView, didFinish n: WKNavigation!) {
     applyBlocks()
     applyZoom()
@@ -365,7 +394,7 @@ final class WebTab: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelega
   func webView(_ w: WKWebView, runJavaScriptConfirmPanelWithMessage m: String, initiatedByFrame f: WKFrameInfo, completionHandler c: @escaping (Bool) -> Void) { webAlert(m, cancel: true, c) }
 }
 
-/// 閱讀瀏覽器：任何小說網站都能用閱讀模式讀、加入書架、下載整本
+/// 閱讀瀏覽器：任何小說、漫畫網站都能用閱讀模式讀、加入書架、下載整本；影片用播放器開
 struct WebBrowserView: View {
   @EnvironmentObject private var app: AppState
   @Environment(\.cs) private var cs
@@ -404,6 +433,12 @@ struct WebBrowserView: View {
           Color.black.opacity(0.26)
           Spinner()
         }
+      }.overlay(alignment: .bottomTrailing) {
+        if !home, let v = tab.video {
+          Button { play(v) } label: {
+            IconLabel("play_circle_outline", "用播放器開").fs(14, .bold).fg(cs.bg).padding(.horizontal, 16).frame(height: 44).background(cs.ink.color, in: Capsule())
+          }.buttonStyle(.plain).padding(14)
+        }
       }
       bar(home)
     }
@@ -438,6 +473,16 @@ struct WebBrowserView: View {
     }
   }
 
+  private func play(_ v: WebVideo.Hit) {
+    tab.stopVideo()
+    Task {
+      let (b, l) = WebVideo.book(v, page: tab.url, title: tab.title.trimmed, headers: await tab.headers(for: v.url))
+      var t = ReaderTarget(book: b)
+      t.localToc = l
+      YueduoSwift.read(t)
+    }
+  }
+
   // MARK: 閱讀、書架、下載
 
   private func make() async -> (Book, [BookChapter], Int)? {
@@ -449,7 +494,9 @@ struct WebBrowserView: View {
       var (b, l, i) = try await Task.detached(priority: .userInitiated) { try await WebReader.book(u, h) }.value
       app.alignWebBook(b, chapters: l)
       if let old = app.books.first(where: { $0.id == b.id }) {
+        let kind = b.type
         b = old
+        b.type = kind
         b.totalChapters = l.count
         b.lastChapter = l.last?.title ?? ""
       }
@@ -457,7 +504,7 @@ struct WebBrowserView: View {
       await Task.detached {
         ChapterStore.saveToc(n, l)
         // 這頁已經載好，直接存起來
-        if c.url == u, let t = try? await WebReader.chapterText(c, html: h) { try? t.write(to: ChapterStore.bookDir(n).appendingPathComponent(c.url.md5 + ".txt"), atomically: true, encoding: .utf8) }
+        if c.url == u, let t = n.type == 2 ? try? await WebManga.chapter(c, html: h) : try? await WebReader.chapterText(c, html: h) { try? t.write(to: ChapterStore.bookDir(n).appendingPathComponent(c.url.md5 + ".txt"), atomically: true, encoding: .utf8) }
       }.value
       return (b, l, i)
     } catch {
@@ -486,7 +533,7 @@ struct WebBrowserView: View {
     b.durChapterTitle = l[i].title
     b.lastReadTime = Date().timeIntervalSince1970 * 1000
     app.addBook(b)
-    if !quiet { app.show(b.tocUrl.isEmpty ? "已加入書架《\(b.name)》（沒有目錄，會沿下一章讀）" : "已加入書架《\(b.name)》，共 \(l.count) 章") }
+    if !quiet { app.show(b.tocUrl.isEmpty ? "已加入書架《\(b.name)》（沒有目錄，會沿下一\(b.type == 2 ? "話" : "章")讀）" : "已加入書架《\(b.name)》，共 \(l.count) 章") }
     return (b, l)
   }
   private func download() async {

@@ -47,11 +47,11 @@ enum WebReader {
     return Charset.decode(d, cs)
   }
 
-  private static let nextChapter = "^\\s*(下一?[章节節回]|下一[章节節]\\s*[>»→]*|next\\s*chapter|下一章节|下章)\\s*[>»→]*\\s*$"
+  private static let nextChapter = "^\\s*(下一?[章节節回话話卷集]|下一[章节節话話]\\s*[>»→]*|next\\s*chapter|下一章节|下章)\\s*[>»→]*\\s*$"
   private static let nextPage = "^\\s*(下一?[页頁]|next(\\s*page)?|[>»→]{1,2}|下一页\\s*[>»→]*)\\s*$"
-  private static let prevLink = "^\\s*[<«←]*\\s*(上一?[章节節页頁回]|previous|prev)\\s*[<«←]*\\s*$"
-  private static let tocWord = "^\\s*(目[录錄]|章[节節]目[录錄]|返回目[录錄]|章[节節]列表|全部章[节節]|返回[书書][页頁]|[书書]页|目[录錄]列表|catalog|contents)\\s*$"
-  private static let chapterTitle = "(第\\s*[\\d零〇一二三四五六七八九十百千万萬两兩]+\\s*[章节節回卷集部篇话話])|^\\s*\\d{1,5}[\\.、\\s]|chapter\\s*\\d+|序[章言]|楔子|番外|尾声|尾聲|后记|後記"
+  private static let prevLink = "^\\s*[<«←]*\\s*(上一?[章节節页頁回话話卷集]|previous|prev)\\s*[<«←]*\\s*$"
+  private static let tocWord = "^\\s*(目[录錄]|章[节節]目[录錄]|返回目[录錄]|章[节節]列表|全部章[节節]|[话話]数列表|全部[话話]|漫[画畫]目[录錄]|返回[书書][页頁]|[书書]页|目[录錄]列表|catalog|contents)\\s*$"
+  private static let chapterTitle = "(第\\s*[\\d零〇一二三四五六七八九十百千万萬两兩]+\\s*[章节節回卷集部篇话話])|^\\s*\\d{1,5}[\\.、\\s]|chapter\\s*\\d+|\\d\\s*[话話卷]|序[章言]|楔子|番外|尾声|尾聲|后记|後記"
   private static let junk =
     "(上一[章页頁]|下一[章页頁]|返回目[录錄]|加入[书書][签籤架]|投推[荐薦]票|[书書][签籤]|章[节節][错錯]误|章[节節]報錯|章[节節]报错|点此举报|[记記]住本站|手[机機][阅閱][读讀]|最新章[节節]|一秒[记記]住|本章未完|[继繼][续續][阅閱][读讀]|[点點][击擊]下一[页頁])"
 
@@ -272,8 +272,9 @@ enum WebReader {
         l = try await toc(u, html: h)
       }
     }
+    let comic = !p.isToc && WebManga.looks(html, p) || p.isToc && WebManga.looks(l)
     if l.isEmpty {
-      if p.text.isEmpty { throw AppError("這一頁沒有正文，也不是目錄") }
+      if p.text.isEmpty, !comic { throw AppError("這一頁沒有正文、漫畫圖片，也不是目錄") }
       l = [BookChapter(title: p.title.isEmpty ? "第 1 章" : p.title, url: url, index: 0)]
     }
     let exact = l.firstIndex { $0.url == url }
@@ -288,6 +289,7 @@ enum WebReader {
     b.tocUrl = tocUrl
     b.origin = origin
     b.originName = host
+    b.type = comic ? 2 : 0
     b.totalChapters = l.count
     b.lastChapter = l.last?.title ?? ""
     b.durChapterIndex = i

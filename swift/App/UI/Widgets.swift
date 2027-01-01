@@ -387,8 +387,15 @@ struct RoundButton: View {
 }
 
 /// 一般頁面：上方標題列（返回、標題靠左、右邊按鈕）
+/// 只有從「我的」打開的分頁才會出現
+struct TabBack: View {
+  @Environment(\.tabBack) private var on
+  var body: some View { if on { IconButton("arrow_back_ios_new", "返回", size: 20) { Nav.pop() } } }
+}
+
 struct Page<A: View, V: View>: View {
   @Environment(\.cs) private var cs
+  @Environment(\.tabBack) private var hosted
   let title: String
   var back = true, big = false
   var background: RGB? = nil
@@ -397,12 +404,13 @@ struct Page<A: View, V: View>: View {
   var body: some View {
     VStack(spacing: 0) {
       HStack(spacing: 0) {
-        if back { IconButton("arrow_back_ios_new", "返回", size: 20) { Nav.pop() } }
-        Group { if big { Text(tr(title)).serif(30).tracking(1) } else { Text(tr(title)).fs(back ? 20 : 22, .heavy) } }.lineLimit(1).padding(.leading, back ? 4 : 16)
+        if back || hosted { IconButton("arrow_back_ios_new", "返回", size: 20) { Nav.pop() } }
+        Group { if big { Text(tr(title)).serif(30).tracking(1) } else { Text(tr(title)).fs(back ? 20 : 22, .heavy) } }.lineLimit(1).padding(.leading, back || hosted ? 4 : 16)
         Spacer(minLength: 8)
         actions()
       }.padding(.horizontal, 6).frame(height: big ? 64 : 56).background((background ?? cs.bg).color.ignoresSafeArea(edges: .top))
-      content().frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+      // 內容給好幾塊時先疊起來，不然每一塊都會各分一份高度
+      VStack(spacing: 0) { content() }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }.background(cs.bg.color.ignoresSafeArea())
   }
 }

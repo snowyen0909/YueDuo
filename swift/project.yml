@@ -77,6 +77,9 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.yueduo.reader
         PRODUCT_NAME: YueduoSwift
         MARKETING_VERSION: "2.3.0"
+        # 測試分支的編號，正式版是空的
+        YD_BETA: ""
+        YD_NAME_TAG: ""
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
@@ -85,7 +88,8 @@ targets:
     info:
       path: Info.plist
       properties:
-        CFBundleDisplayName: 閱多
+        CFBundleDisplayName: 閱多$(YD_NAME_TAG)
+        YDBeta: $(YD_BETA)
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CADisableMinimumFrameDurationOnPhone: true
