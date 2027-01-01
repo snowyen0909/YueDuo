@@ -27,14 +27,14 @@ final class SourceCheckModel: ObservableObject {
     task = Task {
       var offline = false
       await withTaskGroup(of: (Int, BookSource, Result<SourceCheck.Result, Error>).self) { g in
-        func next(_ i: Int) {
-          if line.isEmpty || offline || Task.isCancelled { return }
-          let s = line.removeFirst(), w = lanes[i]
-          busy.insert(s.url)
-          g.addTask { do { return (i, s, .success(try await SourceCheck.run(s, on: w))) } catch { return (i, s, .failure(error)) } }
-        }
-        for i in lanes.indices { next(i) }
-        while let (i, s, r) = await g.next() {
+        var free = Array(lanes.indices)
+        while true {
+          while !line.isEmpty, !free.isEmpty, !offline, !Task.isCancelled {
+            let i = free.removeFirst(), s = line.removeFirst(), w = lanes[i]
+            busy.insert(s.url)
+            g.addTask { do { return (i, s, .success(try await SourceCheck.run(s, on: w))) } catch { return (i, s, .failure(error)) } }
+          }
+          guard let (i, s, r) = await g.next() else { break }
           busy.remove(s.url)
           if case .success(let x) = r {
             done += 1
@@ -46,7 +46,7 @@ final class SourceCheckModel: ObservableObject {
             let w = lanes[i]
             if (try? await withLimit(0.5) { try await w.run { _ in true } }) == nil { lanes[i] = ScriptWorker("check\(i)", silent: true) }
           }
-          next(i)
+          free.append(i)
         }
       }
       busy = []

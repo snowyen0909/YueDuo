@@ -216,7 +216,7 @@ import AVFoundation
               let m = SourceCheckModel.shared
               m.start(m.list)
               for _ in 0..<60 where m.running { await sleep(1) }
-              func r(_ n: String) -> SourceCheck.Result? { app.sources.first { $0.name == n }.flatMap { m.results[$0.url] } }
+              @MainActor func r(_ n: String) -> SourceCheck.Result? { app.sources.first { $0.name == n }.flatMap { m.results[$0.url] } }
               for s in app.sources { Smoke.note("CHECK \(s.name) \(r(s.name).map { "\($0.state) \($0.stage) \($0.message)" } ?? "沒測")") }
               if m.running || r("測試聚合源")?.state != .ok || r("漫畫測試源")?.state != .ok || r("要驗證站")?.state != .verify || r("關站的")?.state != .fail || r("甲源")?.state != .fail { Smoke.note("FAIL 書源檢測") }
               await sleep(4)
