@@ -50,7 +50,7 @@ jobs:
           set -o pipefail
           xcodebuild -project YueduoSwift.xcodeproj -scheme YueduoSwift -configuration Release -sdk iphoneos \
             -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
-            CURRENT_PROJECT_VERSION=${{ github.run_number }} ${{ github.ref_name != 'main' && format('YD_BETA={0} "YD_NAME_TAG= B{0}"', github.run_number) || '' }} build > /tmp/build.log 2>&1 \
+            CURRENT_PROJECT_VERSION=${{ github.run_number }} build > /tmp/build.log 2>&1 \
             || (grep -E "error:|Undefined|fatal" /tmp/build.log | sort -u | head -60; tail -15 /tmp/build.log; exit 1)
       - name: Package IPA
         working-directory: swift

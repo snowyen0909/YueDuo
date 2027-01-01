@@ -49,7 +49,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
   func applyTheme() { window?.overrideUserInterfaceStyle = ["light": .light, "dark": .dark][Prefs.shared.string("themeMode")] ?? .unspecified }
 }
 
-/// 測試版才有：B115
+/// 測試版才有：B1、B2…
 let betaTag = { () -> String in
   let b = Bundle.main.object(forInfoDictionaryKey: "YDBeta") as? String ?? ""
   return b.isEmpty || b.hasPrefix("$") ? "" : "B" + b

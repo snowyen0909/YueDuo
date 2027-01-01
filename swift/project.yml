@@ -76,10 +76,10 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.yueduo.reader
         PRODUCT_NAME: YueduoSwift
-        MARKETING_VERSION: "2.3.0"
-        # 測試分支的編號，正式版是空的
-        YD_BETA: ""
-        YD_NAME_TAG: ""
+        MARKETING_VERSION: "2.4.0"
+        # 第幾個測試版；每交一版加一，正式版兩個都清空
+        YD_BETA: "1"
+        YD_NAME_TAG: " B1"
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
