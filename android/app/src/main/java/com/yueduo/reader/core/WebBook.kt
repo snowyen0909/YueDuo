@@ -356,7 +356,8 @@ object Downloader {
   private val stop = Collections.synchronizedSet(HashSet<String>())
   /** 有變動就通知畫面與常駐通知 */
   var onChange: () -> Unit = {}
-  val progress: Map<String, Progress> get() = state
+  /** 給外面的是當下的複本：下載在別的執行緒跑，讀到一半剛好結束會閃退 */
+  val progress: Map<String, Progress> get() = HashMap(state)
   fun cancel(b: Book) { stop += b.id }
 
   /** 漫畫的圖也存進書的資料夾，斷網才看得到 */
