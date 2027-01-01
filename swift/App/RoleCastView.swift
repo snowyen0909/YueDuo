@@ -156,36 +156,89 @@ struct RoleCastView: View {
 
 /// AI 配音導演和多閱用哪個服務；可以共用漫畫翻譯設好的
 struct AIServiceSheet: View {
+  @MainActor static func show() { Sheet.show(0.8) { AIServiceSheet() } }
+  var body: some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 12) {
+        Text(tr("AI 服務")).fs(17, .bold)
+        AIServiceForm()
+      }.padding(EdgeInsets(top: 0, leading: 20, bottom: 20, trailing: 20))
+    }
+  }
+}
+
+/// 改了就存
+struct AIServiceForm: View {
   @EnvironmentObject private var app: AppState
   @State private var base = Prefs.shared.string("ttsAiBaseUrl")
   @State private var key = Prefs.shared.string("ttsAiApiKey")
   @State private var model = Prefs.shared.string("ttsAiModel")
-  @MainActor static func show() { Sheet.show(0.75) { AIServiceSheet() } }
+  @State private var hide = true
+  @State private var testing = false
+  @State private var fetching = false
+
   var body: some View {
-    let p = Prefs.shared, l = AIProvider.usable, sel = p.string("ttsAiProviderId"), gpt = ChatGPT.account != nil
-    ScrollView {
-      VStack(alignment: .leading, spacing: 12) {
-        Text(tr("AI 服務")).fs(17, .bold)
-        ChatGPTCard()
-        if !l.isEmpty || gpt {
-          Text(tr("使用哪個")).fs(12.5, .semibold)
-          Wrap {
-            if gpt { Chip(text: "ChatGPT", on: sel == ChatGPT.providerId) { p.set("ttsAiProviderId", ChatGPT.providerId) } }
-            ForEach(l) { x in Chip(text: x.name.isEmpty ? x.model : x.name, on: sel == x.id || (sel.isEmpty && x.id == l[0].id && base.isEmpty)) { p.set("ttsAiProviderId", x.id) } }
-            Chip(text: "自訂獨立端點", on: sel == "_custom") { p.set("ttsAiProviderId", "_custom") }
-          }
+    let p = Prefs.shared, l = AIProvider.usable, sel = p.string("ttsAiProviderId")
+    VStack(alignment: .leading, spacing: 12) {
+      if !l.isEmpty {
+        Wrap {
+          ForEach(l) { x in Chip(text: x.name.isEmpty ? x.model : x.name, on: sel == x.id || (sel.isEmpty && x.id == l[0].id && base.isEmpty)) { p.set("ttsAiProviderId", x.id) } }
+          Chip(text: "自己填", on: sel == "_custom") { p.set("ttsAiProviderId", "_custom") }
         }
-        if sel == "_custom" || l.isEmpty && !gpt {
-          if !gpt, l.isEmpty { Text(tr("或是自己填 API")).fs(12.5, .semibold) }
-          Labeled("Base URL") { TextField("https://api.deepseek.com/v1", text: $base).keyboardType(.URL) }
-          Labeled("API Key（本機 Ollama 可留空）") { SecureField("", text: $key) }
-          Labeled("模型名稱") { TextField("deepseek-chat / gpt-4o-mini", text: $model) }
-          Button(tr("儲存")) {
-            p.merge(["ttsAiProviderId": "_custom", "ttsAiBaseUrl": base.trimmed, "ttsAiApiKey": key.trimmed, "ttsAiModel": model.trimmed])
-            Nav.close()
-          }.buttonStyle(FilledStyle(wide: true))
+      }
+      if l.isEmpty || sel == "_custom" { fields }
+      Button { test() } label: {
+        HStack(spacing: 8) {
+          if testing { Spinner(size: 16, width: 2) } else { Icon("bolt_outlined", 18) }
+          Text(tr(testing ? "測試中…" : "測試連線"))
         }
-      }.textInputAutocapitalization(.never).autocorrectionDisabled().padding(EdgeInsets(top: 0, leading: 20, bottom: 20, trailing: 20))
+      }.buttonStyle(FilledStyle(kind: .neutral, wide: true)).disabled(testing || AICast.config == nil)
+    }.textInputAutocapitalization(.never).autocorrectionDisabled()
+  }
+  @ViewBuilder private var fields: some View {
+    Wrap {
+      ForEach(LlmPreset.all.filter { !$0.base.isEmpty }, id: \.id) { p in
+        Chip(text: p.label, on: base.hasPrefix(p.base)) {
+          base = p.base
+          model = p.model
+          save()
+        }
+      }
+    }
+    Labeled("API 網址（Base URL）") { TextField("https://api.deepseek.com/v1", text: $base).keyboardType(.URL).onChange(of: base) { _ in save() } }
+    Labeled("API Key（本機 Ollama 可留空）") {
+      HStack(spacing: 0) {
+        Group { if hide { SecureField("", text: $key) } else { TextField("", text: $key) } }.onChange(of: key) { _ in save() }
+        IconButton(hide ? "visibility_outlined" : "visibility_off_outlined", "顯示", size: 20) { hide.toggle() }.frame(height: 24)
+      }
+    }
+    Labeled("模型名稱") {
+      HStack(spacing: 0) {
+        TextField("deepseek-chat", text: $model).onChange(of: model) { _ in save() }
+        if fetching { Spinner(size: 16, width: 2).frame(width: 44) } else { IconButton("list_alt_outlined", "取得模型清單", size: 20) { fetch() }.frame(height: 24) }
+      }
+    }
+  }
+  private func save() { Prefs.shared.merge(["ttsAiProviderId": "_custom", "ttsAiBaseUrl": base.trimmed, "ttsAiApiKey": key.trimmed, "ttsAiModel": model.trimmed]) }
+  private func fetch() {
+    fetching = true
+    Task {
+      defer { fetching = false }
+      do {
+        let l = try await MangaTrans.models(base: base, key: key.trimmed)
+        if l.isEmpty { return app.show("伺服器未回傳模型清單") }
+        Sheet.show(0.7) { ScrollView { LazyVStack(spacing: 0) { ForEach(l, id: \.self) { m in ListRow(title: m) { Nav.close { model = m } } } } } }
+      } catch { app.show(error.localizedDescription) }
+    }
+  }
+  private func test() {
+    testing = true
+    Task {
+      defer { testing = false }
+      do {
+        let r = try await AIChat.send("這是連線測試。", [(true, "請只回覆：OK")])
+        app.show("連線成功：\(r.prefix(30))")
+      } catch { app.show("連線失敗：\(error.localizedDescription)") }
     }
   }
 }

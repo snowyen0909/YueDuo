@@ -11,7 +11,6 @@ enum AIChat {
 
   static func send(_ system: String, _ turns: [(user: Bool, text: String)], temperature: Double = 0.3) async throws -> String {
     guard let c = AICast.config else { throw AppError("還沒設定 AI 服務") }
-    if c.base == ChatGPT.providerId { return clean(try await ChatGPT.send(system, turns)) }
     var h = ["Content-Type": "application/json"]
     if !c.key.isEmpty { h["Authorization"] = "Bearer \(c.key)" }
     var body: [String: Any] = ["model": c.model, "temperature": temperature]

@@ -204,28 +204,27 @@ import AVFoundation
           Smoke.report()
           return Smoke.note("DONE \(mode)")
         }
-        if mode == "chatgpt" {
+        if mode == "srccheck" {
           Task { @MainActor in
-            ChatGPT.auth = "http://127.0.0.1:8765"
-            ChatGPT.api = "http://127.0.0.1:8765/v1"
-            Nav.push { CompanionSettings() }
-            await sleep(9)
-            AIServiceSheet.show()
-            await sleep(4)
             do {
-              try await ChatGPTLogin.run { u in Task { _ = try? await URLSession.shared.data(from: u) } }
-              let a = try await AIChat.send("測試", [(true, "你好")])
-              Smoke.note("GPT \(ChatGPT.account?.email ?? "沒有帳號") \(AICast.config?.label ?? "") 回答：\(a)")
-              if a != "你好，我是多閱" || ChatGPT.device.client != "oaiapp_test" { Smoke.note("FAIL ChatGPT 登入") }
-            } catch { Smoke.note("FAIL ChatGPT 登入：\(error.localizedDescription)") }
-            Nav.close()
-            await sleep(1)
-            AIServiceSheet.show()
-            await sleep(5)
-            _ = await ChatGPT.signOut()
-            if ChatGPT.account != nil { Smoke.note("FAIL ChatGPT 沒有登出") }
-            Prefs.shared.merge(["ttsAiProviderId": "", "chatgptModel": "", "chatgptModelName": ""])
-            Smoke.note("DONE chatgpt")
+              let old = app.sources
+              app.sources = []
+              for f in ["source", "search", "discover"] { app.importSources(String(decoding: try await HTTP.data("http://127.0.0.1:8765/\(f).json").0, as: UTF8.self)) }
+              app.importSources(#"[{"bookSourceUrl":"http://127.0.0.1:9","bookSourceName":"關站的","searchUrl":"/s?q={{key}}","ruleSearch":{"bookList":"$"}}]"#)
+              Nav.push { SourceCheckView(sources: app.sources) }
+              await sleep(1)
+              let m = SourceCheckModel.shared
+              m.start(m.list)
+              for _ in 0..<60 where m.running { await sleep(1) }
+              func r(_ n: String) -> SourceCheck.Result? { app.sources.first { $0.name == n }.flatMap { m.results[$0.url] } }
+              for s in app.sources { Smoke.note("CHECK \(s.name) \(r(s.name).map { "\($0.state) \($0.stage) \($0.message)" } ?? "沒測")") }
+              if m.running || r("測試聚合源")?.state != .ok || r("漫畫測試源")?.state != .ok || r("要驗證站")?.state != .verify || r("關站的")?.state != .fail || r("甲源")?.state != .fail { Smoke.note("FAIL 書源檢測") }
+              await sleep(4)
+              app.sources = old
+              Nav.push { CompanionSettings() }
+              await sleep(5)
+            } catch { Smoke.note("FAIL 書源檢測：\(error)") }
+            Smoke.note("DONE srccheck")
           }
           return
         }

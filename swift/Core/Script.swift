@@ -19,7 +19,11 @@ final class ScriptWorker: @unchecked Sendable {
   private var contexts: [String: ScriptContext] = [:]
   private var order: [String] = []
 
-  init(_ name: String) {
+  /// 背景檢測用：不跳提示、不開網頁
+  let silent: Bool
+
+  init(_ name: String, silent: Bool = false) {
+    self.silent = silent
     let t = Thread { [self] in
       while true {
         cond.lock()
@@ -326,24 +330,26 @@ final class ScriptContext {
       return nil
     case "toast":
       let m = a.s(0).trimmed
-      if !m.isEmpty { host.toast(m) }
+      if !m.isEmpty, !worker.silent { host.toast(m) }
       return nil
     case "startBrowser":
-      if quiet { return nil }
+      if quiet || worker.silent { return nil }
       host.openBrowser(a.s(0), a.s(1), Self.dataHTML(a.s(0)))
       return nil
     case "startBrowserAwait":
+      if worker.silent { throw AppError(SourceCheck.needPage) }
       let u = a.s(0), t = a.s(1), h = Self.dataHTML(u)
       guard let body = blocking({ await host.browserAwait(u, t, h) }) else { throw AppError("使用者取消") }
       return pack(StrResponse(url: u, body: body))
     case "getVerificationCode":
+      if worker.silent { throw AppError(SourceCheck.needPage) }
       let u = a.s(0)
       return blocking { await host.verificationCode(u) } ?? ""
     case "refreshExplore":
-      host.refreshExplore(source?.url ?? "")
+      if !worker.silent { host.refreshExplore(source?.url ?? "") }
       return nil
     case "searchBook":
-      host.searchBook(a.s(0))
+      if !worker.silent { host.searchBook(a.s(0)) }
       return nil
     case "deviceId":
       if let id = kv.get("deviceId") { return id }

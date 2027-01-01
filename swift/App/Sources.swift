@@ -57,6 +57,7 @@ struct SourcesView: View {
       Text(tr("書源")).fs(24, .heavy).padding(.leading, 16)
       Spacer()
       IconButton("extension_outlined", "Aidoku 漫畫源") { Nav.push { AidokuSourcesView() } }
+      IconButton("speed", "檢測書源") { check(l) }.disabled(l.isEmpty)
       IconButton("checklist", "多選整理") { sel = [] }.disabled(app.sources.isEmpty)
       More {
         if !app.hiddenSources.isEmpty { Button(tr(showHidden ? "不顯示隱藏的書源" : "顯示隱藏的書源（\(app.hiddenSources.count)）")) { showHidden.toggle() } }
@@ -84,6 +85,7 @@ struct SourcesView: View {
         Button(tr("設定分組")) { act { c in Dialog.prompt("設定 \(c.count) 個書源的分組", c[0].group, hint: "多個分組用逗號分隔，留空＝不分組", allowEmpty: true) { g in app.editSources(s) { $0.raw["bookSourceGroup"] = g } } } }
         Button(tr("隱藏")) { act { c in app.hide(s, true); app.show("已隱藏 \(c.count) 個書源（仍可搜尋、閱讀）"); sel = nil } }
         Button(tr("取消隱藏")) { act { c in app.hide(s, false); app.show("已取消隱藏 \(c.count) 個書源"); sel = nil } }
+        Button(tr("檢測")) { act(check) }
         Button(tr("匯出成檔案")) { act(save) }
         Button(tr("複製 JSON")) { act { c in UIPasteboard.general.string = pretty(c); app.show("已複製 \(c.count) 個書源的 JSON") } }
       }
@@ -113,6 +115,8 @@ struct SourcesView: View {
     .onLongPressGesture { if sel == nil { sel = [s.url] } }
   }
   private func toggle(_ s: BookSource) { if sel!.remove(s.url) == nil { sel!.insert(s.url) } }
+
+  private func check(_ l: [BookSource]) { Nav.push { SourceCheckView(sources: l) } }
 
   private func pretty(_ l: [BookSource]) -> String {
     let r = l.map(\.raw)

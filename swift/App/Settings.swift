@@ -20,7 +20,7 @@ struct SettingsView: View {
           row("contrast", "外觀與配色", ["light": "日間", "dark": "夜間"][Prefs.shared.string("themeMode")] ?? "跟隨系統") { Nav.push { AppearanceView() } }
           row("font_download_outlined", "字體設定", CustomFonts.all.first { $0.family == Prefs.shared.string("readerFont") }?.name ?? "系統字體") { Nav.push { FontView() } }
           row("photo_library_outlined", "開屏圖片", Prefs.shared.bool("splashOn") ? "" : "關閉") { Nav.push { SplashSettings() } }
-          row("auto_stories_outlined", "多閱", AICast.config == nil ? "未設定 AI" : "") { Nav.push { CompanionSettings() } }
+          row("auto_stories_outlined", "多閱 AI 設定", AICast.config?.label ?? "未設定") { Nav.push { CompanionSettings() } }
           row("translate_outlined", "介面語言", AppLocale.label) { language() }
           row("auto_fix_high_outlined", "漫畫翻譯", MangaTrans.summary) { Nav.push { MangaTranslateView() } }
           row("headphones_outlined", "朗讀聲音", Voice.name(Voice.current)) { Nav.push { VoicesView() } }

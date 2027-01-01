@@ -1,5 +1,5 @@
 """CI 用的假書源網站（內容全是自動產生的測試文字），每個回應故意慢 0.3 秒。"""
-import base64, gzip, hashlib, io, json, os, struct, time, zipfile, zlib
+import gzip, io, json, os, struct, time, zipfile, zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
@@ -48,7 +48,6 @@ def zipped(files):
 COVER = png(210, 290, lambda x, y: (60 + y // 3, 90, 150 - x // 3))
 # 假的番茄書架：編號 → 書名
 FQ = {'71%017d' % i: '測試小說 10%d' % i for i in range(1, 7)}
-GPT = {'n': 0, 'nonce': ''}
 PIC = png(300, 200, lambda x, y: (x * 255 // 300, y * 255 // 200, 140))
 P = lambda k, n: ''.join('<p>這是第%d章的第%d段測試文字，確認插圖前後的文字位置正常。</p>' % (k, i) for i in range(1, n))
 EPUB = zipped({
@@ -131,21 +130,6 @@ class S(BaseHTTPRequestHandler):
             l = json.loads(self.rfile.read(int(self.headers['Content-Length'])))['books']
             return self.html(200, json.dumps({'code': 0, 'data': {'detail_list': [{'book_id': int(x['book_id']), 'book_name': FQ.get(x['book_id'], '番茄獨有的書 ' + x['book_id'][-2:]), 'thumb_url': H + '/cover.png', 'serial_count': '59',
                 'item_show_title': '第%s章 測試章節' % (x['item_id'][-2:] if x['item_id'] != '0' else '1'), 'real_chapter_order': int(x['item_id'][-2:]), 'genre': '0'} for x in l]}}))
-        if self.path == '/api/accounts/oauth/token':
-            q = {k: v[0] for k, v in parse_qs(self.rfile.read(int(self.headers['Content-Length'])).decode()).items()}
-            b64 = lambda b: base64.urlsafe_b64encode(b).decode().rstrip('=')
-            if q['grant_type'] == 'authorization_code': ok = b64(hashlib.sha256(q['code_verifier'].encode()).digest()) == q['code'] and q['client_id'] == 'oaiapp_test'
-            else: ok = q['refresh_token'] == 'r%d' % GPT['n']
-            print('GPT', q['grant_type'], ok, flush=True)
-            if not ok: return self.html(400, '{"error":"invalid_grant"}')
-            GPT['n'] += 1
-            tok = '.'.join(b64(json.dumps(x).encode()) for x in ({'alg': 'none'}, {'iss': 'https://auth.openai.com', 'aud': ['oaiapp_test'], 'exp': time.time() + 600, 'nonce': GPT['nonce'], 'sub': 'u1', 'email': 'test@example.com'})) + '.x'
-            return self.html(200, json.dumps({'access_token': 'a%d' % GPT['n'], 'refresh_token': 'r%d' % GPT['n'], 'id_token': tok, 'expires_in': 1, 'scope': 'openid chatgpt.tokens.use.direct'}))
-        if self.path == '/v1/responses':
-            b = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
-            ok = self.headers['Authorization'] == 'Bearer a%d' % GPT['n'] and b['store'] is False and b['stream'] is True and 'temperature' not in b and b['input'][0]['content'][0]['type'] == 'input_text'
-            if not ok: return self.html(400, '{"error":{"code":"bad","message":"格式不對"}}')
-            return self.html(200, ''.join('event: x\ndata: %s\n\n' % json.dumps(x) for x in ({'type': 'response.output_text.delta', 'delta': '你好'}, {'type': 'response.output_text.delta', 'delta': '，我是多閱'}, {'type': 'response.completed'})))
         if self.path == '/v1/chat/completions':
             m = json.loads(self.rfile.read(int(self.headers['Content-Length'])))['messages']
             s, u = m[0]['content'], m[-1]['content']
@@ -160,15 +144,6 @@ class S(BaseHTTPRequestHandler):
         self.html(200, BK([('斗罗大陆同人(全本)', '甲', '简介')] if k == '斗罗' else []), 'gbk')
 
     def do_GET(self):
-        if self.path.startswith('/api/accounts/authorize'):
-            q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
-            GPT['nonce'] = q['nonce']
-            self.send_response(302)
-            self.send_header('Location', q['redirect_uri'] + '?code=%s&state=%s&client_id=oaiapp_test' % (q['code_challenge'], q['state']))
-            self.send_header('Content-Length', '0')
-            self.end_headers()
-            return
-        if self.path == '/v1/models': return self.html(200, '{"models":[{"slug":"hidden","visibility":"hide"},{"slug":"gpt-test","display_name":"GPT Test","visibility":"list"}]}')
         if self.path == '/bookshelf': return self.html(200, '<h2>假的番茄官網</h2><script>setTimeout(function(){document.cookie="sessionid=test;path=/"},3000)</script>')
         if self.path.startswith('/reading/bookapi/bookshelf/info'): return self.html(200, json.dumps({'code': 0, 'data': {'book_shelf_info': [{'book_id': int(i), 'book_type': 0, 'group_name': '假資料夾' if i < '7100000000000000003' else ''} for i in list(FQ)[:4] + ['7100000000000000099']]}}))
         if self.path.startswith('/reading/bookapi/read_history'): return self.html(200, json.dumps({'code': 0, 'data': {'has_more': False, 'data_list': [{'book_id_str': i, 'read_timestamp_ms': 1790000000000 - n * 86400000, 'book_type': 0} for n, i in enumerate(FQ)]}}))

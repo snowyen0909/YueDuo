@@ -255,3 +255,31 @@ struct CompanionView: View {
     }
   }
 }
+
+/// 我的 → 多閱 AI 設定
+struct CompanionSettings: View {
+  @EnvironmentObject private var app: AppState
+  @Environment(\.cs) private var cs
+  @State private var notes = 0
+  var body: some View {
+    Page("多閱 AI 設定") {
+      ListPage(bottom: 60) {
+        Duoyue(full: true).frame(height: 150).frame(maxWidth: .infinity).padding(.vertical, 8)
+        SectionTitle("AI 服務")
+        AIServiceForm().padding(16).background(cs.card.color, in: RoundedRectangle(cornerRadius: 20)).padding(.horizontal, 16)
+        SectionTitle("多閱")
+        GroupCard {
+          PrefSwitch("chrome_reader_mode_outlined", "顯示在閱讀選單", key: "readerCompanion")
+          ListRow(icon: "delete_outline", title: "清除前情提要", trailing: { Text(notes == 0 ? "" : "\(notes)").fs(14).fg(cs.soft) }) {
+            Dialog.confirm("清除所有書的前情提要？", "下次回顧要重新整理，會再用到 AI。", ok: "清除") {
+              Companion.clearAll()
+              count()
+              app.show("已清除")
+            }
+          }
+        }
+      }
+    }.onAppear { count() }
+  }
+  private func count() { notes = Companion.count }
+}

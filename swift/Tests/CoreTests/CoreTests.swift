@@ -1596,30 +1596,93 @@ final class CoreTests: XCTestCase {
     XCTAssertEqual(WebData.zoom(u), 100)
   }
 
-  func testChatGPT() throws {
-    XCTAssertEqual(ChatGPT.challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"), "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM", "RFC 7636 的範例")
-    let new = ChatGPT.Attempt(port: 1455, device: .init(client: "", host: "h")), q = URLComponents(url: new.url, resolvingAgainstBaseURL: false)!.queryItems!
-    func v(_ k: String) -> String? { q.first { $0.name == k }?.value }
-    XCTAssertEqual([v("client_id"), v("redirect_uri"), v("agent_name_hint"), v("ext_agent_host_id")], ["dynamic_agent_client", "http://127.0.0.1:1455/auth/callback", "YueDuo", "h"])
-    let r = try new.accept("/auth/callback?code=c&state=\(new.state)&client_id=oaiapp_1")
-    XCTAssertEqual([r.code, r.client], ["c", "oaiapp_1"])
-    XCTAssertThrowsError(try new.accept("/auth/callback?code=c&state=bad&client_id=oaiapp_1"))
-    XCTAssertThrowsError(try new.accept("/auth/callback?error=access_denied&state=\(new.state)"))
-    let old = ChatGPT.Attempt(port: 1455, device: .init(client: "oaiapp_1", host: "h"))
-    XCTAssertFalse(old.url.absoluteString.contains("agent_name_hint"))
-    XCTAssertEqual(try old.accept("/auth/callback?code=c&state=\(old.state)").client, "oaiapp_1")
-    XCTAssertThrowsError(try old.accept("/auth/callback?code=c&state=\(old.state)&client_id=oaiapp_2"))
-    func jwt(_ m: [String: Any]) -> String { "x." + ChatGPT.base64url(Data(JSON.string(m).utf8)) + ".x" }
-    let good: [String: Any] = ["iss": ChatGPT.issuer, "aud": "oaiapp_1", "exp": 2_000_000_000, "nonce": "n", "sub": "u", "email": "a@b.c"], now = Date(timeIntervalSince1970: 1_800_000_000)
-    XCTAssertEqual(try ChatGPT.claims(jwt(good), client: "oaiapp_1", nonce: "n", now: now).email, "a@b.c")
-    for (k, x) in ["iss": "https://evil", "aud": "other", "exp": 1, "nonce": "m"] as [String: Any] { XCTAssertThrowsError(try ChatGPT.claims(jwt(good.merging([k: x]) { $1 }), client: "oaiapp_1", nonce: "n", now: now), k) }
-    var o = ChatGPT.Reader()
-    try o.line("data: {\"type\":\"response.output_text.delta\",\"delta\":\"好\"}")
-    XCTAssertFalse(o.done)
-    try o.line("data: {\"type\":\"response.completed\"}")
-    XCTAssertTrue(o.done && o.text == "好")
-    XCTAssertThrowsError(try o.line("data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"code\":\"subscription_sharing_usage_limit_exceeded\"}}}")) { XCTAssertTrue($0.localizedDescription.contains("額度")) }
-    XCTAssertFalse(ChatGPT.body("m", "s", [(true, "a")]).contains("temperature"))
+  @MainActor
+  func testVolumeTurner() {
+    // 假手機：調音量要過一下才生效，還會漏掉；按一下走一格
+    final class Phone { var v: Float = 0.5, now = 0.0, jobs: [(Double, Int, @MainActor () -> Void)] = [], n = 0, lose = 0, pages: [Bool] = [] }
+    func make(_ v: Float) -> (Phone, VolumeTurner) {
+      let p = Phone(), t = VolumeTurner()
+      p.v = v
+      t.read = { p.v }
+      t.later = { d, f in
+        p.n += 1
+        p.jobs.append((p.now + d, p.n, f))
+      }
+      t.write = { x in
+        if p.lose > 0 { return p.lose -= 1 }
+        t.later(0.03) {
+          p.v = x
+          t.changed(x)
+        }
+      }
+      t.turn = { p.pages.append($0) }
+      return (p, t)
+    }
+    func wait(_ p: Phone, _ s: Double) {
+      let end = p.now + s
+      while let i = p.jobs.indices.filter({ p.jobs[$0].0 <= end }).min(by: { (p.jobs[$0].0, p.jobs[$0].1) < (p.jobs[$1].0, p.jobs[$1].1) }) {
+        let j = p.jobs.remove(at: i)
+        p.now = j.0
+        j.2()
+      }
+      p.now = end
+    }
+    func press(_ p: Phone, _ t: VolumeTurner, _ up: Bool) {
+      p.v = min(max(p.v + (up ? 0.0625 : -0.0625), 0), 1)
+      t.changed(p.v)
+    }
+    for v: Float in [0.5, 0, 1] {
+      let (p, t) = make(v)
+      t.start()
+      wait(p, 1)
+      for up in [false, false, true, false] {
+        press(p, t, up)
+        wait(p, 0.4)
+      }
+      XCTAssertEqual(p.pages, [true, true, false, true], "\(v)")
+      XCTAssertEqual(p.v, t.base)
+      t.stop()
+      wait(p, 1)
+      XCTAssertEqual(p.v, v, "離開後要還原")
+    }
+    // 連按，加上系統漏掉兩次
+    let (p, t) = make(0.5)
+    t.start()
+    wait(p, 1)
+    p.lose = 2
+    for _ in 0..<6 {
+      press(p, t, false)
+      wait(p, 0.06)
+    }
+    wait(p, 1)
+    XCTAssertEqual(p.v, 0.5)
+    XCTAssertTrue(!p.pages.isEmpty && !p.pages.contains(false), "不能翻反")
+    let c = p.pages.count
+    press(p, t, true)
+    XCTAssertEqual(p.pages.count, c + 1)
+    wait(p, 1)
+    // 有彈窗時照常調音量
+    t.covered = { true }
+    press(p, t, true)
+    wait(p, 1)
+    t.stop()
+    wait(p, 1)
+    XCTAssertEqual(p.v, 0.5625)
+    XCTAssertEqual(p.pages.count, c + 1)
+  }
+
+  func testSourceCheck() {
+    let a = BookSource(["bookSourceUrl": "a"]), b = BookSource(["bookSourceUrl": "b", "loginUrl": "https://x/login", "ruleSearch": ["checkKeyWord": "劍來"]])
+    XCTAssertEqual(SourceCheck.words(a), ["我的", "重生"])
+    XCTAssertEqual(SourceCheck.words(b), ["劍來", "我的"])
+    XCTAssertEqual(SourceCheck.sort(SiteCheck(url: "u", userAgent: ""), a, "搜尋").state, .verify)
+    XCTAssertEqual(SourceCheck.sort(AppError("HTTP 403  https://x"), a, "內文").state, .fail)
+    XCTAssertEqual(SourceCheck.sort(AppError("HTTP 403  https://x"), b, "內文").state, .login)
+    XCTAssertEqual(SourceCheck.sort(AppError("連線逾時"), b, "目錄").state, .fail)
+    SourceCheck.set("a", .init(state: .ok, ms: 5))
+    SourceCheck.set("b", .init(state: .fail))
+    SourceCheck.save(keep: ["a"])
+    XCTAssertEqual(SourceCheck.all.keys.sorted(), ["a"])
   }
 
   func testBubbleStyle() {
