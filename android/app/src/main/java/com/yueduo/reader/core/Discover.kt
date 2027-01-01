@@ -26,7 +26,7 @@ object Discover {
     if (t.has("完本|完结|全本|^complete|^finished")) s += Section.DONE
     if (t.has("新书|新作|新品|新人|新锐|新晋|最新|更新|入库|上新|上架|黑马|潜力|^new|latest|recent|update")) s += Section.FRESH
     if (t.has("榜|排行|热门|人气|畅销|月票|点击|热搜|热读|热播|飙升|收藏|推荐票|^热|top|popular|trending|^hot|rating|mostviewed|follow")) s += Section.RANK
-    if (s.isEmpty() && t.has("推荐|精选|首页|猜你|^全部$|recommend|featured|foryou")) s += Section.PICK
+    if (s.isEmpty() && t.has("推荐|精选|首页|猜你|为你|个性|专属|^全部$|recommend|featured|foryou")) s += Section.PICK
     return s.ifEmpty { setOf(Section.CATEGORY) }
   }
 
@@ -154,7 +154,8 @@ object Discover {
     return b.kind.rx("([0-9]+(?:\\.[0-9]+)?)\\s*[万萬]字")?.get(1)?.toDoubleOrNull()?.times(1e4)
   }
   /** 十分制評分 */
-  fun rating(b: Book): Double? = b.kind.parts("[,，;；\\s/|·]+").firstNotNullOfOrNull { it.rx("^([1-9]\\.[0-9]{1,2}|10(?:\\.0)?|[1-9](?=分))分?$")?.get(1)?.toDoubleOrNull() }
+  // 「1.62 万字」的 1.62 不是評分
+  fun rating(b: Book): Double? = b.kind.cut("[0-9.]+\\s*[万萬]?\\s*字").parts("[,，;；\\s/|·]+").firstNotNullOfOrNull { it.rx("^([1-9]\\.[0-9]{1,2}|10(?:\\.0)?|[1-9](?=分))分?$")?.get(1)?.toDoubleOrNull() }
   /** 還在連載、章數或字數不多；null 是書源沒給，看不出來 */
   fun fresh(b: Book): Boolean? {
     if (finished(b) == true) return false
@@ -162,6 +163,67 @@ object Discover {
     words(b)?.let { if (it > 100) return it <= 500_000 }
     return null
   }
+
+  // MARK: 書籍資訊
+
+  /** 從書源混在一起的標籤裡分出狀態、評分、字數、更新日，剩下的才是題材 */
+  data class Info(val state: String = "", val words: String = "", val updated: String = "", val rating: Double? = null, val tags: List<String> = emptyList())
+  fun info(b: Book, year: Int = java.util.Calendar.getInstance()[java.util.Calendar.YEAR]): Info {
+    var k = b.kind.cut("[0-9]+(?:\\.[0-9]+)?\\s*[万萬]?\\s*字")
+    val w = words(b)
+    val text = if (w == null || w < 1000) "" else if (w < 1e4) "${w.toInt()}" else String.format(java.util.Locale.US, if (w >= 1e6) "%.0f 萬" else "%.1f 萬", if (w >= 1e6) Math.rint(w / 1e4) else w / 1e4).replace(".0 ", " ")
+    var updated = ""
+    val d = k.rx("(20[0-9]{2})[-/.年]([0-9]{1,2})[-/.月]([0-9]{1,2})日?(?:[\\sT]+[0-9]{1,2}:[0-9]{2}(?::[0-9]{2})?)?")
+    if (d != null) {
+      updated = "${d[2]!!.toInt()}/${d[3]!!.toInt()}".let { if (d[1]!!.toInt() == year) it else "${d[1]}/$it" }
+      k = k.replace(d[0]!!, ",")
+    } else k.rx("[0-9]+\\s*(?:分钟|分鐘|小时|小時|天|周|週|个月|個月|年)前")?.let { updated = it[0]!!; k = k.replace(it[0]!!, ",") }
+    val seen = HashSet<String>()
+    val tags = k.parts(if (Aidoku.isAidoku(b.origin)) "[,，;；/|・·\\n]+" else "[,，;；\\s/|・·]+").map { it.trim() }.filter { it.isNotEmpty() }.map(::label).filter { t ->
+      val n = SearchRank.norm(t)
+      !(t.isEmpty() || t.length > 12 || ':' in t || n.has("^[0-9.]+(分|万|字|万字)?$|^(字|万|万字|分)$|^(已?完[结本]|全本|连载中?|连载|更新中|已完成|ongoing|completed)$")) && seen.add(n)
+    }
+    return Info(finished(b)?.let { if (it) "完結" else "連載中" } ?: "", text, updated, rating(b), tags)
+  }
+
+  // MARK: 推薦過的書
+
+  /** 哪幾天推薦過、點過沒有 */
+  class Seen(var days: Int = 0, var last: Int = 0, var open: Boolean = false) {
+    fun show(day: Int) {
+      if (last == day) return
+      // 隔了一個月就當成沒推薦過
+      if (day - last > 30) { days = 0; open = false }
+      days++
+      last = day
+    }
+    /** 今天推薦的今天不算，同一天看到的才不會一直變 */
+    fun fade(day: Int): Double {
+      if (day - last > 30) return 1.0
+      val n = if (last == day) days - 1 else days
+      return if (n >= 3) 0.0 else (if (open) 0.3 else 1.0) * 0.75.pow(n)
+    }
+  }
+  fun day(now: Long = System.currentTimeMillis()): Int = ((now + java.util.TimeZone.getDefault().getOffset(now)) / 86_400_000).toInt()
+  private var seenStore: HashMap<String, Seen>? = null
+  private fun seen() = seenStore ?: HashMap<String, Seen>().also { m ->
+    KvStore.get("discoverSeen")?.let(Json::parse).asMap().forEach { (k, v) -> v.asList().map { (it as? Number)?.toInt() ?: 0 }.let { if (it.size == 3) m[k] = Seen(it[0], it[1], it[2] > 0) } }
+    seenStore = m
+  }
+  @Synchronized private fun mark(l: List<Book>, f: (Seen) -> Unit) {
+    if (l.isEmpty() || Prefs.bool("incognito")) return
+    val m = seen()
+    for (b in l) f(m.getOrPut(key(b)) { Seen() })
+    val old = day() - 30
+    m.values.removeAll { it.last < old }
+    if (m.size > 1000) m.entries.sortedByDescending { it.value.last }.drop(800).forEach { m.remove(it.key) }
+    KvStore.put("discoverSeen", Json.string(m.mapValues { listOf(it.value.days, it.value.last, if (it.value.open) 1 else 0) }))
+  }
+  fun shown(l: List<Book>) = mark(l) { it.show(day()) }
+  /** 沒推薦過的點開不用記 */
+  @Synchronized fun opened(b: Book) { if (key(b) in seen()) mark(listOf(b)) { it.open = true } }
+  /** 看過好幾天都沒加入的慢慢退場 */
+  val fades: Map<String, Double> @Synchronized get() = seen().mapValues { it.value.fade(day()) }
 
   // MARK: 依書架推薦
 
@@ -189,31 +251,79 @@ object Discover {
   private fun weight(t: String) = if (t in common) 0.15 else if (t.startsWith("作品:")) 1.6 else if (t == "都市" || t == "玄幻") 0.7 else 1.0
 
   /** [why]：跟書架上哪一本像；空的是單純照好壞和書源順序 */
-  class Pick(val book: Book, val why: String = "")
-  /** 書架歸納出來的口味。最近在看、看得多的書影響比較大，加了沒看的比較小；說過不喜歡的會拉低同類 */
-  class Taste(books: List<Book>, dislike: List<Book> = emptyList(), now: Long = System.currentTimeMillis()) {
-    internal class Liked(val name: String, val tags: Set<String>, val weight: Double)
+  class Pick(val book: Book, val why: String = "", /** 試新題材：書架上沒有的題材 */ val new: String = "")
+  /** 書架歸納出來的口味。最近在看、真的花時間看、看完的影響大；加了沒看的小；翻幾章就放著的和說過不喜歡的會拉低同類。
+   *  [past]：看過但已經不在書架上的。[seconds]：每本書讀了幾秒 */
+  class Taste(books: List<Book>, dislike: List<Book> = emptyList(), past: List<Book> = emptyList(), seconds: Map<String, Int> = emptyMap(), now: Long = System.currentTimeMillis()) {
+    internal class Liked(val book: Book, val tags: Set<String>, val weight: Double) { var group = "" }
     internal val tags = HashMap<String, Double>()
     internal val authors = HashMap<String, Double>()
     internal val have = HashSet<String>()
     internal val shelf = ArrayList<Liked>()
+    /** 口味分成幾群、各佔多少：同時看同人和末世，兩種都要推 */
+    var groups: Map<String, Double> = emptyMap(); private set
+    /** 完全不要的題材 */
+    val banned = HashSet<String>()
     init {
-      for (b in books) {
+      val warm = HashMap<String, Double>()
+      val cold = HashMap<String, Double>()
+      (books + past).forEachIndexed { i, b ->
         have += key(b)
-        val days = maxOf(0.0, (now - b.lastReadTime) / 86_400_000.0)
-        val w = (if (b.lastReadTime > 0) 0.4 + exp(-days / 45) else 0.3) + minOf(b.durChapterIndex, 200) / 200.0
+        val sec = seconds[b.bookUrl] ?: 0
+        val gone = i >= books.size
+        // 看不到半小時就移出書架，多半是不合口味
+        if (gone && sec < 1800) return@forEachIndexed
         val t = tags(b)
-        for (x in t) tags.merge(x, w * weight(x) / sqrt(t.size.toDouble()), Double::plus)
+        if (dropped(b, sec, now)) { for (x in t) cold.merge(x, 1.0, Double::plus); return@forEachIndexed }
+        val days = maxOf(0.0, (now - b.lastReadTime) / 86_400_000.0)
+        var w = if (b.lastReadTime > 0) 0.4 + exp(-days / 45) else 0.3
+        w += minOf(b.durChapterIndex, 200) / 200.0 * 0.6
+        w += minOf(ln(1 + sec / 3600.0) / ln(2.0) / 4, 1.0) * 1.2
+        if (b.totalChapters > 20 && b.durChapterIndex + 1 >= b.totalChapters * 95 / 100) w += 0.4
+        if (gone) w *= 0.6
+        for (x in t) { tags.merge(x, w * weight(x) / sqrt(t.size.toDouble()), Double::plus); warm.merge(x, 1.0, Double::plus) }
         val a = SearchRank.author(b.author)
         if (a.length > 1) authors.merge(a, w, Double::plus)
-        shelf += Liked(b.name, t, w)
+        shelf += Liked(b, t, w)
       }
+      for ((x, n) in cold) { val k = (warm[x] ?: 0.0) + 1; tags.computeIfPresent(x) { _, v -> v * k / (k + n * 0.5) } }
       for (b in dislike) {
         have += key(b)
         for (x in tags(b)) tags.computeIfPresent(x) { _, v -> v * 0.85 }
         authors.remove(SearchRank.author(b.author))
       }
+      val g = HashMap<String, Double>()
+      for (s in shelf) {
+        val work = s.tags.any { it.startsWith("作品:") }
+        s.group = s.tags.filter { it !in common && !(work && it == "同人") }.minWithOrNull(compareBy({ -(tags[it] ?: 0.0) }, { it })) ?: ""
+        g.merge(s.group, s.weight, Double::plus)
+      }
+      share(g)
     }
+    private fun share(g: Map<String, Double>) { val all = g.values.sum(); groups = if (all > 0) g.mapValues { it.value / all } else g }
+    /** 照「我的口味」裡調的比重改：2 多推、0.4 少推、0 不推 */
+    fun adjust(m: Map<String, Double>) {
+      val most = maxOf(tags.filterKeys { it !in common }.values.maxOrNull() ?: 0.0, 0.5)
+      val g = HashMap(groups)
+      for ((x, v) in m) {
+        if (v == 0.0) { banned += x; tags.remove(x); g.remove(x) }
+        // 書架上沒有的題材也可以自己加
+        else if (v > 1) { tags[x] = maxOf((tags[x] ?: 0.0) * v, most * 0.8); g[x] = maxOf((g[x] ?: 0.0) * v, 0.15) }
+        else { tags.computeIfPresent(x) { _, o -> o * v }; g.computeIfPresent(x) { _, o -> o * v } }
+      }
+      share(g)
+    }
+    class Row(val tag: String, val share: Double, val books: List<String>)
+    /** 給「我的口味」看的：題材、佔多少、從哪幾本書看出來的 */
+    val rows: List<Row> get() {
+      val l = tags.filterKeys { it !in common && it != "同人" }
+      val full = maxOf(l.values.maxOrNull() ?: 0.0, 0.001)
+      return l.entries.sortedWith(compareBy({ -it.value }, { it.key })).map { x -> Row(x.key, x.value / full, shelf.filter { x.key in it.tags }.sortedByDescending { it.weight }.take(3).map { it.book.name }) }
+    }
+    /** 最常看的作者（原本的寫法） */
+    val writers: List<String> get() = authors.entries.sortedWith(compareBy({ -it.value }, { it.key })).mapNotNull { a -> shelf.firstOrNull { SearchRank.author(it.book.author) == a.key }?.book?.author?.trim() }.filter { it !in setOf("佚名", "未知", "匿名") }
+    /** 讀得最多的書 */
+    val favorites: List<String> get() = shelf.sortedByDescending { it.weight }.map { it.book.name }
     /** 最常看的題材 */
     val top: List<String> get() = tags.filterKeys { it !in common }.entries.sortedWith(compareBy({ -it.value }, { it.key })).map { it.key }
   }
@@ -228,17 +338,37 @@ object Discover {
     return q
   }
 
-  /** 先挑真的跟書架同類的（光是都有穿越、系統不算），再比好壞；同書源、同作者的不會擠在一起 */
-  fun recommend(l: List<Book>, tags: Map<String, Set<String>> = emptyMap(), hot: Map<String, Double> = emptyMap(), taste: Taste): List<Pick> {
+  /** 翻了幾章就放著兩個禮拜以上；短篇不算 */
+  fun dropped(b: Book, seconds: Int, now: Long = System.currentTimeMillis()) = b.lastReadTime > 0 && now - b.lastReadTime > 14 * 86_400_000L && b.durChapterIndex < 10 && seconds < 1200 && (b.totalChapters == 0 || b.totalChapters > 30)
+  /** 這支手機上這一類書的口味；同類的書架是空的就看整個書架 */
+  fun taste(all: List<Book>, type: Int, totals: List<ReadingStats.Entry> = ReadingStats.totals()): Taste {
+    fun kind(t: Int) = if (t == 3) 0 else t
+    val same = all.filter { kind(it.type) == type }
+    val on = all.map { it.bookUrl }.toSet()
+    val past = ArrayList<Book>()
+    val sec = HashMap<String, Int>()
+    for (e in totals) {
+      sec[e.url] = e.seconds
+      if (e.url in on || e.seconds < 600 || e.last <= 0) continue
+      val n = ReadingStats.names[e.url] ?: continue
+      if (n.size > 1 && n[0].isNotEmpty() && kind(n.getOrNull(4)?.toIntOrNull() ?: 0) == type) past += Book(name = n[0], author = n[1], bookUrl = e.url, lastReadTime = e.last)
+    }
+    return Taste(same.ifEmpty { all }, disliked, past, sec).also { it.adjust(tuning) }
+  }
+
+  /** 先挑真的跟書架同類的（光是都有穿越、系統不算），再比好壞；同一群口味、同書源、同作者的不會擠在一起 */
+  fun recommend(l: List<Book>, tags: Map<String, Set<String>> = emptyMap(), hot: Map<String, Double> = emptyMap(), fades: Map<String, Double> = emptyMap(), taste: Taste): List<Pick> {
     val seen = HashSet(taste.have)
-    val c = l.filter { seen.add(key(it)) }
-    val t = c.map { tags(it, tags[key(it)] ?: emptySet()) }
-    val q = c.map { quality(it, hot[key(it)] ?: 0.0) }
+    fun of(b: Book) = tags(b, tags[key(b)] ?: emptySet())
+    val c = l.filter { b -> fades[key(b)] != 0.0 && seen.add(key(b)) && (taste.banned.isEmpty() || of(b).none { it in taste.banned }) }
+    val t = c.map(::of)
+    val q = c.map { quality(it, hot[key(it)] ?: 0.0) * (fades[key(it)] ?: 1.0) }
     val df = t.flatten().groupingBy { it }.eachCount()
     val full = maxOf(taste.tags.values.maxOrNull() ?: 0.0, 0.001)
     val fullAuthor = maxOf(taste.authors.values.maxOrNull() ?: 0.0, 0.001)
     val score = DoubleArray(c.size)
     val why = Array(c.size) { "" }
+    val group = Array(c.size) { "" }
     val near = ArrayList<Int>()
     for (i in c.indices) {
       var real = false
@@ -246,22 +376,31 @@ object Discover {
         val v = taste.tags[k] ?: continue
         // 只在書架出現一點點的題材不足以當理由
         if (weight(k) > 0.5 && v / full > 0.12) real = true
-        score[i] += v / full * weight(k) * (0.6 + ln(1 + c.size.toDouble() / df[k]!!))
+        score[i] += sqrt(v / full) * weight(k) * (0.6 + ln(1 + c.size.toDouble() / df[k]!!))
       }
       if (t[i].isNotEmpty()) score[i] /= sqrt(t[i].sumOf { weight(it) })
       taste.authors[SearchRank.author(c[i].author)]?.let { score[i] += 1.5 + it / fullAuthor; real = true }
       score[i] *= q[i]
       if (real) {
         near += i
-        why[i] = taste.shelf.map { s -> s.name to s.tags.filter { it in t[i] && weight(it) > 0.5 }.sumOf { weight(it) } * s.weight }.filter { it.second > 0 }.maxByOrNull { it.second }?.first ?: ""
+        val a = SearchRank.author(c[i].author)
+        var best = 0.0
+        for (s in taste.shelf) {
+          var v = s.tags.filter { it in t[i] && weight(it) > 0.5 }.sumOf { weight(it) }
+          if (a.length > 1 && a == SearchRank.author(s.book.author)) v += 3
+          v *= s.weight
+          if (v > best) { best = v; why[i] = s.book.name; group[i] = s.group }
+        }
       }
     }
     val left = ArrayList(near)
     val out = ArrayList<Pick>()
     val source = HashMap<String, Int>()
     val author = HashMap<String, Int>()
+    val used = HashMap<String, Int>()
     while (left.isNotEmpty()) {
-      val i = left.maxByOrNull { score[it] * 0.92.pow(source[c[it].origin] ?: 0) * 0.4.pow(if (c[it].author.isEmpty()) 0 else author[c[it].author] ?: 0) }!!
+      val i = left.maxByOrNull { score[it] * 0.92.pow(source[c[it].origin] ?: 0) * 0.4.pow(if (c[it].author.isEmpty()) 0 else author[c[it].author] ?: 0) / (1 + (used[group[it]] ?: 0) / (1 + 4 * (taste.groups[group[it]] ?: 0.0))) }!!
+      used.merge(group[i], 1, Int::plus)
       left.remove(i)
       out += Pick(c[i], why[i])
       source.merge(c[i].origin, 1, Int::plus)
@@ -271,18 +410,99 @@ object Discover {
     return out + c.indices.filter { it !in picked }.sortedByDescending { q[it] }.map { Pick(c[it]) }
   }
 
+  /** 每十本換一本書架上沒有的題材；每個題材只試一本 */
+  fun mix(l: List<Pick>, tags: Map<String, Set<String>> = emptyMap(), hot: Map<String, Double> = emptyMap(), taste: Taste, every: Int = 10): List<Pick> {
+    val known = taste.tags.keys
+    if (known.isEmpty()) return l
+    val used = HashSet<String>()
+    val new = ArrayList<Pick>()
+    for (p in l.filter { it.why.isEmpty() && it.book.coverUrl.isNotEmpty() }.sortedByDescending { quality(it.book, hot[key(it.book)] ?: 0.0) }) {
+      val t = tags(p.book, tags[key(p.book)] ?: emptySet()) - common
+      val x = t.sorted().firstOrNull { it in themes || it.startsWith("作品:") } ?: continue
+      if (t.any { it in known } || !used.add(x)) continue
+      new += Pick(p.book, new = x)
+      if (new.size >= 12) break
+    }
+    val ids = new.map { it.book.id }.toSet()
+    val out = ArrayList(l.filter { it.book.id !in ids })
+    var at = every - 3
+    for (p in new) { if (at > out.size) break; out.add(at, p); at += every }
+    return out
+  }
+
+  // MARK: 我的口味
+
+  val tuning: Map<String, Double> get() = Prefs.map("discoverTaste").mapNotNull { (k, v) -> (v as? Number)?.let { k to it.toDouble() } }.toMap()
+  fun tune(x: String, v: Double) = Prefs.set("discoverTaste", if (v == 1.0) tuning - x else tuning + (x to v))
+  /** 內部都用簡體比對，顯示時照介面語言 */
+  fun tagName(t: String): String { val s = if (t.startsWith("作品:")) t.drop(3) + "同人" else t; return if (AppLocale.simplified) s else ChineseConvert.convert(s, "s2tw") }
+  val allThemes: List<String> get() = themes.filter { it !in common }
+  fun undislike(b: Book) = Prefs.set("discoverDislike", (Prefs.list("discoverDislike") ?: emptyList<Any?>()).filter { key(Book.of(it.asMap())) != key(b) })
+
+  class Wish(val word: String, val author: Boolean)
+  /** 分類和榜單以外的書：用口味去常用的書源搜。每天換一組 */
+  fun wishes(t: Taste, day: Int = day()): List<Wish> {
+    fun turn(l: List<String>, n: Int) = if (l.isEmpty()) emptyList() else List(minOf(n, l.size)) { l[(day * n + it) % l.size] }
+    return turn(t.writers.take(8), 2).map { Wish(it, true) } + turn(t.top.filter { it != "同人" }.take(6), 2).map { Wish(it.removePrefix("作品:"), false) }
+  }
+  suspend fun widen(t: Taste, src: List<BookSource>): List<Book> = coroutineScope {
+    val s = src.filter { it.searchUrl.isNotBlank() || Aidoku.isAidoku(it.url) }
+    if (s.isEmpty()) return@coroutineScope emptyList()
+    wishes(t).flatMapIndexed { i, w -> List(minOf(2, s.size)) { k ->
+      async {
+        val l = try { limited(15) { search(s[(i + k) % minOf(s.size, 4)], w.word, i + k) } } catch (e: CancellationException) { throw e } catch (_: Exception) { emptyList() }
+        if (w.author) l.filter { SearchRank.author(it.author) == SearchRank.author(w.word) } else l.filter { b -> tags(b).any { it.endsWith(w.word) } || w.word in SearchRank.norm(b.name) }.take(20)
+      }
+    } }.awaitAll().flatten()
+  }
+
+  /** 跟這本同類的；[have] 是不用再推的 */
+  fun similar(b: Book, l: List<Book>, tags: Map<String, Set<String>> = emptyMap(), hot: Map<String, Double> = emptyMap(), have: Set<String> = emptySet()): List<Book> {
+    val t = Taste(listOf(only(b)))
+    t.have += have
+    return recommend(l, tags, hot, taste = t).filter { it.why.isNotEmpty() }.map { it.book }
+  }
+  /** 只看這本書是什麼，不管讀到哪 */
+  fun only(b: Book) = b.copy(lastReadTime = System.currentTimeMillis())
+  /** 看不出是什麼題材（書源沒給標籤，簡介也看不出來） */
+  fun vague(b: Book) = tags(b).all { it in common }
+  /** 借別的書源同一本書的標籤和簡介，只拿來比對 */
+  fun borrow(b: Book, l: List<Book>): Book {
+    var x = b
+    for (c in l) {
+      if (ChangeSource.score(x, c) != 2) continue
+      if (c.kind.isNotEmpty()) x = x.copy(kind = x.kind + (if (x.kind.isEmpty()) "" else ",") + c.kind)
+      if (x.intro.isEmpty()) x = x.copy(intro = c.intro)
+      if (!vague(x)) break
+    }
+    return x
+  }
+  /** 書架上最常用的書源排前面 */
+  fun usual(l: List<BookSource>, shelf: List<Book>): List<BookSource> = shelf.groupingBy { it.origin }.eachCount().let { n -> l.sortedByDescending { n[it.url] ?: 0 } }
+  /** 用書源搜尋；[i] 錯開執行緒 */
+  suspend fun search(s: BookSource, k: String, i: Int = 0): List<Book> = Aidoku.source(s.url)?.let { a -> withContext(Quiet.on) { Aidoku.find(a, k) } } ?: WebBook(s, ScriptWorker.search[i % ScriptWorker.search.size]).search(k)
+
   /** 說過不喜歡的書 */
   val disliked get() = (Prefs.list("discoverDislike") ?: emptyList<Any?>()).map { Book.of(it.asMap()) }
   fun dislike(b: Book) = Prefs.set("discoverDislike", (listOf(mapOf("name" to b.name, "author" to b.author, "kind" to b.kind, "intro" to b.intro.take(300), "origin" to b.origin, "bookUrl" to b.bookUrl)) + (Prefs.list("discoverDislike") ?: emptyList<Any?>())).take(200))
   /** 今日精選：從最合口味的前幾本裡每天換一組 */
-  fun today(l: List<Pick>, count: Int = 5, day: Int = ((System.currentTimeMillis() + java.util.TimeZone.getDefault().getOffset(System.currentTimeMillis())) / 86_400_000).toInt()): List<Pick> {
+  fun today(l: List<Pick>, count: Int = 5, day: Int = day()): List<Pick> {
     val n = minOf(l.size, count * 3)
     return if (n <= count) l.take(n) else (0 until count).map { l[(day * count + it) % n] }
   }
-  /** 推薦的候選：各書源裡符合常看題材的分類，加上前兩個榜單 */
+  /** 書源照讀者資料算的（個性推薦、猜你喜歡），比編輯推薦更有參考價值 */
+  fun personal(f: Feed) = f.has(Section.PICK) && SearchRank.norm(f.title).has("个性|猜你|为你|专属|foryou")
+  /** 書源自己的推薦欄，一個書源最多兩欄 */
+  fun picks(f: List<Feed>): List<Feed> {
+    val n = HashMap<String, Int>()
+    return f.filter { it.has(Section.PICK) && it.key != "全部" }.sortedBy { !personal(it) }.filter { n.merge(it.source.url, 1, Int::plus)!! <= 2 }.take(12)
+  }
+  /** 推薦的候選：書源的個人化推薦、各書源裡符合每一群口味的分類，加上前兩個榜單 */
   fun favorites(f: List<Feed>, taste: Taste): List<Feed> {
     val out = LinkedHashMap<String, Feed>()
-    for (t in taste.top.take(6)) {
+    for (x in picks(f).filter(::personal).take(6)) out[x.id] = x
+    val groups = taste.groups.filter { it.key.isNotEmpty() && it.value > 0.05 }.entries.sortedWith(compareBy({ -it.value }, { it.key })).take(5).map { it.key }
+    for (t in (groups + taste.top).distinct().take(7)) {
       val p = if (t == "同人" || t.startsWith("作品:")) "同人|衍生|轻小说|综漫|动漫|二次元" + (if (t.startsWith("作品:")) "|" + t.drop(3) else "") else Regex.escape(t)
       val used = HashSet<String>()
       for (x in f) if (x.has(Section.CATEGORY) && used.size < 4 && x.key.has(p) && x.id !in out && used.add(x.source.url)) out[x.id] = x

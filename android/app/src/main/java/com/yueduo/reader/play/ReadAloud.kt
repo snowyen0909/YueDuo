@@ -140,6 +140,7 @@ object ReadAloud : NowPlaying.Owner {
     index = lines.indexOfFirst { it.end > at }.coerceAtLeast(0)
     if (!paused && !loading) speak()
   }
+  fun applyBoost() { if (active && !paused && !loading) { speaker.reload(); speak() } }
   /** 改了語速、音量 */
   fun applyRate() { if (active && !paused && !loading) { speaker.reset(); speak() } }
   fun applyMix() { if (active && !paused) { unfocus(); focus() } }
@@ -171,7 +172,7 @@ object ReadAloud : NowPlaying.Owner {
     scope.launch {
       try {
         AppState.ready.await()
-        val (t, l) = withContext(Dispatchers.Default) { ChapterText.spoken(b, source ?: AppState.source(b.origin), chapters, i).let { it to split(it) } }
+        val (t, l) = withContext(Dispatchers.Default) { ChapterText.spoken(b, source ?: AppState.source(b.origin), chapters, i, true).let { it to split(it) } }
         if (me != work || !active) return@launch
         content = t
         lines = l
@@ -205,7 +206,7 @@ object ReadAloud : NowPlaying.Owner {
       prefetched = n
       val me = work
       scope.launch {
-        val l = try { withContext(Dispatchers.Default) { split(ChapterText.spoken(b, source ?: AppState.source(b.origin), chapters, n)) } } catch (e: CancellationException) { throw e } catch (_: Exception) { prefetched = null; return@launch }
+        val l = try { withContext(Dispatchers.Default) { split(ChapterText.spoken(b, source ?: AppState.source(b.origin), chapters, n, true)) } } catch (e: CancellationException) { throw e } catch (_: Exception) { prefetched = null; return@launch }
         if (me == work && active && !paused) for (s in l.take(2)) speaker.prepare(v, Pronunciation.apply(s.text))
       }
     }

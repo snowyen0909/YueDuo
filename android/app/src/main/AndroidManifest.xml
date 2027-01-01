@@ -17,7 +17,7 @@
     android:allowBackup="false"
     android:enableOnBackInvokedCallback="true"
     android:icon="@mipmap/ic_launcher"
-    android:label="閱多"
+    android:label="${label}"
     android:largeHeap="true"
     android:supportsRtl="false"
     android:theme="@style/App"

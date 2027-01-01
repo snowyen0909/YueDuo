@@ -80,19 +80,76 @@ fun importRss() {
   }
 }
 
+/** 管理訂閱源：搜尋、分組、多選整理 */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun RssManage() {
   AppState.tick
-  val l = RssSource.all
-  Page("管理訂閱源", actions = { IconButton("add", "匯入訂閱源") { importRss() } }) {
-    if (l.isEmpty()) EmptyHint("rss_feed", "還沒有訂閱源") else ListPage {
-      GroupCard(*l.map { s -> @Composable { key(s.url) { SwipeDelete({ save(l.filter { it.url != s.url }) }) {
-        Row(Modifier.padding(horizontal = 18.dp).height(62.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
-          RssIcon(s, 36.dp)
-          Column(Modifier.weight(1f), Arrangement.spacedBy(3.dp)) { T(s.name, 16f, 600, lines = 1); T(listOf(s.group, s.url).filter { it.isNotEmpty() }.joinToString("・"), 12f, color = cs.soft, lines = 1) }
-          YDSwitch(s.enabled) { v -> save(l.map { if (it.url == s.url) it.enable(v) else it }) }
+  var q by remember { mutableStateOf("") }
+  var group by remember { mutableStateOf("") }
+  /** null 不在多選 */
+  var sel by remember { mutableStateOf<Set<String>?>(null) }
+  val all = RssSource.all
+  fun groups(s: RssSource) = s.group.parts("[,;，；]").map { it.trim() }.filter { it.isNotEmpty() }
+  val k = q.trim()
+  val list = all.filter { s -> if (group == "__off") !s.enabled else (group.isEmpty() || group in groups(s)) && (k.isEmpty() || listOf(s.name, s.url, s.group).any { it.contains(k, true) }) }
+  val urls = list.map { it.url }.toSet()
+  val s = sel
+  if (s != null) androidx.activity.compose.BackHandler { sel = null }
+  fun edit(u: Set<String>, f: (RssSource) -> RssSource) = save(RssSource.all.map { if (it.url in u) f(it) else it })
+  fun remove(u: Set<String>) = if (u.isEmpty()) Toast.show("沒有停用的訂閱源") else Dialog.confirm("刪除 ${u.size} 個訂閱源？", "刪除後無法復原（可以重新匯入）。", "刪除", true) { save(RssSource.all.filter { it.url !in u }); sel = null }
+  fun export(l: List<RssSource>) { if (l.isNotEmpty()) Files.save("訂閱源_${l.size}個.json") { o -> o.write(Json.pretty(l.map { it.raw }).toByteArray()) } }
+  Column(Modifier.fillMaxSize().background(cs.bg).statusBarsPadding().displayCutoutPadding()) {
+    Row(Modifier.height(56.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+      if (s == null) {
+        IconButton("arrow_back_ios_new", "返回", 20f) { Nav.pop() }
+        T("管理訂閱源", 20f, 800, modifier = Modifier.weight(1f).padding(start = 4.dp), lines = 1)
+        IconButton("add", "匯入訂閱源") { importRss() }
+        IconButton("checklist", "多選整理", enabled = all.isNotEmpty()) { sel = emptySet() }
+        IconButton("more_vert", "更多") { Sheet.pick(listOf("啟用目前清單", "停用目前清單", "匯出目前清單成檔案", "刪除所有停用的訂閱源").map { null to it }) { i -> when (i) { 0, 1 -> edit(urls) { it.enable(i == 0) }; 2 -> export(list); else -> remove(all.filter { !it.enabled }.map { it.url }.toSet()) } } }
+      } else {
+        val chosen = all.filter { it.url in s }
+        fun act(f: () -> Unit) = if (chosen.isEmpty()) Toast.show("還沒有選訂閱源") else f()
+        IconButton("close", "取消") { sel = null }
+        T("已選 ${s.size}", 20f, 800, modifier = Modifier.weight(1f))
+        IconButton("select_all", "全選／取消全選") { sel = if (s.containsAll(urls)) s - urls else s + urls }
+        IconButton("delete_outline", "刪除", color = cs.error) { act { remove(s) } }
+        IconButton("more_vert", "更多") { act { Sheet.pick(listOf("啟用", "停用", "設定分組", "移到最前面", "匯出成檔案").map { null to it }) { i -> when (i) {
+          0, 1 -> edit(s) { it.enable(i == 0) }
+          2 -> Dialog.prompt("設定 ${chosen.size} 個訂閱源的分組", chosen[0].group, hint = "多個分組用逗號分隔，留空＝不分組", empty = true) { g -> edit(s) { RssSource(it.raw + ("sourceGroup" to g)) } }
+          3 -> save(chosen + all.filter { it.url !in s })
+          else -> export(chosen)
+        } } } }
+      }
+    }
+    if (all.isEmpty()) EmptyHint("rss_feed", "還沒有訂閱源") { YDButton("匯入訂閱源", icon = "add") { importRss() } } else {
+      Box(Modifier.padding(16.dp, 4.dp, 16.dp, 8.dp)) { InputBox(q, "搜尋 ${all.size} 個訂閱源（啟用 ${all.count { it.enabled }}）", icon = "search") { q = it } }
+      ChipRow { for (g in listOf("") + all.flatMap(::groups).distinct() + "__off") Chip(if (g.isEmpty()) "全部" else if (g == "__off") "已停用" else g, group == g) { group = g } }
+      LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 60.dp)) {
+        itemsIndexed(list, { _, x -> x.url }) { i, x ->
+          val on = s != null && x.url in s
+          val a = if (i == 0) 20.dp else 0.dp
+          val b = if (i == list.size - 1) 20.dp else 0.dp
+          Column(Modifier.clip(RoundedCornerShape(a, a, b, b)).background(cs.card)) {
+            Row(Modifier.fillMaxWidth().combinedClickable(onLongClick = { if (sel == null) sel = setOf(x.url) }) {
+              if (s != null) sel = if (on) s - x.url else s + x.url else Sheet.show { Column(Modifier.padding(bottom = 8.dp)) {
+                ListRow(x.name, x.url, lines = 3)
+                Line()
+                ListRow("多選", icon = "checklist") { Nav.close { sel = setOf(x.url) } }
+                ListRow("複製網址", icon = "link") { Nav.close { copyText(x.url); Toast.show("已複製") } }
+                ListRow("匯出成檔案", icon = "save_outlined") { Nav.close { export(listOf(x)) } }
+                ListRow("刪除", icon = "delete_outline", iconColor = cs.error, titleColor = cs.error) { Nav.close { remove(setOf(x.url)) } }
+              } }
+            }.height(62.dp).padding(horizontal = 18.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
+              if (s != null) Icon(if (on) "check_box_rounded" else "check_box_outline_blank_rounded", color = if (on) cs.accent else cs.soft)
+              RssIcon(x, 36.dp)
+              Column(Modifier.weight(1f), Arrangement.spacedBy(3.dp)) { T(x.name, 16f, 600, lines = 1); T(listOf(x.group, x.url).filter { it.isNotEmpty() }.joinToString("・"), 12f, color = cs.soft, lines = 1) }
+              if (s == null) YDSwitch(x.enabled) { v -> edit(setOf(x.url)) { it.enable(v) } }
+            }
+            if (i < list.size - 1) Line(68.dp)
+          }
         }
-      } } } }.toTypedArray(), modifier = Modifier.padding(top = 8.dp))
+      }
     }
   }
 }

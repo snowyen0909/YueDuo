@@ -102,7 +102,15 @@ object Http {
     })
   }
 
-  suspend fun data(url: String, method: String = "GET", body: String? = null, headers: Map<String, String> = emptyMap(), seconds: Int = 20, bytes: ByteArray? = null): RawResponse {
+  private fun read(b: okhttp3.ResponseBody, f: (Double) -> Unit): ByteArray {
+    val all = b.contentLength()
+    if (all <= 0) return b.bytes()
+    val o = java.io.ByteArrayOutputStream(minOf(all, 32L shl 20).toInt())
+    val x = ByteArray(16384)
+    b.byteStream().use { i -> while (true) { val k = i.read(x); if (k < 0) break; o.write(x, 0, k); f(o.size().toDouble() / all) } }
+    return o.toByteArray()
+  }
+  suspend fun data(url: String, method: String = "GET", body: String? = null, headers: Map<String, String> = emptyMap(), seconds: Int = 20, bytes: ByteArray? = null, progress: ((Double) -> Unit)? = null): RawResponse {
     if (Host.pageWants(url)) return Host.pageFetch(url, method, headers, bytes ?: body?.toByteArray(), seconds)
     var raw = bytes
     var u = url
@@ -121,7 +129,7 @@ object Http {
         (raw ?: t.toByteArray()).toRequestBody(null)
       }
       val r = once(Request.Builder().url(at).headers(h.build()).method(m, send).build(), seconds)
-      val d = r.use { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { it.body?.bytes() ?: ByteArray(0) } }
+      val d = r.use { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { it.body?.let { x -> if (progress == null || it.code >= 300) x.bytes() else read(x, progress) } ?: ByteArray(0) } }
       CookieStore.saveResponse(u, r.headers.values("Set-Cookie"))
       val got = r.headers.names().associate { n -> n.lowercase() to r.headers.values(n).joinToString(", ") }
       val loc = got["location"]

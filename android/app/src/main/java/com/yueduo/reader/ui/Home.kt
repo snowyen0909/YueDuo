@@ -136,7 +136,7 @@ private fun NavTabsView() {
 @Composable
 private fun HiddenTab(i: Int) {
   DisposableEffect(Unit) { Tabs.opened = i; onDispose { Tabs.opened = -1 } }
-  Box(Modifier.fillMaxSize().background(cs.bg)) { Box(Modifier.fillMaxSize().padding(top = 44.dp)) { TabPage(i) }; Box(Modifier.statusBarsPadding().padding(horizontal = 6.dp)) { IconButton("arrow_back_ios_new", "返回", 20f) { Nav.pop() } } }
+  CompositionLocalProvider(LocalTabBack provides true) { Box(Modifier.fillMaxSize().background(cs.bg)) { TabPage(i) } }
 }
 
 // MARK: 我的
@@ -148,6 +148,9 @@ private fun SettingsView() {
     ListPage(96.dp) {
       WeekCard()
       val gap = Modifier.padding(bottom = 14.dp)
+      // 從導覽列收起來的頁面放最上面
+      val off = Tabs.order.filter { it !in Tabs.visible }
+      if (off.isNotEmpty()) GroupCard(*off.map { i -> @Composable { Row1(tab(i).icon, tab(i).name, "") { Nav.push { HiddenTab(i) } } } }.toTypedArray(), modifier = gap)
       GroupCard(
         { Row1("schedule", "閱讀紀錄", "${ReadingStats.history().size} 本") { Nav.push { HistoryView() } } },
         { Row1("bookmark_border", "書籤與劃線", "${Bookmarks.all.size}") { Nav.push { MarksView() } } },
@@ -156,10 +159,12 @@ private fun SettingsView() {
         { Row1("contrast", "外觀與配色", mapOf("light" to "日間", "dark" to "夜間")[Prefs.string("themeMode")] ?: "跟隨系統") { Nav.push { AppearanceView() } } },
         { Row1("font_download_outlined", "字體設定", CustomFonts.all.firstOrNull { it.family == Prefs.string("readerFont") }?.name ?: "系統字體") { Nav.push { FontView() } } },
         { Row1("photo_library_outlined", "開屏圖片", if (Prefs.bool("splashOn")) "" else "關閉") { Nav.push { SplashSettings() } } },
+        { Row1("auto_stories_outlined", "多閱 AI", if (Prefs.bool("readerCompanion")) AIChat.config?.label ?: "未設定" else "關閉") { Nav.push { CompanionSettings() } } },
         { Row1("translate_outlined", "介面語言", AppLocale.label) {
           val l = listOf("system" to "跟隨系統", "zh_Hant" to "繁體中文", "zh_Hans" to "簡體中文")
           Sheet.pick(l.map { null to it.second }, l.indexOfFirst { it.first == AppLocale.code }) { Prefs.set("appLanguage", l[it].first) }
         } },
+        { Row1("menu_book_outlined", "小說翻譯", if (NovelTrans.ai) "AI 翻譯" else "Google 翻譯") { Nav.push { NovelTransSettings() } } },
         { Row1("headphones_outlined", "朗讀聲音", Voice.name(Voice.current)) { Nav.push { VoicesView() } } },
         { Row1("notes", "淨化規則", "${ReplaceRules.all.count { it.enabled }} 條") { Nav.push { ReplaceRulesView() } } },
         { Row1("travel_explore_outlined", "瀏覽器", if (com.yueduo.reader.browser.AdBlocker.on) "去廣告" else "") { Nav.push { com.yueduo.reader.browser.BrowserSettings() } } },
@@ -167,9 +172,7 @@ private fun SettingsView() {
         { val n = AppState.discoverSources.count { it.url in Discover.blocked }; Row1("auto_awesome_outlined", "綜合發現", if (n == 0) "" else "關閉 $n 個書源") { Nav.push { DiscoverSettings() } } },
         { Row1("format_list_numbered", "TXT 目錄規則", "") { Nav.push { TocRulesView() } } },
         { Row1("space_dashboard_outlined", "調整導覽列", "") { Nav.push { NavTabsView() } } }, modifier = gap)
-      GroupCard({ Row1("cloud_outlined", "備份與同步", if (com.yueduo.reader.AutoBackup.on) "自動備份" else "") { Nav.push { BackupView() } } }, { Row1("info_outline", "關於・日誌", "v${BuildConfig.VERSION_NAME}") { Nav.push { AboutView() } } })
-      val off = Tabs.order.filter { it !in Tabs.visible }
-      if (off.isNotEmpty()) { SectionTitle("已從導覽列隱藏"); GroupCard(*off.map { i -> @Composable { Row1(tab(i).icon, tab(i).name, "") { Nav.push { HiddenTab(i) } } } }.toTypedArray()) }
+      GroupCard({ Row1("cloud_outlined", "備份與同步", if (com.yueduo.reader.AutoBackup.on) "自動備份" else "") { Nav.push { BackupView() } } }, { Row1("info_outline", "關於・日誌", versionText) { Nav.push { AboutView() } } })
     }
   }
 }
@@ -277,7 +280,7 @@ private fun AboutView() {
   val ctx = LocalContext.current
   val crash = remember { File(Paths.root, "crash.txt").takeIf { it.exists() }?.readText() }
   val perf = Perf.all
-  val head = "閱多 Android ${BuildConfig.VERSION_NAME} · ${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE}"
+  val head = "閱多 Android $versionText · ${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE}"
   val text = listOf(head, perf.joinToString("\n") { "${it.name}：最近 ${it.last.toInt()} ms，平均 ${it.average.toInt()}，最慢 ${it.worst.toInt()}（${it.count} 次）" }, Log.all.joinToString("\n"), crash?.let { "上次閃退：\n$it" } ?: "").filter { it.isNotBlank() }.joinToString("\n\n")
   Page("關於・日誌", actions = {
     YDButton("複製", ButtonKind.TEXT) { ctx.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("", text)); Toast.show("已複製") }
@@ -291,6 +294,9 @@ private fun AboutView() {
   }
 }
 
+/** 測試版才有：B1、B2… */
+val betaTag = BuildConfig.BETA.let { if (it.isEmpty()) "" else "B$it" }
+val versionText = "v${BuildConfig.VERSION_NAME}" + if (betaTag.isEmpty()) "" else " $betaTag"
 private const val REPO = "https://github.com/snowyen0909/YueDuo"
 private const val CREDITS = """本專案以 GNU GPL-3.0 授權開源，按「現狀」提供，不附帶任何擔保。
 $REPO

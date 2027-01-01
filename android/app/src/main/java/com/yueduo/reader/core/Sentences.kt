@@ -85,12 +85,40 @@ object Pronunciation {
 
 /** 朗讀用的一章：簡繁和閱讀頁相同，位置就是進度的算法 */
 object ChapterText {
-  suspend fun spoken(b: Book, s: BookSource?, l: List<Chapter>, i: Int): String {
+  /** 排好要顯示的一章：淨化、翻譯、簡繁。[old]：對照模式裡是原文的那幾段；[todo]：要拿去翻譯的段落，已經翻好或不用翻是空的 */
+  class Ready(val title: String, val blocks: List<Block>, val skipped: Int, val old: Set<Int>, val todo: List<String>, val translated: Boolean, val foreign: Boolean)
+  fun ready(b: Book, ch: Chapter, source: List<Block>, raw: Boolean, cv: String, original: Boolean = false): Ready {
+    val name = ReplaceRules.title(b, ch.title)
+    var (blocks, skipped) = ChapterStore.withoutTitle(ReplaceRules.content(b, source, raw), name, raw)
+    var title = if (b.origin == WebReader.ORIGIN) WebReader.displayTitle(name) else name
+    val src = NovelTrans.source(blocks)
+    val foreign = NovelTrans.foreign(src)
+    var old = emptySet<Int>()
+    var todo = emptyList<String>()
+    var done = false
+    if (foreign && !original && NovelTrans.on(b)) {
+      val t = NovelTrans.cached(b, ch, src)
+      if (t == null) todo = src else {
+        NovelTrans.apply(blocks, t, NovelTrans.both, raw).let { blocks = it.first; old = it.second }
+        if (t.title.isNotEmpty()) title = t.title
+        done = true
+      }
+    }
+    if (cv.isNotEmpty()) {
+      blocks = blocks.mapIndexed { i, x -> if (x is Block.Text && i !in old) Block.Text(ChineseConvert.convert(x.s, cv)) else x }
+      title = ChineseConvert.convert(title, cv)
+    }
+    return Ready(title, blocks, skipped, old, todo, done, foreign)
+  }
+  /** [translate]：還沒翻的先翻好 */
+  suspend fun spoken(b: Book, s: BookSource?, l: List<Chapter>, i: Int, translate: Boolean = false): String {
     val blocks = ChapterStore.load(b, s, l, i, ScriptWorker.preload)
     val raw = b.isLocal && !b.isEpub
     val cv = ChineseConvert.mode
-    val (body, skipped) = ChapterStore.withoutTitle(ReplaceRules.content(b, blocks, raw), ReplaceRules.title(b, l[i].title), raw)
-    return spoken(if (cv.isEmpty()) body else body.map { if (it is Block.Text) Block.Text(ChineseConvert.convert(it.s, cv)) else it }, skipped, raw)
+    var r = ready(b, l[i], blocks, raw, cv)
+    if (translate && r.todo.isNotEmpty()) try { NovelTrans.run(b, l[i], r.todo); r = ready(b, l[i], blocks, raw, cv) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) {}
+    // 對照時只唸譯文，原文換成一樣長的空白，位置才不會跑掉
+    return spoken(r.blocks.mapIndexed { k, x -> if (x is Block.Text && k in r.old) Block.Text(" ".repeat(ParaComments.mask(x.s).length)) else x }, r.skipped, raw)
   }
   fun spoken(blocks: List<Block>, extBase: Int = 0, raw: Boolean = false): String = buildString {
     append(" ".repeat(extBase))

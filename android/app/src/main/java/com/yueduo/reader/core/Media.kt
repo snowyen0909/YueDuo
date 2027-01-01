@@ -46,6 +46,7 @@ object MediaUrl {
   /** 每次都重新向書源要（簽名常常有時效），失敗才用上次存的 */
   suspend fun load(b: Book, s: BookSource?, l: List<Chapter>, i: Int, log: (String) -> Unit): Found {
     val ch = l[i]
+    if (b.origin == WebVideo.ORIGIN) return resolve(ch.url, b.bookUrl)
     val file = File(ChapterStore.dir(b), ch.url.md5 + ".txt")
     var raw = ""
     var err: Exception? = null
@@ -74,6 +75,8 @@ object MediaUrl {
 /** 漫畫圖片：硬碟 → 網路。同一張同時只抓一次 */
 object Pictures {
   lateinit var folder: File
+  /** 每張圖下載到幾成；畫面自己來看，不用一直通知。網站沒給大小時沒有 */
+  val progress = java.util.concurrent.ConcurrentHashMap<String, Double>()
   private val single = Single<ByteArray>()
   suspend fun data(r: ImageRef, b: Book): ByteArray {
     if (r.url.startsWith("epubfile:")) return withContext(Dispatchers.IO) { ChapterStore.epub(b).data(r.url.drop(9)) } ?: throw AppError("書裡找不到這張圖")
@@ -88,8 +91,9 @@ object Pictures {
         val h = LinkedHashMap(mapOf("User-Agent" to (VerifiedHosts.ua(r.url) ?: Http.userAgent)))
         for ((k, v) in r.headers) { h.keys.firstOrNull { it.equals(k, true) }?.let(h::remove); h[k] = v }
         val u = UrlText.full(r.url)
-        var got = try { Http.data(u, headers = h, seconds = 30) } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
-        if (got == null || got.code >= 500) got = Http.data(u, headers = h, seconds = 30)
+        val tell: (Double) -> Unit = { progress[r.url] = it }
+        var got = try { Http.data(u, headers = h, seconds = 30, progress = tell) } catch (e: CancellationException) { throw e } catch (_: Exception) { null } finally { progress.remove(r.url) }
+        if (got == null || got.code >= 500) got = try { Http.data(u, headers = h, seconds = 30, progress = tell) } finally { progress.remove(r.url) }
         if (got.code >= 400) throw AppError("圖片下載失敗（HTTP ${got.code}）")
         val s = r.process?.let { Aidoku.source(b.origin) }
         val body = if (s == null) got.body else AidokuRuntime.jpeg(Aidoku.runtime(s.id).process(got.body, got.code, got.headers, r.url, h, Json.parse(r.process!!).asMap().mapValues { Json.text(it.value) }.takeIf { r.process != "null" }))

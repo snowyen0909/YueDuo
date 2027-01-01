@@ -201,6 +201,10 @@ fun listenSheet(inPage: Boolean = false, text: () -> Unit = {}) = Sheet.show {
       Icon(if (follow) "volume_mute_outlined" else if (u <= 0.01) "volume_off_outlined" else "volume_up_outlined", 19f, cs.soft)
       YDSlider(u, 0.0..1.0, Modifier.weight(1f).alpha(if (follow) 0.45f else 1f), end = { vol?.let { Prefs.set("ttsVolume", it); a.applyRate() }; vol = null }) { if (!follow) vol = it }
     }
+    Row(Modifier.padding(top = 10.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+      T("放大音量", 14f, 600, modifier = Modifier.weight(1f))
+      for (x in Loudness.steps) Chip(Loudness.label(x), kotlin.math.abs(Prefs.num("ttsBoost") - x) < 0.01) { Prefs.set("ttsBoost", x); a.applyBoost() }
+    }
     Row(Modifier.padding(top = 8.dp).fillMaxWidth().tap { highlightSheet() }.padding(4.dp, 12.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) { Icon("edit_outlined", 19f); T("朗讀高亮", 14.5f, 600, modifier = Modifier.weight(1f)); HighlightSummary() }
     val one = Prefs.bool("ttsSentenceMode")
     val mix = Prefs.bool("ttsMixWithOthers")

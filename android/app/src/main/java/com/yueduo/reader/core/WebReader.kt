@@ -26,11 +26,11 @@ object WebReader {
     return Charsets2.decode(r.body, r.headers["content-type"]?.rx("charset=([\\w-]+)", true)?.get(1) ?: String(r.body, 0, minOf(r.body.size, 2048), Charsets.ISO_8859_1).rx("<meta[^>]+charset=[\"']?([\\w-]+)", true)?.get(1))
   }
 
-  private const val NEXT = "^\\s*(下一?[章节節回]|下一[章节節]\\s*[>»→]*|next\\s*chapter|下一章节|下章)\\s*[>»→]*\\s*$"
+  private const val NEXT = "^\\s*(下一?[章节節回话話卷集]|下一[章节節话話]\\s*[>»→]*|next\\s*chapter|下一章节|下章)\\s*[>»→]*\\s*$"
   private const val NEXT_PAGE = "^\\s*(下一?[页頁]|next(\\s*page)?|[>»→]{1,2}|下一页\\s*[>»→]*)\\s*$"
-  private const val PREV = "^\\s*[<«←]*\\s*(上一?[章节節页頁回]|previous|prev)\\s*[<«←]*\\s*$"
-  private const val TOC = "^\\s*(目[录錄]|章[节節]目[录錄]|返回目[录錄]|章[节節]列表|全部章[节節]|返回[书書][页頁]|[书書]页|目[录錄]列表|catalog|contents)\\s*$"
-  private const val TITLE = "(第\\s*[\\d零〇一二三四五六七八九十百千万萬两兩]+\\s*[章节節回卷集部篇话話])|^\\s*\\d{1,5}[\\.、\\s]|chapter\\s*\\d+|序[章言]|楔子|番外|尾声|尾聲|后记|後記"
+  private const val PREV = "^\\s*[<«←]*\\s*(上一?[章节節页頁回话話卷集]|previous|prev)\\s*[<«←]*\\s*$"
+  private const val TOC = "^\\s*(目[录錄]|章[节節]目[录錄]|返回目[录錄]|章[节節]列表|全部章[节節]|[话話]数列表|全部[话話]|漫[画畫]目[录錄]|返回[书書][页頁]|[书書]页|目[录錄]列表|catalog|contents)\\s*$"
+  private const val TITLE = "(第\\s*[\\d零〇一二三四五六七八九十百千万萬两兩]+\\s*[章节節回卷集部篇话話])|^\\s*\\d{1,5}[\\.、\\s]|chapter\\s*\\d+|\\d\\s*[话話卷]|序[章言]|楔子|番外|尾声|尾聲|后记|後記"
   private const val JUNK = "(上一[章页頁]|下一[章页頁]|返回目[录錄]|加入[书書][签籤架]|投推[荐薦]票|[书書][签籤]|章[节節][错錯]误|章[节節]報錯|章[节節]报错|点此举报|[记記]住本站|手[机機][阅閱][读讀]|最新章[节節]|一秒[记記]住|本章未完|[继繼][续續][阅閱][读讀]|[点點][击擊]下一[页頁])"
 
   private fun meta(d: Document, vararg l: String): String { for (n in l) for (k in listOf("property", "name")) filled(d.selectFirst("meta[$k=$n]")?.attr("content"))?.let { return it }; return "" }
@@ -213,14 +213,15 @@ object WebReader {
       val h = try { fetch(u) } catch (e: CancellationException) { throw e } catch (_: Exception) { return@let }
       tp = analyze(h, u).also { if (it.isToc) { tocUrl = u; l = toc(u, h) } }
     }
+    val comic = if (p.isToc) WebManga.looks(l) else WebManga.looks(html, p)
     if (l.isEmpty()) {
-      if (p.text.isEmpty()) throw AppError("這一頁沒有正文，也不是目錄")
+      if (p.text.isEmpty() && !comic) throw AppError("這一頁沒有正文、漫畫圖片，也不是目錄")
       l = listOf(Chapter(p.title.ifEmpty { "第 1 章" }, url, 0))
     }
     val i = l.indexOfFirst { it.url == url }.takeIf { it >= 0 } ?: if (p.isToc) 0 else index(0, p.title, l)
     val host = WebData.host(url)
     return Triple(Book(name = listOf(tp?.bookName, p.bookName, tp?.title, p.title).firstNotNullOfOrNull { filled(it) } ?: host, author = filled(tp?.author) ?: p.author, coverUrl = filled(tp?.cover) ?: p.cover, intro = tp?.intro ?: p.intro,
-      bookUrl = tocUrl.ifEmpty { url }, tocUrl = tocUrl, origin = ORIGIN, originName = host, totalChapters = l.size, lastChapter = l.last().title, durChapterIndex = i, durChapterTitle = l[i].title), l, i)
+      bookUrl = tocUrl.ifEmpty { url }, tocUrl = tocUrl, origin = ORIGIN, originName = host, totalChapters = l.size, lastChapter = l.last().title, durChapterIndex = i, durChapterTitle = l[i].title, type = if (comic) 2 else 0), l, i)
   }
 
   /** 沒有目錄的網頁書讀到最後時，把下一章接進來 */
@@ -257,6 +258,10 @@ object WebData {
   fun allowsAds(url: String): Boolean { val h = host(url); return h.isNotEmpty() && noAds.any { h == it || h.endsWith(".$it") } }
   fun setAds(url: String, allowed: Boolean) { val h = host(url); val rest = noAds.filter { h != it && !h.endsWith(".$it") }; save("noAds", if (allowed) rest + h.cut("^(www|m|wap)\\.") else rest) }
   fun removeNoAds(h: String) = save("noAds", noAds.filter { it != h })
+
+  /** 網頁縮放（百分比），每個網站各自記 */
+  fun zoom(url: String): Int = ((raw["zoom"].asMap()[host(url)] as? Number)?.toInt() ?: Prefs.int("browserZoom")).coerceIn(50, 200)
+  fun setZoom(url: String, n: Int) { val h = host(url); if (h.isNotEmpty()) save("zoom", raw["zoom"].asMap().let { if (n == Prefs.int("browserZoom")) it - h else it + (h to n) }) }
 
   fun visit(t: String, u: String) { if (u.startsWith("http")) set(HISTORY, (listOf(Link(t, u, System.currentTimeMillis())) + list(HISTORY).filter { it.url != u }).take(300)) }
   fun marked(u: String) = list(BOOKMARKS).any { it.url == u }

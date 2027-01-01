@@ -3,6 +3,8 @@ package com.yueduo.reader.ui
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -26,7 +28,7 @@ import com.yueduo.reader.core.Discover.Section
 import kotlinx.coroutines.*
 
 /** 綜合發現的資料：各書源的欄目，以及抓過的第一頁。只在主執行緒上用 */
-private object DiscoverStore {
+internal object DiscoverStore {
   var feeds by mutableStateOf<Map<String, List<Discover.Feed>>>(emptyMap())
   var failed by mutableStateOf<Map<String, String>>(emptyMap())
   var busy by mutableStateOf<Set<String>>(emptySet())
@@ -47,6 +49,16 @@ private object DiscoverStore {
       }
     }
   }
+  /** 載入並等到好 */
+  suspend fun wait(l: List<BookSource>) { load(l); while (l.any { it.url in busy }) delay(120) }
+  /** 用口味去搜的結果，一天一次 */
+  private val wishes = HashMap<String, List<Book>>()
+  suspend fun widen(t: Discover.Taste, src: List<BookSource>, type: Int, shelf: List<Book>): List<Book> {
+    val k = "$type|${Discover.day()}|${Discover.wishes(t).map { it.word }}"
+    return wishes[k] ?: Discover.widen(t, Discover.usual(src, shelf)).also { if (it.isNotEmpty()) wishes[k] = it }
+  }
+  /** 同類推薦這次開 App 找過的，再進來不用重找 */
+  val similar = HashMap<String, Pair<String, List<Book>>>()
   /** 第一頁半小時內不重抓；同一頁正在抓就等它，不重複連線 */
   suspend fun books(f: Discover.Feed, page: Int): List<Book> {
     if (page == 1) pages[f.id]?.let { if (System.currentTimeMillis() - it.first < 1_800_000) return it.second }
@@ -115,7 +127,7 @@ private class DiscoverList {
               val l = DiscoverStore.books(f, page)
               got[i] = l
               if (f.has(Section.CATEGORY)) for (b in l) Discover.key(b).let { tags[it] = (tags[it] ?: emptySet()) + f.key }
-              l.forEachIndexed { n, b -> hot.merge(Discover.key(b), if (f.has(Section.RANK) && page == 1) maxOf(0.2, 1 - n / 25.0) else 0.05, Double::plus) }
+              l.forEachIndexed { n, b -> hot.merge(Discover.key(b), if (f.has(Section.RANK) && page == 1) maxOf(0.2, 1 - n / 25.0) else if (Discover.personal(f)) 0.6 else if (f.has(Section.PICK)) 0.2 else 0.05, Double::plus) }
               // 先到的先顯示，這一批到齊前順序還會調整
               books = base + Discover.merge(got.map { it ?: emptyList() }, skip)
             } catch (e: CancellationException) { throw e } catch (e: Exception) { error = e.say }
@@ -130,6 +142,8 @@ private class DiscoverList {
       busy = false
     }
   }
+  /** 抓完這一輪 */
+  suspend fun wait() { while (busy) delay(80) }
   private companion object {
     /** 一次最多同時抓幾個欄目，其他的往下捲再抓 */
     const val BATCH = 8
@@ -164,6 +178,7 @@ fun DiscoverView() {
       Box(Modifier.height(34.dp).clip(CircleShape).background(cs.tint).press { Nav.push { DiscoverSettings(type) } }.padding(horizontal = 12.dp), Alignment.Center) { T("${src.size} 個書源", 13f, 600, cs.accent, lines = 1) }
       if (src.any { it.url in st.busy }) Box(Modifier.padding(start = 10.dp)) { Spinner(16.dp, 2.dp) }
       Spacer(Modifier.weight(1f))
+      if (Prefs.bool("readerCompanion")) Box(Modifier.size(40.dp, 44.dp).press(label = "AI 推書") { Nav.push { AIPickView() } }, Alignment.Center) { Duoyue(30.dp) }
       IconButton("search", "搜尋", 22f) { Nav.push { SearchView() } }
       IconButton("history", "閱讀紀錄", 22f) { Nav.push { HistoryView() } }
       IconButton("refresh", "重新整理", 22f) { st.load(src, true); round++ }
@@ -212,6 +227,11 @@ fun DiscoverSettings(start: Int = 0) {
     if (types.size > 1) Segmented(types.map { it to typeNames[it]!! }, now, Modifier.padding(16.dp, 0.dp, 16.dp, 10.dp)) { type = it }
     Box(Modifier.padding(horizontal = 16.dp)) { InputBox(q, "搜尋書源", icon = "search") { q = it } }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = WindowInsets.navigationBars.asPaddingValues()) {
+      if (k.isEmpty()) item {
+        GroupCard({ ListRow("我的口味", icon = "psychology_outlined", trailing = { Icon("chevron_right", color = cs.soft) }) { Nav.push { TasteView(now) } } },
+          { PrefSwitch("試新題材", "每 10 本換 1 本沒看過的", "explore_outlined", "discoverTry") },
+          { PrefSwitch("擴大找書", "用口味去書源搜，不只看分類和榜單", "search", "discoverWiden") }, modifier = Modifier.padding(top = 12.dp))
+      }
       item { Head("參與的書源") { T("${all.count { it.url !in off }}／${all.size}", 13f, color = cs.soft) } }
       items(shown, key = { it.url }) { s ->
         val on = s.url !in off
@@ -227,6 +247,8 @@ fun DiscoverSettings(start: Int = 0) {
 /** 標題，右邊可以放按鈕 */
 @Composable
 private fun Head(t: String, trailing: @Composable () -> Unit = {}) = Row(Modifier.fillMaxWidth().heightIn(min = 32.dp).padding(22.dp, 14.dp, 14.dp, 6.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) { SectionLabel(t); trailing() }
+/** 從推薦的地方點開：記下來，點過又沒加入的之後少推 */
+internal fun enter(b: Book) { Discover.opened(b); Nav.push { DetailView(b) } }
 /** 點開詳情，長按有快速操作 */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -234,7 +256,7 @@ private fun Modifier.book(b: Book) = combinedClickable(remember { MutableInterac
   Sheet.pick(listOf("mood_outlined" to "不喜歡，少推這類", "visibility_off_outlined" to "綜合發現不顯示「${b.originName}」")) {
     if (it == 0) { Discover.dislike(b); Toast.show("會少推這類書") } else { Discover.block(setOf(b.origin), true); Toast.show("已關閉，可在「我的 → 綜合發現」打開") }
   }
-}) { Nav.push { DetailView(b) } }
+}) { enter(b) }
 
 /** 捲下去超過一頁後右下角出現回到頂端 */
 @Composable
@@ -247,7 +269,7 @@ private fun TopList(content: LazyListScope.() -> Unit) = Box(Modifier.fillMaxSiz
 }
 /** 四格封面；平板多放幾格 */
 @Composable
-private fun Tiles(l: List<Book>) = BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+private fun Tiles(l: List<Book>, /** 書的 id → 小標，例如「換口味・歷史」 */ notes: Map<String, String> = emptyMap()) = BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
   val n = if (maxWidth > 560.dp) 8 else 4
   val w = (maxWidth - 12.dp * (n - 1)) / n
   Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -255,7 +277,8 @@ private fun Tiles(l: List<Book>) = BoxWithConstraints(Modifier.fillMaxWidth().pa
       for (b in r) Column(Modifier.width(w).book(b)) {
         BookCover(b, w, anchor = false)
         T(b.name, 12.5f, 600, modifier = Modifier.padding(top = 6.dp), lines = 1)
-        T(b.author.ifEmpty { b.originName }, 11f, color = cs.soft, modifier = Modifier.padding(top = 2.dp), lines = 1)
+        val n = notes[b.id]
+        T(n ?: b.author.ifEmpty { b.originName }, 11f, if (n == null) 400 else 600, if (n == null) cs.soft else cs.accent, Modifier.padding(top = 2.dp), lines = 1)
       }
     }
   }
@@ -297,27 +320,46 @@ private fun DiscoverHome(feeds: List<Discover.Feed>, sources: List<BookSource>, 
   var rank by remember { mutableIntStateOf(0) }
   var settled by remember { mutableStateOf(false) }
   var again by remember { mutableIntStateOf(0) }
-  var hated by remember { mutableIntStateOf(-1) }
-  val shelf = AppState.books.filter { (if (it.type == 3) 0 else it.type) == type }.ifEmpty { AppState.books }
-  val dislikes = Prefs.list("discoverDislike")?.size ?: 0
+  var hated by remember { mutableStateOf("") }
+  var notes by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+  /** 用口味搜來的 */
+  var wide by remember { mutableStateOf<List<Book>>(emptyList()) }
+  var used by remember { mutableIntStateOf(0) }
+  val shelf = AppState.books
+  /** 不喜歡的書、調過的口味有變就重算 */
+  val dislikes = "${Prefs.list("discoverDislike")?.size ?: 0}|${Discover.tuning}|${Prefs.bool("discoverTry")}"
   val by = feeds.groupBy { it.source.url }
   // 每個書源各出一個最能代表的欄目：先推薦、再榜單，都沒有就第一個
   val lead = sources.mapNotNull { s -> by[s.url]?.let { l -> l.firstOrNull { it.has(Section.PICK) } ?: l.firstOrNull { it.has(Section.RANK) } ?: l.firstOrNull() } }
   val ranks = sources.mapNotNull { s -> by[s.url]?.firstOrNull { it.has(Section.RANK) } }
   val cats = remember(feeds.size) { Discover.grouped(feeds.filter { it.has(Section.CATEGORY) }) }
   LaunchedEffect(lead.map { it.id }) { list.start(lead) }
-  LaunchedEffect(feeds.size) { mine.start(withContext(Dispatchers.Default) { Discover.favorites(feeds, Discover.Taste(shelf, Discover.disliked)) }) }
+  val picks = remember(feeds.size) { Discover.picks(feeds) }
+  LaunchedEffect(feeds.size) {
+    val total = ReadingStats.totals()
+    val (taste, l) = withContext(Dispatchers.Default) { Discover.taste(shelf, type, total).let { it to Discover.favorites(feeds, it) } }
+    mine.start(l)
+    if (Prefs.bool("discoverWiden") && wide.isEmpty() && sources.isNotEmpty()) wide = DiscoverStore.widen(taste, sources, type, shelf)
+  }
   // 書源還在陸續載入時會重算幾次；都到齊就固定，往下捲不會讓上面跳動
-  LaunchedEffect(list.books.size, mine.books.size, list.busy, mine.busy, DiscoverStore.busy.size, again, dislikes) {
+  LaunchedEffect(list.books.size, mine.books.size, list.busy, mine.busy, DiscoverStore.busy.size, again, dislikes, wide.size) {
     val changed = hated != dislikes
-    if (settled && !changed) return@LaunchedEffect
+    if (settled && !changed && wide.size == used) return@LaunchedEffect
     delay(300)
-    val l = Discover.merge(listOf(mine.books, list.books))
+    val w = wide.size
+    val l = Discover.merge(listOf(mine.books, wide, list.books))
     if (l.isEmpty()) return@LaunchedEffect
     val done = !list.busy && !mine.busy && DiscoverStore.busy.isEmpty()
     val tags = HashMap(mine.tags).also { m -> list.tags.forEach { (k, v) -> m[k] = (m[k] ?: emptySet()) + v } }
     val hot = HashMap(mine.hot).also { m -> list.hot.forEach { (k, v) -> m.merge(k, v, Double::plus) } }
-    val p = withContext(Dispatchers.Default) { Discover.recommend(l, tags, hot, Discover.Taste(shelf, Discover.disliked)) }
+    val total = ReadingStats.totals()
+    val fresh = Prefs.bool("discoverTry")
+    val (p, all) = withContext(Dispatchers.Default) {
+      val taste = Discover.taste(shelf, type, total)
+      val p = Discover.recommend(l, tags, hot, Discover.fades, taste)
+      p to if (fresh) Discover.mix(p, tags, hot, taste) else p
+    }
+    used = w
     if (again == 0 || changed) {
       // 精選要有封面，也要真的跟書架同類；不夠才放寬
       val some = p.filter { it.book.coverUrl.isNotEmpty() }
@@ -326,21 +368,24 @@ private fun DiscoverHome(feeds: List<Discover.Feed>, sources: List<BookSource>, 
     }
     hated = dislikes
     val have = star.map { it.book.id }.toSet()
-    rest = p.map { it.book }.filter { it.id !in have }
+    rest = all.map { it.book }.filter { it.id !in have }
+    notes = all.filter { it.new.isNotEmpty() }.associate { it.book.id to tr("換口味・") + Discover.tagName(it.new) }
     if (shift >= rest.size) shift = 0
     settled = done
+    if (done) Discover.shown(star.map { it.book } + rest.drop(shift).take(8))
   }
   // 看完了就多抓一些再重新排
-  fun swap() { shift += 8; if (shift >= rest.size) { shift = 0; list.more(); mine.more(); settled = false; again++ } }
+  fun swap() { shift += 8; if (shift < rest.size) Discover.shown(rest.drop(shift).take(8)) else { shift = 0; list.more(); mine.more(); settled = false; again++ } }
 
   val books = list.books
   TopList {
     if (books.isEmpty() && star.isEmpty()) item { if (list.busy || !list.ended) Loading() else EmptyHint("inbox_outlined", "沒有抓到書", list.error) }
     if (star.isNotEmpty()) item { Head("今日精選"); Featured(star) }
     if (rest.isNotEmpty()) item {
-      Head("為你推薦") { if (rest.size > 8) YDButton("換一批", ButtonKind.TEXT, icon = "refresh", height = 32, tap = ::swap) }
-      Tiles(rest.drop(shift).take(8))
+      Head("為你推薦") { Row { YDButton("我的口味", ButtonKind.TEXT, height = 32) { Nav.push { TasteView(type) } }; if (rest.size > 8) YDButton("換一批", ButtonKind.TEXT, icon = "refresh", height = 32, tap = ::swap) } }
+      Tiles(rest.drop(shift).take(8), notes)
     }
+    if (picks.isNotEmpty()) item { SourcePicks(picks) }
     if (ranks.isNotEmpty()) item {
       val r = minOf(rank, ranks.size - 1)
       Head("熱榜") { YDButton("完整榜單", ButtonKind.TEXT, height = 32) { go(DTab.RANK, "") } }
@@ -358,6 +403,101 @@ private fun DiscoverHome(feeds: List<Discover.Feed>, sources: List<BookSource>, 
     }
   }
 }
+/** 書源自己的推薦欄 */
+@Composable
+private fun SourcePicks(feeds: List<Discover.Feed>) {
+  var at by remember { mutableIntStateOf(0) }
+  val now = feeds[minOf(at, feeds.size - 1)]
+  key(now.id) {
+    val list = remember { DiscoverList() }
+    var shift by remember { mutableIntStateOf(0) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(Unit) { list.start(listOf(now)) }
+    fun swap() { if (shift + 8 < list.books.size) shift += 8 else scope.launch { val n = list.books.size; list.more(); list.wait(); shift = if (list.books.size > n) shift + 8 else 0 } }
+    Column {
+      Head("書源推薦") { if (list.books.size > 8) YDButton("換一批", ButtonKind.TEXT, icon = "refresh", height = 32, tap = ::swap) }
+      if (feeds.size > 1) ChipRow(Modifier.padding(bottom = 10.dp)) { feeds.forEachIndexed { i, f -> Chip(if (feeds.count { it.source.url == f.source.url } > 1) f.title else f.source.name, f.id == now.id) { at = i } } }
+      if (list.books.isEmpty()) { if (list.ended && !list.busy) Box(Modifier.fillMaxWidth().padding(24.dp), Alignment.Center) { T(list.error ?: "沒有抓到書", 12.5f, color = cs.soft) } else Loading() } else Tiles(list.books.drop(shift).take(8))
+    }
+  }
+}
+
+// MARK: 同類推薦
+
+/** 書籍詳情裡的同類推薦：先看這個書源、同作者和已經載入過的書源；不夠再多問幾個常用的；真的沒有就列熱門書 */
+@Composable
+fun SimilarBooks(b: Book) {
+  val type = if (b.type == 3) 0 else b.type
+  val old = DiscoverStore.similar[b.id]
+  var found by remember { mutableStateOf(old) }
+  val all = remember { Discover.chosen(AppState.discoverSources, type) }
+  if (b.isPdf || found?.second?.isEmpty() == true || found == null && all.isEmpty() && AppState.source(b.origin) == null) return
+  LaunchedEffect(Unit) { if (found == null) found = findSimilar(b, all, type) }
+  Column(Modifier.padding(top = 18.dp), Arrangement.spacedBy(10.dp)) {
+    val l = found?.second
+    Row(Modifier.fillMaxWidth().height(32.dp).padding(start = 20.dp, end = 8.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+      T(found?.first ?: "同類推薦", 17f, 700, serif = true)
+      if (l != null && l.size > 6) YDButton("查看更多", ButtonKind.TEXT, height = 32) { Nav.push { Page(found!!.first) { LazyColumn(Modifier.fillMaxSize(), contentPadding = WindowInsets.navigationBars.asPaddingValues()) { items(l, { it.id }) { DiscoverRow(it) } } } } }
+    }
+    Row(Modifier.height(158.dp).horizontalScroll(rememberScrollState()).padding(horizontal = 20.dp), Arrangement.spacedBy(14.dp)) {
+      if (l == null) repeat(5) { Box(Modifier.size(84.dp, 116.dp).background(cs.card, RoundedCornerShape(6.dp))) } else for (x in l.take(12)) Column(Modifier.width(84.dp).book(x)) {
+        BookCover(x, 84.dp, anchor = false)
+        T(x.name, 12.5f, 600, modifier = Modifier.padding(top = 6.dp), lines = 1)
+        T(x.author.ifEmpty { x.originName }, 11f, color = cs.soft, modifier = Modifier.padding(top = 2.dp), lines = 1)
+      }
+    }
+  }
+}
+private suspend fun findSimilar(b: Book, all: List<BookSource>, type: Int): Pair<String, List<Book>> = coroutineScope {
+  val st = DiscoverStore
+  val shelf = AppState.books
+  val usual = Discover.usual(all, shelf).filter { it.url != b.origin }
+  val nobody = setOf("佚名", "未知", "匿名")
+  suspend fun search(s: BookSource, k: String, sec: Int, i: Int = 0) = try { Discover.limited(sec) { Discover.search(s, k, i) } } catch (e: CancellationException) { throw e } catch (_: Exception) { emptyList() }
+  val mine = async {
+    val a = SearchRank.author(b.author)
+    val s = AppState.source(b.origin) ?: usual.firstOrNull()
+    if (s == null || a.length < 2 || b.author.trim() in nobody || s.searchUrl.isEmpty() && !Aidoku.isAidoku(s.url)) emptyList() else search(s, b.author.trim(), 12).filter { SearchRank.author(it.author) == a }
+  }
+  // 看不出題材時，問最多三個書源同一本書的標籤
+  val me = if (!Discover.vague(b)) b else {
+    val l = Discover.usual(AppState.sources.filter { it.enabled && it.searchUrl.isNotEmpty() && it.type == b.type && it.url != b.origin }, shelf).take(3)
+    Discover.borrow(b, l.mapIndexed { i, s -> async { search(s, b.name.trim(), 10, i) } }.awaitAll().flatten())
+  }
+  val taste = Discover.Taste(listOf(Discover.only(me)))
+  val have = (shelf.map(Discover::key) + Discover.disliked.map(Discover::key) + Discover.key(b)).toSet()
+  var src = all.filter { it.url == b.origin }
+  st.wait(src)
+  src = src + usual.filter { st.feeds[it.url] != null }
+  fun feeds(l: List<BookSource>) = l.flatMap { st.feeds[it.url] ?: emptyList() }
+  val list = DiscoverList()
+  var now = Discover.favorites(feeds(src), taste).take(8)
+  list.start(now)
+  list.wait()
+  val own = mine.await()
+  suspend fun match(): List<Book> { val l = own + list.books; val t = HashMap(list.tags); val h = HashMap(list.hot); return withContext(Dispatchers.Default) { Discover.similar(me, l, t, h, have) } }
+  var r = match()
+  val more = usual.filter { st.feeds[it.url] == null }.take(3)
+  if (r.size < 6 && more.isNotEmpty()) {
+    st.wait(more)
+    src = src + more
+    val old = now.map { it.id }.toSet()
+    now = now + Discover.favorites(feeds(more), taste).filter { it.id !in old }.take(8)
+    list.start(now)
+    list.wait()
+    r = match()
+  }
+  var title = "同類推薦"
+  if (r.isEmpty()) {
+    // 沒有同類就不假裝，改列這個書源的熱門書
+    val hot = DiscoverList()
+    if (list.books.size < 12) { hot.start(feeds(src).let { f -> f.filter { it.has(Section.RANK) } + Discover.picks(f) }.take(3)); hot.wait() }
+    r = (hot.books + list.books).filter { Discover.key(it) !in have }.distinctBy(Discover::key)
+    if (r.isNotEmpty()) title = "大家也在看"
+  }
+  (title to r.take(60)).also { if (r.isNotEmpty()) st.similar[b.id] = it }
+}
+
 @Composable
 private fun Featured(l: List<Discover.Pick>) {
   val p = rememberPagerState { l.size }

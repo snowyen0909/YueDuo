@@ -154,6 +154,7 @@ fun ReaderScreen(book: Book, from: () -> Rect?) {
         Pill("從本頁讀") { m.speak() }
       }
     }
+    m.transStep?.let { s -> if (!m.menu) Row(Modifier.align(Alignment.TopCenter).displayCutoutPadding().padding(top = 10.dp).background(cs.card.copy(alpha = 0.95f), CircleShape).padding(12.dp, 7.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) { Spinner(14.dp, 2.dp); T(tr("翻譯中") + if (s.second > 1) " ${s.first + 1}/${s.second}" else "", 12.5f) } }
     if (m.auto && !m.menu) Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 40.dp)) { AutoPill(m) }
     Menu(m, ::leave)
   }
@@ -198,9 +199,11 @@ private fun BoxScope.Menu(m: ReaderModel, leave: () -> Unit) {
       }
       AppState.tick
       if (seek == null && m.patched(i)) Box(Modifier.padding(end = 2.dp).height(28.dp).clip(RoundedCornerShape(8.dp)).background(if (m.original) cs.deep else cs.tint).tap { m.toggleOriginal() }.padding(horizontal = 8.dp), Alignment.Center) { T(if (m.original) "原版" else "替換版", 11.5f, 600, if (m.original) cs.soft else cs.accent) }
+      if (m.foreign || m.translate) Box(Modifier.padding(end = 2.dp).height(28.dp).clip(RoundedCornerShape(8.dp)).background(if (m.translate) cs.tint else cs.deep).tap { if (m.translate) transSheet(m) else m.setTranslation(true) }.padding(horizontal = 8.dp), Alignment.Center) { T("翻譯", 11.5f, 600, if (m.translate) cs.accent else cs.soft) }
       for (b in topButtons) if (b.key in shownButtons()) TopButton(m, b.key)
     }
     Spacer(Modifier.weight(1f))
+    if (Prefs.bool("readerCompanion") && !m.panel && m.chapters.isNotEmpty()) Box(Modifier.align(Alignment.End).padding(end = 6.dp, bottom = 12.dp).graphicsLayer { translationX = (1 - a) * 120 * density }.shadow(7.dp, CircleShape).background(cs.card, CircleShape).press(label = "多閱") { showCompanion(Companion.Span(m.book, AppState.source(m.book.origin), m.chapters, m.current.chapter, m.readSoFar)) }.padding(5.dp)) { Duoyue(46.dp) }
     val low = RoundedCornerShape(26.dp)
     Column(Modifier.align(Alignment.CenterHorizontally).graphicsLayer { translationY = (1 - a) * 620 * density }.widthIn(max = 620.dp).shadow(10.dp, low).clip(low).background(cs.card).block().padding(8.dp, 8.dp, 8.dp, 4.dp)) {
       if (m.panel) Panel(m) else Row(Modifier.height(48.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
@@ -377,7 +380,18 @@ private fun more(m: ReaderModel) = Sheet.show {
     val n2 = ChapterPatches.of(m.book).size
     ListRow("替換章節（匯入未刪減）", if (n2 == 0) "支援單檔、多檔、ZIP 匯入或貼上正文" else "已套用 $n2 章", "auto_fix_high_outlined", side = 0.dp, trailing = more) { Nav.close { patches(m) } }
     ListRow("自訂背景與文字顏色", icon = "palette_outlined", side = 0.dp, trailing = more) { val d = m.dark; Nav.close { readerColors(d) } }
+    PrefSwitch("多閱", "前情提要、問答與 AI 推書", "auto_awesome_outlined", "readerCompanion", 0.dp)
+    ListRow("小說翻譯", if (m.translate) "這本書會翻成中文" else null, "translate_outlined", side = 0.dp, trailing = more) { Nav.close { transSheet(m) } }
+    ListRow("段評氣泡", icon = "chat_bubble_outline_rounded", side = 0.dp, trailing = more) { Nav.close { bubbleSheet(m.theme) } }
     if (m.book.isTxt) ListRow("目錄規則", "章節拆錯時換一條規則", "format_list_numbered", side = 0.dp, trailing = { Icon("chevron_right", color = cs.soft) }) { Nav.close { rules(m) } }
+  }
+}
+/** 這本書要不要翻、怎麼顯示 */
+private fun transSheet(m: ReaderModel) = Sheet.show {
+  Column(Modifier.padding(20.dp, 0.dp, 20.dp, 24.dp), Arrangement.spacedBy(14.dp)) {
+    Row(verticalAlignment = Alignment.CenterVertically) { T("翻譯這本書", 17f, 700, modifier = Modifier.weight(1f)); YDSwitch(m.translate) { m.setTranslation(it) } }
+    NovelTransForm { m.retranslate() }
+    if (m.translate) YDButton("重新翻譯這本書", ButtonKind.NEUTRAL, Modifier.fillMaxWidth()) { NovelTrans.clear(m.book); m.retranslate(); Nav.close() }
   }
 }
 private fun patches(m: ReaderModel) = patchSheet(m.book, m.chapters, m.current.chapter) { m.retoc() }

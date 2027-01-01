@@ -25,13 +25,15 @@ object Host {
   var pageWants: (String) -> Boolean = { false }
   var pageFetch: suspend (url: String, method: String, headers: Map<String, String>, body: ByteArray?, seconds: Int) -> RawResponse = { _, _, _, _, _ -> throw AppError("沒有網頁元件") }
   var solveChallenge: suspend (url: String, userAgent: String) -> Boolean = { _, _ -> false }
+  /** 手機現在有沒有網路 */
+  var online: () -> Boolean = { true }
   /** 漢字 → 不帶聲調的拼音 */
   var pinyin: (String) -> String? = { null }
 }
 
 /** 一條專用的執行緒，跑書源 JS 與規則解析。
  *  java.ajax 是同步的，直接停下這條執行緒等網路。不同用途各用自己的，發現頁卡在網路時不會擋到開書 */
-class ScriptWorker(name: String) {
+class ScriptWorker(name: String, /** 背景檢測用：不跳提示、不開網頁 */ val silent: Boolean = false) {
   private val pool = Executors.newSingleThreadExecutor { r -> Thread(null, r, "script-$name", STACK).apply { isDaemon = true } }.asCoroutineDispatcher()
   /** 書源各有自己的 JS 環境（jsLib 只載入一次） */
   private val contexts = object : LinkedHashMap<String, ScriptContext>(8, 0.75f, true) {
@@ -209,12 +211,12 @@ class ScriptContext(var source: BookSource?, private val worker: ScriptWorker) {
     "ua" -> Http.userAgent
     "sleep" -> { Thread.sleep(a.n(0).coerceIn(0.0, 10_000.0).toLong()); null }
     "log" -> { Log.add("[js] ${a.s(0).take(500)}"); null }
-    "toast" -> { a.s(0).trim().let { if (it.isNotEmpty()) Host.toast(it) }; null }
-    "startBrowser" -> { if (!quiet) Host.openBrowser(a.s(0), a.s(1), dataHtml(a.s(0))); null }
-    "startBrowserAwait" -> { val u = a.s(0); val b = wait { Host.browserAwait(u, a.s(1), dataHtml(u)) } ?: throw AppError("使用者取消"); pack(StrResponse(u, b)) }
-    "getVerificationCode" -> wait { Host.verificationCode(a.s(0)) } ?: ""
-    "refreshExplore" -> { Host.refreshExplore(); null }
-    "searchBook" -> { Host.searchBook(a.s(0)); null }
+    "toast" -> { a.s(0).trim().let { if (it.isNotEmpty() && !worker.silent) Host.toast(it) }; null }
+    "startBrowser" -> { if (!quiet && !worker.silent) Host.openBrowser(a.s(0), a.s(1), dataHtml(a.s(0))); null }
+    "startBrowserAwait" -> { if (worker.silent) throw AppError(SourceCheck.NEED_PAGE); val u = a.s(0); val b = wait { Host.browserAwait(u, a.s(1), dataHtml(u)) } ?: throw AppError("使用者取消"); pack(StrResponse(u, b)) }
+    "getVerificationCode" -> if (worker.silent) throw AppError(SourceCheck.NEED_PAGE) else wait { Host.verificationCode(a.s(0)) } ?: ""
+    "refreshExplore" -> { if (!worker.silent) Host.refreshExplore(); null }
+    "searchBook" -> { if (!worker.silent) Host.searchBook(a.s(0)); null }
     "deviceId" -> KvStore.get("deviceId") ?: UUID.randomUUID().toString().replace("-", "").take(16).also { KvStore.put("deviceId", it) }
 
     "cookieGet" -> CookieStore.get(a.s(0))

@@ -126,7 +126,7 @@ private fun Modifier.wide(d: Dp) = layout { m, c ->
   val p = m.measure(c.copy(minWidth = c.maxWidth + 2 * x, maxWidth = c.maxWidth + 2 * x))
   layout(c.maxWidth, p.height) { p.place(-x, 0) }
 }
-@Composable private fun ImportButton() = if (AppState.importing) Spinner() else YDButton("匯入本機書籍", ButtonKind.OUTLINE, icon = "note_add_outlined") { AppState.pickBooks() }
+@Composable private fun ImportButton() = if (AppState.importing) Spinner() else Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) { YDButton("匯入本機書籍", ButtonKind.OUTLINE, icon = "note_add_outlined") { AppState.pickBooks() }; YDButton("匯入番茄書架", ButtonKind.OUTLINE, icon = "library_add_outlined") { Nav.push { FanqieView() } } }
 @Composable
 private fun Hello() {
   val c = Calendar.getInstance()
@@ -136,7 +136,7 @@ private fun Hello() {
       SectionLabel("${c[Calendar.MONTH] + 1} 月 ${c[Calendar.DAY_OF_MONTH]} 日　星期${"日一二三四五六"[c[Calendar.DAY_OF_WEEK] - 1]}")
       T(hi, 24f, 800, spacing = 0.5f)
     }
-    if (AppState.importing) Box(Modifier.size(44.dp), Alignment.Center) { Spinner(22.dp, 2.5.dp) } else RoundButton("note_add_outlined", "匯入本機書籍") { AppState.pickBooks() }
+    if (AppState.importing) Box(Modifier.size(44.dp), Alignment.Center) { Spinner(22.dp, 2.5.dp) } else RoundButton("note_add_outlined", "匯入書籍") { Sheet.pick(listOf("note_add_outlined" to "匯入本機書籍", "library_add_outlined" to "匯入番茄書架")) { if (it == 0) AppState.pickBooks() else Nav.push { FanqieView() } } }
     Spacer(Modifier.width(10.dp))
     RoundButton("search", "搜尋") { Nav.push { SearchView() } }
   }

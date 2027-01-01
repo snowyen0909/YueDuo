@@ -42,7 +42,7 @@ import kotlinx.coroutines.delay
 import kotlin.math.abs
 
 fun clockText(s: Double): String { val n = abs(s).toInt(); val h = n / 3600; return (if (s < 0) "-" else "") + (if (h > 0) "$h:" else "") + "%02d:%02d".format(n / 60 % 60, n % 60) }
-private fun speedText(s: Float) = if (s % 1 == 0f) "%.1f".format(s) else "$s"
+internal fun speedText(s: Float) = if (s % 1 == 0f) "%.1f".format(s) else "$s"
 
 /** 離開、背景、返回鍵：聽書和影片共用 */
 @Composable
@@ -63,12 +63,15 @@ private fun Bar(m: MediaModel, leave: () -> Unit) {
   Row(Modifier.statusBarsPadding().displayCutoutPadding().height(56.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
     IconButton("arrow_back_ios_new", "返回", 20f) { leave() }
     T(b.name, 20f, 800, lines = 1, modifier = Modifier.weight(1f).padding(start = 4.dp))
-    IconButton(if (on) "library_add_check" else "library_add_outlined", if (on) "移出書架" else "加入書架", color = if (on) cs.accent else cs.ink) { toggleShelf(b) }
-    IconButton("swap_horiz", "換源") { changeSource(b, m::change) }
+    if (m.video) IconButton("phone_iphone", "短劇模式") { m.shorts(true) }
+    if (!m.web) {
+      IconButton(if (on) "library_add_check" else "library_add_outlined", if (on) "移出書架" else "加入書架", color = if (on) cs.accent else cs.ink) { toggleShelf(b) }
+      IconButton("swap_horiz", "換源") { changeSource(b, m::change) }
+    }
     if (!m.video) IconButton("receipt_long_outlined", "聽書紀錄") { showDetail(m) }
   }
 }
-private fun showDetail(m: MediaModel) {
+internal fun showDetail(m: MediaModel) {
   val t = m.detail
   Dialog.show("詳細資訊", listOf(Dialog.Action("複製") { App.me.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("", t)); Toast.show("已複製") }, Dialog.Action("關閉", true))) { T(t, 12f, lineHeight = 1.5f) }
 }
@@ -108,6 +111,9 @@ fun AudioScreen(book: Book) {
     Row(Modifier.padding(vertical = 12.dp), Arrangement.spacedBy(16.dp)) {
       val l = listOf(0.75f, 1f, 1.25f, 1.5f, 2f)
       YDButton("${speedText(m.speed)}x", ButtonKind.TEXT, icon = "speed") { m.rate(l[(l.indexOf(m.speed) + 1) % l.size]) }
+      AppState.tick
+      val b = Prefs.num("mediaBoost")
+      YDButton(if (b > 1) Loudness.label(b) else "放大音量", ButtonKind.TEXT, icon = "volume_up_outlined") { Sheet.pick(Loudness.steps.map { null to if (it <= 1) "不放大" else Loudness.label(it) }, Loudness.steps.indexOf(b)) { m.boost(Loudness.steps[it]) } }
       YDButton("章節", ButtonKind.TEXT, icon = "format_list_bulleted") { chapterSheet(m.chapters, i) { m.play(it) } }
     }
   }
@@ -123,16 +129,18 @@ fun VideoScreen(book: Book) {
   val l = m.chapters
   val view = LocalView.current
   DisposableEffect(m.playing) { view.keepScreenOn = m.playing; onDispose { view.keepScreenOn = false } }
+  if (m.short) return ShortScreen(m, leave) { openFull(m, act) }
   BoxWithConstraints(Modifier.fillMaxSize().background(cs.bg)) {
     val high = minOf(maxWidth * 9 / 16, maxHeight * 0.45f)
     Column(Modifier.fillMaxSize()) {
       Bar(m, leave)
       Box(Modifier.fillMaxWidth().height(high).background(Color.Black)) { if (!m.full) VideoPanel(m, false) { openFull(m, act) } }
       Row(Modifier.padding(16.dp, 14.dp, 8.dp, 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) { T(l.getOrNull(i)?.title ?: "", 17f, 600, lines = 2); T("${m.book.originName}・共 ${l.size} 集", 13f, color = cs.soft, lines = 1) }
+        Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) { T(l.getOrNull(i)?.title ?: "", 17f, 600, lines = 2); T(m.book.originName + if (m.web) "" else "・共 ${l.size} 集", 13f, color = cs.soft, lines = 1) }
         SpeedButton(m, cs.ink)
         IconButton("skip_next", "下一集", enabled = i + 1 < l.size) { m.play(i + 1) }
       }
+      if (m.web) return@Column
       Box(Modifier.padding(vertical = 8.dp)) { Line() }
       T("選集", 14f, 600, cs.soft, Modifier.padding(16.dp, 0.dp, 16.dp, 8.dp))
       val st = rememberLazyGridState()
@@ -167,7 +175,7 @@ private fun Picture(m: MediaModel, fit: Int) {
     val box = maxWidth / maxHeight
     val a = m.aspect
     val size = if (fit == 2) Modifier.fillMaxSize() else if ((a > box) == (fit == 0)) Modifier.requiredSize(maxWidth, maxWidth / a) else Modifier.requiredSize(maxHeight * a, maxHeight)
-    AndroidView({ TextureView(it).also(m.player::setVideoTextureView) }, size, onRelease = { m.player.clearVideoTextureView(it) })
+    key(m.player) { val p = m.player; AndroidView({ TextureView(it).also(p::setVideoTextureView) }, size, onRelease = { p.clearVideoTextureView(it) }) }
   }
 }
 

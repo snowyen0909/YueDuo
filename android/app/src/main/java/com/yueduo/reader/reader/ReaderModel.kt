@@ -24,7 +24,8 @@ import java.util.Locale
 data class PageRef(val chapter: Int, val page: Int) { companion object { const val LAST = Int.MAX_VALUE } }
 
 /** 畫字和量字用同一組筆，量到多寬畫出來就是多寬 */
-class Pens(s: PageStyle) : Meter {
+class Pens(val style: PageStyle) : Meter {
+
   private fun pen(size: Float, face: Typeface, fake: Boolean) = TextPaint(TextPaint.ANTI_ALIAS_FLAG or TextPaint.SUBPIXEL_TEXT_FLAG).apply {
     textSize = size
     typeface = face
@@ -34,9 +35,9 @@ class Pens(s: PageStyle) : Meter {
     // 新版系統會自動壓縮連在一起的標點；我們逐字擺位置，要關掉量出來才準
     fontFeatureSettings = "'chws' 0"
   }
-  private val custom = CustomFonts.face(s.font)
-  val body = pen(s.fontSize, custom ?: Typeface.DEFAULT, false)
-  val title = pen(s.big, custom ?: Typeface.DEFAULT_BOLD, custom != null)
+  private val custom = CustomFonts.face(style.font)
+  val body = pen(style.fontSize, custom ?: Typeface.DEFAULT, false)
+  val title = pen(style.big, custom ?: Typeface.DEFAULT_BOLD, custom != null)
   private fun of(b: Boolean) = if (b) title else body
   override fun widths(s: String, bold: Boolean) = FloatArray(s.length).also { if (s.isNotEmpty()) of(bold).getTextWidths(s, it) }
   override fun ascent(bold: Boolean) = -of(bold).fontMetrics.ascent
@@ -78,6 +79,20 @@ class ReaderModel(start: Book, private var appDark: Boolean, private val density
   var dark by mutableStateOf(ReaderTheme.isDark(appDark)); private set
   var theme by mutableStateOf(nowTheme()); private set
   var mode by mutableStateOf(nowMode()); private set
+  /** 段評氣泡的樣子 */
+  var bubble = BubbleStyle.saved; private set
+  /** 這本書要翻譯 */
+  var translate by mutableStateOf(NovelTrans.on(start)); private set
+  /** 這一章不是中文，可以翻 */
+  var foreign by mutableStateOf(false); private set
+  /** 正在翻這一章（第幾塊, 共幾塊） */
+  var transStep by mutableStateOf<Pair<Int, Int>?>(null); private set
+  private val transJobs = HashSet<Int>()
+  /** 已經排好、還沒翻的章節 */
+  private val todo = HashMap<Int, List<String>>()
+  private val titles = HashMap<Int, String>()
+  /** 換成譯文後要回到的位置（佔整章的幾成） */
+  private var pendingShare: Double? = null
   /** 目前這頁的書籤 */
   var mark by mutableStateOf<Bookmark?>(null); private set
 
@@ -161,7 +176,7 @@ class ReaderModel(start: Book, private var appDark: Boolean, private val density
   private fun nowMode() = Prefs.string("pageMode").let { k -> Mode.entries.firstOrNull { it.key == k } ?: Mode.SLIDE }
   private fun look(s: PageStyle) = s.copy(
     fontSize = Prefs.num("fontSize").toFloat() * density, lineHeight = Prefs.num("lineHeight").toFloat(), paraSpacing = Prefs.num("paraSpacing").toFloat(), kern = 0.4f * density,
-    indent = !raw || indented(book), font = CustomFonts.usable(Prefs.string("readerFont")) ?: CustomFonts.usable(Prefs.string("appFont")), scroll = mode == Mode.SCROLL)
+    indent = !raw || indented(book), font = CustomFonts.usable(Prefs.string("readerFont")) ?: CustomFonts.usable(Prefs.string("appFont")), scroll = mode == Mode.SCROLL, dp = density, bubble = bubble.metrics)
   val pad get() = Prefs.num("padding").toFloat() * density
 
   private fun sync() {
@@ -173,13 +188,16 @@ class ReaderModel(start: Book, private var appDark: Boolean, private val density
     val m = nowMode()
     val old = mode
     if (m != old) { stopAuto(); mode = m }
+    val art = BubbleStyle.saved
+    val repaint = art != bubble
+    bubble = art
     val n = look(style)
     val c = ChineseConvert.mode
     if (n != style || c != convert || m != old) {
       convert = c
       restyle(n)
       if (m != old) screen?.restyled(true)
-    } else if (recolor) screen?.restyled(false)
+    } else if (recolor || repaint) screen?.restyled(false)
     if (speaking) screen?.spoken()
     onSize()
     remark()
@@ -204,7 +222,7 @@ class ReaderModel(start: Book, private var appDark: Boolean, private val density
 
   // MARK: 載入與排版
 
-  fun title(i: Int) = chapters.getOrNull(i)?.let { ChineseConvert.convert(name(it), convert) } ?: ""
+  fun title(i: Int) = titles[i] ?: chapters.getOrNull(i)?.let { ChineseConvert.convert(name(it), convert) } ?: ""
   private fun name(c: Chapter) = ReplaceRules.title(book, plain(c))
   private fun plain(c: Chapter) = if (book.origin == WebReader.ORIGIN) WebReader.displayTitle(c.title) else c.title
 
@@ -220,6 +238,7 @@ class ReaderModel(start: Book, private var appDark: Boolean, private val density
     val b = book
     val cv = convert
     val r = raw
+    val orig = original
     val list = chapters
     scope.launch {
       try {
@@ -233,18 +252,20 @@ class ReaderModel(start: Book, private var appDark: Boolean, private val density
             t to p.toMap()
           }
         }
-        val (l, pics) = withContext(worker) {
+        val (text, l, pics) = withContext(worker) {
           val epub = if (b.isEpub) ChapterStore.epub(b) else null
           val data = HashMap<String, ByteArray?>(net?.second ?: emptyMap())
-          val (body, skipped) = ChapterStore.withoutTitle(ReplaceRules.content(b, net?.first ?: ChapterStore.content(b, ch), r), ReplaceRules.title(b, ch.title), r)
-          val text = if (cv.isEmpty()) body else body.map { if (it is Block.Text) Block.Text(ChineseConvert.convert(it.s, cv)) else it }
-          val l = Typesetter.layout(ChineseConvert.convert(name(ch), cv), text, s, p, skipped, r) { n -> data.getOrPut(n) { epub?.data(n) ?: ChapterStore.localImage(b, n) }?.let { Images.size(it) } }
+          val text = ChapterText.ready(b, ch, net?.first ?: ChapterStore.content(b, ch), r, cv, orig)
+          val l = Typesetter.layout(text.title, text.blocks, s, p, text.skipped, r) { n -> data.getOrPut(n) { epub?.data(n) ?: ChapterStore.localImage(b, n) }?.let { Images.size(it) } }
           val names = l.pages.flatMap { it.pics }.map { it.name }.toSet()
-          l to names.mapNotNull { n -> data[n]?.let { d -> runCatching { Covers.decode(d, 2200) }.getOrNull() }?.let { n to it } }
+          Triple(text, l, names.mapNotNull { n -> data[n]?.let { d -> runCatching { Covers.decode(d, 2200) }.getOrNull() }?.let { n to it } })
         }
         if (g != generation) return@launch
         images += pics
         layouts[i] = l
+        if (i == current.chapter) foreign = text.foreign
+        if (text.translated) titles[i] = text.title else titles.remove(i)
+        if (text.todo.isEmpty()) todo.remove(i) else { todo[i] = text.todo; translate(i, text.todo) }
       } catch (e: CancellationException) { throw e } catch (e: Throwable) {
         if (g != generation) return@launch
         Log.add("載入第 ${i + 1} 章失敗：${e.say}")
@@ -266,7 +287,12 @@ class ReaderModel(start: Book, private var appDark: Boolean, private val density
         current = current.copy(page = l.page(at))
         scrollAt = at
         pendingPos = null
+      } else if (pendingShare != null) {
+        val at = (pendingShare!! * l.length).toInt().coerceIn(0, maxOf(l.length - 1, 0))
+        current = current.copy(page = l.page(at))
+        scrollAt = at
       } else if (current.page >= l.pages.size) current = current.copy(page = l.pages.size - 1)
+      pendingShare = null
       failure = null
     }
     if (i == current.chapter) { locate(); if (speaking && spokenAt == null) hear() }
@@ -280,6 +306,7 @@ class ReaderModel(start: Book, private var appDark: Boolean, private val density
     if (book.isLocal || n > 0) { load(i + 1); load(i - 1) }
     ahead(i, n)
     if (i == chapters.size - 1 && book.origin == WebReader.ORIGIN && book.tocUrl.isEmpty()) extend()
+    for (k in i..i + 1) { val t = todo[k]; if (t != null && k in layouts) translate(k, t) }
     layouts.keys.removeAll { kotlin.math.abs(it - i) > 2 }
     val keep = layouts.values.flatMap { l -> l.pages.flatMap { it.pics } }.map { it.name }.toSet()
     images.keys.retainAll(keep)
@@ -448,6 +475,46 @@ class ReaderModel(start: Book, private var appDark: Boolean, private val density
     if (a.active) { a.book?.let { ReadingStats.start(it) }; if (a.isBook(book)) moved = false } else ReadingStats.stop()
     if (moved) AppState.saveProgress(book)
     scope.cancel()
+  }
+
+  // MARK: 翻譯
+
+  /** 先看原文，翻好再換上；下一章也先翻 */
+  private fun translate(i: Int, src: List<String>) {
+    val c = chapters.getOrNull(i) ?: return
+    if (!translate || closed || !(i == current.chapter || i == current.chapter + 1 && Prefs.bool("novelTransPreload")) || !transJobs.add(i)) return
+    val b = book
+    val g = generation
+    if (i == current.chapter) transStep = 0 to 1
+    scope.launch {
+      val failed = try { NovelTrans.run(b, c, src) { n, all -> scope.launch { if (current.chapter == i && i in transJobs) transStep = n to all } }; null } catch (e: CancellationException) { throw e } catch (e: Exception) { e }
+      transJobs -= i
+      if (i == current.chapter || transJobs.isEmpty()) transStep = null
+      if (closed || !translate || g != generation) return@launch
+      if (failed != null) { if (i == current.chapter) Toast.show("翻譯失敗：${failed.say}"); return@launch }
+      val old = layouts[i] ?: return@launch
+      if (i == current.chapter) pendingShare = (at ?: 0).toDouble() / maxOf(old.length, 1)
+      layouts -= i
+      load(i)
+    }
+  }
+  fun setTranslation(on: Boolean) { translate = on; NovelTrans.set(book, on); retranslate() }
+  /** 換引擎、換顯示方式 */
+  fun retranslate() {
+    layouts[current.chapter]?.let { pendingShare = (at ?: 0).toDouble() / maxOf(it.length, 1) }
+    transJobs.clear()
+    transStep = null
+    titles.clear()
+    todo.clear()
+    drop()
+    load(current.chapter)
+    screen?.restyled(false)
+  }
+  /** 目前這章看到這一頁為止的字，後面的不算 */
+  val readSoFar: String get() {
+    val l = layouts[current.chapter] ?: return ""
+    val a = at ?: return ""
+    return l.string(0, if (mode == Mode.SCROLL) a + 300 else l.pages.getOrNull(current.page + 1)?.start ?: l.length)
   }
 
   // MARK: 替換章節

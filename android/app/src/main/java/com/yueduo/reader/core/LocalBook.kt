@@ -237,7 +237,7 @@ object ChapterStore {
       val old = if (f.exists()) f.readText() else ""
       parse(old.ifEmpty {
         val t0 = System.nanoTime()
-        val t = if (Aidoku.isAidoku(b.origin)) Aidoku.content(b, c) else WebBook(s ?: throw AppError("找不到這本書的書源"), w).images(c, b, chapters.getOrNull(i + 1)?.url).joinToString("\n") { it.line }
+        val t = if (Aidoku.isAidoku(b.origin)) Aidoku.content(b, c) else if (b.origin == WebReader.ORIGIN) WebManga.chapter(c) else WebBook(s ?: throw AppError("找不到這本書的書源"), w).images(c, b, chapters.getOrNull(i + 1)?.url).joinToString("\n") { it.line }
         if (t.isEmpty()) throw AppError("這一話沒有圖片")
         Perf.since("漫畫一話的圖片清單", t0)
         f.writeSafely(t)

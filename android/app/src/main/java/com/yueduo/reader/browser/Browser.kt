@@ -50,7 +50,7 @@ import com.yueduo.reader.ui.*
 import kotlinx.coroutines.*
 import java.io.File
 
-private const val DESKTOP = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"
+internal const val DESKTOP = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"
 val browserIncognito get() = Prefs.bool("browserIncognito")
 val browserDesktop get() = Prefs.bool("browserDesktop")
 
@@ -76,7 +76,7 @@ fun BrowserHome(search: Boolean, open: (String) -> Unit) {
   val links = WebData.list(WebData.SHORTCUTS)
   ListPage(120.dp) {
     Row(Modifier.padding(22.dp, if (search) 16.dp else 12.dp, 16.dp, 14.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-      Box(Modifier.weight(1f)) { if (search) T("瀏覽", 30f, 700, serif = true, spacing = 1f) }
+      Box(Modifier.weight(1f)) { if (search) Row(verticalAlignment = Alignment.CenterVertically) { TabBack(); T("瀏覽", 30f, 700, serif = true, spacing = 1f) } }
       Square(if (hide) "visibility_off" else "visibility_off_outlined", if (hide) "關閉無痕模式" else "無痕模式", hide) { Prefs.set("browserIncognito", !hide); Toast.show(if (hide) "已關閉無痕模式" else "無痕模式：不留紀錄") }
       Square("history", "歷史紀錄") { Nav.push { WebLinksView(WebData.HISTORY, open) } }
       Square("bookmark_border", "收藏") { Nav.push { WebLinksView(WebData.BOOKMARKS, open) } }
@@ -201,6 +201,9 @@ class WebTab(private val act: MainActivity) {
   var busy by mutableStateOf(false)
   var onPick: (String, String) -> Unit = { _, _ -> }
   private var hidden = false
+  /** 這一頁正在播的影片 */
+  var video by mutableStateOf<WebVideo.Hit?>(null); private set
+  private val ear = "v" + java.util.UUID.randomUUID().toString().take(8)
   /** 正在載入的網頁；背景執行緒會讀 */
   @Volatile private var page = ""
 
@@ -209,6 +212,7 @@ class WebTab(private val act: MainActivity) {
   @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
   private fun build(): WebView {
     drop()
+    video = null
     hidden = browserIncognito
     val w = WebView(act)
     if (hidden && Private.able) @SuppressLint("RequiresFeature") Private.use(w)
@@ -216,8 +220,9 @@ class WebTab(private val act: MainActivity) {
     if (hidden) w.settings.cacheMode = WebSettings.LOAD_NO_CACHE
     w.settings.setSupportMultipleWindows(false)
     w.addJavascriptInterface(AdBridge({ page }) { s, t -> act.runOnUiThread { if (blocking) onPick(s, t) } }, AdBridge.name)
+    w.addJavascriptInterface(VideoBridge { h -> act.runOnUiThread { if (url.isNotEmpty()) video = h } }, ear)
     val early = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
-    if (early) @SuppressLint("RequiresFeature") WebViewCompat.addDocumentStartJavaScript(w, AdBridge.script, setOf("*"))
+    if (early) @SuppressLint("RequiresFeature") for (s in listOf(AdBridge.script, WebVideo.script(ear))) WebViewCompat.addDocumentStartJavaScript(w, s, setOf("*"))
     w.webChromeClient = object : WebChromeClient() {
       override fun onProgressChanged(v: WebView, p: Int) { progress = p }
       override fun onReceivedTitle(v: WebView, t: String?) { title = t ?: "" }
@@ -228,12 +233,13 @@ class WebTab(private val act: MainActivity) {
         if (DeepLink.handles(r.url)) { DeepLink.open(r.url); return true }
         return r.url.scheme?.lowercase() !in setOf("http", "https", "about", "data", "blob")
       }
-      override fun onPageStarted(v: WebView, u: String?, i: Bitmap?) { u?.let { page = it; if (it.startsWith("http")) url = it }; if (!early) v.evaluateJavascript(AdBridge.script, null) }
+      override fun onPageStarted(v: WebView, u: String?, i: Bitmap?) { u?.let { page = it; if (it.startsWith("http")) url = it }; video = null; if (!early) { v.evaluateJavascript(AdBridge.script, null); v.evaluateJavascript(WebVideo.script(ear), null) } }
       override fun doUpdateVisitedHistory(v: WebView, u: String?, reload: Boolean) { back = v.canGoBack(); forward = v.canGoForward(); if (u?.startsWith("http") == true && url.isNotEmpty()) url = u }
       // 舊的網頁元件太早放腳本會落在上一頁，這時再放一次（放過就不會重複）
-      override fun onPageCommitVisible(v: WebView, u: String?) { if (!early) v.evaluateJavascript(AdBridge.script, null) }
+      override fun onPageCommitVisible(v: WebView, u: String?) { applyZoom(); if (!early) { v.evaluateJavascript(AdBridge.script, null); v.evaluateJavascript(WebVideo.script(ear), null) } }
       override fun onPageFinished(v: WebView, u: String?) {
         if (url.isEmpty()) return
+        applyZoom()
         if (blocking) js(PICK.replace("NAME", AdBridge.name))
         if (hidden) return
         WebData.visit(v.title ?: "", u ?: url)
@@ -253,6 +259,16 @@ class WebTab(private val act: MainActivity) {
     page = url
     if (!hidden) Web.load(url)
     w.loadUrl(url)
+  }
+  /** 用網頁樣式縮放，文字會重新排 */
+  fun applyZoom() { val z = WebData.zoom(web?.url ?: url); js("(function(){var e=document.documentElement;if(!e)return;if($z===100){if(e.__ydZoom){e.style.zoom='';e.__ydZoom=0;}}else{e.style.zoom='${z / 100.0}';e.__ydZoom=1;}})()") }
+  /** 用 App 的播放器開：網頁的先停下，瀏覽器身分和 Cookie 要一樣 */
+  fun play(v: WebVideo.Hit) {
+    js("window.__ydvStop&&window.__ydvStop()")
+    val c = if (hidden) "" else CookieManager.getInstance().getCookie(v.url) ?: ""
+    val (b, l) = WebVideo.book(v, url, title.trim(), mapOf("User-Agent" to (web?.settings?.userAgentString ?: Http.userAgent)) + if (c.isEmpty()) emptyMap() else mapOf("Cookie" to c))
+    com.yueduo.reader.play.MediaModel.local = b.bookUrl to l
+    openBook(b)
   }
   fun home() { if (blocking) block(false); web?.stopLoading(); url = ""; title = "" }
   fun toggleDesktop() { Prefs.set("browserDesktop", !browserDesktop); web?.run { settings.userAgentString = if (browserDesktop) DESKTOP else Http.userAgent; reload() } }
@@ -285,7 +301,11 @@ class WebTab(private val act: MainActivity) {
   }
 }
 
-/** 閱讀瀏覽器：任何小說網站都能用閱讀模式讀、加入書架、下載整本 */
+private class VideoBridge(private val f: (WebVideo.Hit) -> Unit) {
+  @JavascriptInterface fun video(s: String) { val m = Json.parse(s).asMap(); WebVideo.pick(Json.text(m["u"]), m["h"].asList().map { Json.text(it) })?.let { f(WebVideo.Hit(it, Json.text(m["f"]))) } }
+}
+
+/** 閱讀瀏覽器：任何小說、漫畫網站都能用閱讀模式讀、加入書架、下載整本；影片用播放器開 */
 @Composable
 fun WebBrowserView(start: String) {
   AppState.tick
@@ -321,6 +341,7 @@ fun WebBrowserView(start: String) {
     Box(Modifier.weight(1f).fillMaxWidth()) {
       tab.web?.let { w -> key(w) { AndroidView({ w }, Modifier.fillMaxSize()) } }
       if (home) Box(Modifier.fillMaxSize().background(cs.bg).block()) { BrowserHome(false) { tab.open(it) } }
+      tab.video?.let { v -> if (!home) Box(Modifier.align(Alignment.BottomEnd).padding(14.dp)) { Row(Modifier.height(44.dp).clip(CircleShape).background(cs.ink).press { tab.play(v) }.padding(horizontal = 16.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) { Icon("play_circle_outline", 18f, cs.bg); T("用播放器開", 14f, 700, cs.bg) } } }
       if (tab.busy) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.26f)).block(), Alignment.Center) { Spinner() }
     }
     Line()
@@ -349,12 +370,12 @@ private suspend fun make(tab: WebTab): Triple<Book, List<Chapter>, Int>? {
     val u = tab.url
     val h = tab.html()
     var (b, l, i) = withContext(Dispatchers.Default) { WebReader.book(u, h) }
-    AppState.books.firstOrNull { it.id == b.id }?.let { old -> b = old.copy(totalChapters = l.size, lastChapter = l.last().title) }
+    AppState.books.firstOrNull { it.id == b.id }?.let { old -> b = old.copy(totalChapters = l.size, lastChapter = l.last().title, type = b.type) }
     val n = b
     withContext(Dispatchers.IO) {
       ChapterStore.saveToc(n, l)
       // 這頁已經載好，直接存起來
-      if (l[i].url == u) runCatching { WebReader.chapterText(l[i], h) }.getOrNull()?.let { File(ChapterStore.dir(n), l[i].url.md5 + ".txt").writeSafely(it) }
+      if (l[i].url == u) runCatching { if (n.type == 2) WebManga.chapter(l[i], h) else WebReader.chapterText(l[i], h) }.getOrNull()?.let { File(ChapterStore.dir(n), l[i].url.md5 + ".txt").writeSafely(it) }
     }
     return Triple(b, l, i)
   } catch (e: CancellationException) { throw e } catch (e: Exception) { Toast.show("這個網頁讀不出來：${e.say}"); return null } finally { tab.busy = false }
@@ -369,7 +390,7 @@ private suspend fun shelf(tab: WebTab, quiet: Boolean = false): Pair<Book, List<
   if (AppState.books.any { it.id == b.id }) { if (!quiet) Toast.show("《${b.name}》已經在書架上了"); return b to l }
   val n = b.copy(durChapterIndex = i, durChapterTitle = l[i].title, lastReadTime = System.currentTimeMillis())
   AppState.add(n)
-  if (!quiet) Toast.show(if (b.tocUrl.isEmpty()) "已加入書架《${b.name}》（沒有目錄，會沿下一章讀）" else "已加入書架《${b.name}》，共 ${l.size} 章")
+  if (!quiet) Toast.show(if (b.tocUrl.isEmpty()) "已加入書架《${b.name}》（沒有目錄，會沿下一${if (b.type == 2) "話" else "章"}讀）" else "已加入書架《${b.name}》，共 ${l.size} 章")
   return n to l
 }
 
@@ -392,6 +413,9 @@ private fun menu(tab: WebTab, home: Boolean) {
         ListRow(if (tab.blocking) "結束遮蔽模式" else "點選遮蔽廣告", if (n > 0) "這個網站已遮蔽 $n 個區塊" else null, "block") { Nav.close { tab.block(!tab.blocking) } }
         if (n > 0) ListRow("清除這個網站的遮蔽", icon = "restore") { Nav.close { WebData.setBlocks(u, emptyList()); tab.web?.reload() } }
         ListRow(if (desk) "切換成手機版網頁" else "切換成電腦版網頁", icon = if (desk) "phone_iphone" else "desktop_windows_outlined") { Nav.close { tab.toggleDesktop() } }
+        var z by remember { mutableIntStateOf(WebData.zoom(u)) }
+        fun zoom(v: Int) { z = v.coerceIn(50, 200); WebData.setZoom(u, z); tab.applyZoom() }
+        ListRow("網頁縮放", icon = "text_fields", trailing = { Row(verticalAlignment = Alignment.CenterVertically) { IconButton("remove_circle_outline", "縮小", enabled = z > 50) { zoom(z - 10) }; Box(Modifier.size(56.dp, 40.dp).tap { zoom(Prefs.int("browserZoom")) }, Alignment.Center) { T("$z%", 15f, 600) }; IconButton("add_circle_outline", "放大", enabled = z < 200) { zoom(z + 10) } } })
         ListRow("複製網址", icon = "link") { Nav.close { copyText(u); Toast.show("已複製網址") } }
       }
       ListRow("瀏覽器首頁", icon = "home_outlined") { Nav.close { tab.home() } }
@@ -427,7 +451,8 @@ fun BrowserSettings() {
       SectionTitle("瀏覽")
       GroupCard(
         { ListRow("搜尋引擎", trailing = { Value(WebData.engine.name) }) { choose(WebData.engines.map { it.key to it.name }, "searchEngine", WebData.engine.key) } },
-        { ListRow("網頁版本", trailing = { Value(if (browserDesktop) "電腦版" else "手機版") }) { Sheet.pick(listOf(null to "手機版", null to "電腦版"), if (browserDesktop) 1 else 0) { Prefs.set("browserDesktop", it == 1) } } })
+        { ListRow("網頁版本", trailing = { Value(if (browserDesktop) "電腦版" else "手機版") }) { Sheet.pick(listOf(null to "手機版", null to "電腦版"), if (browserDesktop) 1 else 0) { Prefs.set("browserDesktop", it == 1) } } },
+        { ListRow("預設縮放", trailing = { Value("${Prefs.int("browserZoom")}%") }) { val l = listOf(75, 90, 100, 110, 125, 150, 175, 200); Sheet.pick(l.map { null to "$it%" }, l.indexOf(Prefs.int("browserZoom"))) { Prefs.set("browserZoom", l[it]) } } })
       SectionTitle("隱私")
       GroupCard({ ListRow("清除瀏覽紀錄") { Dialog.confirm("清除所有瀏覽紀錄？", ok = "清除") { WebData.set(WebData.HISTORY, emptyList()); Toast.show("已清除瀏覽紀錄") } } })
     }

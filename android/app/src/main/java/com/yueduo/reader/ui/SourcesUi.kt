@@ -50,7 +50,9 @@ fun SourcesView() {
     Column {
       Row(Modifier.height(64.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         if (s == null) {
-          T("書源", 24f, 800, modifier = Modifier.weight(1f).padding(start = 16.dp))
+          TabBack()
+          T("書源", 24f, 800, modifier = Modifier.weight(1f).padding(start = if (LocalTabBack.current) 4.dp else 16.dp))
+          IconButton("speed", "檢測書源", enabled = list.isNotEmpty()) { Nav.push { SourceCheckView(list) } }
           IconButton("extension_outlined", "Aidoku 漫畫源") { Nav.push { AidokuSourcesView() } }
           IconButton("checklist", "多選整理", enabled = all.isNotEmpty()) { sel = emptySet() }
           IconButton("more_vert", "更多") {
@@ -72,11 +74,12 @@ fun SourcesView() {
           T("已選 ${s.size}", 20f, 800, modifier = Modifier.weight(1f))
           IconButton("select_all", "全選／取消全選") { val u = list.map { it.url }.toSet(); sel = if (s.containsAll(u)) s - u else s + u }
           IconButton("delete_outline", "刪除", color = cs.error) { act { Dialog.confirm("刪除 ${chosen.size} 個書源？", "刪除後無法復原（可以重新匯入）。", "刪除", true) { AppState.deleteSources(s); sel = emptySet() } } }
-          IconButton("more_vert", "更多") { act { Sheet.pick(listOf("啟用", "停用", "設定分組", "匯出成檔案", "複製 JSON").map { null to it }) { i ->
+          IconButton("more_vert", "更多") { act { Sheet.pick(listOf("啟用", "停用", "設定分組", "匯出成檔案", "複製 JSON", "檢測").map { null to it }) { i ->
             when (i) {
               0, 1 -> { AppState.editSources(s) { it.with("enabled", i == 0) }; Toast.show("已處理 ${chosen.size} 個書源") }
               2 -> Dialog.prompt("設定 ${chosen.size} 個書源的分組", chosen[0].group, hint = "多個分組用逗號分隔，留空＝不分組", empty = true) { g -> AppState.editSources(s) { it.with("bookSourceGroup", g) } }
               3 -> export(chosen)
+              5 -> Nav.push { SourceCheckView(chosen) }
               else -> { copyText(Json.pretty(chosen.map { it.raw })); Toast.show("已複製 ${chosen.size} 個書源的 JSON") }
             }
           } } }

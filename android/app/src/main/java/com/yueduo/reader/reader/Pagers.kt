@@ -30,7 +30,7 @@ private fun alpha(c: Int, a: Float) = (c and 0xFFFFFF) or ((a * 255).toInt() shl
 private val ease = PathInterpolator(0.215f, 0.61f, 0.355f, 1f)
 
 /** 排好的一頁畫到畫布上，原點在文字區左上角 */
-fun LaidPage.draw(c: Canvas, text: String, p: Pens, fg: Int, image: (String) -> Bitmap?) {
+fun LaidPage.draw(c: Canvas, text: String, p: Pens, fg: Int, bubble: BubbleStyle? = null, image: (String) -> Bitmap?) {
   p.body.color = fg
   p.title.color = fg
   for (l in lines) {
@@ -43,6 +43,7 @@ fun LaidPage.draw(c: Canvas, text: String, p: Pens, fg: Int, image: (String) -> 
     }
   }
   for (i in pics) image(i.name)?.let { c.drawBitmap(it, null, RectF(i.box.l, i.box.t, i.box.r, i.box.b), smooth) }
+  if (bubble != null) for (x in marks) BubbleArt.draw(c, x, p.style, fg, bubble)
 }
 private val smooth = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
 
@@ -51,6 +52,8 @@ interface TextCanvas {
   fun index(x: Float, y: Float): Int?
   fun rects(a: Int, b: Int): List<RectF>
   fun select(r: IntRange?)
+  /** 點到的段評 */
+  fun mark(x: Float, y: Float): Mark?
 }
 
 /** 四周留白 */
@@ -71,7 +74,7 @@ class PageView(c: Context, private val m: ReaderModel, private val edge: () -> E
   fun show(r: PageRef) {
     val l = m.layouts[r.chapter]
     ref = if (l != null && r.page >= l.pages.size) r.copy(page = l.pages.size - 1) else r
-    val k = listOf(ref, l, m.theme, m.errors[r.chapter], System.currentTimeMillis() / 60000, m.chapters.size)
+    val k = listOf(ref, l, m.theme, m.bubble, m.errors[r.chapter], System.currentTimeMillis() / 60000, m.chapters.size)
     if (k != key) { key = k; sel = null; invalidate() }
   }
   fun forget() { key = null }
@@ -103,6 +106,7 @@ class PageView(c: Context, private val m: ReaderModel, private val edge: () -> E
     if (ref.chapter == m.current.chapter) m.drew()
   }
   override fun index(x: Float, y: Float) = edge().let { page?.index(x - it.l, y - it.t) }
+  override fun mark(x: Float, y: Float) = edge().let { page?.mark(x - it.l, y - it.t, 6 * d) }
   override fun rects(a: Int, b: Int) = edge().let { i -> page?.rects(a, b)?.map { RectF(it.l + i.l, it.t + i.t, it.r + i.l, it.b + i.t) } ?: emptyList() }
   override fun select(r: IntRange?) { if (r != sel) { sel = r; invalidate() } }
 }
@@ -111,16 +115,16 @@ private fun Canvas.speech(m: ReaderModel, chapter: Int, l: ChapterLayout, p: Lai
   val s = m.spoken
   val kind = SpeakStyle.kind
   val hot = if (s == null || chapter != m.current.chapter || kind == "off") emptyList() else p.rects(s.first, s.last + 1)
-  if (hot.isEmpty()) return p.draw(this, l.text, m.pens, fg, m::image)
+  if (hot.isEmpty()) return p.draw(this, l.text, m.pens, fg, m.bubble, m::image)
   val color = SpeakStyle.color(CS(Palette.current, m.dark)).argb
   if (kind == "box") {
     val f = Paint().also { it.color = alpha(color, 0.28f) }
     for (r in hot) drawRect(r.l, r.t, r.r, r.b, f)
-    return p.draw(this, l.text, m.pens, fg, m::image)
+    return p.draw(this, l.text, m.pens, fg, m.bubble, m::image)
   }
   val path = Path()
   for (r in hot) path.addRect(r.l, r.t, r.r, r.b, Path.Direction.CW)
-  save(); clipOutPath(path); p.draw(this, l.text, m.pens, fg, m::image); restore()
+  save(); clipOutPath(path); p.draw(this, l.text, m.pens, fg, m.bubble, m::image); restore()
   save(); clipPath(path); p.draw(this, l.text, m.pens, color) { null }; restore()
 }
 fun tint(m: ReaderModel) = alpha(CS(Palette.current, m.dark).accent.argb, 0.28f)
@@ -514,7 +518,8 @@ class ScrollPager(c: Context, m: ReaderModel, edge: () -> Edge) : Pager(c, m, ed
     c.backdrop(m.theme.look, width, height)
     val fg = m.theme.fg.argb
     val x = edge().l
-    if (nodeKey != m.theme) { nodeKey = m.theme; nodes.clear() }
+    val nk = m.theme to m.bubble
+    if (nodeKey != nk) { nodeKey = nk; nodes.clear() }
     val seen = HashSet<LaidPage>()
     each { i, l, p, at ->
       c.save()
@@ -530,12 +535,12 @@ class ScrollPager(c: Context, m: ReaderModel, edge: () -> Edge) : Pager(c, m, ed
             setPosition(0, 0, width, (p.used + gap).toInt() + 1)
             clipToBounds = false
             val rc = beginRecording()
-            p.draw(rc, l.text, m.pens, fg, m::image)
+            p.draw(rc, l.text, m.pens, fg, m.bubble, m::image)
             endRecording()
           }
         }
         c.drawRenderNode(n)
-      } else p.draw(c, l.text, m.pens, fg, m::image)
+      } else p.draw(c, l.text, m.pens, fg, m.bubble, m::image)
       c.restore()
     }
     if (nodes.size > 12) nodes.keys.retainAll(seen)
@@ -585,6 +590,11 @@ class ScrollPager(c: Context, m: ReaderModel, edge: () -> Edge) : Pager(c, m, ed
     var best: Int? = null
     each { i, _, p, at -> if (i == m.current.chapter && (best == null || y >= at)) p.index(x - edge().l, y - at)?.let { best = it } }
     return best
+  }
+  override fun mark(x: Float, y: Float): Mark? {
+    var hit: Mark? = null
+    each { _, _, p, at -> if (hit == null) hit = p.mark(x - edge().l, y - at, 6 * resources.displayMetrics.density) }
+    return hit
   }
   override fun rects(a: Int, b: Int): List<RectF> {
     val out = ArrayList<RectF>()

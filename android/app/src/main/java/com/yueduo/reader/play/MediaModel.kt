@@ -11,7 +11,11 @@ import androidx.media3.common.*
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.common.audio.AudioProcessor
+import androidx.media3.common.audio.BaseAudioProcessor
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.extractor.DefaultExtractorsFactory
 import com.yueduo.reader.App
@@ -21,6 +25,26 @@ import com.yueduo.reader.ui.Toast
 import kotlinx.coroutines.*
 import java.io.File
 import java.util.UUID
+
+/** 播放時在輸出前放大音量，大聲處自動壓住 */
+@OptIn(UnstableApi::class)
+class BoostProcessor : BaseAudioProcessor() {
+  @Volatile var gain = Prefs.num("mediaBoost").toFloat().coerceIn(1f, 3f)
+  private val live = Loudness.Live()
+  /** 測試用：處理過幾段 */
+  var runs = 0
+  override fun onConfigure(f: AudioProcessor.AudioFormat) = if (f.encoding == C.ENCODING_PCM_16BIT) f else throw AudioProcessor.UnhandledAudioFormatException(f)
+  override fun queueInput(b: java.nio.ByteBuffer) {
+    val n = b.remaining() / 2
+    if (n == 0) return
+    val s = ShortArray(n)
+    b.asShortBuffer().get(s)
+    b.position(b.limit())
+    runs++
+    live.run(s, n, inputAudioFormat.channelCount, inputAudioFormat.sampleRate, gain)
+    replaceOutputBuffer(n * 2).also { o -> o.asShortBuffer().put(s); o.position(o.position() + n * 2); o.flip() }
+  }
+}
 
 /** 有聲書（類型 1）和影片（類型 4）共用的播放器 */
 @OptIn(UnstableApi::class)
@@ -45,11 +69,29 @@ class MediaModel(b: Book) : NowPlaying.Owner {
   val video = b.type == 4
   var detail = ""; private set
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-  private val requests = OkHttpDataSource.Factory(Http.follow)
-  val player: ExoPlayer = ExoPlayer.Builder(App.me)
-    .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(App.me, requests), DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true)))
-    .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(if (video) C.AUDIO_CONTENT_TYPE_MOVIE else C.AUDIO_CONTENT_TYPE_SPEECH).build(), true)
-    .setHandleAudioBecomingNoisy(true).setWakeMode(C.WAKE_MODE_NETWORK).build()
+  /** 一台播放器和它自己的連線標頭；短劇換集時整台換掉 */
+  inner class Deck {
+    val requests = OkHttpDataSource.Factory(Http.follow)
+    val loud = BoostProcessor()
+    val player: ExoPlayer = ExoPlayer.Builder(App.me, object : DefaultRenderersFactory(App.me) {
+      override fun buildAudioSink(c: android.content.Context, float: Boolean, params: Boolean) = DefaultAudioSink.Builder(c).setEnableFloatOutput(float).setEnableAudioTrackPlaybackParams(params).setAudioProcessors(arrayOf(loud)).build()
+    }).setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(App.me, requests), DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true)))
+      .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(if (video) C.AUDIO_CONTENT_TYPE_MOVIE else C.AUDIO_CONTENT_TYPE_SPEECH).build(), true)
+      .setHandleAudioBecomingNoisy(true).setWakeMode(C.WAKE_MODE_NETWORK).build()
+    init { player.addListener(Ear(this)) }
+  }
+  var deck by mutableStateOf(Deck()); private set
+  val player get() = deck.player
+  private val requests get() = deck.requests
+  /** 短劇模式：直式、上下滑換集 */
+  var short by mutableStateOf(false); private set
+  private var picked = false
+  val portrait get() = aspect < 1
+  /** 先準備好的下一集，和剛滑走的那一集（等動畫走完再收） */
+  class Ahead(val index: Int, val deck: Deck, val time: Long = System.currentTimeMillis())
+  var ahead by mutableStateOf<Ahead?>(null); private set
+  var behind by mutableStateOf<Ahead?>(null); private set
+  val web get() = book.origin == WebVideo.ORIGIN
   private val lock = App.me.getSystemService(android.os.PowerManager::class.java).newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "yueduo:media").apply { setReferenceCounted(false) }
   private var work = 0
   private var closed = false
@@ -62,27 +104,98 @@ class MediaModel(b: Book) : NowPlaying.Owner {
 
   init {
     NowPlaying.take(this)
-    ReadingStats.start(b)
-    player.addListener(object : Player.Listener {
-      override fun onIsPlayingChanged(on: Boolean) {}
-      override fun onPlayWhenReadyChanged(on: Boolean, reason: Int) = state()
-      override fun onPlaybackStateChanged(s: Int) {
-        buffering = s == Player.STATE_BUFFERING
-        if (s == Player.STATE_READY) { preparing?.complete(Unit); length() }
-        if (s == Player.STATE_ENDED && saving) ended() else state()
-      }
-      override fun onPlayerError(e: PlaybackException) {
-        val p = preparing
-        if (p != null && p.isActive) p.completeExceptionally(e) else { log("播放中錯誤：${why(e)}"); error = friendly(e); state() }
-      }
-      override fun onVideoSizeChanged(v: VideoSize) { if (v.width > 0 && v.height > 0) aspect = v.width * v.pixelWidthHeightRatio / v.height }
-    })
+    if (video) {
+      val s = KvStore.get(shortKey)
+      picked = s != null
+      short = if (s != null) s == "1" else listOf(b.kind, b.originName, source?.group ?: "").joinToString(" ").has("短[剧劇]")
+    }
+    if (!web) ReadingStats.start(b)
     scope.launch { begin() }
     scope.launch {
       var n = 0
       while (true) { delay(250); tick(); if (++n % 60 == 0) ReadingStats.tick() }
     }
   }
+  private inner class Ear(private val d: Deck) : Player.Listener {
+    private val mine get() = d === deck
+    override fun onPlayWhenReadyChanged(on: Boolean, reason: Int) { if (mine) state() }
+    override fun onPlaybackStateChanged(s: Int) {
+        if (!mine) return
+        buffering = s == Player.STATE_BUFFERING
+        if (s == Player.STATE_READY) { preparing?.complete(Unit); length() }
+        if (s == Player.STATE_ENDED && saving) ended() else state()
+      }
+      override fun onPlayerError(e: PlaybackException) {
+        if (!mine) { if (ahead?.deck === d) drop(ahead).also { ahead = null }; return }
+        val p = preparing
+        if (p != null && p.isActive) p.completeExceptionally(e) else { log("播放中錯誤：${why(e)}"); error = friendly(e); state() }
+      }
+      override fun onVideoSizeChanged(v: VideoSize) { if (mine) resized(v) }
+  }
+  private fun resized(v: VideoSize) {
+    if (v.width <= 0 || v.height <= 0) return
+    aspect = v.width * v.pixelWidthHeightRatio / v.height
+    // 直式影片自動用短劇模式；自己選過的照選的
+    if (video && portrait && !picked && !short && !web) shorts(true)
+  }
+
+  // MARK: 短劇
+
+  private val shortKey get() = "short_" + book.id.md5
+  fun shorts(on: Boolean) {
+    picked = true
+    short = on
+    KvStore.put(shortKey, if (on) "1" else "0")
+    if (on) prepare() else { drop(ahead); ahead = null }
+  }
+  private fun drop(a: Ahead?) { a?.deck?.player?.release() }
+  /** 先把下一集載好，滑過去就能播 */
+  private fun prepare() {
+    val i = index + 1
+    val me = work
+    if (!short || !video || closed || i !in chapters.indices || ahead?.index == i) return
+    drop(ahead)
+    ahead = null
+    val b = book
+    val s = source
+    val l = chapters
+    scope.launch {
+      delay(800)
+      if (me != work || closed || !short) return@launch
+      val f = try { MediaUrl.load(b, s, l, i) {} } catch (e: CancellationException) { throw e } catch (_: Exception) { return@launch }
+      if (me != work || closed || !short || ahead != null) return@launch
+      val d = Deck()
+      d.requests.setDefaultRequestProperties(agent(f.headers.filterKeys { it.lowercase() !in setOf("accept", "accept-encoding", "host") }))
+      d.player.setMediaItem(item(f.url, ""))
+      d.player.prepare()
+      ahead = Ahead(i, d)
+    }
+  }
+  /** 有準備好就直接換過去；放太久網址可能過期 */
+  private fun take(i: Int): Boolean {
+    val a = ahead ?: return false
+    if (a.index != i || a.deck.player.playbackState != Player.STATE_READY || System.currentTimeMillis() - a.time > 480_000) return false
+    player.pause()
+    val old = Ahead(shownIndex, deck)
+    drop(behind)
+    behind = old
+    scope.launch { delay(600); if (behind === old) { behind = null; drop(old) } }
+    deck = a.deck
+    ahead = null
+    length()
+    resized(player.videoSize)
+    loading = false
+    buffering = false
+    saving = true
+    player.setPlaybackSpeed(speed)
+    player.play()
+    save(0.0)
+    log("接上準備好的這一集")
+    prepare()
+    return true
+  }
+  /** 換集前看的是哪一集 */
+  private var shownIndex = b.durChapterIndex
   private val source get() = AppState.source(book.origin)
   private fun log(s: String) { detail += s + "\n"; Log.add((if (video) "影片：" else "聽書：") + s) }
   private fun length() { player.duration.let { if (it != C.TIME_UNSET && it > 0) duration = it / 1000.0 } }
@@ -96,7 +209,7 @@ class MediaModel(b: Book) : NowPlaying.Owner {
   private suspend fun begin() {
     val b = book
     val l = try {
-      withContext(Dispatchers.IO) { ChapterStore.loadToc(b) } ?: run {
+      local?.takeIf { web && it.first == b.bookUrl }?.second ?: withContext(Dispatchers.IO) { ChapterStore.loadToc(b) } ?: run {
         AppState.ready.await()
         val (n, c) = BookLoader.update(b, source, ScriptWorker.reader)
         withContext(Dispatchers.IO) { ChapterStore.saveToc(b, c) }
@@ -119,6 +232,7 @@ class MediaModel(b: Book) : NowPlaying.Owner {
     job?.cancel()
     saving = false
     saved = -1
+    shownIndex = index
     index = i
     loading = true
     error = null
@@ -126,6 +240,9 @@ class MediaModel(b: Book) : NowPlaying.Owner {
     position = at
     duration = 0.0
     detail = ""
+    if (!resume && take(i)) { state(); return }
+    drop(ahead)
+    ahead = null
     player.stop()
     player.clearMediaItems()
     drop()
@@ -148,6 +265,7 @@ class MediaModel(b: Book) : NowPlaying.Owner {
         save(to)
         player.setPlaybackSpeed(speed)
         player.play()
+        prepare()
         if (!video && !local) fix(f.url, f.headers, me)
       } catch (e: CancellationException) { throw e } catch (e: Exception) { log("錯誤：${why(e)}"); error = friendly(e) }
       loading = false
@@ -221,12 +339,13 @@ class MediaModel(b: Book) : NowPlaying.Owner {
     val f = File(App.me.cacheDir, "audio-${UUID.randomUUID()}")
     try { val c = Http.download(u, agent(h), f) { p -> scope.launch { if (download != null) download = p } }; if (c >= 400) throw AppError("HTTP $c"); return f } catch (e: Exception) { f.delete(); throw e }
   }
+  private fun item(u: String, kind: String) = MediaItem.Builder().setUri(u).apply { if (kind == "m3u8" || ".m3u8" in u) setMimeType(MimeTypes.APPLICATION_M3U8) else if (".mpd" in u) setMimeType(MimeTypes.APPLICATION_MPD) }.build()
   private suspend fun ready(u: String, h: Map<String, String>, kind: String, seconds: Int) {
     val d = CompletableDeferred<Unit>()
     preparing = d
     requests.setDefaultRequestProperties(h)
     player.playWhenReady = false
-    player.setMediaItem(MediaItem.Builder().setUri(u).apply { if (kind == "m3u8" || ".m3u8" in u) setMimeType(MimeTypes.APPLICATION_M3U8) else if (".mpd" in u) setMimeType(MimeTypes.APPLICATION_MPD) }.build())
+    player.setMediaItem(item(u, kind))
     player.prepare()
     try { if (withTimeoutOrNull(seconds * 1000L) { d.await(); true } == null) throw AppError("連線逾時") } finally { preparing = null }
   }
@@ -293,8 +412,9 @@ class MediaModel(b: Book) : NowPlaying.Owner {
     if (!saving) return
     val c = chapters.getOrNull(index) ?: return
     book = book.copy(durChapterIndex = index, durChapterTitle = c.title, durChapterPos = ((s ?: position) * 1000).toInt(), totalChapters = chapters.size, lastReadTime = System.currentTimeMillis())
-    AppState.saveProgress(book)
+    if (web) { if (!Prefs.bool("browserIncognito")) WebVideo.save(book.bookUrl, if (duration > 0 && book.durChapterPos / 1000.0 > duration - 5) 0 else book.durChapterPos) } else AppState.saveProgress(book)
   }
+  fun boost(x: Double) { Prefs.set("mediaBoost", x); deck.loud.gain = x.toFloat() }
   fun change(p: Book) {
     loading = true
     save()
@@ -322,6 +442,8 @@ class MediaModel(b: Book) : NowPlaying.Owner {
     work++
     scope.cancel()
     if (lock.isHeld) lock.release()
+    drop(ahead)
+    drop(behind)
     player.release()
     drop()
     ReadingStats.playing = false
@@ -333,5 +455,10 @@ class MediaModel(b: Book) : NowPlaying.Owner {
     val c = chapters.getOrNull(index) ?: return
     if (playing || wait) NowPlaying.take(this)
     NowPlaying.show(this, NowPlaying.Info(book, c.title, playing || wait, (position * 1000).toLong(), (duration * 1000).toLong(), speed))
+  }
+
+  companion object {
+    /** 瀏覽器裡的影片只有一集，不用存目錄：網頁網址 → 那一集 */
+    var local: Pair<String, List<Chapter>>? = null
   }
 }

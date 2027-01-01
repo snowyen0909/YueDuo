@@ -76,6 +76,12 @@ object ReadingStats {
   }
   class Entry(val url: String, val seconds: Int, val last: Long)
   var onChange: () -> Unit = {}
+  /** 每本書讀了幾秒；沒有閱讀紀錄的 last 是 0 */
+  fun totals(): List<Entry> {
+    val t = HashMap<String, Int>()
+    for (d in days.values.toList()) for ((k, v) in d.books.toMap()) t[k] = (t[k] ?: 0) + v
+    return t.map { Entry(it.key, it.value, last[it.key] ?: 0) }
+  }
   /** 最近讀的在前 */
   fun history(): List<Entry> {
     val t = HashMap<String, Int>()

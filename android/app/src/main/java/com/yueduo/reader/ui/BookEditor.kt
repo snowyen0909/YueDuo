@@ -44,6 +44,7 @@ fun editBook(book: Book, done: (Book, Boolean) -> Unit) {
           T(if (local) "已套用本機圖片" else if (b.coverUrl.isEmpty()) "使用預設線裝封面" else "使用網路圖片封面", 12.5f, color = cs.soft)
           FlowRow(Modifier.padding(top = 6.dp), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) {
             YDButton("選擇圖片", ButtonKind.NEUTRAL, icon = "photo_library_outlined", height = 36, tap = ::cover)
+            YDButton("找封面", ButtonKind.NEUTRAL, icon = "travel_explore", height = 36) { CoverFinder.show(b) { d -> try { b = b.copy(coverUrl = Backup.saveCover(book, d, "jpg")); url = "" } catch (e: Exception) { Toast.show(e.say) } } }
             if (b.coverUrl.isNotEmpty()) YDButton("清除", ButtonKind.OUTLINE, height = 36) { url = ""; b = b.copy(coverUrl = "") }
           }
         }

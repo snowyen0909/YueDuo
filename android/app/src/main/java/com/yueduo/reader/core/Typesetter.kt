@@ -14,6 +14,8 @@ data class PageStyle(
   /** 字與字之間固定多留一點 */
   val kern: Float = 0f,
   val width: Float = 0f, val height: Float = 0f,
+  /** 一點幾個像素，和段評氣泡的大小 */
+  val dp: Float = 1f, val bubble: BubbleStyle = BubbleStyle().metrics,
 ) {
   val gap get() = fontSize * paraSpacing
   val big get() = fontSize * 1.35f
@@ -32,8 +34,12 @@ interface Meter {
 class Line(val start: Int, val end: Int, val top: Float, val base: Float, val bottom: Float, val xs: FloatArray, val cuts: IntArray, val bold: Boolean)
 class Rect4(val l: Float, val t: Float, val r: Float, val b: Float)
 class Pic(val box: Rect4, val name: String, val start: Int)
+/** 段落末尾的段評氣泡，或獨立一行的評論卡片 */
+class Mark(val box: Rect4, val comment: ParaComment?, val card: CommentCard? = null) { val url get() = comment?.url ?: card!!.url; val title get() = comment?.title ?: card!!.title }
 
-class LaidPage(val start: Int, val lines: List<Line>, val pics: List<Pic>, /** 這頁實際用掉的高度（上下捲動用） */ val used: Float) {
+class LaidPage(val start: Int, val lines: List<Line>, val pics: List<Pic>, /** 這頁實際用掉的高度（上下捲動用） */ val used: Float, val marks: List<Mark> = emptyList()) {
+  /** 點到哪個段評；小的多留一點邊 */
+  fun mark(x: Float, y: Float, slop: Float): Mark? = marks.firstOrNull { x >= it.box.l - slop && x <= it.box.r + slop && y >= it.box.t - slop && y <= it.box.b + slop }
   /** 一段字在畫面上的位置，一行一塊 */
   fun rects(a: Int, b: Int): List<Rect4> = lines.mapNotNull { l ->
     val s = maxOf(a, l.start)
@@ -109,21 +115,23 @@ object Typesetter {
     val pages = ArrayList<LaidPage>()
     var lines = ArrayList<Line>()
     var pics = ArrayList<Pic>()
+    var marks = ArrayList<Mark>()
     var y = 0f
     var pageStart = 0
     val width = maxOf(s.width, s.fontSize * 2)
     val height = maxOf(s.height, s.fontSize * s.lineHeight)
 
     fun turn(next: Int) {
-      if (lines.isEmpty() && pics.isEmpty()) return
-      pages += LaidPage(pageStart, lines, pics, y)
+      if (lines.isEmpty() && pics.isEmpty() && marks.isEmpty()) return
+      pages += LaidPage(pageStart, lines, pics, y, marks)
       lines = ArrayList()
       pics = ArrayList()
+      marks = ArrayList()
       y = 0f
       pageStart = next
     }
 
-    fun para(p: String, indent: Float, lineH: Float, after: Float, bold: Boolean) {
+    fun para(p: String, indent: Float, lineH: Float, after: Float, bold: Boolean, mark: ParaComment? = null) {
       val at = text.length
       text.append(p).append('\n')
       val w = m.widths(p, bold)
@@ -186,6 +194,14 @@ object Typesetter {
         y += lineH
         i = j
       } while (i < n)
+      if (mark != null) {
+        // 接在最後一個字後面；放不下就自己一行
+        val (mw, mh) = s.bubble.size(mark, s.fontSize, s.dp)
+        var x = (lines.lastOrNull()?.takeIf { it.end == at + n }?.let { it.xs.last() } ?: indent) + 6 * s.dp
+        if (x + mw > width + 0.5f || lines.isEmpty()) { if (y + lineH > height + 0.5f && y > 0) turn(at + n); x = 0f; y += lineH }
+        val mid = y - lineH + rise - (asc - m.descent(bold)) / 2
+        marks += Mark(Rect4(x, mid - mh / 2, x + mw, mid + mh / 2), mark)
+      }
       y += after
     }
 
@@ -198,11 +214,21 @@ object Typesetter {
         val t = b.s
         if (raw && t.isBlank()) { ext += t.length + 1; continue }
         val lead = if (raw) t.indexOfFirst { it !in " \t\u3000\u00A0" }.coerceAtLeast(0) else 2
-        // 段評、評論卡片：這版先不顯示，位置照算才對得上 iOS 版
-        if (ParaComments.card(t) != null) { ext += t.length + if (raw) 1 else 3; continue }
-        val clean = if (raw) t.substring(lead).trimEnd() else ParaComments.split(t).first
+        val card = ParaComments.card(t)
+        if (card != null) {
+          val h = (if (card.subtitle.isEmpty()) 44 else 56) * s.dp
+          if (y + h > height + 0.5f && y > 0) turn(text.length)
+          paras += ChapterLayout.Para(text.length, ext, if (raw) 0 else 2, 0)
+          marks += Mark(Rect4(0f, y, width, y + h), null, card)
+          text.append("\uFFFC\n")
+          y += h + s.gap
+          ext += t.length + if (raw) 1 else 3
+          continue
+        }
+        val (whole, note) = if (raw) t.substring(lead).trimEnd() to null else ParaComments.split(t)
+        val clean = whole
         paras += ChapterLayout.Para(text.length, ext, lead, clean.length)
-        para(clean, if (raw && lead == 0 && !s.indent) 0f else s.fontSize * 2, lineH, s.gap, false)
+        para(clean, if (raw && lead == 0 && !s.indent) 0f else s.fontSize * 2, lineH, s.gap, false, note)
         ext += t.length + if (raw) 1 else 3
       }
       is Block.Image -> {
@@ -222,7 +248,7 @@ object Typesetter {
         y += box + s.gap
       }
     }
-    if (lines.isEmpty() && pics.isEmpty()) { if (pages.isEmpty()) pages += LaidPage(0, lines, pics, lineH) } else turn(text.length)
+    if (lines.isEmpty() && pics.isEmpty() && marks.isEmpty()) { if (pages.isEmpty()) pages += LaidPage(0, lines, pics, lineH) } else turn(text.length)
     Perf.since("排版一章", t0)
     return ChapterLayout(title, pages, text.toString(), paras, s)
   }

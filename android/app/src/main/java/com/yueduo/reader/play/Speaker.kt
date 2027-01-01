@@ -46,8 +46,14 @@ object SystemTts {
   }
   private fun over(id: String?, e: String?) { main.post { if (id == "$token") { val f = end; end = null; f?.invoke(e) } } }
 
+  /** 放大時要用自己的聲道，放大器才接得上 */
+  private val session by lazy { App.me.getSystemService(android.media.AudioManager::class.java).generateAudioSessionId() }
+  private var loud: android.media.audiofx.LoudnessEnhancer? = null
   /** 唸完回傳 null，不然是失敗的原因 */
-  suspend fun speak(text: String, voice: String, speed: Double, pitch: Double, volume: Double): String? {
+  suspend fun speak(text: String, voice: String, speed: Double, pitch: Double, volume: Double, boost: Double = 1.0): String? {
+    loud?.release()
+    loud = if (boost > 1) Booster.attach(session, boost) else null
+    val own = loud != null
     val t = ready()
     return suspendCancellableCoroutine { c ->
       val me = ++token
@@ -56,7 +62,7 @@ object SystemTts {
       if (voice.isNotEmpty()) runCatching { t.voices?.firstOrNull { it.name == voice }?.let { t.voice = it } } else runCatching { t.defaultVoice?.takeIf { it.locale.language in setOf("zh", "yue") }?.let { t.voice = it } ?: t.setLanguage(Locale.TAIWAN).let { if (it < 0) t.setLanguage(Locale.CHINA) } }
       t.setSpeechRate(speed.toFloat())
       t.setPitch(pitch.toFloat())
-      if (t.speak(text, TextToSpeech.QUEUE_FLUSH, Bundle().apply { putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, volume.toFloat()) }, "$me") != TextToSpeech.SUCCESS) { end = null; state = null; engine?.shutdown(); if (c.isActive) c.resume("系統語音沒有回應，請再試一次") }
+      if (t.speak(text, TextToSpeech.QUEUE_FLUSH, Bundle().apply { putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, volume.toFloat()); if (own) putInt(TextToSpeech.Engine.KEY_PARAM_SESSION_ID, session) }, "$me") != TextToSpeech.SUCCESS) { end = null; state = null; engine?.shutdown(); if (c.isActive) c.resume("系統語音沒有回應，請再試一次") }
     }
   }
   fun stop() { token++; end = null; engine?.stop() }
@@ -65,6 +71,11 @@ object SystemTts {
     l.filter { it.locale.language in setOf("zh", "yue", "cmn", "zho") && TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features }.sortedWith(compareBy({ it.locale.toString() }, { -it.quality }, { it.name }))
       .groupBy { it.locale.getDisplayName(Locale.TAIWAN) }.flatMap { (g, vs) -> vs.mapIndexed { i, v -> Info(v.name, "$g ${i + 1}", v.name + if (v.isNetworkConnectionRequired) "・需要網路" else "") } }
   }
+}
+
+/** 系統內建的放大器：超過 100%，大聲處自動壓住。少數手機沒有，就照原本的音量 */
+object Booster {
+  fun attach(session: Int, x: Double): android.media.audiofx.LoudnessEnhancer? = runCatching { android.media.audiofx.LoudnessEnhancer(session).apply { setTargetGain((2000 * kotlin.math.log10(x)).toInt()); enabled = true } }.onFailure { Log.add("這支手機不能放大音量：${it.say}") }.getOrNull()
 }
 
 /** 把一段文字變成聲音播出來。雲端語音先合成成音檔再播，下一段事先備好。只在主執行緒用 */
@@ -82,6 +93,11 @@ class Speaker {
   private val speed get() = (rate / 0.5).coerceIn(0.5, 2.5)
   private val pitch get() = Prefs.num("ttsPitch")
   private val volume get() = Prefs.num("ttsVolume").coerceIn(0.0, 1.0)
+
+  /** 放大幾倍 */
+  private val boost get() = Prefs.num("ttsBoost").coerceIn(1.0, 3.0)
+  /** 改了放大倍數：合成好的留著，從這一句重唸 */
+  fun reload() = stop()
 
   private fun key(voice: String, part: String) = "$voice|$speed|$pitch|$part"
   private fun clip(voice: String, part: String): Deferred<File> {
@@ -113,7 +129,7 @@ class Speaker {
     stop()
     job = scope.launch {
       try {
-        if (Voice.isSystem(voice)) SystemTts.speak(text, voice.removePrefix("sys:"), (rate / 0.5).coerceIn(0.3, 3.0), pitch.coerceIn(0.5, 2.0), volume)?.let { throw AppError(it) } else {
+        if (Voice.isSystem(voice)) SystemTts.speak(text, voice.removePrefix("sys:"), (rate / 0.5).coerceIn(0.3, 3.0), pitch.coerceIn(0.5, 2.0), volume, boost)?.let { throw AppError(it) } else {
           val parts = Sentences.parts(text, Voice.limit(voice))
           parts.forEachIndexed { i, p ->
             val k = key(voice, p)
@@ -132,6 +148,7 @@ class Speaker {
   }
   private suspend fun play(p: MediaPlayer) {
     player = p
+    val loud = if (boost > 1) Booster.attach(p.audioSessionId, boost) else null
     try {
       suspendCancellableCoroutine { c ->
         p.setVolume(volume.toFloat(), volume.toFloat())
@@ -139,7 +156,7 @@ class Speaker {
         p.setOnErrorListener { _, a, b -> if (c.isActive) c.resumeWithException(AppError("這段聲音播不出來（$a/$b）")); true }
         p.start()
       }
-    } finally { if (player === p) player = null; p.release() }
+    } finally { if (player === p) player = null; loud?.release(); p.release() }
   }
   /** 停下目前這段；備好的聲音留著 */
   fun stop() { job?.cancel(); job = null; player?.let { runCatching { it.pause() } } }

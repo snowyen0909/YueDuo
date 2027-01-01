@@ -15,6 +15,7 @@ import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.OverScroller
 import com.yueduo.reader.core.ImageRef
+import com.yueduo.reader.core.Pictures
 import com.yueduo.reader.core.Prefs
 import com.yueduo.reader.core.say
 import com.yueduo.reader.core.tr
@@ -55,7 +56,7 @@ private interface Body {
 
 /** 畫圖、載入中、錯誤與話末；圖片的載入也在這裡 */
 private class Ink(private val v: View, private val m: MangaModel, private val dark: () -> Boolean, private val onLoad: (ImageRef) -> Unit) {
-  class Slot { var pic: Picture? = null; var error: String? = null; var job: Job? = null }
+  class Slot { var pic: Picture? = null; var error: String? = null; var job: Job? = null; var since = System.nanoTime(); var shown = 0f }
   val d = v.resources.displayMetrics.density
   private val slots = HashMap<String, Slot>()
   private val smooth = Paint(Paint.FILTER_BITMAP_FLAG)
@@ -77,6 +78,8 @@ private class Ink(private val v: View, private val m: MangaModel, private val da
     val s = slots.getOrPut(k) { Slot() }
     if (s.pic == null) s.pic = PictureCache.cached(r, m.book)
     if (s.pic == null && s.error == null && s.job == null && !m.closed) s.job = m.scope.launch {
+      s.since = System.nanoTime()
+      s.shown = 0f
       try { s.pic = PictureCache.load(r, m.book) } catch (e: CancellationException) { throw e } catch (e: Throwable) { s.error = if (e is OutOfMemoryError) "圖片太大，記憶體不夠" else e.say } finally { s.job = null }
       if (s.pic != null) onLoad(r)
       v.invalidate()
@@ -100,11 +103,18 @@ private class Ink(private val v: View, private val m: MangaModel, private val da
     }
     m.shown()
   }
-  fun spinner(c: Canvas, x: Float, y: Float) {
-    ring.color = dim
-    val a = (System.nanoTime() / 2_500_000L % 360).toFloat()
-    val r = 14 * d
-    c.drawArc(x - r, y - r, x + r, y + r, a, 252f, false, ring)
+  /** 灰色的圈，下載多少填多少；網站沒給大小才轉 */
+  fun spinner(c: Canvas, x: Float, y: Float, s: Slot? = null, url: String = "") {
+    val r = 13 * d
+    ring.color = 0x47808080
+    c.drawCircle(x, y, r, ring)
+    ring.color = colors.accent.argb
+    val got = Pictures.progress[url] ?: 0.0
+    if (s != null && got > 0) {
+      // 慢慢補上，不要一格一格跳
+      s.shown += (got.toFloat() - s.shown) * 0.25f
+      c.drawArc(x - r, y - r, x + r, y + r, -90f, 360 * s.shown, false, ring)
+    } else if (s == null || System.nanoTime() - s.since > 1_200_000_000L) c.drawArc(x - r, y - r, x + r, y + r, (System.nanoTime() / 2_800_000L % 360).toFloat(), 80f, false, ring)
     v.postInvalidateOnAnimation()
   }
   private fun block(s: String, w: Float): StaticLayout = text.let { StaticLayout.Builder.obtain(s, 0, s.length, it, maxOf(w.toInt(), 1)).setAlignment(Layout.Alignment.ALIGN_CENTER).setLineSpacing(4 * d, 1f).build() }
@@ -342,7 +352,7 @@ private class Strip(c: Context, private val m: MangaModel, dark: () -> Boolean) 
         val s = ink.slot(p)
         val pic = s.pic
         val mid = ((maxOf(t, 0f) + minOf(b, height / z)) / 2)
-        if (pic != null) ink.picture(c, pic, 0f, t, w) else if (s.error != null) ink.message(c, w / 2, mid, w, "${tr(s.error!!)}\n\n${tr("點這裡重試")}") { s.error = null; invalidate() } else ink.spinner(c, w / 2, mid)
+        if (pic != null) ink.picture(c, pic, 0f, t, w) else if (s.error != null) ink.message(c, w / 2, mid, w, "${tr(s.error!!)}\n\n${tr("點這裡重試")}") { s.error = null; invalidate() } else ink.spinner(c, w / 2, mid, s, p.url)
       }
       i++
     }
@@ -512,7 +522,7 @@ private class Flip(c: Context, private val m: MangaModel, dark: () -> Boolean) :
       val x = if (right) bw else 0f
       val s = ink.slot(ref)
       val pic = s.pic
-      if (pic == null) { if (s.error != null) ink.message(c, x + bw / 2, h / 2, bw, "${tr(s.error!!)}\n\n${tr("點這裡重試")}") { s.error = null; invalidate() } else ink.spinner(c, x + bw / 2, h / 2); continue }
+      if (pic == null) { if (s.error != null) ink.message(c, x + bw / 2, h / 2, bw, "${tr(s.error!!)}\n\n${tr("點這裡重試")}") { s.error = null; invalidate() } else ink.spinner(c, x + bw / 2, h / 2, s, ref.url); continue }
       if (long(r) != null) { ink.picture(c, pic, 0f, 0f, w); continue }
       val f = minOf(bw / pic.width, h / pic.height)
       val pw = pic.width * f

@@ -79,6 +79,7 @@ object AppState {
     Host.searchBook = { k -> ui { Nav.push { SearchView(k) } } }
     Host.inShelf = { u -> books.any { it.bookUrl == u } }
     Host.solveChallenge = Web::challenge
+    Host.online = { val m = App.me.getSystemService(android.net.ConnectivityManager::class.java); m.getNetworkCapabilities(m.activeNetwork)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) == true }
     Host.pageWants = com.yueduo.reader.browser.PageFetch::wants
     Host.pageFetch = com.yueduo.reader.browser.PageFetch::data
     if (android.os.Build.VERSION.SDK_INT >= 29) {
@@ -214,6 +215,8 @@ object AppState {
     push(b)
     add(o.copy(durChapterIndex = b.durChapterIndex, durChapterTitle = b.durChapterTitle, durChapterPos = b.durChapterPos, lastReadTime = b.lastReadTime, totalChapters = b.totalChapters, lastChapter = b.lastChapter))
   }
+  /** 匯入的書照閱讀時間插進書架；[among] 是同一批匯入的 */
+  fun importBook(b: Book, among: Set<String>) { if (books.none { it.id == b.id }) change(books.toMutableList().also { l -> l.add(l.indexOfFirst { it.id !in among || it.lastReadTime < b.lastReadTime }.let { if (it < 0) l.size else it }, b) }) }
   /** 依書架順序 */
   val folders: List<String> get() = books.map { it.group }.filter { it.isNotEmpty() }.distinct()
   fun move(ids: Set<String>, to: String) = change(books.map { if (it.id in ids) it.copy(group = to) else it })

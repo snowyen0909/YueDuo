@@ -165,6 +165,7 @@ class ReaderView(c: Context, private val m: ReaderModel) : FrameLayout(c), Reade
   private fun tapped(x: Float, y: Float) {
     if (clear()) return
     if (m.menu) { m.menu = false; return }
+    pager.canvas.mark(x, y)?.let { return showComments(it.url, it.title) }
     when (TapZones.load().action(x / width, y / height)) { "prev" -> pager.turn(false); "next" -> pager.turn(true); "menu" -> { pager.stop(); m.menu = true } }
   }
   /** 音量鍵；回傳 true 表示這個鍵由閱讀頁處理 */

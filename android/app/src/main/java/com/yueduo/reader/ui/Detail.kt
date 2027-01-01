@@ -119,16 +119,23 @@ fun DetailView(start: Book) {
           Column(Modifier.weight(1f)) {
             T(b.name, 24f, 700, lines = 3, serif = true)
             T(b.author.ifEmpty { "佚名" }, 14f, 600, cs.accent, Modifier.padding(top = 6.dp).tap { if (b.author.isNotEmpty()) Nav.push { SearchView(b.author) } })
-            Kinds(b.kind, 4, cs.card)
+            val info = Discover.info(b)
+            if (info.tags.isNotEmpty() || info.state.isNotEmpty()) FlowRow(Modifier.padding(top = 8.dp), Arrangement.spacedBy(6.dp), Arrangement.spacedBy(6.dp)) { if (info.state.isNotEmpty()) Tag(info.state, cs.tint); for (x in info.tags.take(5)) Tag(x, cs.card) }
             if (b.originName.isNotEmpty()) T("來源：" + b.originName, 12f, color = cs.soft, modifier = Modifier.padding(top = 8.dp), lines = 1)
           }
         }
         Row(Modifier.padding(20.dp, 18.dp, 20.dp, 0.dp).background(cs.card, RoundedCornerShape(16.dp)).padding(vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-          @Composable fun Stat(v: String, t: String) = Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp), Alignment.CenterHorizontally) { T(v, 18f, 700, lines = 1); T(t, 11f, color = cs.soft) }
-          @Composable fun Bar() = Box(Modifier.size(0.6.dp, 30.dp).background(cs.line))
-          Stat(if (chapters == null) "—" else "$total", if (b.type == 2) "話" else "章節"); Bar()
-          Stat(if (b.durChapterTitle.isEmpty() || total == 0) "未讀" else "${((b.durChapterIndex + 1.0) / total * 100).roundToInt()}%", "已讀"); Bar()
-          Stat(if (b.isLocal) "本機" else "$done", if (b.isLocal) "來源" else "已下載")
+          // 書源有給的才列；太擠時不列已下載（下面的離線快取看得到）
+          val info = Discover.info(b)
+          val l = arrayListOf((if (chapters == null) "—" else "$total") to (if (b.type == 2) "話" else "章節"), (if (b.durChapterTitle.isEmpty() || total == 0) "未讀" else "${((b.durChapterIndex + 1.0) / total * 100).roundToInt()}%") to "已讀")
+          if (info.updated.isNotEmpty()) l += info.updated to "更新"
+          info.rating?.let { l += "%.1f".format(it) to "評分" }
+          if (info.words.isNotEmpty()) l += info.words to "字數"
+          if (l.size < 5) l += if (b.isLocal) "本機" to "來源" else "$done" to "已下載"
+          l.forEachIndexed { i, (v, t) ->
+            if (i > 0) Box(Modifier.size(0.6.dp, 30.dp).background(cs.line))
+            Column(Modifier.weight(1f).padding(horizontal = 2.dp), Arrangement.spacedBy(2.dp), Alignment.CenterHorizontally) { T(v, if (l.size > 4 && v.length > 5) 14f else 18f, 700, lines = 1); T(t, 11f, color = cs.soft) }
+          }
         }
         if (!b.isLocal || b.type == 0) Column(Modifier.padding(20.dp, 12.dp, 20.dp, 0.dp).fillMaxWidth().background(cs.card, RoundedCornerShape(16.dp)).padding(16.dp, 12.dp, 8.dp, 12.dp), Arrangement.spacedBy(10.dp)) {
           if (!b.isLocal) Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -153,6 +160,13 @@ fun DetailView(start: Book) {
           T(b.intro.trim(), 14f, color = cs.ink.copy(alpha = 0.85f), lines = if (intro) Int.MAX_VALUE else 3, lineHeight = 1.7f)
           T(if (intro) "收起" else "展開全文", 13f, color = cs.accent)
         }
+        // 看到一半、好幾天沒看的小說
+        chapters?.let { c ->
+          if (b.type == 0 && Prefs.bool("readerCompanion") && b.durChapterIndex in 1 until c.size && b.lastReadTime > 0 && System.currentTimeMillis() - b.lastReadTime > 3 * 86_400_000L) Row(Modifier.padding(20.dp, 14.dp, 20.dp, 0.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(cs.card)
+            .press { showCompanion(Companion.Span(b, AppState.source(b.origin), c, b.durChapterIndex)) }.padding(14.dp, 10.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) { Duoyue(40.dp); T("好幾天沒看了，要回顧一下前情嗎？", 14f, modifier = Modifier.weight(1f)); Icon("chevron_right", 20f, cs.soft) }
+        }
+        // 詳情載入後才知道題材
+        if (chapters != null || error != null) key(b.id) { SimilarBooks(b) }
         error?.let { e ->
           Row(Modifier.padding(16.dp, 12.dp, 16.dp, 0.dp).fillMaxWidth().background(cs.tint, RoundedCornerShape(20.dp)).padding(16.dp, 10.dp, 8.dp, 10.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
             Icon("error_outline", color = cs.accent)
@@ -297,7 +311,7 @@ fun changeSource(b: Book, f: (Book) -> Unit) {
 
 /** 讀完不在書架上的書，退出時問要不要加入 */
 fun askAddToShelf(b: Book) {
-  if (b.isLocal || !Prefs.bool("askAddToShelf") || AppState.books.any { it.id == b.id }) return
+  if (b.isLocal || b.origin == WebVideo.ORIGIN || !Prefs.bool("askAddToShelf") || AppState.books.any { it.id == b.id }) return
   var never by mutableStateOf(false)
   fun save() { if (never) Prefs.set("askAddToShelf", false) }
   Dialog.show("加入書架？", listOf(Dialog.Action("不用") { save() }, Dialog.Action("加入書架", true) { save(); AppState.add(b.copy(lastReadTime = System.currentTimeMillis())); Toast.show("已加入書架《${b.name}》") })) {

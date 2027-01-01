@@ -71,6 +71,7 @@ object ParaComments {
   }
   /** 標記換成等長的空白：朗讀不唸，位置不變 */
   fun mask(s: String) = if ("⟦CMT" !in s) s else s.sub(ANY) { " ".repeat(it[0]!!.length) }
+  fun strip(s: String) = if ("⟦CMT" !in s) s else s.cut(ANY)
   /** 乾淨正文是原字串的前綴，位置不會跑掉 */
   fun split(line: String): Pair<String, ParaComment?> {
     if ("⟦CMT|" !in line) return line to null

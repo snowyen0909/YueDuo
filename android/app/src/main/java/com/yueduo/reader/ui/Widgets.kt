@@ -267,13 +267,18 @@ fun EmptyHint(icon: String, title: String, message: String? = null, color: Color
   }
 }
 
+/** 分頁從「我的」打開時，標題列自己放返回鍵 */
+val LocalTabBack = compositionLocalOf { false }
+@Composable fun TabBack() { if (LocalTabBack.current) IconButton("arrow_back_ios_new", "返回", 20f) { Nav.pop() } }
+
 /** 一般頁面：上方標題列（返回、標題靠左、右邊按鈕） */
 @Composable
 fun Page(title: String, back: Boolean = true, big: Boolean = false, actions: @Composable () -> Unit = {}, content: @Composable () -> Unit) {
   Column(Modifier.fillMaxSize().background(cs.bg).statusBarsPadding().displayCutoutPadding()) {
     Row(Modifier.height(if (big) 64.dp else 56.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-      if (back) IconButton("arrow_back_ios_new", "返回", 20f) { Nav.pop() }
-      T(title, if (big) 30f else if (back) 20f else 22f, if (big) 700 else 800, modifier = Modifier.weight(1f).padding(start = if (back) 4.dp else 16.dp), lines = 1, serif = big, spacing = if (big) 1f else 0f)
+      val hosted = LocalTabBack.current && !back
+      if (back || hosted) IconButton("arrow_back_ios_new", "返回", 20f) { Nav.pop() }
+      T(title, if (big) 30f else if (back) 20f else 22f, if (big) 700 else 800, modifier = Modifier.weight(1f).padding(start = if (back || hosted) 4.dp else 16.dp), lines = 1, serif = big, spacing = if (big) 1f else 0f)
       actions()
     }
     content()

@@ -162,11 +162,11 @@ class MangaModel(b: Book) {
       try {
         AppState.ready.await()
         val r = ChapterStore.manga(b, source, l, i, if (i == current.chapter) ScriptWorker.reader else ScriptWorker.preload)
-        if (l !== chapters) return@launch
+        if (l !== chapters && l.getOrNull(i) != chapters.getOrNull(i)) return@launch
         if (r == null) { loading -= i; if (i == current.chapter) novel = true; return@launch }
         pages[i] = r
       } catch (e: CancellationException) { throw e } catch (e: Exception) {
-        if (l !== chapters) return@launch
+        if (l !== chapters && l.getOrNull(i) != chapters.getOrNull(i)) return@launch
         errors[i] = e.say
         if (i == current.chapter) check = e as? SiteCheck
       }
@@ -210,9 +210,31 @@ class MangaModel(b: Book) {
     prefetch()
     save()
   }
+  private var extending = false
+  /** 沒有目錄的網頁漫畫：沿著「下一話」接下去 */
+  private fun extend() {
+    if (extending || book.origin != WebReader.ORIGIN || book.tocUrl.isNotEmpty() || current.chapter != chapters.size - 1) return
+    extending = true
+    val l = chapters
+    val b = book
+    scope.launch {
+      val c = withContext(Dispatchers.Default) { WebManga.extend(l) }
+      if (c != null && chapters === l) {
+        chapters = l + c
+        book = book.copy(totalChapters = chapters.size, lastChapter = c.title)
+        val now = chapters
+        withContext(Dispatchers.IO) { ChapterStore.saveToc(b, now) }
+        version++
+        screen?.ready(l.size - 1)
+        load(c.index)
+      }
+      extending = false
+    }
+  }
   /** 後面幾頁先抓好；快到底就先載下一話 */
   private fun prefetch() {
     val l = pages[current.chapter] ?: return
+    extend()
     val at = current.page
     if (at == PageRef.LAST) return
     if (at + 6 >= l.size) load(current.chapter + 1)
