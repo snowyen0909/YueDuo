@@ -687,7 +687,8 @@ import AVFoundation
           let src = app.sources
           app.importSources(String(decoding: try await HTTP.data("http://127.0.0.1:8765/source.json").0, as: UTF8.self))
           Nav.push { FanqieView() }
-          for _ in 0..<10 where FanqieModel.last?.qr != true { await sleep(0.5) }
+          // 網頁元件第一次啟動很慢
+          for _ in 0..<60 where FanqieModel.last?.qr != true { await sleep(0.5) }
           let qr = await FanqieModel.last?.qrImage()
           Smoke.note("FANQIE QR \(UIImage(data: qr ?? Data())?.size.width ?? 0)")
           if UIImage(data: qr ?? Data())?.size.width != 1216 { Smoke.note("FAIL 番茄 QR 碼拿不到") }

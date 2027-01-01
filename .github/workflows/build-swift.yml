@@ -3,6 +3,10 @@ on:
   push:
     branches: [main, swift-prototype]
   workflow_dispatch:
+    inputs:
+      only:
+        description: 只在模擬器跑這一項（例如 fanqie）；空的是全部
+        required: false
 
 permissions:
   contents: read
@@ -76,7 +80,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [pages, engines]
+        part: ${{ fromJSON(inputs.only && '["pages"]' || '["pages","engines"]') }}
     steps:
       - uses: actions/checkout@v4
       - name: Select latest Xcode
@@ -95,7 +99,9 @@ jobs:
             SWIFT_OPTIMIZATION_LEVEL=-O GCC_OPTIMIZATION_LEVEL=s build-for-testing > /tmp/sim.log 2>&1 \
             || (grep -E "error:|Undefined|fatal" /tmp/sim.log | sort -u | head -60; tail -15 /tmp/sim.log; exit 1)
       - name: Run
-        run: swift/Tests/smoke/run.sh ${{ matrix.part }}
+        env:
+          ONLY: ${{ inputs.only }}
+        run: swift/Tests/smoke/run.sh "${ONLY:-${{ matrix.part }}}"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
