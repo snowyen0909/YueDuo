@@ -40,6 +40,7 @@ final class SourceCheckModel: ObservableObject {
             done += 1
             results[s.url] = x
             SourceCheck.set(s.url, x)
+            if x.state == .ok { DiscoverCache.shared.revive([s.url]) }
           } else if case .failure(let e) = r, e is SourceCheck.Offline { offline = true }
           if !line.isEmpty, !offline, !Task.isCancelled {
             // 腳本還卡著就換一條

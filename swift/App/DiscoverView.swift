@@ -4,9 +4,23 @@ import SwiftUI
 @MainActor
 final class DiscoverStore: ObservableObject {
   static let shared = DiscoverStore()
-  @Published private(set) var feeds: [String: [Discover.Feed]] = [:]
-  @Published private(set) var failed: [String: String] = [:]
-  @Published private(set) var busy: Set<String> = []
+  /// 畫面只看這個：書源一個一個載入好，集中起來半秒更新一次
+  @Published private(set) var version = 0
+  private(set) var feeds: [String: [Discover.Feed]] = [:] { didSet { touch() } }
+  private(set) var failed: [String: String] = [:] { didSet { touch() } }
+  private(set) var busy: Set<String> = [] { didSet { touch() } }
+  private var waiting = false, last = Date.distantPast
+  private func touch() {
+    if waiting { return }
+    waiting = true
+    let gap = max(0.05, 0.5 + last.timeIntervalSinceNow)
+    Task {
+      try? await Task.sleep(nanoseconds: UInt64(gap * 1e9))
+      waiting = false
+      last = Date()
+      version += 1
+    }
+  }
   private var pages: [String: (at: Date, books: [Book])] = [:]
   private var flying: [String: Task<[Book], Error>] = [:]
 
@@ -23,7 +37,7 @@ final class DiscoverStore: ObservableObject {
   private func kinds(_ s: BookSource, _ refresh: Bool) async {
     if busy.contains(s.url) || (!refresh && feeds[s.url] != nil) { return }
     busy.insert(s.url)
-    failed[s.url] = nil
+    if failed[s.url] != nil { failed[s.url] = nil }
     do { feeds[s.url] = try await Discover.kinds(s, refresh: refresh) } catch { failed[s.url] = error.localizedDescription }
     busy.remove(s.url)
   }
@@ -65,9 +79,11 @@ final class DiscoverList: ObservableObject {
   private(set) var tags: [String: Set<String>] = [:]
   /// 上榜名次與出現在幾個欄目，越高越熱門
   private(set) var hot: [String: Double] = [:]
-  private var queue: [(feed: Discover.Feed, page: Int)] = [], run = 0, seen = Set<String>(), started: [String] = []
+  private var queue: [(feed: Discover.Feed, page: Int, late: Bool)] = [], run = 0, seen = Set<String>(), started: [String] = []
   /// 一次最多同時抓幾個欄目，其他的往下捲再抓
   private static let batch = 8
+  /// 慢的書源先讓其他的過去，等一下再回來拿
+  private struct Late: Error {}
 
   /// 書源陸續載入時會再叫一次：多出來的欄目接著抓；有欄目被拿掉才整份重來
   func start(_ f: [Discover.Feed]) async {
@@ -76,13 +92,13 @@ final class DiscoverList: ObservableObject {
     let old = Set(started)
     started = ids
     if !old.isEmpty, old.isSubset(of: ids) {
-      queue = f.filter { !old.contains($0.id) }.map { ($0, 1) } + queue
+      queue = f.filter { !old.contains($0.id) }.map { ($0, 1, false) } + queue
       ended = queue.isEmpty
       if books.count < 24 { await more() }
       return
     }
     run += 1
-    queue = f.map { ($0, 1) }
+    queue = f.map { ($0, 1, false) }
     seen = []
     tags = [:]
     hot = [:]
@@ -100,10 +116,15 @@ final class DiscoverList: ObservableObject {
     while !enough, !queue.isEmpty {
       let now = Array(queue.prefix(Self.batch)), base = books, skip = seen
       queue.removeFirst(now.count)
-      var got: [Int: [Book]] = [:]
-      await withTaskGroup(of: (Int, [Book]?, String?).self) { g in
+      var got: [Int: [Book]] = [:], late: [Int] = []
+      await withTaskGroup(of: (Int, [Book]?, Error?).self) { g in
         for (i, x) in now.enumerated() {
-          g.addTask { do { return (i, try await DiscoverStore.shared.books(x.feed, page: x.page), nil) } catch { return (i, nil, error.localizedDescription) } }
+          g.addTask {
+            do {
+              if x.late { return (i, try await DiscoverStore.shared.books(x.feed, page: x.page), nil) }
+              return (i, try await Discover.limited(5, late: Late()) { try await DiscoverStore.shared.books(x.feed, page: x.page) }, nil)
+            } catch { return (i, nil, error) }
+          }
         }
         for await (i, l, e) in g {
           if me != run { continue }
@@ -114,13 +135,13 @@ final class DiscoverList: ObservableObject {
             for (n, b) in l.enumerated() { hot[Discover.key(b), default: 0] += rank ? max(0.2, 1 - Double(n) / 25) : plus }
             // 先到的先顯示，這一批到齊前順序還會調整
             books = base + Discover.merge(now.indices.map { got[$0] ?? [] }, skip: skip)
-          } else { error = e }
+          } else if e is Late { late.append(i) } else { error = e?.localizedDescription }
         }
       }
       if me != run { return }
       seen = Set(books.map(Discover.key))
       // 沒有新書的欄目就是到底了
-      queue += now.indices.filter { i in now[i].feed.url.contains("page") && (got[i] ?? []).contains { !skip.contains(Discover.key($0)) } }.map { (now[$0].feed, now[$0].page + 1) }
+      queue += now.indices.filter { i in now[i].feed.url.contains("page") && (got[i] ?? []).contains { !skip.contains(Discover.key($0)) } }.map { (now[$0].feed, now[$0].page + 1, false) } + late.map { (now[$0].feed, now[$0].page, true) }
       enough = books.count > base.count && books.count >= 24
     }
     ended = queue.isEmpty
@@ -138,6 +159,12 @@ struct DiscoverView: View {
   @State private var type = Int(KvStore.shared.get("discoverType") ?? "") ?? 0
   @State private var round = 0
   @State private var pickedKey = ""
+  /// 今天載入書源的順序；[stamp] 變了畫面才重算
+  @State private var order: (type: Int, from: [String], list: [BookSource], stamp: Int) = (-1, [], [], 0)
+  /// 推薦頁先載入幾個，往下滑再補；其他分頁全部載入
+  @State private var goal = Discover.first
+  @State private var board = Discover.Board()
+  @State private var ready = false
 
   init(start: Tab = .home, type: Int? = nil) {
     _tab = State(initialValue: start)
@@ -150,7 +177,7 @@ struct DiscoverView: View {
   private var kind: Int { types.contains(type) ? type : types.first ?? 0 }
 
   var body: some View {
-    let src = Discover.chosen(app.discoverSources, type: kind), feeds = src.flatMap { store.feeds[$0.url] ?? [] }
+    let src = Discover.chosen(app.discoverSources, type: kind), now = board.type == kind ? board : Discover.Board(), want = tab == .home ? goal : Int.max
     VStack(spacing: 0) {
       HStack(spacing: 0) {
         if types.count > 1 {
@@ -161,14 +188,14 @@ struct DiscoverView: View {
         Button { Nav.push { DiscoverSettings(type: kind) } } label: {
           Text(tr("\(src.count) 個書源")).fs(13, .semibold).fg(cs.accent).padding(.horizontal, 12).frame(height: 34).background(cs.tint.color, in: Capsule())
         }.buttonStyle(.plain)
-        if src.contains(where: { store.busy.contains($0.url) }) { Spinner(size: 16, width: 2).padding(.leading, 10) }
+        if !store.busy.isEmpty { Spinner(size: 16, width: 2).padding(.leading, 10) }
         Spacer()
         if Prefs.shared.bool("readerCompanion") {
           Button { Nav.push { AIPickView() } } label: { Duoyue().frame(width: 30, height: 30).frame(width: 40, height: 44).contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityLabel(tr("AI 推書"))
         }
         IconButton("search", "搜尋", size: 22) { Nav.push { SearchView() } }
         IconButton("history", "閱讀紀錄", size: 22) { Nav.push { HistoryView() } }
-        IconButton("refresh", "重新整理", size: 22) { Task { await store.load(src, refresh: true); round += 1 } }
+        IconButton("refresh", "重新整理", size: 22) { Task { await reload(want) } }
       }.padding(.leading, 16).padding(.trailing, 6)
       HStack(spacing: 0) {
         ForEach(Tab.allCases, id: \.self) { t in
@@ -180,30 +207,53 @@ struct DiscoverView: View {
       }.padding(.horizontal, 10).padding(.bottom, 8)
       if src.isEmpty {
         EmptyHint(icon: "explore_off_outlined", title: "書源都關掉了") { Button(tr("選擇書源")) { Nav.push { DiscoverSettings(type: kind) } }.buttonStyle(FilledStyle(kind: .outline)) }.padding(.top, 60)
-      } else if feeds.isEmpty {
-        if src.contains(where: { store.busy.contains($0.url) || (store.feeds[$0.url] == nil && store.failed[$0.url] == nil) }) { Busy() } else {
+      } else if now.feeds.isEmpty {
+        if !ready || !store.busy.isEmpty || store.version != board.version { Busy() } else {
           EmptyHint(icon: "cloud_off", title: "載入失敗", message: src.prefix(6).compactMap { s in store.failed[s.url].map { "\(s.name)：\($0)" } }.joined(separator: "\n")) {
-            Button(tr("重試")) { Task { await store.load(src, refresh: true) } }.buttonStyle(FilledStyle(kind: .outline))
+            Button(tr("重試")) { Task { await reload(want) } }.buttonStyle(FilledStyle(kind: .outline))
           }.padding(.top, 60)
         }
-      } else { content(feeds, src).id("\(kind)|\(tab.rawValue)|\(round)") }
+      } else { content(now).id("\(kind)|\(tab.rawValue)|\(round)") }
     }.frame(maxHeight: .infinity, alignment: .top)
-    .task(id: src.map(\.url)) { await store.load(src) }
+    .task(id: Want(type: kind, urls: src.map(\.url), count: want, round: round)) { await load(src, want) }
+    .task(id: [store.version, order.stamp]) {
+      let o = order, f = store.feeds, v = store.version
+      let b = await Task.detached { Discover.Board(type: o.type, version: v, o.list.compactMap { f[$0.url] }) }.value
+      // 被下一次更新取消也照樣用，不然一直有新的就一直不顯示
+      if order.stamp == o.stamp, board.type != b.type || board.version <= b.version { board = b }
+    }
+  }
+  private struct Want: Equatable { let type: Int, urls: [String], count: Int, round: Int }
+
+  private func load(_ src: [BookSource], _ want: Int) async {
+    let shelf = app.books, k = kind, urls = src.map(\.url)
+    // 順序排好就固定，不然看到一半會整個重來
+    if order.type != k || order.from != urls || order.list.isEmpty {
+      let l = await Task.detached { Discover.order(src, shelf) }.value
+      if Task.isCancelled { return }
+      if order.type != k { ready = false }
+      order = (k, urls, l, order.stamp + 1)
+    }
+    let o = order.list
+    await store.load(Array(o.prefix(want)))
+    if Task.isCancelled { return }
+    // 前面幾個都壞掉就再往後找
+    if want < o.count, !o.prefix(want).contains(where: { store.feeds[$0.url]?.isEmpty == false }) { goal += Discover.first } else { ready = true }
+  }
+  private func reload(_ want: Int) async {
+    // 全部都被跳過時，按重試就是要再試一次
+    if order.list.isEmpty { DiscoverCache.shared.revive(Set(order.from)) }
+    await store.load(Array(order.list.prefix(want)), refresh: true)
+    round += 1
   }
 
-  /// 沒有新書、完本欄目時，從分類和榜單裡挑；各書源輪流，免得都抓同一家
-  private func pool(_ f: [Discover.Feed]) -> [Discover.Feed] {
-    let by = Dictionary(grouping: f.filter { !$0.sections.contains(.done) }, by: \.source.url).values.map { $0.sorted { $0.sections.contains(.category) && !$1.sections.contains(.category) } }.sorted { $0[0].id < $1[0].id }
-    return (0..<(by.map(\.count).max() ?? 0)).flatMap { i in by.compactMap { i < $0.count ? $0[i] : nil } }
-  }
-
-  @ViewBuilder private func content(_ f: [Discover.Feed], _ src: [BookSource]) -> some View {
+  @ViewBuilder private func content(_ b: Discover.Board) -> some View {
     switch tab {
-    case .home: DiscoverHome(feeds: f, sources: src, type: kind) { t, k in pickedKey = k; tab = t }
-    case .done: FeedPage(feeds: f.filter { $0.sections.contains(.done) }, finished: true, pool: pool(f))
-    case .fresh: FeedPage(feeds: f.filter { $0.sections.contains(.fresh) }, pool: pool(f))
-    case .rank: FeedPage(feeds: f.filter { $0.sections.contains(.rank) }, ranked: true)
-    case .category: CategoryPage(feeds: f, sources: src, start: pickedKey)
+    case .home: DiscoverHome(board: b, sources: order.list, type: kind, grow: { if store.busy.isEmpty, goal < order.list.count { goal += Discover.step } }) { t, k in pickedKey = k; tab = t }
+    case .done: FeedPage(feeds: b.done, finished: true, pool: b.pool)
+    case .fresh: FeedPage(feeds: b.fresh, pool: b.pool)
+    case .rank: FeedPage(feeds: b.rank, ranked: true)
+    case .category: CategoryPage(groups: b.cats, sources: order.list, start: pickedKey)
     }
   }
 }
@@ -238,7 +288,7 @@ struct DiscoverSettings: View {
             }.padding(.top, 10)
             SectionTitle("參與的書源") { Text("\(all.filter { !off.contains($0.url) }.count)／\(all.count)").fs(13).fg(cs.soft) }
             ForEach(shown, id: \.url) { s in
-              let on = !off.contains(s.url), e = store.failed[s.url]
+              let on = !off.contains(s.url), e = DiscoverCache.shared.until(s.url).map { tr("一直連不上，先跳過到 ") + $0.formatted(.dateTime.month(.defaultDigits).day()) } ?? store.failed[s.url]
               ListRow(title: s.name, subtitle: on ? e ?? s.group : s.group, lines: 1, trailing: { YDSwitch(on: Binding(get: { on }, set: { Discover.block([s.url], !$0) })) }) { Discover.block([s.url], on) }
             }
             if shown.isEmpty { EmptyHint(icon: "inbox_outlined", title: all.isEmpty ? "沒有可用的發現頁" : "找不到「\(k)」").padding(.top, 60) }
@@ -321,7 +371,9 @@ private struct DiscoverHome: View {
   @Environment(\.cs) private var cs
   @EnvironmentObject private var app: AppState
   @ObservedObject private var store = DiscoverStore.shared
-  let feeds: [Discover.Feed], sources: [BookSource], type: Int
+  let board: Discover.Board, sources: [BookSource], type: Int
+  /// 快滑到底了，再多載入幾個書源
+  let grow: () -> Void
   let go: (DiscoverView.Tab, String) -> Void
   /// 各書源的代表欄目，也是最下面的「全部發現」
   @StateObject private var list = DiscoverList()
@@ -339,20 +391,21 @@ private struct DiscoverHome: View {
   @State private var again = 0
   @State private var hated = -1
   @State private var used = 0
+  /// 已經拿來推薦的分類；後來載入的只往後加
+  @State private var liked: [Discover.Feed] = []
+  @State private var asked = false
+  @State private var widening = false
 
   /// 不喜歡的書、調過的口味有變就重算
   private var dislikes: Int { (Prefs.shared.list("discoverDislike")?.count ?? 0) &+ Discover.tuning.sorted { $0.key < $1.key }.description.hashValue &+ (Prefs.shared.bool("discoverTry") ? 1 : 0) }
-  /// 每個書源各出一個最能代表的欄目：先推薦、再榜單，都沒有就第一個
-  private var lead: [Discover.Feed] {
-    sources.compactMap { s in
-      let l = feeds.filter { $0.source.url == s.url }
-      return l.first { $0.sections.contains(.pick) } ?? l.first { $0.sections.contains(.rank) } ?? l.first
-    }
+  /// 推薦什麼時候重排：第一批書到了排一次，都到齊再排一次。中間一直重排會卡，畫面也會一直跳
+  private var stage: Int {
+    if !list.busy, !mine.busy, store.busy.isEmpty, asked { return 2 }
+    return list.books.count + mine.books.count >= 24 ? 1 : 0
   }
-  private var ranks: [Discover.Feed] { sources.compactMap { s in feeds.first { $0.source.url == s.url && $0.sections.contains(.rank) } } }
 
   var body: some View {
-    let books = list.books, ranks = ranks, picks = Discover.picks(feeds), cats = Discover.grouped(feeds.filter { $0.sections.contains(.category) })
+    let books = list.books, ranks = board.ranks, picks = board.picks, cats = board.cats
     TopScroll {
       if books.isEmpty, star.isEmpty {
         if list.busy || !list.ended { Busy().frame(maxWidth: .infinity).padding(.top, 60) } else { EmptyHint(icon: "inbox_outlined", title: "沒有抓到書", message: list.error).frame(maxWidth: .infinity).padding(.top, 60) }
@@ -380,7 +433,12 @@ private struct DiscoverHome: View {
       if !ranks.isEmpty {
         SectionTitle("熱榜") { Button(tr("完整榜單")) { go(.rank, "") }.buttonStyle(FilledStyle(kind: .text, height: 32)) }
         let r = min(rank, ranks.count - 1)
-        if ranks.count > 1 { ScrollView(.horizontal, showsIndicators: false) { HStack(spacing: 8) { ForEach(ranks.indices, id: \.self) { i in Chip(text: ranks[i].source.name, on: i == r) { rank = i } } }.padding(.horizontal, 16).padding(.bottom, 4) } }
+        let few = ranks.count > 13 ? 12 : ranks.count
+        if ranks.count > 1 { ScrollView(.horizontal, showsIndicators: false) { HStack(spacing: 8) {
+          ForEach(0..<few, id: \.self) { i in Chip(text: ranks[i].source.name, on: i == r) { rank = i } }
+          if r >= few { Chip(text: ranks[r].source.name, on: true) {} }
+          if few < ranks.count { Chip(icon: "expand_more", text: "更多") { Sheet.show(0.7) { RankSources(names: ranks.map(\.source.name), now: r) { rank = $0 } } } }
+        }.padding(.horizontal, 16).padding(.bottom, 4) } }
         RankTop(feed: ranks[r]).id(ranks[r].id)
       }
       if !cats.isEmpty {
@@ -389,18 +447,33 @@ private struct DiscoverHome: View {
       }
       if !books.isEmpty {
         SectionTitle("全部發現")
-        ForEach(Array(books.enumerated()), id: \.element.id) { i, b in DiscoverRow(book: b).onAppear { if i >= books.count - 6 { Task { await list.more() } } } }
+        ForEach(Array(books.enumerated()), id: \.element.id) { i, b in DiscoverRow(book: b).onAppear { if i >= books.count - 6 { grow(); Task { await list.more() } } } }
         if !list.ended { Spinner(size: 24, width: 2).padding(24).frame(maxWidth: .infinity) }
       }
     }
-    .task(id: lead.map(\.id)) { await list.start(lead) }
-    .task(id: feeds.count) { 
-      let s = app.books, t = type
-      let taste = await Task.detached { Discover.taste(s, type: t) }.value
-      await mine.start(Discover.favorites(feeds, taste))
-      if Prefs.shared.bool("discoverWiden"), wide.isEmpty, !sources.isEmpty { wide = await DiscoverStore.shared.widen(taste, sources, t, s) }
+    .task(id: board.lead.map(\.id)) { await list.start(board.lead) }
+    .task(id: "\(store.busy.isEmpty && board.version == store.version)|\(again)|\(board.feeds.isEmpty)") {
+      // 排好之後才載入的書源，等按「換一批」用完再加進來
+      if settled || board.feeds.isEmpty { return }
+      if !store.busy.isEmpty { do { try await Task.sleep(nanoseconds: 2_500_000_000) } catch { return } }
+      let s = app.books, t = type, f = board.feeds
+      let (taste, l) = await Task.detached { let x = Discover.taste(s, type: t); return (x, Discover.favorites(f, x)) }.value
+      let have = Set(liked.map(\.id))
+      liked += l.filter { !have.contains($0.id) }
+      let all = liked
+      Task {
+        await mine.start(all)
+        asked = true
+      }
+      if Prefs.shared.bool("discoverWiden"), wide.isEmpty, !widening, !sources.isEmpty {
+        widening = true
+        Task {
+          wide = await DiscoverStore.shared.widen(taste, sources, t, s)
+          widening = false
+        }
+      }
     }
-    .task(id: "\(list.books.count)|\(mine.books.count)|\(list.busy)|\(mine.busy)|\(store.busy.count)|\(again)|\(dislikes)|\(wide.count)") { await think() }
+    .task(id: "\(stage)|\(again)|\(dislikes)|\(wide.count)") { await think() }
   }
 
   /// 書源還在陸續載入時會重算幾次；都到齊就固定，往下捲不會讓上面跳動
@@ -410,7 +483,7 @@ private struct DiscoverHome: View {
     do { try await Task.sleep(nanoseconds: 300_000_000) } catch { return }
     let w = wide, l = Discover.merge([mine.books, w, list.books]), extra = mine.tags.merging(list.tags) { $0.union($1) }, s = app.books, t = type, hot = mine.hot.merging(list.hot) { $0 + $1 }
     if l.isEmpty { return }
-    let done = !list.busy && !mine.busy && store.busy.isEmpty
+    let done = stage == 2
     let p = await Task.detached { Discover.recommend(l, tags: extra, hot: hot, fades: Discover.fades, taste: Discover.taste(s, type: t)) }.value
     let all = Prefs.shared.bool("discoverTry") ? await Task.detached { Discover.mix(p, tags: extra, hot: hot, taste: Discover.taste(s, type: t)) }.value : p
     if Task.isCancelled { return }
@@ -457,6 +530,20 @@ private struct DiscoverHome: View {
   }
 }
 
+/// 熱榜的書源很多時，從這裡挑
+private struct RankSources: View {
+  @Environment(\.cs) private var cs
+  let names: [String], now: Int
+  let pick: (Int) -> Void
+  var body: some View {
+    ScrollView {
+      LazyVStack(spacing: 0) {
+        ForEach(names.indices, id: \.self) { i in ListRow(title: names[i], trailing: { if i == now { Icon("check", color: cs.accent) } }) { Nav.close { pick(i) } } }
+      }.padding(.bottom, 20)
+    }
+  }
+}
+
 /// 書源自己的推薦欄
 private struct SourcePicks: View {
   @Environment(\.cs) private var cs
@@ -471,7 +558,7 @@ private struct SourcePicks: View {
       if feeds.count > 1 {
         ScrollView(.horizontal, showsIndicators: false) {
           HStack(spacing: 8) {
-            ForEach(feeds.indices, id: \.self) { i in Chip(text: feeds.filter { $0.source.url == feeds[i].source.url }.count > 1 ? feeds[i].title : feeds[i].source.name, on: feeds[i].id == now.id) { at = i } }
+            ForEach(feeds.indices, id: \.self) { i in Chip(text: feeds.filter { $0.origin == feeds[i].origin }.count > 1 ? feeds[i].title : feeds[i].source.name, on: feeds[i].id == now.id) { at = i } }
           }.padding(.horizontal, 16).padding(.bottom, 10)
         }
       }
@@ -697,6 +784,10 @@ private struct FeedPage: View {
   var ranked = false, finished = false
   var pool: [Discover.Feed] = []
   @State private var name = ""
+  private static func each(_ l: [Discover.Feed]) -> [Discover.Feed] {
+    var have = Set<String>()
+    return l.filter { have.insert($0.origin).inserted }
+  }
   var body: some View {
     // 不同榜單混在一起名次沒有意義，榜單沒有「全部」，從第一個開始
     let g = Discover.grouped(feeds), now = g.first { $0.name == name } ?? (ranked ? g.first : nil)
@@ -705,13 +796,13 @@ private struct FeedPage: View {
     } else if feeds.isEmpty { EmptyHint(icon: "inbox_outlined", title: "這些書源沒有這類欄目").padding(.top, 80) } else {
       TopScroll {
           ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
+            LazyHStack(spacing: 8) {
               if !ranked { Chip(text: "全部", on: now == nil) { name = "" } }
               ForEach(g, id: \.name) { c in Chip(text: c.name, on: c.name == now?.name) { name = c.name } }
-            }.padding(.horizontal, 16).padding(.vertical, 4)
+            }.padding(.horizontal, 16).padding(.vertical, 4).frame(height: 42)
           }
           // 「全部」每個書源只取一個欄目，免得一次連太多次
-          let one = now?.feeds ?? feeds.reduce(into: [Discover.Feed]()) { l, f in if !l.contains(where: { $0.source.url == f.source.url }) { l.append(f) } }
+          let one = now?.feeds ?? Self.each(feeds)
           if ranked, one.count > 1 { ForEach(one) { f in SectionTitle(f.source.name); RankTop(feed: f) } } else { FeedList(feeds: one, ranked: ranked, finished: finished, covers: ranked ? "" : finished ? "精選完本" : "新書搶先").id(now?.name ?? "") }
       }
     }
@@ -720,17 +811,17 @@ private struct FeedPage: View {
 
 private struct CategoryPage: View {
   @Environment(\.cs) private var cs
-  let feeds: [Discover.Feed], sources: [BookSource]
+  let groups: [(name: String, feeds: [Discover.Feed])], sources: [BookSource]
   @State private var only = ""
   @State private var name: String
   @State private var open = false
-  init(feeds: [Discover.Feed], sources: [BookSource], start: String) {
-    self.feeds = feeds
+  init(groups: [(name: String, feeds: [Discover.Feed])], sources: [BookSource], start: String) {
+    self.groups = groups
     self.sources = sources
     _name = State(initialValue: start)
   }
   var body: some View {
-    let g = Discover.grouped(feeds.filter { $0.sections.contains(.category) && (only.isEmpty || $0.source.url == only) }), now = g.first { $0.name == name } ?? g.first
+    let g = only.isEmpty ? groups : groups.compactMap { x in let l = x.feeds.filter { $0.origin == only }; return l.isEmpty ? nil : (x.name, l) }, now = g.first { $0.name == name } ?? g.first
     TopScroll {
         SourceChips(sources: sources, all: true, value: $only)
         if let now {
@@ -752,10 +843,10 @@ private struct SourceChips: View {
   @Binding var value: String
   var body: some View {
     ScrollView(.horizontal, showsIndicators: false) {
-      HStack(spacing: 8) {
+      LazyHStack(spacing: 8) {
         if all { Chip(text: "全部書源", on: value.isEmpty) { value = "" } }
         ForEach(sources, id: \.url) { s in Chip(text: s.name, on: value == s.url) { value = s.url } }
-      }.padding(.horizontal, 16).padding(.vertical, 4)
+      }.padding(.horizontal, 16).padding(.vertical, 4).frame(height: 42)
     }
   }
 }

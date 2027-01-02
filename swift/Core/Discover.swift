@@ -8,9 +8,15 @@ enum Discover {
     let source: BookSource
     let title: String, url: String
     let sections: Set<Section>
-    var id: String { "\(source.url)|\(title)|\(url)" }
     /// 不同書源的同一個分類（玄幻、玄幻小說、簡繁）算同一個
     let key: String
+    /// 先存起來：書源的網址每次都要查字典，欄目有好幾千個
+    let id: String, origin: String
+    init(source: BookSource, title: String, url: String, sections: Set<Section>, key: String) {
+      (self.source, self.title, self.url, self.sections, self.key) = (source, title, url, sections, key)
+      origin = source.url
+      id = "\(origin)|\(title)|\(url)"
+    }
   }
 
   /// 欄目名稱去掉表情與框線
@@ -137,6 +143,8 @@ enum Discover {
   }
   private static func books(_ s: AidokuSource, _ url: String, page: Int) async throws -> [Book] {
     if url.hasPrefix(homeTag) {
+      // 欄目是上次記住的，首頁內容這次還沒抓
+      if page == 1, homes.with({ $0[s.id] }) == nil { _ = try await kinds(s) }
       let l = homes.with { $0[s.id] } ?? [], i = Int(url.dropPrefix(homeTag.count)) ?? -1
       return page == 1 && l.indices.contains(i) ? Aidoku.books(s, l[i]) : []
     }
@@ -161,7 +169,18 @@ enum Discover {
     return order.map { (label(m[$0]![0].title.components(separatedBy: "・")[0]), m[$0]!) }
   }
 
-  static func key(_ b: Book) -> String { SearchRank.title(b.name) + "|" + SearchRank.norm(b.author) }
+  private static let keys = Locked<[String: String]>([:])
+  /// 繁簡轉換不便宜，同一本書只算一次
+  static func key(_ b: Book) -> String {
+    let k = b.name + "\n" + b.author
+    if let v = keys.with({ $0[k] }) { return v }
+    let v = SearchRank.title(b.name) + "|" + SearchRank.norm(b.author)
+    keys.with {
+      if $0.count > 8000 { $0 = [:] }
+      $0[k] = v
+    }
+    return v
+  }
   /// 各書源輪流各出一本，同一本書只留第一個
   static func merge(_ lists: [[Book]], skip: Set<String> = []) -> [Book] {
     var seen = skip, out: [Book] = []
@@ -632,7 +651,7 @@ enum Discover {
   static func picks(_ f: [Feed]) -> [Feed] {
     let l = f.filter { $0.sections.contains(.pick) && $0.key != "全部" }
     var n: [String: Int] = [:]
-    return Array((l.filter(personal) + l.filter { !personal($0) }).filter { n[$0.source.url, default: 0] += 1; return n[$0.source.url]! <= 2 }.prefix(12))
+    return Array((l.filter(personal) + l.filter { !personal($0) }).filter { n[$0.origin, default: 0] += 1; return n[$0.origin]! <= 2 }.prefix(12))
   }
   /// 推薦的候選：書源的個人化推薦、各書源裡符合每一群口味的分類，加上前兩個榜單
   static func favorites(_ f: [Feed], _ taste: Taste) -> [Feed] {
@@ -642,11 +661,11 @@ enum Discover {
     for t in order.prefix(7) {
       let p = t == "同人" || t.hasPrefix("作品:") ? "同人|衍生|轻小说|综漫|动漫|二次元" + (t.hasPrefix("作品:") ? "|" + t.dropFirst(3) : "") : NSRegularExpression.escapedPattern(for: t)
       var used = Set<String>()
-      for x in f where x.sections.contains(.category) && used.count < 4 && x.key.range(of: p, options: .regularExpression) != nil && !out.contains(where: { $0.id == x.id }) && used.insert(x.source.url).inserted { out.append(x) }
+      for x in f where x.sections.contains(.category) && used.count < 4 && x.key.range(of: p, options: .regularExpression) != nil && !out.contains(where: { $0.id == x.id }) && used.insert(x.origin).inserted { out.append(x) }
     }
     var ranks: [String: Int] = [:]
-    for x in f where x.sections.contains(.rank) && ranks[x.source.url] ?? 0 < 2 && ranks.values.reduce(0, +) < 12 {
-      ranks[x.source.url, default: 0] += 1
+    for x in f where x.sections.contains(.rank) && ranks[x.origin] ?? 0 < 2 && ranks.values.reduce(0, +) < 12 {
+      ranks[x.origin, default: 0] += 1
       out.append(x)
     }
     return out
@@ -657,7 +676,10 @@ enum Discover {
   static func type(_ s: BookSource) -> Int { s.type == 3 ? 0 : s.type }
   /// 在設定裡關掉的書源
   static var blocked: Set<String> { Set(Prefs.shared.strings("discoverBlocked")) }
-  static func block(_ u: Set<String>, _ on: Bool) { Prefs.shared.set("discoverBlocked", (on ? blocked.union(u) : blocked.subtracting(u)).sorted()) }
+  static func block(_ u: Set<String>, _ on: Bool) {
+    if !on { DiscoverCache.shared.revive(u) }
+    Prefs.shared.set("discoverBlocked", (on ? blocked.union(u) : blocked.subtracting(u)).sorted())
+  }
   static func chosen(_ all: [BookSource], type t: Int) -> [BookSource] {
     let b = blocked
     return all.filter { type($0) == t && !b.contains($0.url) }
@@ -670,16 +692,29 @@ enum Discover {
   private static func web(_ s: BookSource) -> WebBook { WebBook(s, on: workers[abs(s.url.hashValue % workers.count)]) }
 
   static func kinds(_ s: BookSource, refresh: Bool) async throws -> [Feed] {
-    if let a = Aidoku.source(s.url) { return try await kinds(a) }
-    return feeds(s, try await limited { try await web(s).exploreKinds(refresh: refresh) })
+    let a = Aidoku.source(s.url), hash = a.map { "aidoku \($0.version)" } ?? s.exploreUrl.md5
+    if !refresh, let l = DiscoverCache.shared.feeds(s, hash) { return l }
+    let l: [Feed]
+    if let a { l = try await kinds(a) } else { l = feeds(s, try await limited { try await web(s).exploreKinds(refresh: refresh) }) }
+    if !l.isEmpty { DiscoverCache.shared.put(s, hash, l) }
+    return l
   }
   static func books(_ f: Feed, page: Int) async throws -> [Book] {
-    if let a = Aidoku.source(f.source.url) { return try await books(a, f.url, page: page) }
-    return try await limited { try await web(f.source).explore(f.url, page: page) }
+    do {
+      let l: [Book]
+      if let a = Aidoku.source(f.origin) { l = try await books(a, f.url, page: page) } else { l = try await limited { try await web(f.source).explore(f.url, page: page) } }
+      // 主執行緒合併書單時直接用，不用當場轉換
+      for b in l { _ = key(b) }
+      DiscoverCache.shared.ok(f.origin)
+      return l
+    } catch {
+      if !(error is CancellationError) { DiscoverCache.shared.fail(f.origin) }
+      throw error
+    }
   }
 
   /// 太久沒回應就先放棄，讓其他書源的結果出來
-  static func limited<T>(_ seconds: Double = 20, _ f: @escaping () async throws -> T) async throws -> T {
+  static func limited<T>(_ seconds: Double = 20, late: Error = AppError("連線逾時"), _ f: @escaping () async throws -> T) async throws -> T {
     let once = Once()
     return try await withCheckedThrowingContinuation { c in
       Task {
@@ -690,7 +725,7 @@ enum Discover {
       }
       Task {
         try? await Task.sleep(nanoseconds: UInt64(seconds * 1e9))
-        if once.first() { c.resume(throwing: AppError("連線逾時")) }
+        if once.first() { c.resume(throwing: late) }
       }
     }
   }

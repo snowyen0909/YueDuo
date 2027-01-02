@@ -1368,6 +1368,46 @@ final class CoreTests: XCTestCase {
     XCTAssertNil(Discover.finished(book("a", "b", "玄幻")))
   }
 
+  func testDiscoverMany() {
+    func src(_ i: Int) -> BookSource { BookSource(["bookSourceUrl": "s\(i)", "bookSourceName": "源\(i)"]) }
+    func b(_ o: String) -> Book { Book(["name": o, "origin": o]) }
+    let all = (0..<40).map(src)
+    // 書架用過的在前面，其他每天換一批，跳過的不在裡面
+    let x = Discover.order(all, [b("s9"), b("s3"), b("s3")], day: 1, skip: { $0 == "s7" }).map(\.url), y = Discover.order(all, [b("s9"), b("s3"), b("s3")], day: 2, skip: { _ in false }).map(\.url)
+    XCTAssertEqual(Array(x.prefix(3)), ["s3", "s9", "s5"])
+    XCTAssertEqual(x.count, 39)
+    XCTAssertEqual(Set(y).count, 40)
+    XCTAssertNotEqual(x[2], y[2])
+
+    let c = DiscoverCache("discover-test-\(UUID().uuidString).json"), t = Date()
+    func at(_ m: Double) -> Date { t.addingTimeInterval(m * 60) }
+    // 沒有別的書源連得上（沒網路）不算
+    for i in 0..<5 { c.fail("a", now: at(Double(i) * 20)) }
+    XCTAssertNil(c.until("a", now: at(100)))
+    for i in 0..<3 {
+      c.ok("z", now: at(Double(i) * 20))
+      c.fail("a", now: at(Double(i) * 20))
+      c.fail("a", now: at(Double(i) * 20 + 0.1))
+      XCTAssertEqual(c.until("a", now: at(Double(i) * 20)) != nil, i == 2)
+    }
+    XCTAssertNil(c.until("a", now: at(3 * 1440 + 60)))
+    c.revive(["a"])
+    XCTAssertNil(c.until("a", now: at(41)))
+
+    let f = Discover.feeds(src(1), [ExploreKind(title: "推薦", url: "/1"), ExploreKind(title: "熱門榜", url: "/2"), ExploreKind(title: "玄幻", url: "/3")])
+    XCTAssertNil(c.feeds(src(1), "h"))
+    c.put(src(1), "h", f, now: t)
+    XCTAssertEqual(c.feeds(src(1), "h", now: at(1))?.map(\.id), f.map(\.id))
+    XCTAssertEqual(c.feeds(src(1), "h", now: at(1))?.map(\.sections), f.map(\.sections))
+    XCTAssertNil(c.feeds(src(1), "改過", now: at(1)))
+    XCTAssertNil(c.feeds(src(1), "h", now: at(8 * 1440)))
+    let g = Discover.feeds(src(2), [ExploreKind(title: "玄幻小說", url: "/1"), ExploreKind(title: "人氣榜", url: "/2")]), d = Discover.Board(type: 0, version: 1, [f, g])
+    XCTAssertEqual(d.lead.map(\.title), ["推薦", "人氣榜"])
+    XCTAssertEqual(d.ranks.map(\.origin), ["s1", "s2"])
+    XCTAssertEqual(d.cats.map { $0.feeds.count }, [2])
+    XCTAssertEqual(d.pool.map(\.title), ["玄幻", "玄幻小說", "推薦", "人氣榜", "熱門榜"])
+  }
+
   /// 依書架推薦：常看的題材和作者排前面，沒看的影響小，書架上有的不推，同書源不會擠在一起
   func testRecommend() {
     func book(_ n: String, _ au: String, _ kind: String = "", _ origin: String = "a", intro: String = "", read: Double = 0, at: Int = 0) -> Book {
