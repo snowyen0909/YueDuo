@@ -660,6 +660,8 @@ import AVFoundation
         }
         if mode == "many" {
           // 書源很多時綜合發現不能卡
+          // 從別頁返回時這個 task 會再跑一次
+          if app.sources.contains(where: { $0.url == "源001" }) { return }
           let before = app.sources, had = app.books, t0 = Date()
           app.sources = []
           app.importSources(String(decoding: try await HTTP.data("http://127.0.0.1:8765/many.json").0, as: UTF8.self))
