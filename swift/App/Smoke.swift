@@ -669,7 +669,7 @@ import AVFoundation
           Smoke.note("MANY 書源 \(app.discoverSources.count)，匯入 \(Int(-t0.timeIntervalSinceNow * 1000)) 毫秒")
           await Task { @MainActor in
             var from = Date()
-            func stuck(_ n: String) {
+            @MainActor func stuck(_ n: String) {
               let l = Perf.entries.filter { $0.name == "畫面停住" && $0.at > from }.map(\.ms), all = -from.timeIntervalSinceNow * 1000
               Smoke.note("MANY \(n)：\(Int(all / 1000)) 秒裡停住 \(l.count) 次，共 \(Int(l.reduce(0, +))) 毫秒，最久 \(Int(l.max() ?? 0))，載入 \(DiscoverStore.shared.feeds.count) 個、失敗 \(DiscoverStore.shared.failed.count) 個")
               from = Date()
