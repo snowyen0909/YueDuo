@@ -292,7 +292,7 @@ enum VoicePreview {
   private static let speaker = Speaker()
   static func play(_ id: String) {
     let a = ReadAloud.shared
-    if a.active, !a.paused { return Overlay.toast(tr("朗讀中，先暫停再試聽")) }
+    if (a.active && !a.paused) || AudioHub.shared.model?.playing == true { return Overlay.toast(tr("朗讀中，先暫停再試聽")) }
     func end() { if !a.active { ReadAloud.session(false) } }
     ReadAloud.session(true)
     speaker.onDone = end

@@ -30,11 +30,13 @@ final class ShelfSelect: ObservableObject {
 final class ShelfDrag: ObservableObject {
   static let shared = ShelfDrag()
   @Published var book: Book?
+  /// 拖的是資料夾：碰到別的資料夾就換位置
+  @Published var folder: String?
   @Published var at = CGPoint.zero
   @Published var over: String?
   /// 剛拖完，手指放開不算點擊
   var justEnded = false
-  var busy: Bool { book != nil || justEnded }
+  var busy: Bool { book != nil || folder != nil || justEnded }
   private var from = CGPoint.zero
 
   final class Marker: UIView {}
@@ -49,13 +51,29 @@ final class ShelfDrag: ObservableObject {
     }?.key
   }
   func began(_ p: CGPoint) {
-    guard !ShelfSelect.shared.active, let id = hit(p), let b = AppState.shared.books.first(where: { $0.id == id }) else { return }
+    guard !ShelfSelect.shared.active, let id = hit(p) else { return }
+    if id.hasPrefix("folder|") {
+      UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+      from = p
+      at = p
+      folder = String(id.dropFirst(7))
+      return
+    }
+    guard let b = AppState.shared.books.first(where: { $0.id == id }) else { return }
     UIImpactFeedbackGenerator(style: .medium).impactOccurred()
     from = p
     at = p
     book = b
   }
   func moved(_ p: CGPoint) {
+    if let f = folder {
+      at = p
+      if let h = hit(p), h.hasPrefix("folder|"), h != "folder|" + f {
+        UISelectionFeedbackGenerator().selectionChanged()
+        withAnimation(.easeOut(duration: 0.2)) { AppState.shared.placeFolder(f, at: String(h.dropFirst(7))) }
+      }
+      return
+    }
     guard let b = book else { return }
     at = p
     let h = hit(p)
@@ -63,6 +81,13 @@ final class ShelfDrag: ObservableObject {
     if over != (ok ? h : nil) { over = ok ? h : nil }
   }
   func ended(_ p: CGPoint) {
+    if let f = folder {
+      folder = nil
+      justEnded = true
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { self.justEnded = false }
+      if hypot(p.x - from.x, p.y - from.y) < 24 { folderMenu(f) }
+      return
+    }
     guard let b = book else { return }
     let target = over
     book = nil
@@ -133,7 +158,22 @@ private struct DragLayer: View {
         let o = g.frame(in: .global).origin
         BookCover(book: b, width: 80).opacity(0.9).position(x: drag.at.x - o.x, y: drag.at.y - o.y - 20)
       }.allowsHitTesting(false)
+    } else if let f = drag.folder {
+      GeometryReader { g in
+        let o = g.frame(in: .global).origin
+        FolderChip(name: f).position(x: drag.at.x - o.x, y: drag.at.y - o.y - 40)
+      }.allowsHitTesting(false)
     }
+  }
+}
+private struct FolderChip: View {
+  @Environment(\.cs) private var cs
+  let name: String
+  var body: some View {
+    HStack(spacing: 6) {
+      Icon("folder_outlined", 18)
+      Text(name).fs(14, .bold).lineLimit(1)
+    }.fg(cs.bg).padding(.horizontal, 14).frame(height: 40).background(cs.ink.color, in: Capsule()).shadow(color: .black.opacity(0.25), radius: 6, y: 3)
   }
 }
 
@@ -143,7 +183,8 @@ struct ShelfView: View {
   @Environment(\.cs) private var cs
   @EnvironmentObject var app: AppState
   @ObservedObject private var select = ShelfSelect.shared
-  @State private var kind: Book.Kind?
+  /// 上次看的那一類；那類沒有書了就看全部
+  private var kind: Book.Kind? { kinds.count > 1 ? Book.Kind(rawValue: Prefs.shared.string("shelfKind")).flatMap { kinds.contains($0) ? $0 : nil } : nil }
 
   private var kinds: [Book.Kind] {
     let have = Set(app.books.map(\.shelfKind))
@@ -165,8 +206,9 @@ struct ShelfView: View {
   }
 
   var body: some View {
+    let kind = kind, shown = ShelfOrder.sort(kind == nil ? app.books : app.books.filter { $0.shelfKind == kind }, Prefs.shared.string("shelfSort"))
     VStack(spacing: 0) {
-      if select.active { SelectHeader(scope: app.books, title: "全部書籍") }
+      if select.active { SelectHeader(scope: shown, title: kind?.rawValue ?? "全部書籍") }
       ScrollView {
         VStack(spacing: 0) {
           if !select.active {
@@ -193,13 +235,13 @@ struct ShelfView: View {
           } else {
             if Prefs.shared.bool("showContinueCard"), !select.active { ContinueCard(book: app.books[0]) }
             if !select.active { filter }
-            if let kind, kinds.contains(kind) { BookGrid(folders: [], books: app.books.filter { $0.shelfKind == kind }) } else {
-              BookGrid(folders: app.folders, books: app.books.filter(\.group.isEmpty))
-            }
+            let used = Set(shown.map(\.group))
+            BookGrid(folders: app.folders.filter(used.contains), books: shown.filter(\.group.isEmpty), kind: kind)
           }
         }
         .background(LongPressDrag())
         .padding(.bottom, 96)
+        CapsuleSpace()
       }
       .refreshable { await app.checkUpdates() }
     }
@@ -209,7 +251,6 @@ struct ShelfView: View {
 
   private var filter: some View {
     let grid = Prefs.shared.string("shelfLayout") == "grid"
-    let size = Binding(get: { ShelfSize.now }, set: { Prefs.shared.set("shelfSize", $0) })
     return HStack(spacing: 0) {
       ScrollView(.horizontal, showsIndicators: false) {
         HStack(spacing: 8) {
@@ -217,16 +258,14 @@ struct ShelfView: View {
           if kinds.count > 1 { ForEach(kinds, id: \.self) { chip($0.rawValue, $0) } }
         }.padding(1)
       }
-      Menu {
-        Picker(tr("書本大小"), selection: size) { ForEach(ShelfSize.names.indices, id: \.self) { Text(tr(ShelfSize.names[$0])).tag($0) } }
-      } label: { Icon("aspect_ratio_outlined", 20).fg(cs.soft).frame(width: 44, height: 44).contentShape(Rectangle()) }.accessibilityLabel(tr("書本大小"))
+      ShelfMenu()
       IconButton(grid ? "view_agenda_outlined" : "grid_view_outlined", grid ? "改成清單" : "改成書封", size: 20, color: cs.soft) { Prefs.shared.set("shelfLayout", grid ? "list" : "grid") }
       if app.checking { Spinner(size: 18, width: 2).frame(width: 44, height: 44) } else { IconButton("sync", "檢查更新", size: 20, color: cs.soft) { Task { await app.checkUpdates() } } }
     }.padding(EdgeInsets(top: 16, leading: 20, bottom: 12, trailing: 8))
   }
   private func chip(_ t: String, _ k: Book.Kind?) -> some View {
     let on = kind == k
-    return Button { kind = k } label: {
+    return Button { Prefs.shared.set("shelfKind", k?.rawValue ?? "") } label: {
       Text(tr(t)).fs(13, on ? .bold : .medium).fg(on ? cs.bg : cs.ink).padding(.horizontal, 16).frame(height: 36).background((on ? cs.ink : cs.card).color, in: Capsule()).overlay { Capsule().stroke((on ? cs.ink : cs.line).color) }
     }.buttonStyle(.plain)
   }
@@ -368,6 +407,26 @@ enum ShelfSize {
   static var row: CGFloat { [80, 56, 46, 38][now] }
 }
 
+/// 排序與書本大小
+private struct ShelfMenu: View {
+  @Environment(\.cs) private var cs
+  var body: some View {
+    let sort = Binding(get: { Prefs.shared.string("shelfSort") }, set: { Prefs.shared.set("shelfSort", $0) })
+    let size = Binding(get: { ShelfSize.now }, set: { Prefs.shared.set("shelfSize", $0) })
+    Menu {
+      Section(tr("排序")) { Picker(tr("排序"), selection: sort) { ForEach(ShelfOrder.keys.indices, id: \.self) { Text(tr(ShelfOrder.names[$0])).tag(ShelfOrder.keys[$0]) } } }
+      Section(tr("書本大小")) { Picker(tr("書本大小"), selection: size) { ForEach(ShelfSize.names.indices, id: \.self) { Text(tr(ShelfSize.names[$0])).tag($0) } } }
+    } label: { Icon("tune", 20).fg(cs.soft).frame(width: 44, height: 44).contentShape(Rectangle()) }.accessibilityLabel(tr("排序與大小"))
+  }
+}
+
+/// 左下角有膠囊時，捲到底要能把最後一排推到它上面
+struct CapsuleSpace: View {
+  @ObservedObject private var aloud = ReadAloud.shared
+  @ObservedObject private var hub = AudioHub.shared
+  var body: some View { Color.clear.frame(height: aloud.active || hub.model != nil ? 64 : 0) }
+}
+
 /// 書架與資料夾共用的書籍排列
 struct BookGrid: View {
   @Environment(\.cs) private var cs
@@ -376,6 +435,9 @@ struct BookGrid: View {
   @ObservedObject private var drag = ShelfDrag.shared
   let folders: [String]
   let books: [Book]
+  /// 只看某一類時，資料夾裡也只算那一類
+  var kind: Book.Kind?
+  private func inside(_ f: String) -> [Book] { ShelfOrder.sort(app.books.filter { $0.group == f && (kind == nil || $0.shelfKind == kind) }, Prefs.shared.string("shelfSort")) }
 
   var body: some View {
     if Prefs.shared.string("shelfLayout") == "grid" {
@@ -403,11 +465,11 @@ struct BookGrid: View {
       .overlay(alignment: .topTrailing) { if select.active { SelectMark(on: on).padding(6).allowsHitTesting(false) } }
   }
   private func folderTap<V: View>(_ f: String, @ViewBuilder _ v: () -> V) -> some View {
-    let l = app.books.filter { $0.group == f }
+    let l = inside(f)
     return Button {
       if drag.busy { return }
-      if select.active { select.toggleAll(l) } else { Nav.push { FolderView(name: f) } }
-    } label: { v().contentShape(Rectangle()) }.buttonStyle(.plain).background(DropMark(id: "folder|" + f))
+      if select.active { select.toggleAll(l) } else { Nav.push { FolderView(name: f, kind: kind) } }
+    } label: { v().opacity(drag.folder == f ? 0.35 : 1).contentShape(Rectangle()) }.buttonStyle(.plain).background(DropMark(id: "folder|" + f))
       .overlay(alignment: .topTrailing) { if select.active { SelectMark(on: select.hasAll(l)).padding(6).allowsHitTesting(false) } }
   }
 
@@ -444,7 +506,7 @@ struct BookGrid: View {
     }.padding(14).background(cs.card.color, in: RoundedRectangle(cornerRadius: 20))
   }
   private func folderTile(_ f: String) -> some View {
-    let l = app.books.filter { $0.group == f }, over = drag.over == "folder|" + f
+    let l = inside(f), over = drag.over == "folder|" + f
     return VStack(alignment: .leading, spacing: 0) {
       Color.clear.aspectRatio(1 / 1.38, contentMode: .fit).overlay {
         GeometryReader { g in
@@ -465,7 +527,7 @@ struct BookGrid: View {
     }
   }
   private func folderRow(_ f: String) -> some View {
-    let l = app.books.filter { $0.group == f }, top = Array(l.prefix(3))
+    let l = inside(f), top = Array(l.prefix(3))
     return HStack(spacing: 16) {
       ZStack(alignment: .topLeading) { ForEach(top.indices.reversed(), id: \.self) { i in BookCover(book: top[i], width: 52, radius: 4).offset(x: CGFloat(i) * 16, y: CGFloat(i) * 2) } }
         .frame(width: 56 + 16 * CGFloat(max(top.count - 1, 0)), height: 78, alignment: .topLeading)
@@ -511,7 +573,7 @@ struct ShelfActionBar: View {
           app.show(f.isEmpty ? "已移出資料夾" : "已移到「\(f)」")
         }
       }
-      item("vertical_align_top", "置頂") {
+      item("vertical_align_top", "置頂", Prefs.shared.string("shelfSort") == "recent") {
         app.moveToTop(select.books)
         select.end()
       }
@@ -567,7 +629,7 @@ private func bookMenu(_ b: Book) {
       ListRow(icon: "info_outline", title: "書籍詳情") { Nav.close { ShelfSelect.shared.end(); Nav.push { DetailView(book: b) } } }
       ListRow(icon: "drive_file_move_outline", title: "移到資料夾…") { Nav.close { pickFolder(app.folders.filter { $0 != b.group }) { app.move([b.id], to: $0) } } }
       if !b.group.isEmpty { ListRow(icon: "outbox_outlined", title: "移出「\(b.group)」") { Nav.close { app.move([b.id], to: "") } } }
-      ListRow(icon: "vertical_align_top", title: "移到最前面") { Nav.close { app.moveToTop([b]) } }
+      if Prefs.shared.string("shelfSort") == "recent" { ListRow(icon: "vertical_align_top", title: "移到最前面") { Nav.close { app.moveToTop([b]) } } }
       if !b.isLocal { ListRow(icon: "cleaning_services_outlined", title: "清除離線快取") { Nav.close { Task { await ChapterStore.shared.clear(b); app.show("已清除《\(b.name)》的快取") } } } }
       DangerRow(icon: "delete_outline", title: "移出書架") { Nav.close { app.removeBook(b); ShelfSelect.shared.end() } }
     }.padding(.bottom, 8)
@@ -580,31 +642,54 @@ struct DangerRow: View {
   var body: some View { ListRow(icon: icon, iconColor: cs.error, title: title, titleColor: cs.error, tap: tap) }
 }
 
+@MainActor
+private func renameFolder(_ f: String, then: @escaping () -> Void = {}) {
+  Dialog.prompt("資料夾名稱", f) { n in
+    if n == f || n.trimmed.isEmpty { return }
+    AppState.shared.renameFolder(f, to: n)
+    then()
+  }
+}
+/// 在資料夾上長按原地放開
+@MainActor
+private func folderMenu(_ f: String) {
+  let app = AppState.shared
+  Sheet.show {
+    VStack(spacing: 0) {
+      Text(f).fs(17, .bold).lineLimit(1).padding(.horizontal, 20).padding(.bottom, 8)
+      if let t = app.folders.first, t != f { ListRow(icon: "vertical_align_top", title: "置頂") { Nav.close { app.placeFolder(f, at: t) } } }
+      ListRow(icon: "edit_outlined", title: "重新命名") { Nav.close { renameFolder(f) } }
+      ListRow(icon: "outbox_outlined", title: "解散資料夾（書回到書架）") { Nav.close { app.renameFolder(f, to: "") } }
+    }.padding(.bottom, 8)
+  }
+}
+
 struct FolderView: View {
   @Environment(\.cs) private var cs
   let name: String
+  var kind: Book.Kind?
   @EnvironmentObject var app: AppState
   @ObservedObject private var select = ShelfSelect.shared
 
   var body: some View {
-    let l = app.books.filter { $0.group == name }
+    let l = ShelfOrder.sort(app.books.filter { $0.group == name && (kind == nil || $0.shelfKind == kind) }, Prefs.shared.string("shelfSort"))
     VStack(spacing: 0) {
       if select.active { SelectHeader(scope: l, title: name) } else {
         HStack(spacing: 0) {
           IconButton("arrow_back_ios_new", "返回", size: 20) { Nav.pop() }
           Text(name).fs(20, .heavy).lineLimit(1).padding(.leading, 4)
           Spacer()
+          ShelfMenu()
           More {
-            Button(tr("重新命名")) {
-              Dialog.prompt("資料夾名稱", name) { n in
-                if n == name { return }
-                app.renameFolder(name, to: n)
+            Button(tr("重新命名")) { renameFolder(name) { Nav.pop() } }
+            Button(tr("解散資料夾（書回到書架）")) {
+              func go() {
+                app.renameFolder(name, to: "")
                 Nav.pop()
               }
-            }
-            Button(tr("解散資料夾（書回到書架）")) {
-              app.renameFolder(name, to: "")
-              Nav.pop()
+              // 從某一類點進來的，別類的書也會一起出來，先講一聲
+              let n = app.books.filter { $0.group == name }.count
+              if n > l.count { Dialog.confirm("解散「\(name)」？", "裡面別的分類還有 \(n - l.count) 本書，也會一起回到書架。", ok: "解散", run: go) } else { go() }
             }
           }
         }.padding(.horizontal, 6).frame(height: 56)

@@ -10,7 +10,7 @@ final class Prefs: @unchecked Sendable {
     "ttsRate": 0.5, "ttsPitch": 1.0, "ttsVolume": 1.0, "ttsBoost": 1.0, "mediaBoost": 1.0, "browserZoom": 100, "readerCompanion": true, "companionOK": false, "discoverTry": true, "discoverWiden": true, "novelTransMode": "only", "novelTransEngine": "google", "novelTransPreload": true, "ttsVolumeFollowSystem": true, "ttsSentenceMode": false, "ttsHighlightStyle": "text",
     "ttsHighlightColor": 0, "ttsMixWithOthers": false, "ttsRoleMode": false, "ttsAiDialogue": false, "ttsEmotionMode": true, "ttsAutoCast": true,
     "ttsPronunciation": "[]", "ttsDialogueVoice": "", "themeMode": "system", "appLanguage": "system", "appFont": "", "readerFont": "",
-    "shelfLayout": "grid", "shelfSize": 1, "webdavUrl": "", "webdavUser": "", "webdavPass": "", "syncProgress": true,
+    "shelfLayout": "grid", "shelfSize": 1, "shelfSort": "recent", "shelfKind": "", "webdavUrl": "", "webdavUser": "", "webdavPass": "", "syncProgress": true,
     "backupFiles": true, "splashOn": true, "splashSec": 1.5,
     "adBlock": true, "adUpdate": "wifi",
   ]
@@ -207,6 +207,8 @@ final class ReadingStats: @unchecked Sendable {
   var onChange: () -> Void = {}
 
   private var book: String?
+  /// 有聲書離開播放頁還在播：別的書看完後換它繼續算
+  private var behind: Book?
   private var media = false, playing = false
   private var tickAt: Date?
   private var touched = Date()
@@ -270,7 +272,19 @@ final class ReadingStats: @unchecked Sendable {
     timer = nil
     book = nil
     changed()
+    if let b = behind {
+      start(b, media: true)
+      setPlaying(true)
+    }
   }
+  /// 在背景播的有聲書；正在看別的書時只算看的那本
+  func background(_ b: Book?) {
+    behind = b
+    guard let b else { return }
+    if book == nil { start(b, media: true) }
+    if book == b.bookUrl { setPlaying(true) }
+  }
+  func isOn(_ b: Book) -> Bool { book == b.bookUrl }
   func setPlaying(_ v: Bool) {
     if v == playing { return }
     tick()

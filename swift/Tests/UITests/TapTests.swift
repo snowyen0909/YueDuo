@@ -106,7 +106,7 @@ final class TapTests: XCTestCase {
     sleep(4)
     var last = CGFloat.infinity
     for n in ["大", "標準", "小", "最小"] {
-      app.buttons["書本大小"].tap()
+      app.buttons["排序與大小"].tap()
       let item = app.buttons[n]
       XCTAssertTrue(item.waitForExistence(timeout: 5), "選單要有「\(n)」")
       item.tap()
@@ -116,8 +116,47 @@ final class TapTests: XCTestCase {
       last = book.frame.width
       snap(n == "大" ? "0" : n == "標準" ? "1" : n == "小" ? "2" : "3")
     }
-    app.buttons["書本大小"].tap()
+    app.buttons["排序與大小"].tap()
     app.buttons["標準"].tap()
+  }
+
+  /// 分類裡也有資料夾、只算那一類；長按資料夾有選單；記得上次的分類；排序
+  func testFolders() {
+    open("shelf")
+    XCTAssertTrue(button("讀到一半的書").waitForExistence(timeout: 30))
+    sleep(4)
+    app.buttons["小說"].tap()
+    let folder = button("追更中")
+    XCTAssertTrue(folder.waitForExistence(timeout: 5), "小說分類要有資料夾")
+    XCTAssertTrue(folder.label.contains("2"), "只算小說：\(folder.label)")
+    snap("0")
+    folder.tap()
+    XCTAssertTrue(button("資料夾裡一").waitForExistence(timeout: 5))
+    XCTAssertFalse(button("資料夾漫畫").exists, "資料夾裡不能有漫畫")
+    app.buttons["返回"].tap()
+    sleep(2)
+    app.buttons["漫畫"].tap()
+    XCTAssertTrue(button("漫畫書").waitForExistence(timeout: 5))
+    XCTAssertTrue(folder.label.contains("1"), "只算漫畫：\(folder.label)")
+    app.buttons["排序與大小"].tap()
+    XCTAssertTrue(app.buttons["書名"].waitForExistence(timeout: 5))
+    snap("1")
+    app.buttons["書名"].tap()
+    sleep(1)
+    app.terminate()
+    open("shelf")
+    XCTAssertTrue(button("漫畫書").waitForExistence(timeout: 30), "要記得上次看漫畫")
+    sleep(4)
+    XCTAssertFalse(button("讀到一半的書").exists)
+    button("全部 ").tap()
+    XCTAssertTrue(folder.waitForExistence(timeout: 5))
+    folder.press(forDuration: 0.9)
+    XCTAssertTrue(button("解散資料夾").waitForExistence(timeout: 5), "長按資料夾要有選單")
+    snap("2")
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)).tap()
+    sleep(1)
+    app.buttons["排序與大小"].tap()
+    app.buttons["最近閱讀"].tap()
   }
 
   /// 從左邊緣往右滑：閱讀器和一般頁面都要能返回，而且滑回來之後還能再開

@@ -130,6 +130,7 @@ struct VoiceCloneView: View {
     }
     if rec.on { return rec.stop(end) }
     ReadAloud.shared.stop()
+    AudioHub.shared.model?.pause()
     player?.stop()
     wav = nil
     Task { do { try await rec.start(end) } catch { app.show("無法錄音：\(error.localizedDescription)") } }

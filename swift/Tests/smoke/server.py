@@ -67,7 +67,7 @@ BOOK = lambda n, **k: {'name': n, 'author': '作者', 'origin': '假書源', 'or
 BACKUP = zipped({'backup.json': json.dumps({
     'app': 'legado_flutter', 'version': 3, 'sources': SOURCE, 'settings': {'fontSize': 19}, 'bookmarks': [{'id': 1}],
     'shelf': [BOOK('讀到一半的書', durChapterIndex=20, totalChapters=55, lastReadTime=1.7e12), BOOK('沒看過的書'),
-              BOOK('資料夾裡一', group='追更中'), BOOK('資料夾裡二', group='追更中'), BOOK('漫畫書', type=2),
+              BOOK('資料夾裡一', group='追更中'), BOOK('資料夾裡二', group='追更中'), BOOK('資料夾漫畫', type=2, group='追更中'), BOOK('漫畫書', type=2),
               {'name': '插圖測試', 'origin': 'local', 'bookUrl': 'local://舊編號/插圖測試.epub', 'durChapterIndex': 0, 'durChapterTitle': '第3章', 'lastReadTime': 1.6e12}],
 }, ensure_ascii=False)})
 

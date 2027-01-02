@@ -89,7 +89,8 @@ run search; sleep 10; shot Y-search1; sleep 5; shot Y-search2; sleep 3
 run font; sleep 9; shot W-font-read; sleep 4; shot W-font-set; sleep 4; shot W-history; sleep 6
 run curlback; sleep 11; for i in 1 2 3; do shot V-curl$i; sleep 1; done; sleep 9
 run webzoom; sleep 8; shot U-zoom1; sleep 6; shot U-zoom2; sleep 13
-for m in audio video rss web webread editor transset voices2 clone; do run $m; sleep 10; shot U-$m; sleep 5; done
+run audio; sleep 10; shot U-audio; sleep 8; shot U-capsule; sleep 12; shot U-sleep; sleep 4
+for m in video rss web webread editor transset voices2 clone; do run $m; sleep 10; shot U-$m; sleep 5; done
 run me; sleep 9; shot L-me
 run select; sleep 9; shot M-select
 run stats; sleep 8; shot N-stats

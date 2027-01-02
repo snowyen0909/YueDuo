@@ -68,6 +68,7 @@ final class AppState: ObservableObject {
       if n > 0 { await MainActor.run { AppState.shared.aidoku = Aidoku.installed } }
       Pictures.trim()
     }
+    keepFolders()
     if let b = books.first, b.type == 0 { prepareSource(source(b.origin)) }
   }
 
@@ -173,14 +174,19 @@ final class AppState: ObservableObject {
 
   func addBook(_ b: Book) {
     if books.contains(where: { $0.id == b.id }) { return }
-    books.insert(b, at: 0)
+    books.insert(stamped(b), at: 0)
     saveBooks()
+  }
+  private func stamped(_ b: Book) -> Book {
+    var b = b
+    if b.addTime == 0 { b.addTime = Date().timeIntervalSince1970 * 1000 }
+    return b
   }
 
   /// 一次匯入很多本時，彼此照最近閱讀排，都放在原本的書前面
   func importBook(_ b: Book, among ids: Set<String>) {
     if books.contains(where: { $0.id == b.id }) { return }
-    books.insert(b, at: books.firstIndex { !ids.contains($0.id) || $0.lastReadTime < b.lastReadTime } ?? books.count)
+    books.insert(stamped(b), at: books.firstIndex { !ids.contains($0.id) || $0.lastReadTime < b.lastReadTime } ?? books.count)
     saveBooks()
   }
 
@@ -198,6 +204,9 @@ final class AppState: ObservableObject {
   func replaceBook(_ old: Book, _ n: Book) {
     guard let i = books.firstIndex(where: { $0.id == old.id }) else { return }
     books.removeAll { $0.id == n.id && $0.id != old.id }
+    var n = n
+    n.addTime = old.addTime
+    n.updateTime = old.updateTime
     books[min(i, books.count - 1)] = n
     saveBooks()
   }
@@ -230,8 +239,8 @@ final class AppState: ObservableObject {
     saveBooks()
   }
 
-  /// 記錄閱讀進度，並移到書架最前面
-  func saveProgress(_ b: Book) {
+  /// 記錄閱讀進度，並移到書架最前面（在背景播的不搶位置）
+  func saveProgress(_ b: Book, front: Bool = true) {
     guard let i = books.firstIndex(where: { $0.id == b.id }) else { return }
     var n = books[i]
     n.durChapterIndex = b.durChapterIndex
@@ -240,7 +249,7 @@ final class AppState: ObservableObject {
     n.lastReadTime = b.lastReadTime
     n.totalChapters = b.totalChapters
     newChapters[b.id] = nil
-    if i == 0 { books[0] = n } else {
+    if i == 0 || !front { books[i] = n } else {
       books.remove(at: i)
       books.insert(n, at: 0)
     }
@@ -258,16 +267,23 @@ final class AppState: ObservableObject {
 
   // MARK: 資料夾
 
-  /// 依書架順序
-  var folders: [String] {
-    var seen = Set<String>()
-    return books.map(\.group).filter { !$0.isEmpty && seen.insert($0).inserted }
-  }
+  var folders: [String] { ShelfOrder.folders(books, Prefs.shared.strings("shelfFolders")) }
   func move(_ ids: Set<String>, to folder: String) {
     for i in books.indices where ids.contains(books[i].id) { books[i].group = folder }
     saveBooks()
+    keepFolders()
   }
-  func renameFolder(_ f: String, to n: String) { move(Set(books.filter { $0.group == f }.map(\.id)), to: n) }
+  func renameFolder(_ f: String, to n: String) {
+    let l = folders
+    if !n.isEmpty, !l.contains(n) { Prefs.shared.set("shelfFolders", l.map { $0 == f ? n : $0 }) }
+    move(Set(books.filter { $0.group == f }.map(\.id)), to: n)
+  }
+  func placeFolder(_ f: String, at t: String) { Prefs.shared.set("shelfFolders", ShelfOrder.place(folders, f, at: t)) }
+  /// 記下現在的順序，之後看哪本書都不會讓資料夾換位置
+  private func keepFolders() {
+    let l = folders
+    if l != Prefs.shared.strings("shelfFolders") { Prefs.shared.set("shelfFolders", l) }
+  }
   func moveToTop(_ l: [Book]) {
     let s = Set(l.map(\.id))
     books = books.filter { s.contains($0.id) } + books.filter { !s.contains($0.id) }
@@ -297,7 +313,10 @@ final class AppState: ObservableObject {
       for await r in g {
         if let (i, c) = r, let k = books.firstIndex(where: { $0.id == i.id }) {
           let more = books[k].totalChapters > 0 ? c.count - books[k].totalChapters : 0
-          if more > 0 { newChapters[i.id, default: 0] += more }
+          if more > 0 {
+            newChapters[i.id, default: 0] += more
+            books[k].updateTime = Date().timeIntervalSince1970 * 1000
+          }
           books[k].totalChapters = c.count
           books[k].lastChapter = c.last?.title ?? ""
           books[k].tocUrl = i.tocUrl
@@ -339,6 +358,7 @@ final class AppState: ObservableObject {
     books = Backup.merge(books, c.books)
     saveSources()
     saveBooks()
+    keepFolders()
     let local = c.books.filter(ChapterStore.missingFile).count
     return "已還原 \(c.sources.count) 個書源、\(c.books.count) 本書" + (n > 0 ? "、\(n) 個 Aidoku 書源" : "") + (files > 0 ? "、\(files) 個檔案" : "") + (local > 0 ? "\n其中 \(local) 本是本機書，要重新匯入檔案" : "")
   }
@@ -400,10 +420,11 @@ final class AppState: ObservableObject {
           b.durChapterTitle = old.durChapterTitle
           b.durChapterPos = old.durChapterPos
           b.group = old.group
+          b.addTime = old.addTime
           books.removeAll { $0.id == old.id }
         }
         b.lastReadTime = Date().timeIntervalSince1970 * 1000
-        books.insert(b, at: 0)
+        books.insert(stamped(b), at: 0)
         saveBooks()
         ok.append("\(b.name)（\(b.totalChapters) 章）")
       } catch { bad.append("\(u.lastPathComponent)：\(error.localizedDescription)") }

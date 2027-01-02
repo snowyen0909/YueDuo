@@ -413,6 +413,36 @@ import AVFoundation
           Smoke.note("MEDIA \(mode) 播放=\(m?.playing ?? false) 位置 \(m?.position ?? -1)/\(m?.duration ?? -1) 錯=\(m?.error ?? "無")")
           if (m?.position ?? 0) < 1 { Smoke.note("FAIL \(mode) 沒有播放") }
           await sleep(4)
+          if mode == "audio", let m {
+            // 離開播放頁：繼續播、左下角有膠囊；看別的書不換位置；回來還是同一個
+            let hub = AudioHub.shared, at = m.position
+            app.addBook(Book(["name": "正在看的小說", "bookUrl": "bgread", "origin": "x"]))
+            hub.leave(m)
+            page = AnyView(HomeView())
+            await sleep(5)
+            if hub.model !== m || !m.playing || m.position <= at { Smoke.note("FAIL 退出後沒有繼續播 \(m.playing) \(at)→\(m.position)") }
+            if app.books.first?.bookUrl != "bgread" { Smoke.note("FAIL 背景播放搶了書架第一個") }
+            m.pause()
+            await sleep(1)
+            if hub.model !== m || VolumeKeys.paused { Smoke.note("FAIL 暫停後 \(hub.model == nil) 音量鍵 \(VolumeKeys.paused)") }
+            if hub.open(ReaderTarget(book: m.book)) !== m { Smoke.note("FAIL 回播放頁重新載入了") }
+            page = AnyView(AudioScreen(target: ReaderTarget(book: m.book)))
+            m.toggle()
+            m.sleep(minutes: nil, atEnd: true)
+            await sleep(2)
+            let i = m.index
+            m.smokeEnd()
+            await sleep(1)
+            if m.playing || m.sleepAtEnd || m.index != i { Smoke.note("FAIL 播完這集沒有停") }
+            if m.chapters.count > i + 1, app.books.first(where: { $0.id == m.book.id })?.durChapterIndex != i + 1 { Smoke.note("FAIL 沒記成下一集") }
+            m.sleep(minutes: 15)
+            await sleep(9)
+            hub.stop()
+            await sleep(1)
+            if m.playing || hub.model != nil { Smoke.note("FAIL 按關閉沒有停") }
+            Smoke.note("CAPSULE 集數 \(m.chapters.count) 起 \(at)")
+            app.removeBook(Book(["bookUrl": "bgread", "origin": "x"]))
+          }
           Smoke.report()
           return Smoke.note("DONE \(mode)")
         }

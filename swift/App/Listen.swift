@@ -58,14 +58,18 @@ struct HighlightSummary: View {
 @MainActor
 func sleepSheet(long: Bool = false) {
   let a = ReadAloud.shared
+  sleepSheet(long: long, end: "唸完這一章", a.sleepAt, a.sleepAtChapterEnd) { a.sleep(minutes: $0, chapterEnd: $1) }
+}
+@MainActor
+func sleepSheet(long: Bool, end: String, _ at: Date?, _ atEnd: Bool, _ set: @escaping (Int?, Bool) -> Void) {
   let l: [(String, Int?, Bool)] =
-    [("不開啟", nil, false), ("15 分鐘", 15, false), ("30 分鐘", 30, false), ("45 分鐘", 45, false), ("60 分鐘", 60, false)] + (long ? [("90 分鐘", 90, false)] : []) + [("唸完這一章", nil, true)]
+    [("不開啟", nil, false), ("15 分鐘", 15, false), ("30 分鐘", 30, false), ("45 分鐘", 45, false), ("60 分鐘", 60, false)] + (long ? [("90 分鐘", 90, false)] : []) + [(end, nil, true)]
   Sheet.show {
     VStack(spacing: 0) {
       Text(tr("定時關閉")).fs(17, .bold).padding(.bottom, 8)
       ForEach(l, id: \.0) { x in
-        let on = x.2 ? a.sleepAtChapterEnd : x.1 == nil && a.sleepAt == nil && !a.sleepAtChapterEnd
-        ListRow(title: x.0, trailing: { if on { Icon("check") } }) { Nav.close { a.sleep(minutes: x.1, chapterEnd: x.2) } }
+        let on = x.2 ? atEnd : x.1 == nil && at == nil && !atEnd
+        ListRow(title: x.0, trailing: { if on { Icon("check") } }) { Nav.close { set(x.1, x.2) } }
       }
     }.padding(.bottom, 8)
   }
@@ -206,26 +210,43 @@ private struct ChapterPick: View {
 
 struct MiniPlayer: View {
   @ObservedObject private var aloud = ReadAloud.shared
+  @ObservedObject private var hub = AudioHub.shared
   var fromReader = false
   var body: some View {
-    if aloud.active, let b = aloud.book {
-      let fg = RGB.white
-      HStack(spacing: 0) {
-        Color.clear.frame(width: 64)
-        Button { aloud.toggle() } label: {
-          ZStack {
-            Circle().stroke(fg.alpha(0.2).color, lineWidth: 2.2)
-            Circle().trim(from: 0, to: aloud.loading ? 0.25 : aloud.progress).stroke(fg.color, style: StrokeStyle(lineWidth: 2.2, lineCap: .round)).rotationEffect(.degrees(-90))
-            Icon(aloud.paused ? "play_arrow" : "pause", 22).fg(fg)
-          }.frame(width: 36, height: 36).frame(width: 44, height: 48).contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityLabel(tr(aloud.paused ? "繼續朗讀" : "暫停朗讀"))
-        IconButton("close", "停止朗讀", size: 20, color: fg.alpha(0.7)) { aloud.stop() }
-        Spacer(minLength: 0)
-      }
-      .frame(width: 170, height: 52).background(RGB(0xEE2A_2D33).color, in: Capsule()).shadow(color: .black.opacity(0.26), radius: 4, y: 2)
-      .contentShape(Capsule()).onTapGesture { ListenPage.open(fromReader: fromReader) }
-      .overlay(alignment: .bottomLeading) { BookCover(book: b, width: 42).padding(.leading, 10).padding(.bottom, 6).onTapGesture { ListenPage.open(fromReader: fromReader) } }
+    if let m = hub.model { AudioCapsule(m: m) } else if aloud.active, let b = aloud.book {
+      Capsuled(book: b, paused: aloud.paused, progress: aloud.loading ? 0.25 : aloud.progress, word: "朗讀", toggle: aloud.toggle, stop: aloud.stop) { ListenPage.open(fromReader: fromReader) }
     }
+  }
+}
+private struct AudioCapsule: View {
+  @ObservedObject var m: MediaModel
+  var body: some View {
+    Capsuled(book: m.book, paused: !m.playing && !m.loading, progress: m.loading || m.duration <= 0 ? 0.25 : min(m.position / m.duration, 1), word: "播放", toggle: m.toggle, stop: AudioHub.shared.stop) {
+      Nav.push { AudioScreen(target: ReaderTarget(book: m.book)) }
+    }
+  }
+}
+/// 封面、播放／暫停加進度圈、關閉；點其他地方回到完整的頁面
+private struct Capsuled: View {
+  let book: Book, paused: Bool, progress: Double, word: String
+  let toggle: () -> Void, stop: () -> Void, open: () -> Void
+  var body: some View {
+    let fg = RGB.white
+    HStack(spacing: 0) {
+      Color.clear.frame(width: 64)
+      Button(action: toggle) {
+        ZStack {
+          Circle().stroke(fg.alpha(0.2).color, lineWidth: 2.2)
+          Circle().trim(from: 0, to: progress).stroke(fg.color, style: StrokeStyle(lineWidth: 2.2, lineCap: .round)).rotationEffect(.degrees(-90))
+          Icon(paused ? "play_arrow" : "pause", 22).fg(fg)
+        }.frame(width: 36, height: 36).frame(width: 44, height: 48).contentShape(Rectangle())
+      }.buttonStyle(.plain).accessibilityLabel(tr((paused ? "繼續" : "暫停") + word))
+      IconButton("close", "停止" + word, size: 20, color: fg.alpha(0.7), tap: stop)
+      Spacer(minLength: 0)
+    }
+    .frame(width: 170, height: 52).background(RGB(0xEE2A_2D33).color, in: Capsule()).shadow(color: .black.opacity(0.26), radius: 4, y: 2)
+    .contentShape(Capsule()).onTapGesture(perform: open)
+    .overlay(alignment: .bottomLeading) { BookCover(book: book, width: 42).padding(.leading, 10).padding(.bottom, 6).onTapGesture(perform: open) }
   }
 }
 

@@ -4,6 +4,40 @@ import MediaPlayer
 import SwiftUI
 import UIKit
 
+/// 正在聽的有聲書：離開播放頁也留著，左下角的膠囊和播放頁看的是同一個
+@MainActor
+final class AudioHub: ObservableObject {
+  static let shared = AudioHub()
+  private(set) var model: MediaModel?
+  // 播放頁建立時就會叫到這裡，不能在畫面更新的途中通知
+  private func changed() { DispatchQueue.main.async { self.objectWillChange.send() } }
+
+  /// 同一本就接著播，不重新載入
+  func open(_ t: ReaderTarget) -> MediaModel {
+    if let m = model, m.book.id == t.book.id {
+      DispatchQueue.main.async { m.onPage = true }
+      if t.chosen, t.book.durChapterIndex != m.index { DispatchQueue.main.async { m.play(t.book.durChapterIndex) } }
+      return m
+    }
+    stop()
+    let m = MediaModel(t)
+    model = m
+    changed()
+    return m
+  }
+  /// 離開播放頁；根本沒播起來的就收掉
+  func leave(_ m: MediaModel) {
+    guard m === model else { return m.close() }
+    if m.started, m.error == nil { m.onPage = false } else { stop() }
+  }
+  func stop() {
+    guard let m = model else { return }
+    model = nil
+    m.close()
+    changed()
+  }
+}
+
 /// 有聲書（類型 1）和影片（類型 4）共用的播放器
 @MainActor
 final class MediaModel: ObservableObject {
@@ -50,6 +84,15 @@ final class MediaModel: ObservableObject {
   private var temp: URL?
   private var boost = false
   let loud = AudioBoost()
+  /// 播起來過
+  private(set) var started = false
+  /// 播放頁開著；沒開的時候進度少存一點、不搶書架第一個位置
+  var onPage = true { didSet { if onPage != oldValue { save() } } }
+  @Published private(set) var sleepAt: Date?
+  @Published private(set) var sleepAtEnd = false
+  private var sleepTimer: Timer?
+  /// 定時停在一集的結尾：再按播放就接下一集
+  private var nextUp = false
   private var interrupted = false
 
   init(_ t: ReaderTarget) {
@@ -57,6 +100,7 @@ final class MediaModel: ObservableObject {
     index = t.book.durChapterIndex
     video = t.book.type == 4
     ReadAloud.shared.stop()
+    if video { AudioHub.shared.model?.pause() }
     VolumeKeys.paused = true
     session(true)
     if !video { remote() }
@@ -94,7 +138,14 @@ final class MediaModel: ObservableObject {
       self.buffering = s == .waitingToPlayAtSpecifiedRate
       if on == self.playing { return }
       self.playing = on
-      ReadingStats.shared.setPlaying(on)
+      if self.video {
+        ReadingStats.shared.setPlaying(on)
+      } else {
+        // 暫停著看別的書時，音量鍵要還給翻頁
+        VolumeKeys.paused = on
+        ReadingStats.shared.background(on ? self.book : nil)
+        if !on, ReadingStats.shared.isOn(self.book) { ReadingStats.shared.setPlaying(false) }
+      }
       if !on { self.save() }
       self.nowPlaying()
     }
@@ -198,6 +249,7 @@ final class MediaModel: ObservableObject {
   func play(_ i: Int, resume: Bool = false) {
     guard chapters.indices.contains(i), !closed else { return }
     if !resume { save() }
+    nextUp = false
     let at = resume ? Double(book.durChapterPos) / 1000 : 0
     work += 1
     let me = work
@@ -501,11 +553,57 @@ final class MediaModel: ObservableObject {
     Task { await amplify(i, quiet: false) }
   }
 
+  #if DEBUG
+    func smokeEnd() { ended() }
+  #endif
   private func ended() {
-    ReadingStats.shared.chapter()
-    if index + 1 < chapters.count { play(index + 1) } else { save(duration) }
+    if video || ReadingStats.shared.isOn(book) { ReadingStats.shared.chapter() }
+    let more = index + 1 < chapters.count
+    if sleepAtEnd {
+      sleep(minutes: nil)
+      player.pause()
+      if more { mark(next: index + 1) } else { save(duration) }
+      return
+    }
+    if more { return play(index + 1) }
+    save(duration)
+    // 整本聽完、也不在播放頁：膠囊收掉
+    if !video, !onPage { AudioHub.shared.stop() }
   }
-  func resume() { if player.currentItem != nil { player.playImmediately(atRate: Float(speed)) } }
+  /// 停在這集的結尾，進度記成下一集的開頭
+  private func mark(next i: Int) {
+    guard saving else { return }
+    nextUp = true
+    book.durChapterIndex = i
+    book.durChapterTitle = chapters[i].title
+    book.durChapterPos = 0
+    book.lastReadTime = Date().timeIntervalSince1970 * 1000
+    AppState.shared.saveProgress(book, front: onPage)
+  }
+  func resume() {
+    if nextUp { return play(index + 1) }
+    guard player.currentItem != nil else { return }
+    // 中間開過影片，音訊要拿回來
+    if !video, !playing { session(true) }
+    started = true
+    player.playImmediately(atRate: Float(speed))
+  }
+  func pause() { player.pause() }
+  func sleep(minutes: Int?, atEnd: Bool = false) {
+    sleepTimer?.invalidate()
+    sleepTimer = nil
+    sleepAtEnd = atEnd
+    sleepAt = minutes.map { Date(timeIntervalSinceNow: Double($0) * 60) }
+    guard let sleepAt else { return }
+    let t = Timer(fire: sleepAt, interval: 0, repeats: false) { [weak self] _ in
+      MainActor.assumeIsolated {
+        self?.sleepAt = nil
+        self?.player.pause()
+      }
+    }
+    RunLoop.main.add(t, forMode: .common)
+    sleepTimer = t
+  }
   func toggle() {
     if error != nil { return play(index, resume: true) }
     playing ? player.pause() : resume()
@@ -513,6 +611,7 @@ final class MediaModel: ObservableObject {
   func seek(_ s: Double) {
     let t = min(max(s, 0), duration > 0 ? duration : s)
     position = t
+    nextUp = false
     player.seek(to: CMTime(seconds: t, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
     save(t)
     nowPlaying()
@@ -528,20 +627,20 @@ final class MediaModel: ObservableObject {
     if !saving || !s.isFinite { return }
     position = s
     let k = Int(s)
-    if k != saved, k % 3 == 0 {
+    if k != saved, k % (onPage ? 3 : 60) == 0 {
       saved = k
       save()
     }
   }
   private func save(_ s: Double? = nil) {
-    guard saving, chapters.indices.contains(index) else { return }
+    guard saving, !nextUp, chapters.indices.contains(index) else { return }
     book.durChapterIndex = index
     book.durChapterTitle = chapters[index].title
     book.durChapterPos = Int((s ?? position) * 1000)
     book.totalChapters = chapters.count
     book.lastReadTime = Date().timeIntervalSince1970 * 1000
     if web { return WebVideo.save(book.bookUrl, duration > 0 && Double(book.durChapterPos) / 1000 > duration - 5 ? 0 : book.durChapterPos) }
-    AppState.shared.saveProgress(book)
+    AppState.shared.saveProgress(book, front: onPage)
   }
 
   func change(_ p: Book) {
@@ -589,12 +688,19 @@ final class MediaModel: ObservableObject {
     watch = []
     itemWatch = []
     drop()
-    ReadingStats.shared.stop()
+    sleepTimer?.invalidate()
+    if video { ReadingStats.shared.stop() } else {
+      ReadingStats.shared.background(nil)
+      if ReadingStats.shared.isOn(book) { ReadingStats.shared.stop() }
+    }
     MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
     for (c, t) in targets { c.removeTarget(t) }
     session(false)
     VolumeKeys.paused = false
-    UIApplication.shared.isIdleTimerDisabled = false
+    if video {
+      UIApplication.shared.isIdleTimerDisabled = false
+      AudioHub.shared.model?.nowPlaying()
+    }
   }
 
   // MARK: 系統
@@ -617,14 +723,14 @@ final class MediaModel: ObservableObject {
       }))
     }
     on(c.playCommand) { m, _ in m.resume() }
-    on(c.pauseCommand) { m, _ in m.player.pause() }
+    on(c.pauseCommand) { m, _ in m.pause() }
     on(c.togglePlayPauseCommand) { m, _ in m.toggle() }
     on(c.nextTrackCommand) { m, _ in m.play(m.index + 1) }
     on(c.previousTrackCommand) { m, _ in m.play(m.index - 1) }
     on(c.changePlaybackPositionCommand) { m, e in if let p = e as? MPChangePlaybackPositionCommandEvent { m.seek(p.positionTime) } }
   }
   private var art: MPMediaItemArtwork?
-  private func nowPlaying() {
+  fileprivate func nowPlaying() {
     if video || closed || !chapters.indices.contains(index) { return }
     var m: [String: Any] = [
       MPMediaItemPropertyTitle: chapters[index].title, MPMediaItemPropertyArtist: book.name, MPNowPlayingInfoPropertyPlaybackRate: playing ? speed : 0,
@@ -657,7 +763,7 @@ private struct MediaBar: View {
     let b = m.book, on = app.books.contains { $0.id == b.id }
     HStack(spacing: 0) {
       IconButton("arrow_back_ios_new", "返回", size: 20) {
-        m.close()
+        AudioHub.shared.leave(m)
         closeReader(m.book)
       }
       Text(b.name).fs(20, .heavy).lineLimit(1).padding(.leading, 4)
@@ -670,7 +776,7 @@ private struct MediaBar: View {
       if !m.video { IconButton("receipt_long_outlined", "聽書紀錄") { Nav.push { LogView() } } }
     }.padding(.horizontal, 6).frame(height: 56)
       .onAppear { Nav.onSwipe {
-        m.close()
+        AudioHub.shared.leave(m)
         askAddToShelf(m.book)
       } }
   }
@@ -689,7 +795,7 @@ struct AudioScreen: View {
   @StateObject private var m: MediaModel
   @State private var drag: Double?
   private static let speeds = [0.75, 1.0, 1.25, 1.5, 2.0]
-  init(target: ReaderTarget) { _m = StateObject(wrappedValue: MediaModel(target)) }
+  init(target: ReaderTarget) { _m = StateObject(wrappedValue: AudioHub.shared.open(target)) }
 
   var body: some View {
     let i = m.index, n = m.chapters.count
@@ -729,17 +835,25 @@ struct AudioScreen: View {
         big("forward_30", "前進 30 秒") { m.skip(30) }
         big("skip_next_rounded", "下一章") { m.play(i + 1) }.disabled(i + 1 >= n)
       }.padding(.horizontal, 12).padding(.top, 8)
-      HStack(spacing: 16) {
+      HStack(spacing: 2) {
         Button { m.speed = Self.speeds[((Self.speeds.firstIndex(of: m.speed) ?? 1) + 1) % Self.speeds.count] } label: { IconLabel("speed", "\(speedText(m.speed))x") }
         let b = Prefs.shared.num("mediaBoost")
         Menu {
           ForEach(Loudness.steps, id: \.self) { x in Button((abs(b - x) < 0.01 ? "✓ " : "") + Loudness.label(x)) { m.setBoost(x) } }
         } label: { IconLabel("volume_up_outlined", b > 1 ? Loudness.label(b) : "放大音量") }
+        Button { sleepSheet(long: true, end: "播完這一集", m.sleepAt, m.sleepAtEnd) { m.sleep(minutes: $0, atEnd: $1) } } label: { SleepLabel(m: m) }.accessibilityLabel(tr("定時關閉"))
         Button { MediaToc.show(m) } label: { IconLabel("format_list_bulleted", "章節") }
       }.buttonStyle(FilledStyle(kind: .text)).padding(.vertical, 12)
     }.background(cs.bg.color.ignoresSafeArea())
   }
   private func big(_ i: String, _ t: String, _ f: @escaping () -> Void) -> some View { IconButton(i, t, size: 32, tap: f).frame(maxWidth: .infinity) }
+}
+/// 設了定時就倒數
+private struct SleepLabel: View {
+  @ObservedObject var m: MediaModel
+  var body: some View {
+    if let t = m.sleepAt { TimelineView(.periodic(from: .now, by: 1)) { c in IconLabel("timer_outlined", clockText(max(t.timeIntervalSince(c.date), 0))) } } else { IconLabel("timer_outlined", m.sleepAtEnd ? "播完" : "定時") }
+  }
 }
 private func speedText(_ s: Double) -> String { s == s.rounded() ? String(format: "%.1f", s) : "\(s)" }
 

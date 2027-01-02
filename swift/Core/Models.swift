@@ -59,6 +59,8 @@ struct Book: Identifiable, Hashable, Sendable {
   var totalChapters = 0
   /// 毫秒
   var lastReadTime = 0.0
+  /// 加入書架、上次查到新章節的時間（毫秒）；0＝不知道
+  var addTime = 0.0, updateTime = 0.0
   /// 書架資料夾，空字串＝不在資料夾裡
   var group = ""
   /// 書源給的字數，只在發現頁判斷用，不存檔
@@ -93,6 +95,8 @@ struct Book: Identifiable, Hashable, Sendable {
     // 0.1.0 存的是秒
     if lastReadTime > 0, lastReadTime < 1e11 { lastReadTime *= 1000 }
     group = s("group")
+    addTime = n("addTime")
+    updateTime = n("updateTime")
     customFields = (d["customFields"] as? [Any])?.map { JSON.text($0) } ?? []
   }
 
@@ -103,6 +107,8 @@ struct Book: Identifiable, Hashable, Sendable {
       "durChapterPos": durChapterPos, "type": type, "totalChapters": totalChapters, "lastReadTime": Int(lastReadTime), "group": group,
     ]
     if !customFields.isEmpty { d["customFields"] = customFields }
+    if addTime > 0 { d["addTime"] = Int(addTime) }
+    if updateTime > 0 { d["updateTime"] = Int(updateTime) }
     return d
   }
 

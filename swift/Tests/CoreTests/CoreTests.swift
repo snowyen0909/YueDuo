@@ -904,6 +904,23 @@ final class CoreTests: XCTestCase {
     c.restoreGState()
   }
 
+  func testShelfOrder() {
+    func b(_ n: String, _ g: String = "", add: Double = 0, up: Double = 0) -> Book { Book(["name": n, "bookUrl": n, "origin": "x", "group": g, "addTime": add, "updateTime": up]) }
+    let l = [b("乙", "B", add: 1, up: 5), b("第10集", "A"), b("第2集", "C", add: 9), b("丁", "A", up: 7)]
+    XCTAssertEqual(ShelfOrder.sort(l, "recent").map(\.name), l.map(\.name))
+    XCTAssertEqual(ShelfOrder.sort(l, "added").map(\.name), ["第2集", "乙", "第10集", "丁"])
+    XCTAssertEqual(ShelfOrder.sort(l, "update").map(\.name), ["丁", "乙", "第10集", "第2集"])
+    let n = ShelfOrder.sort(l, "name").map(\.name)
+    XCTAssertLessThan(n.firstIndex(of: "第2集")!, n.firstIndex(of: "第10集")!)
+    // 沒排過照書架；排過就不跟著書跑，新的放後面，沒書的不出現
+    XCTAssertEqual(ShelfOrder.folders(l, []), ["B", "A", "C"])
+    XCTAssertEqual(ShelfOrder.folders(l.reversed(), ["B", "沒了", "A"]), ["B", "A", "C"])
+    XCTAssertEqual(ShelfOrder.place(["B", "A", "C"], "B", at: "C"), ["A", "C", "B"])
+    XCTAssertEqual(ShelfOrder.place(["B", "A", "C"], "C", at: "B"), ["C", "B", "A"])
+    let d = Book(l[0].dict)
+    XCTAssertEqual([d.addTime, d.updateTime], [1, 5])
+  }
+
   /// 只塗氣泡裡面，框線留著；氣泡外只蓋掉字；直排轉成橫的讀得到
   func testMangaPaint() throws {
     let i = canvas(600, 600) { c in

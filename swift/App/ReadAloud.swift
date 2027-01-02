@@ -81,6 +81,7 @@ final class ReadAloud: ObservableObject {
 
   /// 從這章第 `from` 個字（進度的算法）開始唸
   func start(_ b: Book, _ s: BookSource?, _ l: [BookChapter], _ i: Int, from: Int) {
+    AudioHub.shared.stop()
     speaker.stop()
     if book?.bookUrl != b.bookUrl { speaker.reset() }
     book = b
