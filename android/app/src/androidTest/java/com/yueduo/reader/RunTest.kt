@@ -519,6 +519,7 @@ class RunTest {
     assertTrue("回播放頁要是同一個", main { Nav.layers.size == 1 && hub.model === m0 && m0.onPage })
     desc("播放").click(); rest(900)
     // 播完這集就停，再按接下一集
+    main { m0.play(1) }; wait("換到第二集") { m0.index == 1 && m0.playing && m0.duration > 5 }
     tap("定時"); rest(700); shot("81-sleep"); tap("播完這一集"); rest(700)
     val i0 = main { m0.index }
     main { m0.to(m0.duration - 1.5) }

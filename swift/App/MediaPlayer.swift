@@ -685,6 +685,7 @@ final class MediaModel: ObservableObject {
     ahead = nil
     player.pause()
     player.replaceCurrentItem(with: nil)
+    playing = false
     watch = []
     itemWatch = []
     drop()

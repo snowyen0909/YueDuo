@@ -509,6 +509,7 @@ class MediaModel(b: Book) : NowPlaying.Owner {
     drop(ahead)
     drop(behind)
     player.release()
+    playing = false
     drop()
     if (video) { ReadingStats.playing = false; ReadingStats.stop() } else {
       ReadingStats.background(null)
