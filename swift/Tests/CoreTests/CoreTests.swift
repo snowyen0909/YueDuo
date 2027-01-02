@@ -932,7 +932,11 @@ final class CoreTests: XCTestCase {
 
     let e = try XCTUnwrap(MangaPaint.erase(p, b(78, 198, 56, 224)))
     XCTAssertTrue(e.dark)
-    let small = MangaTrans.Pixels(try XCTUnwrap(CGImageSourceCreateWithData(e.png as CFData, nil).flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) }))
+    let png = try XCTUnwrap(CGImageSourceCreateWithData(e.png as CFData, nil).flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) })
+    var small = MangaTrans.Pixels(data: [UInt8](repeating: 0, count: png.width * png.height * 4), width: png.width, height: png.height)
+    small.data.withUnsafeMutableBytes { d in
+      CGContext(data: d.baseAddress, width: png.width, height: png.height, bitsPerComponent: 8, bytesPerRow: png.width * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!.draw(png, in: CGRect(x: 0, y: 0, width: png.width, height: png.height))
+    }
     // 補上去的顏色要接近旁邊的灰
     let gray = Int(p.data[(20 * 600 + 20) * 4])
     var far = 0, solid = 0, sum = 0
