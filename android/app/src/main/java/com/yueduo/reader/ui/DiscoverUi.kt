@@ -56,7 +56,11 @@ internal object DiscoverStore {
       if (s.url in failed) failed = failed - s.url
       AppState.scope.launch {
         gate.acquire()
-        try { feeds = feeds + (s.url to Discover.kinds(s, refresh)) } catch (e: CancellationException) { throw e } catch (e: Exception) { failed = failed + (s.url to e.say) } finally { gate.release(); busy = busy - s.url }
+        try {
+          // 先等結果再合併；寫在同一行會拿等待前的舊資料，把別的書源蓋掉
+          val l = Discover.kinds(s, refresh)
+          feeds = feeds + (s.url to l)
+        } catch (e: CancellationException) { throw e } catch (e: Exception) { failed = failed + (s.url to e.say) } finally { gate.release(); busy = busy - s.url }
       }
     }
   }
