@@ -20,7 +20,7 @@ android {
     minSdk = 26
     targetSdk = 36
     // 測試版填 1、2、3…；正式版清空
-    val beta = "3"
+    val beta = "4"
     versionName = "2.4.1" + if (beta.isEmpty()) "" else "b$beta"
     versionCode = 24100 - if (beta.isEmpty()) 0 else 100 - beta.toInt()
     manifestPlaceholders["label"] = "閱多"
