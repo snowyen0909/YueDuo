@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
@@ -33,6 +34,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.yueduo.reader.AppState
 import com.yueduo.reader.core.*
+import com.yueduo.reader.play.capsuleSpace
 import com.yueduo.reader.reader.openBook
 import java.util.Calendar
 import kotlin.math.roundToInt
@@ -51,6 +53,9 @@ object ShelfSelect {
 /** 長按拖曳：放到資料夾＝放進去、放到另一本書＝合成新資料夾、原地放開＝多選 */
 private object Drag {
   var book by mutableStateOf<Book?>(null)
+  /** 拖的是資料夾：碰到別的資料夾就換位置 */
+  var folder by mutableStateOf<String?>(null)
+  val busy get() = book != null || folder != null
   var at by mutableStateOf(Offset.Zero)
   var over by mutableStateOf<String?>(null)
   private var from = Offset.Zero
@@ -58,17 +63,25 @@ private object Drag {
   private fun hit(p: Offset) = spots.entries.firstOrNull { it.value.isAttached && it.value.boundsInWindow().contains(p) }?.key
   fun start(p: Offset): Boolean {
     if (ShelfSelect.active) return false
-    val b = AppState.books.firstOrNull { it.id == hit(p) } ?: return false
+    val id = hit(p) ?: return false
+    if (id.startsWith("folder|")) { from = p; at = p; folder = id.drop(7); return true }
+    val b = AppState.books.firstOrNull { it.id == id } ?: return false
     from = p; at = p; book = b
     return true
   }
   fun move(p: Offset) {
+    folder?.let { f ->
+      at = p
+      hit(p)?.takeIf { it.startsWith("folder|") && it != "folder|$f" }?.let { AppState.placeFolder(f, it.drop(7)) }
+      return
+    }
     val b = book ?: return
     at = p
     val h = hit(p)?.takeIf { it != b.id }
     over = h?.takeIf { if (it.startsWith("folder|")) it != "folder|" + b.group else AppState.books.firstOrNull { k -> k.id == it }?.group?.isEmpty() == true }
   }
   fun end(slop: Float) {
+    folder?.let { f -> folder = null; if ((at - from).getDistance() < slop) folderMenu(f); return }
     val b = book ?: return
     val t = over
     book = null
@@ -82,21 +95,20 @@ private object Drag {
 
 private fun percent(p: Double) = if (p > 0 && p < 0.1) "%.1f%%".format(p * 100) else "${(p * 100).roundToInt()}%"
 
-/** 書架只看某一類 */
-private object ShelfKind { var now by mutableStateOf<Int?>(null) }
-
 @Composable
 fun ShelfView() {
   AppState.tick
   val books = AppState.books
   val kinds = listOf(0, 2, 1, 4, LocalBook.PDF).filter { k -> books.any { it.type == k } }
-  val kind = ShelfKind.now?.takeIf { it in kinds && kinds.size > 1 }
+  // 上次看的那一類；那類沒有書了就看全部
+  val kind = Prefs.string("shelfKind").let { s -> kinds.firstOrNull { BookKind.names[it] == s } }?.takeIf { kinds.size > 1 }
+  val shown = ShelfOrder.sort(if (kind == null) books else books.filter { it.type == kind }, Prefs.string("shelfSort"))
   Column(Modifier.fillMaxSize().statusBarsPadding().displayCutoutPadding()) {
-    if (ShelfSelect.active) SelectHeader(books, "全部書籍")
+    if (ShelfSelect.active) SelectHeader(shown, BookKind.names[kind] ?: "全部書籍")
     if (books.isEmpty()) {
       Hello()
       Box(Modifier.fillMaxWidth().weight(1f).padding(bottom = 90.dp), Alignment.Center) { EmptyHint("menu_book_outlined", "書架還是空的", "匯入書源後就能搜尋找書，\n也可以匯入 TXT、EPUB、PDF、MOBI。") { Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) { YDButton("搜尋書籍", icon = "search") { Nav.push { SearchView() } }; ImportButton() } } }
-    } else BookGrid(if (kind == null) AppState.folders else emptyList(), books.filter { if (kind == null) it.group.isEmpty() else it.type == kind }) {
+    } else BookGrid(shown.map { it.group }.toSet().let { s -> AppState.folders.filter { it in s } }, shown.filter { it.group.isEmpty() }, kind) {
       if (!ShelfSelect.active) {
         item(span = { GridItemSpan(maxLineSpan) }) {
           Column(if (Prefs.string("shelfLayout") == "grid") Modifier.wide(13.dp) else Modifier) {
@@ -106,11 +118,11 @@ fun ShelfView() {
               Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
                 for (k in listOf<Int?>(null) + if (kinds.size > 1) kinds else emptyList()) {
                   val on = k == kind
-                  Box(Modifier.height(36.dp).background(if (on) cs.ink else cs.card, CircleShape).border(1.dp, if (on) cs.ink else cs.line, CircleShape).tap { ShelfKind.now = k }.padding(horizontal = 16.dp), Alignment.Center) { T(if (k == null) "全部 ${books.size}" else BookKind.names[k]!!, 13f, if (on) 700 else 500, if (on) cs.bg else cs.ink) }
+                  Box(Modifier.height(36.dp).background(if (on) cs.ink else cs.card, CircleShape).border(1.dp, if (on) cs.ink else cs.line, CircleShape).tap { Prefs.set("shelfKind", k?.let { BookKind.names[it] } ?: "") }.padding(horizontal = 16.dp), Alignment.Center) { T(if (k == null) "全部 ${books.size}" else BookKind.names[k]!!, 13f, if (on) 700 else 500, if (on) cs.bg else cs.ink) }
                 }
               }
               val grid = Prefs.string("shelfLayout") == "grid"
-              IconButton("aspect_ratio_outlined", "書本大小", 20f, cs.soft) { Sheet.pick(ShelfSize.names.map { null to it }, ShelfSize.now) { Prefs.set("shelfSize", it) } }
+              IconButton("tune", "排序與大小", 20f, cs.soft) { shelfMenu() }
               IconButton(if (grid) "view_agenda_outlined" else "grid_view_outlined", if (grid) "改成清單" else "改成書封", 20f, cs.soft) { Prefs.set("shelfLayout", if (grid) "list" else "grid") }
               if (AppState.checking) Box(Modifier.size(44.dp), Alignment.Center) { Spinner(18.dp, 2.dp) } else IconButton("sync", "檢查更新", 20f, cs.soft) { AppState.checkUpdates() }
             }
@@ -169,9 +181,32 @@ private class ShelfSize(val cell: Dp, val gap: Dp, val name: Float, val note: Fl
   }
 }
 
+private fun shelfMenu() = Sheet.show {
+  Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 8.dp)) {
+    @Composable fun Rows(title: String, l: List<String>, on: Int, f: (Int) -> Unit) {
+      Box(Modifier.padding(18.dp, 8.dp, 18.dp, 2.dp)) { SectionLabel(title) }
+      l.forEachIndexed { i, t -> Row(Modifier.fillMaxWidth().press { Nav.close { f(i) } }.height(46.dp).padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) { T(t, 15f, if (i == on) 700 else 500, modifier = Modifier.weight(1f)); if (i == on) Icon("check", 20f, cs.accent) } }
+    }
+    Rows("排序", ShelfOrder.names, ShelfOrder.keys.indexOf(Prefs.string("shelfSort"))) { Prefs.set("shelfSort", ShelfOrder.keys[it]) }
+    Rows("書本大小", ShelfSize.names, ShelfSize.now) { Prefs.set("shelfSize", it) }
+  }
+}
+private fun rename(f: String, then: () -> Unit = {}) = Dialog.prompt("資料夾名稱", f) { n -> if (n.isNotBlank() && n != f) { AppState.renameFolder(f, n); then() } }
+/** 在資料夾上長按原地放開 */
+private fun folderMenu(f: String) = Sheet.show {
+  Column(Modifier.padding(bottom = 8.dp)) {
+    T(f, 17f, 700, lines = 1, modifier = Modifier.padding(20.dp, 0.dp, 20.dp, 8.dp))
+    AppState.folders.firstOrNull()?.takeIf { it != f }?.let { t -> ListRow("置頂", icon = "vertical_align_top") { Nav.close { AppState.placeFolder(f, t) } } }
+    ListRow("重新命名", icon = "edit_outlined") { Nav.close { rename(f) } }
+    ListRow("解散資料夾（書回到書架）", icon = "outbox_outlined") { Nav.close { AppState.renameFolder(f, "") } }
+  }
+}
+/** [kind]：只看某一類時，資料夾裡也只算那一類 */
+private fun inside(f: String, kind: Int?) = ShelfOrder.sort(AppState.books.filter { it.group == f && (kind == null || it.type == kind) }, Prefs.string("shelfSort"))
+
 /** 書架與資料夾共用的書籍排列 */
 @Composable
-private fun BookGrid(folders: List<String>, books: List<Book>, header: LazyGridScope.() -> Unit = {}) {
+private fun BookGrid(folders: List<String>, books: List<Book>, kind: Int? = null, header: LazyGridScope.() -> Unit = {}) {
   val grid = Prefs.string("shelfLayout") == "grid"
   val view = LocalView.current
   var me by remember { mutableStateOf<LayoutCoordinates?>(null) }
@@ -181,21 +216,25 @@ private fun BookGrid(folders: List<String>, books: List<Book>, header: LazyGridS
       fun p(o: Offset) = o + (me?.positionInWindow() ?: Offset.Zero)
       var on = false
       detectDragGesturesAfterLongPress({ o -> on = Drag.start(p(o)); if (on) view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS) }, { if (on) Drag.end(slop) }, { Drag.cancel(slop) }) { c, _ -> if (on) { c.consume(); Drag.move(p(c.position)) } }
-    }, contentPadding = WindowInsets.navigationBars.asPaddingValues().let { PaddingValues(if (grid) 13.dp else 0.dp, 0.dp, if (grid) 13.dp else 0.dp, it.calculateBottomPadding() + 96.dp) }) {
+    }, contentPadding = WindowInsets.navigationBars.asPaddingValues().let { PaddingValues(if (grid) 13.dp else 0.dp, 0.dp, if (grid) 13.dp else 0.dp, it.calculateBottomPadding() + 96.dp + capsuleSpace) }) {
       header()
-      items(folders, { "folder|$it" }) { f -> FolderCell(f, grid) }
+      items(folders, { "folder|$it" }) { f -> FolderCell(f, grid, kind) }
       items(books, { it.id }) { b -> BookCell(b, grid) }
     }
     Drag.book?.let { b ->
       val o = me?.positionInWindow() ?: Offset.Zero
       Box(Modifier.offset { IntOffset((Drag.at.x - o.x - 40.dp.toPx()).toInt(), (Drag.at.y - o.y - 75.dp.toPx()).toInt()) }.graphicsLayer { alpha = 0.9f }) { BookCover(b, 80.dp, anchor = false) }
     }
+    Drag.folder?.let { f ->
+      val o = me?.positionInWindow() ?: Offset.Zero
+      Row(Modifier.offset { IntOffset((Drag.at.x - o.x - 50.dp.toPx()).toInt(), (Drag.at.y - o.y - 60.dp.toPx()).toInt()) }.height(40.dp).widthIn(max = 220.dp).background(cs.ink, CircleShape).padding(horizontal = 14.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) { Icon("folder_outlined", 18f, cs.bg); T(f, 14f, 700, cs.bg, lines = 1) }
+    }
   }
 }
 @Composable
 private fun Cell(id: String, on: Boolean, dim: Float, tap: () -> Unit, content: @Composable () -> Unit) {
   val s by animateFloatAsState(if (Drag.over == id) 1.06f else 1f, label = "")
-  Box(Modifier.onGloballyPositioned { Drag.spots[id] = it }.graphicsLayer { scaleX = s; scaleY = s; alpha = dim }.tap { if (Drag.book == null) tap() }) {
+  Box(Modifier.onGloballyPositioned { Drag.spots[id] = it }.graphicsLayer { scaleX = s; scaleY = s; alpha = dim }.tap { if (!Drag.busy) tap() }) {
     content()
     if (ShelfSelect.active) Box(Modifier.align(Alignment.TopEnd).padding(14.dp).size(24.dp).background(if (on) cs.accent else Color.Black.copy(alpha = 0.28f), CircleShape).border(1.6.dp, Color.White, CircleShape), Alignment.Center) { if (on) Icon("check", 15f, Color.White) }
   }
@@ -232,11 +271,11 @@ private fun BookCell(b: Book, grid: Boolean) {
   }
 }
 @Composable
-private fun FolderCell(f: String, grid: Boolean) {
-  val l = AppState.books.filter { it.group == f }
+private fun FolderCell(f: String, grid: Boolean, kind: Int?) {
+  val l = inside(f, kind)
   val over = Drag.over == "folder|$f"
   val z = ShelfSize.it
-  Cell("folder|$f", ShelfSelect.hasAll(l), 1f, { if (ShelfSelect.active) ShelfSelect.toggleAll(l) else Nav.push { FolderView(f) } }) {
+  Cell("folder|$f", ShelfSelect.hasAll(l), if (Drag.folder == f) 0.35f else 1f, { if (ShelfSelect.active) ShelfSelect.toggleAll(l) else Nav.push { FolderView(f, kind) } }) {
     if (grid) Column(Modifier.padding(z.gap, 9.dp)) {
       BoxWithConstraints(Modifier.fillMaxWidth()) {
         val w = (maxWidth - 22.dp) / 2
@@ -267,9 +306,10 @@ private fun SelectHeader(l: List<Book>, title: String) {
 @Composable
 fun ShelfActionBar(modifier: Modifier) {
   val l = ShelfSelect.books
-  @Composable fun RowScope.Item(icon: String, t: String, color: Color = cs.ink, f: () -> Unit) {
-    val c = if (l.isEmpty()) cs.ink.copy(alpha = 0.38f) else color
-    Column(Modifier.weight(1f).press(l.isNotEmpty(), f = f).padding(vertical = 9.dp), Arrangement.spacedBy(4.dp), Alignment.CenterHorizontally) { Icon(icon, color = c); T(t, 12f, color = c) }
+  @Composable fun RowScope.Item(icon: String, t: String, color: Color = cs.ink, can: Boolean = true, f: () -> Unit) {
+    val on = can && l.isNotEmpty()
+    val c = if (!on) cs.ink.copy(alpha = 0.38f) else color
+    Column(Modifier.weight(1f).press(on, f = f).padding(vertical = 9.dp), Arrangement.spacedBy(4.dp), Alignment.CenterHorizontally) { Icon(icon, color = c); T(t, 12f, color = c) }
   }
   Column(modifier.fillMaxWidth().background(cs.card).block()) {
     Line()
@@ -283,7 +323,7 @@ fun ShelfActionBar(modifier: Modifier) {
           if (i < fs.size) go(fs[i]) else if (i == fs.size) Dialog.prompt("資料夾名稱", tr("新資料夾"), f = ::go) else go("")
         }
       }
-      Item("vertical_align_top", "置頂") { AppState.toTop(l); ShelfSelect.end() }
+      Item("vertical_align_top", "置頂", can = Prefs.string("shelfSort") == "recent") { AppState.toTop(l); ShelfSelect.end() }
       Item("cleaning_services_outlined", "清快取") {
         val n = l.filter { !it.isLocal }
         if (n.isEmpty()) Toast.show("本機書沒有快取") else Dialog.confirm("清除 ${n.size} 本書的離線快取？", "下載過的章節會刪掉，書和進度都留著。", "清除") { AppState.clearCache(n); ShelfSelect.end() }
@@ -295,17 +335,23 @@ fun ShelfActionBar(modifier: Modifier) {
   }
 }
 @Composable
-private fun FolderView(name: String) {
+private fun FolderView(name: String, kind: Int?) {
   AppState.tick
-  val l = AppState.books.filter { it.group == name }
+  val l = inside(name, kind)
   DisposableEffect(Unit) { onDispose { ShelfSelect.end() } }
   Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().statusBarsPadding().displayCutoutPadding()) {
       if (ShelfSelect.active) SelectHeader(l, name) else Row(Modifier.height(56.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton("arrow_back_ios_new", "返回", 20f) { Nav.pop() }
         T(name, 20f, 800, modifier = Modifier.weight(1f).padding(start = 4.dp), lines = 1)
+        IconButton("tune", "排序與大小") { shelfMenu() }
         IconButton("more_vert", "更多") {
-          Sheet.pick(listOf(null to "重新命名", null to "解散資料夾（書回到書架）")) { if (it == 0) Dialog.prompt("資料夾名稱", name) { n -> AppState.renameFolder(name, n); Nav.pop() } else { AppState.renameFolder(name, ""); Nav.pop() } }
+          Sheet.pick(listOf(null to "重新命名", null to "解散資料夾（書回到書架）")) {
+            fun go() { AppState.renameFolder(name, ""); Nav.pop() }
+            // 從某一類點進來的，別類的書也會一起出來，先講一聲
+            val other = AppState.books.count { b -> b.group == name } - l.size
+            if (it == 0) rename(name) { Nav.pop() } else if (other > 0) Dialog.confirm("解散「$name」？", "裡面別的分類還有 $other 本書，也會一起回到書架。", "解散") { go() } else go()
+          }
         }
       }
       if (l.isEmpty()) EmptyHint("folder_open_outlined", "資料夾是空的") else BookGrid(emptyList(), l)

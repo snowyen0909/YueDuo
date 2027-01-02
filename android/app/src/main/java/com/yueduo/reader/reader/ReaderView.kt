@@ -17,6 +17,7 @@ import android.widget.FrameLayout
 import com.yueduo.reader.core.Prefs
 import com.yueduo.reader.core.asMap
 import com.yueduo.reader.core.tr
+import com.yueduo.reader.play.AudioHub
 import com.yueduo.reader.play.ReadAloud
 import com.yueduo.reader.ui.CS
 import com.yueduo.reader.ui.Palette
@@ -179,7 +180,7 @@ class ReaderView(c: Context, private val m: ReaderModel) : FrameLayout(c), Reade
       else -> return false
     }
     // 朗讀時音量鍵要拿來調音量
-    if (!Prefs.bool("volumeKeyTurn") || ReadAloud.active && !ReadAloud.paused) return false
+    if (!Prefs.bool("volumeKeyTurn") || ReadAloud.active && !ReadAloud.paused || AudioHub.playing) return false
     if (e.action == KeyEvent.ACTION_DOWN && (e.repeatCount == 0 || e.repeatCount % 6 == 0)) turn(f)
     return true
   }

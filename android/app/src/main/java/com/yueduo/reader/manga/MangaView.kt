@@ -19,6 +19,7 @@ import com.yueduo.reader.core.Pictures
 import com.yueduo.reader.core.Prefs
 import com.yueduo.reader.core.say
 import com.yueduo.reader.core.tr
+import com.yueduo.reader.play.AudioHub
 import com.yueduo.reader.play.ReadAloud
 import com.yueduo.reader.reader.PageRef
 import com.yueduo.reader.reader.Paper
@@ -256,7 +257,7 @@ class MangaView(c: Context, private val m: MangaModel, private val dark: () -> B
   fun key(e: KeyEvent): Boolean {
     val f = when (e.keyCode) { KeyEvent.KEYCODE_VOLUME_DOWN -> true; KeyEvent.KEYCODE_VOLUME_UP -> false; KeyEvent.KEYCODE_PAGE_DOWN, KeyEvent.KEYCODE_SPACE -> true; KeyEvent.KEYCODE_PAGE_UP -> false; else -> return false }
     val volume = e.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN || e.keyCode == KeyEvent.KEYCODE_VOLUME_UP
-    if (volume && (!Prefs.bool("volumeKeyTurn") || ReadAloud.active && !ReadAloud.paused)) return false
+    if (volume && (!Prefs.bool("volumeKeyTurn") || ReadAloud.active && !ReadAloud.paused || AudioHub.playing)) return false
     if (e.action == KeyEvent.ACTION_DOWN && (e.repeatCount == 0 || e.repeatCount % 6 == 0)) turn(f)
     return true
   }

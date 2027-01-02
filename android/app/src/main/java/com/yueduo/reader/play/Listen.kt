@@ -67,13 +67,13 @@ fun HighlightSummary() { AppState.tick; Row(horizontalArrangement = Arrangement.
 
 // MARK: 定時
 
-fun sleepSheet() {
-  val a = ReadAloud
-  val l = listOf<Triple<String, Int?, Boolean>>(Triple("不開啟", null, false), Triple("15 分鐘", 15, false), Triple("30 分鐘", 30, false), Triple("45 分鐘", 45, false), Triple("60 分鐘", 60, false), Triple("90 分鐘", 90, false), Triple("唸完這一章", null, true))
+fun sleepSheet() = sleepSheet("唸完這一章", ReadAloud.sleepAt, ReadAloud.sleepAtChapterEnd, ReadAloud::sleep)
+fun sleepSheet(last: String, at: Long?, atEnd: Boolean, set: (Int?, Boolean) -> Unit) {
+  val l = listOf<Triple<String, Int?, Boolean>>(Triple("不開啟", null, false), Triple("15 分鐘", 15, false), Triple("30 分鐘", 30, false), Triple("45 分鐘", 45, false), Triple("60 分鐘", 60, false), Triple("90 分鐘", 90, false), Triple(last, null, true))
   Sheet.show {
     Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
       T("定時關閉", 17f, 700, modifier = Modifier.padding(bottom = 8.dp))
-      for ((t, n, end) in l) { val on = if (end) a.sleepAtChapterEnd else n == null && a.sleepAt == null && !a.sleepAtChapterEnd; ListRow(t, trailing = { if (on) Icon("check") }) { Nav.close { a.sleep(n, end) } } }
+      for ((t, n, end) in l) { val on = if (end) atEnd else n == null && at == null && !atEnd; ListRow(t, trailing = { if (on) Icon("check") }) { Nav.close { set(n, end) } } }
     }
   }
 }
@@ -147,21 +147,28 @@ fun setRate(x: Double) = Prefs.set("ttsRate", (x * 0.5).coerceIn(0.2, 1.5))
 
 @Composable
 fun MiniPlayer(modifier: Modifier = Modifier, fromReader: Boolean = false) {
+  val m = AudioHub.model
+  if (m != null) return Capsuled(modifier, m.book, !m.playing && !m.loading, if (m.loading || m.duration <= 0) 0.25f else (m.position / m.duration).toFloat().coerceAtMost(1f), "播放", m::toggle, AudioHub::stop) { Nav.push { AudioScreen(m.book) } }
   val a = ReadAloud
-  if (!a.active) return
   val b = a.book ?: return
+  if (a.active) Capsuled(modifier, b, a.paused, if (a.loading) 0.25f else a.progress.toFloat(), "朗讀", a::toggle, a::stop) { ListenPage.open(fromReader) }
+}
+/** 左下角有膠囊時，捲到底要能把最後一排推到它上面 */
+val capsuleSpace get() = if (AudioHub.model != null || ReadAloud.active) 64.dp else 0.dp
+/** 封面、播放／暫停加進度圈、關閉；點其他地方回到完整的頁面 */
+@Composable
+private fun Capsuled(modifier: Modifier, b: Book, paused: Boolean, p: Float, word: String, toggle: () -> Unit, stop: () -> Unit, open: () -> Unit) {
   val fg = Color.White
   Box(modifier.height(62.dp).width(170.dp)) {
-    Row(Modifier.align(Alignment.BottomStart).shadow(4.dp, CircleShape).fillMaxWidth().height(52.dp).background(Color(0xEE2A2D33), CircleShape).tap { ListenPage.open(fromReader) }, verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.align(Alignment.BottomStart).shadow(4.dp, CircleShape).fillMaxWidth().height(52.dp).background(Color(0xEE2A2D33), CircleShape).tap(open), verticalAlignment = Alignment.CenterVertically) {
       Spacer(Modifier.width(64.dp))
-      Box(Modifier.size(44.dp, 48.dp).tap { a.toggle() }.semantics { contentDescription = tr(if (a.paused) "繼續朗讀" else "暫停朗讀") }, Alignment.Center) {
-        val p = if (a.loading) 0.25f else a.progress.toFloat()
+      Box(Modifier.size(44.dp, 48.dp).tap(toggle).semantics { contentDescription = tr((if (paused) "繼續" else "暫停") + word) }, Alignment.Center) {
         Canvas(Modifier.size(36.dp)) { val s = Stroke(2.2.dp.toPx(), cap = StrokeCap.Round); drawCircle(fg.copy(alpha = 0.2f), style = s); drawArc(fg, -90f, 360 * p, false, style = s) }
-        Icon(if (a.paused) "play_arrow" else "pause", 22f, fg)
+        Icon(if (paused) "play_arrow" else "pause", 22f, fg)
       }
-      IconButton("close", "停止朗讀", 20f, fg.copy(alpha = 0.7f)) { a.stop() }
+      IconButton("close", "停止$word", 20f, fg.copy(alpha = 0.7f)) { stop() }
     }
-    BookCover(b, 42.dp, Modifier.align(Alignment.BottomStart).padding(start = 10.dp, bottom = 6.dp).tap { ListenPage.open(fromReader) }.requiredSize(42.dp, 58.dp), 4.dp, false)
+    BookCover(b, 42.dp, Modifier.align(Alignment.BottomStart).padding(start = 10.dp, bottom = 6.dp).tap(open).requiredSize(42.dp, 58.dp), 4.dp, false)
   }
 }
 

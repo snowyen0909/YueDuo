@@ -205,4 +205,19 @@ class ToolsTest {
     assertEquals(0 to 1, RssSource.add(listOf(s[0].enable(false))))
     assertFalse(RssSource.all.single().enabled)
   }
+
+  @Test fun shelfOrder() {
+    fun b(n: String, g: String = "", add: Long = 0, up: Long = 0) = Book(name = n, bookUrl = n, origin = "x", group = g, addTime = add, updateTime = up)
+    val l = listOf(b("乙", "B", 1, 5), b("第10集", "A"), b("第2集", "C", 9), b("丁", "A", up = 7))
+    fun by(k: String) = ShelfOrder.sort(l, k).map { it.name }
+    assertEquals(l.map { it.name }, by("recent"))
+    assertEquals(listOf("第2集", "乙", "第10集", "丁"), by("added"))
+    assertEquals(listOf("丁", "乙", "第10集", "第2集"), by("update"))
+    assertTrue(by("name").let { it.indexOf("第2集") < it.indexOf("第10集") })
+    assertEquals(listOf("B", "A", "C"), ShelfOrder.folders(l, emptyList()))
+    assertEquals(listOf("B", "A", "C"), ShelfOrder.folders(l.reversed(), listOf("B", "沒了", "A")))
+    assertEquals(listOf("A", "C", "B"), ShelfOrder.place(listOf("B", "A", "C"), "B", "C"))
+    assertEquals(listOf("C", "B", "A"), ShelfOrder.place(listOf("B", "A", "C"), "C", "B"))
+    assertEquals(l[0], Book.of(l[0].json()))
+  }
 }

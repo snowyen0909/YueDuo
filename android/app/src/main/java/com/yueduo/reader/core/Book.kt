@@ -15,6 +15,8 @@ data class Book(
   val customFields: List<String> = emptyList(),
   /** 書源給的字數，只在發現頁判斷用，不存檔 */
   val wordCount: String = "",
+  /** 加入書架、上次查到新章節的時間（毫秒）；0＝不知道 */
+  val addTime: Long = 0, val updateTime: Long = 0,
 ) {
   val id get() = "$origin|$bookUrl"
   val isLocal get() = origin == "local"
@@ -29,6 +31,8 @@ data class Book(
     put("lastChapter", lastChapter); put("origin", origin); put("originName", originName); put("durChapterIndex", durChapterIndex); put("durChapterTitle", durChapterTitle)
     put("durChapterPos", durChapterPos); put("type", type); put("totalChapters", totalChapters); put("lastReadTime", lastReadTime); put("group", group)
     if (customFields.isNotEmpty()) put("customFields", customFields)
+    if (addTime > 0) put("addTime", addTime)
+    if (updateTime > 0) put("updateTime", updateTime)
   }
 
   companion object {
@@ -38,7 +42,7 @@ data class Book(
       return Book(
         s("name"), s("author"), s("bookUrl"), s("tocUrl"), s("coverUrl"), s("intro"), s("kind"), s("lastChapter"), s("origin"), s("originName"),
         n("durChapterIndex").toInt(), s("durChapterTitle"), n("durChapterPos").toInt(), n("type").toInt(), n("totalChapters").toInt(), n("lastReadTime"), s("group"),
-        d["customFields"].asList().map { Json.text(it) })
+        d["customFields"].asList().map { Json.text(it) }, addTime = n("addTime"), updateTime = n("updateTime"))
     }
   }
 }

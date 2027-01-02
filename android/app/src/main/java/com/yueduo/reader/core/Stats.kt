@@ -14,6 +14,8 @@ object ReadingStats {
   val names = mutableMapOf<String, List<String>>()
   private val last = mutableMapOf<String, Long>()
   private var book: String? = null
+  /** 有聲書離開播放頁還在播：別的書看完後換它繼續算 */
+  private var behind: Book? = null
   private var tickAt = 0L
   private var touched = 0L
   /** App 是否在前景 */
@@ -44,6 +46,7 @@ object ReadingStats {
   fun start(b: Book) {
     tick()
     book = null
+    behind?.let { playing = it.bookUrl == b.bookUrl }
     if (Prefs.bool("incognito")) return
     book = b.bookUrl
     val now = System.currentTimeMillis()
@@ -53,7 +56,14 @@ object ReadingStats {
     last[b.bookUrl] = now
     today().books.getOrPut(b.bookUrl) { 0 }
   }
-  fun stop() { tick(); book = null; save() }
+  fun stop() { tick(); book = null; save(); behind?.let(::start) }
+  /** 在背景播的有聲書；正在看別的書時只算看的那本 */
+  fun background(b: Book?) {
+    behind = b
+    if (b == null) return
+    if (book == null) start(b) else if (book == b.bookUrl) { tick(); playing = true }
+  }
+  fun isOn(b: Book) = book == b.bookUrl
   fun page() = count { it.pages++ }
   fun chapter() = count { it.chapters++ }
   private fun count(f: (Day) -> Unit) {

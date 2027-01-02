@@ -95,6 +95,16 @@ class MediaModel(b: Book) : NowPlaying.Owner {
   private val lock = App.me.getSystemService(android.os.PowerManager::class.java).newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "yueduo:media").apply { setReferenceCounted(false) }
   private var work = 0
   private var closed = false
+  /** 播起來過 */
+  var started = false; private set
+  /** 播放頁開著；沒開的時候進度少存一點、不搶書架第一個位置 */
+  var onPage = true
+    set(v) { if (v != field) { field = v; save() } }
+  var sleepAt by mutableStateOf<Long?>(null); private set
+  var sleepAtEnd by mutableStateOf(false); private set
+  private var sleepJob: Job? = null
+  /** 定時停在一集的結尾：再按播放就接下一集 */
+  private var nextUp = false
   /** 還沒跳到上次的位置前不存進度 */
   private var saving = false
   private var saved = -1
@@ -103,6 +113,8 @@ class MediaModel(b: Book) : NowPlaying.Owner {
   private var job: Job? = null
 
   init {
+    // 看影片時有聲書先暫停，膠囊留著
+    if (video) AudioHub.model?.let { it.player.pause(); NowPlaying.clear(it) }
     NowPlaying.take(this)
     if (video) {
       val s = KvStore.get(shortKey)
@@ -202,7 +214,15 @@ class MediaModel(b: Book) : NowPlaying.Owner {
   private fun state() {
     if (closed) return
     val on = player.playWhenReady && player.playbackState != Player.STATE_IDLE && player.playbackState != Player.STATE_ENDED
-    if (on != playing) { playing = on; ReadingStats.tick(); ReadingStats.playing = on; if (!on) save() }
+    if (on != playing) {
+      playing = on
+      ReadingStats.tick()
+      if (video) ReadingStats.playing = on else {
+        ReadingStats.background(if (on) book else null)
+        if (ReadingStats.isOn(book)) ReadingStats.playing = on
+      }
+      if (!on) save()
+    }
     now()
   }
 
@@ -227,6 +247,7 @@ class MediaModel(b: Book) : NowPlaying.Owner {
   fun play(i: Int, resume: Boolean = false) {
     if (i !in chapters.indices || closed) return
     if (!resume) save()
+    nextUp = false
     val at = if (resume) book.durChapterPos / 1000.0 else 0.0
     val me = ++work
     job?.cancel()
@@ -264,6 +285,7 @@ class MediaModel(b: Book) : NowPlaying.Owner {
         position = to
         save(to)
         player.setPlaybackSpeed(speed)
+        started = true
         player.play()
         prepare()
         if (!video && !local) fix(f.url, f.headers, me)
@@ -389,9 +411,37 @@ class MediaModel(b: Book) : NowPlaying.Owner {
 
   // MARK: 控制
 
-  private fun ended() { ReadingStats.chapter(); if (index + 1 < chapters.size) play(index + 1) else { save(duration); state() } }
+  private fun ended() {
+    if (video || ReadingStats.isOn(book)) ReadingStats.chapter()
+    val more = index + 1 < chapters.size
+    if (sleepAtEnd) {
+      sleep(null)
+      player.pause()
+      if (more) mark(index + 1) else save(duration)
+      return state()
+    }
+    if (more) return play(index + 1)
+    save(duration)
+    state()
+    // 整本聽完、也不在播放頁：膠囊收掉
+    if (!video && !onPage && AudioHub.model === this) AudioHub.stop()
+  }
+  /** 停在這集的結尾，進度記成下一集的開頭 */
+  private fun mark(i: Int) {
+    if (!saving) return
+    nextUp = true
+    book = book.copy(durChapterIndex = i, durChapterTitle = chapters[i].title, durChapterPos = 0, lastReadTime = System.currentTimeMillis())
+    AppState.saveProgress(book, onPage)
+  }
+  fun sleep(minutes: Int?, atEnd: Boolean = false) {
+    sleepJob?.cancel()
+    sleepAtEnd = atEnd
+    sleepAt = minutes?.let { System.currentTimeMillis() + it * 60_000L }
+    val at = sleepAt ?: return
+    sleepJob = scope.launch { while (System.currentTimeMillis() < at) delay(minOf(at - System.currentTimeMillis(), 20_000).coerceAtLeast(50)); sleepAt = null; player.pause() }
+  }
   fun toggle() { if (error != null) play(index, true) else if (playing) player.pause() else play() }
-  override fun play() { if (player.playbackState == Player.STATE_ENDED) player.seekTo(0); if (player.mediaItemCount > 0) player.play() }
+  override fun play() { if (nextUp) return play(index + 1); if (player.playbackState == Player.STATE_ENDED) player.seekTo(0); if (player.mediaItemCount > 0) player.play() }
   override fun pause() = player.pause()
   override fun next() = play(index + 1)
   override fun previous() = play(index - 1)
@@ -399,6 +449,7 @@ class MediaModel(b: Book) : NowPlaying.Owner {
   fun to(s: Double) {
     val t = if (duration > 0) s.coerceIn(0.0, duration) else maxOf(s, 0.0)
     position = t
+    nextUp = false
     player.seekTo((t * 1000).toLong())
     save(t)
     now()
@@ -413,13 +464,13 @@ class MediaModel(b: Book) : NowPlaying.Owner {
     if (duration <= 0) length()
     position = player.currentPosition / 1000.0
     val k = position.toInt()
-    if (k != saved && k % 3 == 0) { saved = k; save() }
+    if (k != saved && k % (if (onPage) 3 else 60) == 0) { saved = k; save() }
   }
   private fun save(s: Double? = null) {
-    if (!saving) return
+    if (!saving || nextUp) return
     val c = chapters.getOrNull(index) ?: return
     book = book.copy(durChapterIndex = index, durChapterTitle = c.title, durChapterPos = ((s ?: position) * 1000).toInt(), totalChapters = chapters.size, lastReadTime = System.currentTimeMillis())
-    if (web) { if (!Prefs.bool("browserIncognito")) WebVideo.save(book.bookUrl, if (duration > 0 && book.durChapterPos / 1000.0 > duration - 5) 0 else book.durChapterPos) } else AppState.saveProgress(book)
+    if (web) { if (!Prefs.bool("browserIncognito")) WebVideo.save(book.bookUrl, if (duration > 0 && book.durChapterPos / 1000.0 > duration - 5) 0 else book.durChapterPos) } else AppState.saveProgress(book, onPage)
   }
   fun boost(x: Double) { Prefs.set("mediaBoost", x); deck.loud.gain = x.toFloat() }
   fun change(p: Book) {
@@ -441,7 +492,13 @@ class MediaModel(b: Book) : NowPlaying.Owner {
   }
   /** 影片在背景時暫停，聽書繼續 */
   fun background() { save(); if (video) player.pause() }
-  override fun stop() { if (!closed) { player.pause(); NowPlaying.clear(this) } }
+  /** 從通知列關閉，或換別的東西播：在背景的整個收掉，頁面開著的先停 */
+  override fun stop() {
+    if (closed) return
+    if (AudioHub.model === this && !onPage) return AudioHub.stop()
+    player.pause()
+    NowPlaying.clear(this)
+  }
   fun close() {
     if (closed) return
     save()
@@ -453,8 +510,10 @@ class MediaModel(b: Book) : NowPlaying.Owner {
     drop(behind)
     player.release()
     drop()
-    ReadingStats.playing = false
-    ReadingStats.stop()
+    if (video) { ReadingStats.playing = false; ReadingStats.stop() } else {
+      ReadingStats.background(null)
+      if (ReadingStats.isOn(book)) { ReadingStats.playing = false; ReadingStats.stop() }
+    }
     NowPlaying.clear(this)
   }
   private fun now(wait: Boolean = false) {

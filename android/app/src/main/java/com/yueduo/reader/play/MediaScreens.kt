@@ -49,10 +49,10 @@ internal fun speedText(s: Float) = if (s % 1 == 0f) "%.1f".format(s) else "$s"
 private fun host(book: Book): Pair<MediaModel, () -> Unit> {
   val layer = LocalLayer.current
   val act = LocalContext.current as MainActivity
-  val m = remember { MediaModel(book) }
-  fun leave() { m.close(); Nav.close { askAddToShelf(m.book) } }
+  val m = remember { if (book.type == 1) AudioHub.open(book) else MediaModel(book) }
+  fun leave() { AudioHub.leave(m); Nav.close { askAddToShelf(m.book) } }
   layer?.back = ::leave
-  DisposableEffect(Unit) { act.onStopHook = { m.background() }; onDispose { act.onStopHook = null; m.close() } }
+  DisposableEffect(Unit) { act.onStopHook = { m.background() }; onDispose { act.onStopHook = null; AudioHub.leave(m) } }
   return m to ::leave
 }
 @Composable
@@ -108,12 +108,15 @@ fun AudioScreen(book: Book) {
       Big("forward_30", "前進 30 秒") { m.skip(30) }
       Big("skip_next_rounded", "下一章", i + 1 < n) { m.play(i + 1) }
     }
-    Row(Modifier.padding(vertical = 12.dp), Arrangement.spacedBy(16.dp)) {
+    Row(Modifier.padding(vertical = 12.dp), Arrangement.spacedBy(2.dp)) {
       val l = listOf(0.75f, 1f, 1.25f, 1.5f, 2f)
       YDButton("${speedText(m.speed)}x", ButtonKind.TEXT, icon = "speed") { m.rate(l[(l.indexOf(m.speed) + 1) % l.size]) }
       AppState.tick
       val b = Prefs.num("mediaBoost")
       YDButton(if (b > 1) Loudness.label(b) else "放大音量", ButtonKind.TEXT, icon = "volume_up_outlined") { Sheet.pick(Loudness.steps.map { null to if (it <= 1) "不放大" else Loudness.label(it) }, Loudness.steps.indexOf(b)) { m.boost(Loudness.steps[it]) } }
+      var now by remember { mutableLongStateOf(0) }
+      LaunchedEffect(m.sleepAt) { while (m.sleepAt != null) { now = System.currentTimeMillis(); delay(1000) } }
+      YDButton(m.sleepAt?.let { clockText(maxOf(it - maxOf(now, 1), 0).let { d -> if (now == 0L) 0.0 else d / 1000.0 }) } ?: if (m.sleepAtEnd) "播完" else "定時", ButtonKind.TEXT, icon = "timer_outlined") { sleepSheet("播完這一集", m.sleepAt, m.sleepAtEnd, m::sleep) }
       YDButton("章節", ButtonKind.TEXT, icon = "format_list_bulleted") { chapterSheet(m.chapters, i) { m.play(it) } }
     }
   }

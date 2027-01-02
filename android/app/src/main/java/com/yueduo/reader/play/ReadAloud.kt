@@ -280,7 +280,7 @@ object ReadAloud : NowPlaying.Owner {
 object VoicePreview {
   private val speaker = Speaker()
   fun play(id: String) {
-    if (ReadAloud.active && !ReadAloud.paused) return Toast.show("朗讀中，先暫停再試聽")
+    if (ReadAloud.active && !ReadAloud.paused || AudioHub.playing) return Toast.show("朗讀中，先暫停再試聽")
     speaker.onError = { Toast.show("試聽失敗：$it") }
     speaker.reset()
     speaker.speak(id, "天色漸暗，街燈一盞一盞亮起來。他翻開書，紙頁發出細微的聲響。")

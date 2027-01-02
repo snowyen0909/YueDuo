@@ -689,7 +689,7 @@ struct FolderView: View {
               }
               // 從某一類點進來的，別類的書也會一起出來，先講一聲
               let n = app.books.filter { $0.group == name }.count
-              if n > l.count { Dialog.confirm("解散「\(name)」？", "裡面別的分類還有 \(n - l.count) 本書，也會一起回到書架。", ok: "解散", run: go) } else { go() }
+              if n > l.count { Dialog.confirm("解散「\(name)」？", "裡面別的分類還有 \(n - l.count) 本書，也會一起回到書架。", ok: "解散", go) } else { go() }
             }
           }
         }.padding(.horizontal, 6).frame(height: 56)

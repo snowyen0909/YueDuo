@@ -503,8 +503,36 @@ class RunTest {
     shell("cmd statusbar collapse"); rest(1000)
     ctx.startActivity(Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); rest(1500)
     wait("播完自動下一章", 25_000) { AppState.books.first { it.type == 1 }.durChapterIndex >= 1 }
+    // 離開播放頁：繼續播、左下角有膠囊、不搶書架第一個；點封面回到同一個
+    val hub = com.yueduo.reader.play.AudioHub
+    val m0 = main { hub.model }!!
+    fun at() = main { m0.index * 1_000 + m0.position }
     dev.pressBack(); rest(1500)
-    assertFalse("離開聽書頁要停", "PlayService" in shell("dumpsys activity services ${ctx.packageName}").let { if ("isForeground=true" in it) it else "" })
+    val a0 = at()
+    main { AppState.add(Book(name = "正在看的小說", bookUrl = "bgread", origin = "x")) }; rest(3500)
+    assertTrue("退出後要繼續播：$a0 → ${at()}", at() > a0 && main { hub.model === m0 && m0.playing })
+    assertEquals("背景播放不能搶書架第一個", "bgread", main { AppState.books[0].bookUrl })
+    shot("81-capsule")
+    desc("暫停播放").click(); rest(900)
+    assertTrue("膠囊暫停", main { hub.model === m0 && !m0.playing })
+    dev.click((36 * ctx.resources.displayMetrics.density).toInt(), desc("繼續播放").visibleCenter.y); rest(1500)
+    assertTrue("回播放頁要是同一個", main { Nav.layers.size == 1 && hub.model === m0 && m0.onPage })
+    desc("播放").click(); rest(900)
+    // 播完這集就停，再按接下一集
+    tap("定時"); rest(700); shot("81-sleep"); tap("播完這一集"); rest(700)
+    val i0 = main { m0.index }
+    main { m0.to(m0.duration - 1.5) }
+    wait("播完這集要停", 12_000) { !m0.playing && !m0.sleepAtEnd }
+    assertEquals(i0, main { m0.index })
+    assertEquals("進度記成下一集", i0 + 1, main { AppState.books.first { it.type == 1 }.durChapterIndex })
+    desc("播放").click()
+    wait("再按接下一集") { m0.index == i0 + 1 && m0.playing }
+    tap("定時"); rest(700); tap("15 分鐘"); rest(1500); shot("81-sleep-left")
+    dev.pressBack(); rest(1200)
+    desc("停止播放").click(); rest(1200)
+    assertTrue("關閉膠囊要停", main { hub.model == null && !m0.playing })
+    assertFalse("關閉後不能還掛著服務", "PlayService" in shell("dumpsys activity services ${ctx.packageName}").let { if ("isForeground=true" in it) it else "" })
+    main { AppState.remove(AppState.books.filter { it.bookUrl == "bgread" }) }
 
     // 影片：播放、全螢幕、回來
     main { com.yueduo.reader.reader.openBook(AppState.books.first { it.type == 4 }) }
@@ -1052,13 +1080,49 @@ class RunTest {
     // 書本大小：越選越小
     var last = Int.MAX_VALUE
     for ((i, t) in listOf("大", "標準", "小", "最小").withIndex()) {
-      desc("書本大小").click(); tap(t); rest(900)
+      desc("排序與大小").click(); rest(500); if (i == 0) shot("127-shelf-menu"); tap(t); rest(900)
       shot("127-shelf-$i")
       val now = main { com.yueduo.reader.ui.Covers.places["x|liked"]!!.size.width }
       assertTrue("「$t」要比上一段小：$last → $now", now < last)
       last = now
     }
     main { Prefs.set("shelfSize", 1) }
+
+    // 分類裡也有資料夾、只算那一類；長按資料夾有選單；拖資料夾換位置；排序
+    val keep = main { AppState.books }
+    main {
+      for ((n, t, g) in listOf(Triple("資料夾裡一", 0, "追更中"), Triple("資料夾裡二", 0, "追更中"), Triple("資料夾漫畫", 2, "追更中"), Triple("漫畫書", 2, ""), Triple("收著的書", 0, "看完的"))) AppState.add(Book(name = n, bookUrl = "fold-$n", origin = "x", type = t, group = g, totalChapters = 9))
+      Prefs.set("shelfFolders", listOf("追更中", "看完的")); Prefs.set("showContinueCard", false)
+    }; rest(900)
+    tap("小說"); rest(900)
+    text("2 本"); shot("127-folder-novel")
+    tap("追更中"); rest(1200)
+    text("資料夾裡一"); assertNull("小說分類的資料夾裡不能有漫畫", dev.findObject(By.text("資料夾漫畫")))
+    dev.pressBack(); rest(1200)
+    tap("漫畫"); rest(900)
+    text("1 本"); text("漫畫書"); assertEquals("漫畫", Prefs.string("shelfKind"))
+    look(By.textStartsWith("全部 "))!!.click(); rest(900)
+    fun spot(t: String) = text(t).visibleBounds.let { it.left + 60f to it.top - 120f }
+    val (fx, fy) = spot("追更中")
+    val (gx, gy) = spot("看完的")
+    fun press(x: Float, y: Float, a: Float, b: Float, name: String?) {
+      val t = SystemClock.uptimeMillis()
+      fun send(k: Int, x: Float, y: Float) { val e = MotionEvent.obtain(t, SystemClock.uptimeMillis(), k, x, y, 0).also { it.source = InputDevice.SOURCE_TOUCHSCREEN }; ins.uiAutomation.injectInputEvent(e, true); e.recycle() }
+      send(MotionEvent.ACTION_DOWN, x, y); rest(900)
+      if (a != x || b != y) for (i in 1..12) { send(MotionEvent.ACTION_MOVE, x + (a - x) * i / 12, y + (b - y) * i / 12); SystemClock.sleep(25) }
+      rest(300); if (name != null) shot(name)
+      send(MotionEvent.ACTION_UP, a, b); rest(900)
+    }
+    press(fx, fy, gx, gy, "127-folder-drag")
+    assertEquals("拖過去要換位置", listOf("看完的", "追更中"), main { AppState.folders.take(2) })
+    press(gx, gy, gx, gy, null)
+    text("解散資料夾（書回到書架）"); shot("127-folder-menu")
+    tap("置頂"); rest(900)
+    assertEquals("置頂", "追更中", main { AppState.folders.first() })
+    desc("排序與大小").click(); tap("書名"); rest(900); shot("127-sort-name")
+    assertEquals("name", Prefs.string("shelfSort"))
+    main { Prefs.merge(mapOf("shelfSort" to "recent", "shelfKind" to "", "showContinueCard" to true)); AppState.remove(AppState.books.filter { it.bookUrl.startsWith("fold-") }) }; rest(900)
+    assertEquals(keep.size, main { AppState.books.size })
 
     // 圖片背景
     val pic = Bitmap.createBitmap(900, 1600, Bitmap.Config.ARGB_8888).also { b -> val c = Canvas(b); for (y in 0..15) for (x in 0..8) c.drawRect(x * 100f, y * 100f, x * 100f + 100, y * 100f + 100, Paint().apply { color = Color.HSVToColor(floatArrayOf(18f * y + 15, 0.5f, if ((x + y) % 2 == 0) 0.9f else 0.65f)) }) }

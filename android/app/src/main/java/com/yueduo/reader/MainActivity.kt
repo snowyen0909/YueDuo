@@ -108,6 +108,7 @@ class MainActivity : ComponentActivity() {
     ReadingStats.tick()
     ReadingStats.foreground = false
     onStopHook?.invoke()
+    com.yueduo.reader.play.AudioHub.model?.background()
     AutoBackup.flush()
     JsonFile.flushAll()
   }

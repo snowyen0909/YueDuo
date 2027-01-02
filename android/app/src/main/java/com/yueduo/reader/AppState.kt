@@ -53,6 +53,7 @@ object AppState {
 
   fun load() {
     books = file.load().asList().map { Book.of(it.asMap()) }
+    keepFolders()
     Bookmarks.load()
     ReadingStats.load()
     ReadingStats.onChange = ::poke
@@ -100,13 +101,14 @@ object AppState {
   /** 資料變了，畫面要重讀 */
   fun changed() { poke(); AutoBackup.changed() }
   private fun change(l: List<Book>) { AutoBackup.changed(); books = l; file.save { books.map { it.json() } } }
-  fun add(b: Book) = change(listOf(b) + books.filter { it.id != b.id })
+  fun add(b: Book) = change(listOf(stamped(b)) + books.filter { it.id != b.id })
+  private fun stamped(b: Book) = if (b.addTime > 0) b else b.copy(addTime = books.firstOrNull { it.id == b.id }?.addTime ?: System.currentTimeMillis())
   /** 換源：放回原本的位置 */
-  fun replace(old: Book, n: Book) = change(books.filter { it.id != n.id || it.id == old.id }.map { if (it.id == old.id) n else it })
+  fun replace(old: Book, n: Book) = change(books.filter { it.id != n.id || it.id == old.id }.map { if (it.id == old.id) n.copy(addTime = it.addTime, updateTime = it.updateTime) else it })
   /** 重新抓到詳情；進度與資料夾用書架上那份 */
-  fun updated(old: Book, n: Book) { if (books.any { it.id == old.id }) change(books.map { if (it.id == old.id) n.copy(durChapterIndex = it.durChapterIndex, durChapterTitle = it.durChapterTitle, durChapterPos = it.durChapterPos, lastReadTime = it.lastReadTime, group = it.group) else it }) }
+  fun updated(old: Book, n: Book) { if (books.any { it.id == old.id }) change(books.map { if (it.id == old.id) n.copy(durChapterIndex = it.durChapterIndex, durChapterTitle = it.durChapterTitle, durChapterPos = it.durChapterPos, lastReadTime = it.lastReadTime, group = it.group, addTime = it.addTime, updateTime = it.updateTime) else it }) }
   /** 使用者編輯過的書籍資訊 */
-  fun edited(n: Book) { if (books.any { it.id == n.id }) change(books.map { if (it.id == n.id) n.copy(durChapterIndex = it.durChapterIndex, durChapterTitle = it.durChapterTitle, durChapterPos = it.durChapterPos, lastReadTime = it.lastReadTime) else it }) }
+  fun edited(n: Book) { if (books.any { it.id == n.id }) change(books.map { if (it.id == n.id) n.copy(durChapterIndex = it.durChapterIndex, durChapterTitle = it.durChapterTitle, durChapterPos = it.durChapterPos, lastReadTime = it.lastReadTime, addTime = it.addTime, updateTime = it.updateTime) else it }) }
   /** 新增或更新一個書源；[old] 是原本的網址 */
   fun saveSource(s: BookSource, old: String?) {
     val l = sources.filter { it.url != s.url || it.url == (old ?: s.url) }
@@ -136,7 +138,7 @@ object AppState {
               val o = books.firstOrNull { it.id == b.id } ?: continue
               val n = if (o.totalChapters > 0) c.size - o.totalChapters else 0
               if (n > 0) { more++; newChapters = newChapters + (o.id to (newChapters[o.id] ?: 0) + n) }
-              change(books.map { if (it.id == o.id) it.copy(totalChapters = c.size, lastChapter = c.last().title, tocUrl = if (i.id == it.id) i.tocUrl else it.tocUrl) else it })
+              change(books.map { if (it.id == o.id) it.copy(totalChapters = c.size, lastChapter = c.last().title, tocUrl = if (i.id == it.id) i.tocUrl else it.tocUrl, updateTime = if (n > 0) System.currentTimeMillis() else it.updateTime) else it })
             }
           }
         }
@@ -208,19 +210,26 @@ object AppState {
     newChapters = newChapters - ids
     scope.launch(Dispatchers.IO) { l.forEach { ChapterStore.remove(it) } }
   }
-  /** 記錄閱讀進度，並移到書架最前面 */
-  fun saveProgress(b: Book) {
+  /** 記錄閱讀進度，並移到書架最前面（在背景播的不搶位置） */
+  fun saveProgress(b: Book, front: Boolean = true) {
     val o = books.firstOrNull { it.id == b.id } ?: return
     newChapters = newChapters - b.id
     push(b)
-    add(o.copy(durChapterIndex = b.durChapterIndex, durChapterTitle = b.durChapterTitle, durChapterPos = b.durChapterPos, lastReadTime = b.lastReadTime, totalChapters = b.totalChapters, lastChapter = b.lastChapter))
+    val n = o.copy(durChapterIndex = b.durChapterIndex, durChapterTitle = b.durChapterTitle, durChapterPos = b.durChapterPos, lastReadTime = b.lastReadTime, totalChapters = b.totalChapters, lastChapter = b.lastChapter)
+    change(if (front) listOf(n) + books.filter { it.id != n.id } else books.map { if (it.id == n.id) n else it })
   }
   /** 匯入的書照閱讀時間插進書架；[among] 是同一批匯入的 */
-  fun importBook(b: Book, among: Set<String>) { if (books.none { it.id == b.id }) change(books.toMutableList().also { l -> l.add(l.indexOfFirst { it.id !in among || it.lastReadTime < b.lastReadTime }.let { if (it < 0) l.size else it }, b) }) }
-  /** 依書架順序 */
-  val folders: List<String> get() = books.map { it.group }.filter { it.isNotEmpty() }.distinct()
-  fun move(ids: Set<String>, to: String) = change(books.map { if (it.id in ids) it.copy(group = to) else it })
-  fun renameFolder(f: String, to: String) = move(books.filter { it.group == f }.map { it.id }.toSet(), to)
+  fun importBook(b: Book, among: Set<String>) { if (books.none { it.id == b.id }) change(books.toMutableList().also { l -> l.add(l.indexOfFirst { it.id !in among || it.lastReadTime < b.lastReadTime }.let { if (it < 0) l.size else it }, stamped(b)) }) }
+  val folders: List<String> get() = ShelfOrder.folders(books, Prefs.strings("shelfFolders"))
+  fun move(ids: Set<String>, to: String) { change(books.map { if (it.id in ids) it.copy(group = to) else it }); keepFolders() }
+  fun renameFolder(f: String, to: String) {
+    val l = folders
+    if (to.isNotEmpty() && to !in l) Prefs.set("shelfFolders", l.map { if (it == f) to else it })
+    move(books.filter { it.group == f }.map { it.id }.toSet(), to)
+  }
+  fun placeFolder(f: String, at: String) = Prefs.set("shelfFolders", ShelfOrder.place(folders, f, at))
+  /** 記下現在的順序，之後看哪本書都不會讓資料夾換位置 */
+  private fun keepFolders() { val l = folders; if (l != Prefs.strings("shelfFolders")) Prefs.set("shelfFolders", l) }
   fun toTop(l: List<Book>) { val s = l.map { it.id }.toSet(); change(books.filter { it.id in s } + books.filter { it.id !in s }) }
 
   // MARK: 匯入
@@ -284,6 +293,7 @@ object AppState {
     withContext(Dispatchers.IO) { CustomFonts.loadAll() }
     put(Backup.mergeSources(sources, c.sources))
     change(Backup.mergeBooks(books, c.books))
+    keepFolders()
     val gone = withContext(Dispatchers.IO) { c.books.count(ChapterStore::missing) }
     poke()
     return "已還原 ${c.sources.size} 個書源、${c.books.size} 本書" + (if (n > 0) "、$n 個 Aidoku 書源" else "") + (if (files > 0) "、$files 個檔案" else "") + if (gone > 0) "\n其中 $gone 本是本機書，要重新匯入檔案" else ""
@@ -310,7 +320,7 @@ object AppState {
   fun accept(b: Book) {
     val o = books.firstOrNull { it.bookUrl == b.bookUrl }
     ChapterStore.drop(b)
-    add((if (o == null) b else b.copy(durChapterIndex = minOf(o.durChapterIndex, maxOf(b.totalChapters - 1, 0)), durChapterTitle = o.durChapterTitle, durChapterPos = o.durChapterPos, group = o.group)).copy(lastReadTime = System.currentTimeMillis()))
+    add((if (o == null) b else b.copy(durChapterIndex = minOf(o.durChapterIndex, maxOf(b.totalChapters - 1, 0)), durChapterTitle = o.durChapterTitle, durChapterPos = o.durChapterPos, group = o.group, addTime = o.addTime)).copy(lastReadTime = System.currentTimeMillis()))
   }
 
   fun pickFont(key: String) = Files.pick(listOf("font/ttf", "font/otf", "font/collection", "application/x-font-ttf", "application/x-font-otf", "application/vnd.ms-opentype", "application/octet-stream")) { l ->
