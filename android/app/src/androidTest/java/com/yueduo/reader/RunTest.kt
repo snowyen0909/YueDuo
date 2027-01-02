@@ -983,12 +983,13 @@ class RunTest {
     val tick = object : Runnable { override fun run() { val now = android.os.SystemClock.uptimeMillis(); if (last > 0 && now - last > 60) gaps += now - last; last = now; android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(this, 10) } }
     main { tick.run() }
     fun stuck(n: String) { synchronized(gaps) { note("MANY $n：停住 ${gaps.size} 次，共 ${gaps.sum()} 毫秒，最久 ${gaps.maxOrNull() ?: 0}"); gaps.clear() } }
-    main { Nav.push { com.yueduo.reader.ui.DiscoverView() } }
-    look(By.text("今日精選"), 30_000); stuck("出現推薦")
+    main { KvStore.put("exploreMixed", "1"); AppState.tab = 1 }
+    assertNotNull("推薦要出得來", look(By.text("今日精選"), 30_000)); stuck("出現推薦")
     rest(10_000); stuck("推薦之後"); shot("119-many-home")
     repeat(8) { dev.swipe(w / 2, h * 4 / 5, w / 2, h / 5, 12); rest(700) }; stuck("往下滑"); shot("119-many-scroll")
     for (t in listOf("分類", "榜單")) { tap(t); rest(9000); stuck(t); shot("119-many-$t") }
-    main { android.os.Handler(android.os.Looper.getMainLooper()).removeCallbacks(tick); Nav.layers.clear(); AppState.remove(AppState.books); AppState.deleteSources(AppState.sources.map { it.url }.toSet()); Prefs.set("discoverWiden", null) }
+    assertTrue("榜單要有書", dev.hasObject(By.textContains("之1")))
+    main { android.os.Handler(android.os.Looper.getMainLooper()).removeCallbacks(tick); KvStore.put("exploreMixed", null); AppState.tab = 0; AppState.remove(AppState.books); AppState.deleteSources(AppState.sources.map { it.url }.toSet()); Prefs.set("discoverWiden", null) }
     dead.close(); web.shutdown()
   }
 
