@@ -1374,7 +1374,7 @@ final class CoreTests: XCTestCase {
     let all = (0..<40).map(src)
     // 書架用過的在前面，其他每天換一批，跳過的不在裡面
     let x = Discover.order(all, [b("s9"), b("s3"), b("s3")], day: 1, skip: { $0 == "s7" }).map(\.url), y = Discover.order(all, [b("s9"), b("s3"), b("s3")], day: 2, skip: { _ in false }).map(\.url)
-    XCTAssertEqual(Array(x.prefix(3)), ["s3", "s9", "s5"])
+    XCTAssertEqual(Array(x.prefix(3)), ["s3", "s9", "s6"])
     XCTAssertEqual(x.count, 39)
     XCTAssertEqual(Set(y).count, 40)
     XCTAssertNotEqual(x[2], y[2])

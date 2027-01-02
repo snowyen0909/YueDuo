@@ -40,6 +40,45 @@ class DiscoverTest {
     assertEquals(listOf("戊"), Discover.merge(listOf(listOf(b("甲"), b("戊"))), m.map { Discover.key(it) }.toSet()).map { it.name })
   }
 
+  @Test fun many() {
+    val all = List(40) { source("s$it") }
+    fun b(o: String) = Book(name = o, origin = o)
+    val shelf = listOf(b("s9"), b("s3"), b("s3"))
+    // 書架用過的在前面，其他每天換一批，跳過的不在裡面
+    val x = Discover.order(all, shelf, 1) { it == "s7" }.map { it.url }
+    val y = Discover.order(all, shelf, 2) { false }.map { it.url }
+    assertEquals(listOf("s3", "s9", "s6"), x.take(3))
+    assertEquals(39, x.size)
+    assertEquals(40, y.toSet().size)
+    assertTrue(x[2] != y[2])
+
+    val c = DiscoverCache("discover-test-${System.nanoTime()}.json")
+    val t = System.currentTimeMillis()
+    fun at(m: Double) = t + (m * 60_000).toLong()
+    // 沒有別的書源連得上（沒網路）不算
+    for (i in 0..4) c.fail("a", at(i * 20.0))
+    assertEquals(null, c.until("a", at(100.0)))
+    for (i in 0..2) {
+      c.ok("z", at(i * 20.0)); c.fail("a", at(i * 20.0)); c.fail("a", at(i * 20.0 + 0.1))
+      assertEquals(i == 2, c.until("a", at(i * 20.0)) != null)
+    }
+    assertEquals(null, c.until("a", at(3 * 1440.0 + 60)))
+    c.revive(setOf("a"))
+    assertEquals(null, c.until("a", at(41.0)))
+
+    val f = Discover.feeds(all[1], listOf(kind("推薦", "/1"), kind("熱門榜", "/2"), kind("玄幻", "/3")))
+    assertEquals(null, c.feeds(all[1], "h"))
+    c.put(all[1], "h", f, t)
+    assertEquals(f.map { it.id to it.sections }, c.feeds(all[1], "h", at(1.0))?.map { it.id to it.sections })
+    assertEquals(null, c.feeds(all[1], "改過", at(1.0)))
+    assertEquals(null, c.feeds(all[1], "h", at(8 * 1440.0)))
+    val d = DiscoverBoard(0, 1, listOf(f, Discover.feeds(all[2], listOf(kind("玄幻小說", "/1"), kind("人氣榜", "/2")))))
+    assertEquals(listOf("推薦", "人氣榜"), d.lead.map { it.title })
+    assertEquals(listOf("s1", "s2"), d.ranks.map { it.origin })
+    assertEquals(listOf(2), d.cats.map { it.feeds.size })
+    assertEquals(listOf("玄幻", "玄幻小說", "推薦", "人氣榜", "熱門榜"), d.pool.map { it.title })
+  }
+
   @Test fun fresh() {
     fun b(last: String, kind: String = "", words: String = "", name: String = "書") = Book(name = name, lastChapter = last, kind = kind, wordCount = words)
     assertEquals(true, Discover.fresh(b("第35章 開始")))

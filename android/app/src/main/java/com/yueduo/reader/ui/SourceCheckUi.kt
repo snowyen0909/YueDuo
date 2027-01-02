@@ -49,7 +49,7 @@ object SourceCheckModel {
                 // 腳本可能卡在同步連線裡停不下來，不等它
                 val t = AppState.scope.async(Dispatchers.Default) { runCatching { SourceCheck.run(s, lanes[i]) } }
                 val r = try { t.await() } catch (e: CancellationException) { t.cancel(); throw e }
-                r.getOrNull()?.let { done++; results = results + (s.url to it); SourceCheck.set(s.url, it) }
+                r.getOrNull()?.let { done++; results = results + (s.url to it); SourceCheck.set(s.url, it); if (it.state == State.OK) DiscoverCache.shared.revive(setOf(s.url)) }
                 if (r.exceptionOrNull() is SourceCheck.Offline) offline = true
               } finally { busy = busy - s.url }
               // 腳本還卡著就換一條

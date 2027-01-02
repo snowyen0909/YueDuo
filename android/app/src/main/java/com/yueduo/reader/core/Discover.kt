@@ -13,7 +13,9 @@ object Discover {
 
   /** [key]：不同書源的同一個分類（玄幻、玄幻小說、簡繁）算同一個 */
   class Feed(val source: BookSource, val title: String, val url: String, val sections: Set<Section>, val key: String) {
-    val id = "${source.url}|$title|$url"
+    /** 先存起來：書源的網址每次都要查字典，欄目有好幾千個 */
+    val origin = source.url
+    val id = "$origin|$title|$url"
     fun has(s: Section) = s in sections
   }
   class Group(val name: String, val feeds: List<Feed>)
@@ -106,7 +108,8 @@ object Discover {
     return feeds(s, l, Aidoku.filters(s), h)
   }
   private suspend fun books(s: AidokuSource, url: String, page: Int): List<Book> = when {
-    url.startsWith(HOME) -> if (page > 1) emptyList() else homes[s.id]?.getOrNull(url.removePrefix(HOME).toIntOrNull() ?: -1)?.let { Aidoku.books(s, it) } ?: emptyList()
+    // 欄目是上次記住的，首頁內容這次可能還沒抓
+    url.startsWith(HOME) -> if (page > 1) emptyList() else (homes[s.id] ?: run { kinds(s); homes[s.id] })?.getOrNull(url.removePrefix(HOME).toIntOrNull() ?: -1)?.let { Aidoku.books(s, it) } ?: emptyList()
     url.startsWith(LIST) -> { val j = Json.parse(url.removePrefix(LIST)).asMap(); Aidoku.list(s, AListing(Json.text(j["id"]), Json.text(j["name"]), (j["kind"] as? Number)?.toInt() ?: 0), page).first }
     else -> Aidoku.search(s, "", page, filters(url)).first
   }
@@ -495,7 +498,7 @@ object Discover {
   /** 書源自己的推薦欄，一個書源最多兩欄 */
   fun picks(f: List<Feed>): List<Feed> {
     val n = HashMap<String, Int>()
-    return f.filter { it.has(Section.PICK) && it.key != "全部" }.sortedBy { !personal(it) }.filter { n.merge(it.source.url, 1, Int::plus)!! <= 2 }.take(12)
+    return f.filter { it.has(Section.PICK) && it.key != "全部" }.sortedBy { !personal(it) }.filter { n.merge(it.origin, 1, Int::plus)!! <= 2 }.take(12)
   }
   /** 推薦的候選：書源的個人化推薦、各書源裡符合每一群口味的分類，加上前兩個榜單 */
   fun favorites(f: List<Feed>, taste: Taste): List<Feed> {
@@ -509,7 +512,7 @@ object Discover {
     }
     val ranks = HashMap<String, Int>()
     var n = 0
-    for (x in f) if (n < 12 && x.has(Section.RANK) && (ranks[x.source.url] ?: 0) < 2) { ranks.merge(x.source.url, 1, Int::plus); n++; out[x.id] = x }
+    for (x in f) if (n < 12 && x.has(Section.RANK) && (ranks[x.origin] ?: 0) < 2) { ranks.merge(x.origin, 1, Int::plus); n++; out[x.id] = x }
     return out.values.toList()
   }
 
@@ -518,7 +521,7 @@ object Discover {
   fun type(s: BookSource) = if (s.type == 3) 0 else s.type
   /** 在設定裡關掉的書源 */
   val blocked get() = Prefs.strings("discoverBlocked").toSet()
-  fun block(u: Set<String>, on: Boolean) = Prefs.set("discoverBlocked", (if (on) blocked + u else blocked - u).sorted())
+  fun block(u: Set<String>, on: Boolean) { if (!on) DiscoverCache.shared.revive(u); Prefs.set("discoverBlocked", (if (on) blocked + u else blocked - u).sorted()) }
   fun chosen(all: List<BookSource>, type: Int): List<BookSource> = blocked.let { b -> all.filter { type(it) == type && it.url !in b } }
 
   // MARK: 連線
@@ -528,10 +531,19 @@ object Discover {
   private fun web(s: BookSource) = WebBook(s, workers[Math.floorMod(s.url.hashCode(), workers.size)])
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
-  suspend fun kinds(s: BookSource, refresh: Boolean): List<Feed> = Aidoku.source(s.url)?.let { a -> limited(30) { kinds(a) } } ?: limited { feeds(s, web(s).kinds(refresh)) }
-  suspend fun books(f: Feed, page: Int): List<Book> = (Aidoku.source(f.source.url)?.let { a -> limited(30) { books(a, f.url, page) } } ?: limited { web(f.source).explore(f.url, page) })
-    // 主執行緒合併書單時直接用，不用當場轉換
-    .also { l -> withContext(Dispatchers.Default) { l.forEach { key(it) } } }
+  suspend fun kinds(s: BookSource, refresh: Boolean): List<Feed> = withContext(Dispatchers.Default) {
+    val a = Aidoku.source(s.url)
+    val hash = if (a != null) "aidoku ${a.version}" else s.exploreUrl.md5
+    if (!refresh) DiscoverCache.shared.feeds(s, hash)?.let { return@withContext it }
+    val l = if (a != null) limited(30) { kinds(a) } else limited { feeds(s, web(s).kinds(refresh)) }
+    if (l.isNotEmpty()) DiscoverCache.shared.put(s, hash, l)
+    l
+  }
+  suspend fun books(f: Feed, page: Int): List<Book> = try {
+    (Aidoku.source(f.origin)?.let { a -> limited(30) { books(a, f.url, page) } } ?: limited { web(f.source).explore(f.url, page) })
+      // 主執行緒合併書單時直接用，不用當場轉換
+      .also { l -> withContext(Dispatchers.Default) { l.forEach { key(it) } }; DiscoverCache.shared.ok(f.origin) }
+  } catch (e: CancellationException) { throw e } catch (e: Exception) { DiscoverCache.shared.fail(f.origin); throw e }
 
   /** 太久沒回應就先放棄，讓其他書源的結果出來。背景載入時網站要驗證也不跳視窗，直接算這個書源失敗 */
   suspend fun <T : Any> limited(seconds: Int = 20, f: suspend () -> T): T {
