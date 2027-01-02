@@ -538,7 +538,7 @@ private struct RankSources: View {
   var body: some View {
     ScrollView {
       LazyVStack(spacing: 0) {
-        ForEach(names.indices, id: \.self) { i in ListRow(title: names[i], trailing: { if i == now { Icon("check", color: cs.accent) } }) { Nav.close { pick(i) } } }
+        ForEach(names.indices, id: \.self) { i in ListRow(title: names[i], trailing: { if i == now { Icon("check").fg(cs.accent) } }) { Nav.close { pick(i) } } }
       }.padding(.bottom, 20)
     }
   }
