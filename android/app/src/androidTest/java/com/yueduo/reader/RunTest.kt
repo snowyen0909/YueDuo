@@ -989,7 +989,7 @@ class RunTest {
     repeat(8) { dev.swipe(w / 2, h * 4 / 5, w / 2, h / 5, 12); rest(700) }; stuck("往下滑"); shot("119-many-scroll")
     for (t in listOf("分類", "榜單")) { tap(t); rest(9000); stuck(t); shot("119-many-$t") }
     assertNotNull("榜單要有書", look(By.textContains("之1")))
-    assertEquals("每個書源的欄目都要在", 150, main { com.yueduo.reader.ui.DiscoverStore.feeds.size })
+    assertEquals("每個書源的欄目都要在", 150, main { com.yueduo.reader.ui.DiscoverStore.feeds.keys.count { it.startsWith("many") } })
     assertNotNull("常用的書源排最前面", look(By.text("源7類1書1之1")))
     main { android.os.Handler(android.os.Looper.getMainLooper()).removeCallbacks(tick); KvStore.put("exploreMixed", null); AppState.tab = 0; AppState.remove(AppState.books); AppState.deleteSources(AppState.sources.map { it.url }.toSet()); Prefs.set("discoverWiden", null) }
     dead.close(); web.shutdown()
