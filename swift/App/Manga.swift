@@ -542,7 +542,7 @@ final class LoadRing: UIView {
 }
 
 /// 圖片加上載入中與重試；捲動和翻頁共用
-class PictureHost: UIView {
+class PictureHost: UIView, UIGestureRecognizerDelegate {
   let image = PictureView()
   private let spinner = LoadRing()
   private let retry = UIButton(type: .system)
@@ -564,6 +564,9 @@ class PictureHost: UIView {
       MangaTr.go(ref, book, force: true)
     }, for: .touchUpInside)
     addSubview(bubbles.pill)
+    let hold = UILongPressGestureRecognizer(target: self, action: #selector(held))
+    hold.delegate = self
+    addGestureRecognizer(hold)
     NotificationCenter.default.addObserver(forName: MangaTranslator.changed, object: nil, queue: .main) { [weak self] n in
       let u = n.object as? String
       MainActor.assumeIsolated {
@@ -586,6 +589,15 @@ class PictureHost: UIView {
   }
   required init?(coder: NSCoder) { fatalError() }
 
+  /// 長按譯文：看原文、重翻、改、藏
+  @objc private func held(_ g: UILongPressGestureRecognizer) {
+    guard g.state == .began, let ref, let book, let i = bubbles.index(g.location(in: bubbles)) else { return }
+    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+    Sheet.show(0.6) { BubbleSheet(book: book.bookUrl, url: ref.url, at: i) }
+  }
+  override func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+    g is UILongPressGestureRecognizer ? MangaTr.on && MangaTr.shown && bubbles.index(g.location(in: bubbles)) != nil : super.gestureRecognizerShouldBegin(g)
+  }
   /// 譯文蓋在圖上
   private func overlay() {
     guard MangaTr.on, let ref, let book, image.picture != nil else { return bubbles.reset() }

@@ -15,12 +15,28 @@ struct MangaBox: Equatable, Sendable {
 
 struct MangaRegion: Sendable {
   var box: MangaBox, text: String, bg: UInt32, fg: UInt32
-  var json: [String: Any] { ["x": box.x, "y": box.y, "w": box.w, "h": box.h, "o": box.text, "t": text, "v": box.vertical, "bg": Int(bg), "fg": Int(fg)] }
+  /// 可以排字的範圍：氣泡，沒有氣泡就是字的範圍
+  var zone: MangaBox
+  /// 氣泡裡面的輪廓（x、y 交錯）；空的是蓋圓角方塊
+  var shape: [Double] = []
+  /// 氣泡外的字：把字擦掉的小圖與位置
+  var patch: Data?, patchBox: MangaBox?
+  var hidden = false
+  private static func flat(_ b: MangaBox) -> [Double] { [b.x, b.y, b.w, b.h] }
+  private static func box(_ v: Any?) -> MangaBox? { (v as? [NSNumber]).flatMap { $0.count == 4 ? MangaBox(text: "", x: $0[0].doubleValue, y: $0[1].doubleValue, w: $0[2].doubleValue, h: $0[3].doubleValue) : nil } }
+  var json: [String: Any] {
+    var j: [String: Any] = ["x": box.x, "y": box.y, "w": box.w, "h": box.h, "o": box.text, "t": text, "v": box.vertical, "bg": Int(bg), "fg": Int(fg), "z": Self.flat(zone)]
+    if !shape.isEmpty { j["s"] = shape.map { Int(($0 * 20000).rounded()) } }
+    if let patch, let patchBox { (j["p"], j["pb"]) = (patch.base64EncodedString(), Self.flat(patchBox)) }
+    if hidden { j["hide"] = true }
+    return j
+  }
   init(box: MangaBox, text: String, bg: UInt32, fg: UInt32) {
     self.box = box
     self.text = text
     self.bg = bg
     self.fg = fg
+    zone = box
   }
   init(json m: [String: Any]) {
     func n(_ k: String) -> Double { (m[k] as? NSNumber)?.doubleValue ?? 0 }
@@ -28,6 +44,11 @@ struct MangaRegion: Sendable {
     text = JSON.text(m["t"])
     bg = (m["bg"] as? NSNumber)?.uint32Value ?? 0xFFFF_FFFF
     fg = (m["fg"] as? NSNumber)?.uint32Value ?? 0xFF11_1111
+    zone = Self.box(m["z"]) ?? box
+    shape = (m["s"] as? [NSNumber] ?? []).map { $0.doubleValue / 20000 }
+    patch = (m["p"] as? String).flatMap { Data(base64Encoded: $0) }
+    patchBox = Self.box(m["pb"])
+    hidden = m["hide"] as? Bool ?? false
   }
 }
 
@@ -122,6 +143,7 @@ enum MangaTrans {
       "   - 請先通讀整頁所有 `lines`，推測場景氛圍以及角色間的關係（上下級、朋友、敵人等）再開始翻譯。",
       "   - 注意原文省略的主詞與語尾助詞（如敬語、粗魯語氣、撒嬌、猶豫），用\(t)對應的語氣詞與句型呈現。",
       "   - 擬聲詞與狀聲詞請依情境與情緒意譯，若為單純背景音效可簡短翻譯或依習慣保留。",
+      "   - 一句話常拆在相鄰的兩格：先當成完整的一句理解，再照原本的順序分回兩格，讀起來要接得上。",
       "3. **OCR 容錯**：輸入文字可能包含 OCR 辨識錯誤（如形近字、漏字、多餘符號），請結合上下文還原真實語意後再翻譯，切勿照字面硬翻。",
       "",
       "### 專有名詞一致性",
@@ -157,10 +179,7 @@ enum MangaTrans {
   static func merge(_ raw: [MangaBox], source: String = "auto") -> [MangaBox] {
     let b = raw.filter { !$0.text.trimmed.isEmpty && $0.w > 0.005 && $0.h > 0.005 }
     if b.isEmpty { return [] }
-    let vert = b.map { x -> Bool in
-      if hangul(x.text) || !isCJK(x.text) { return false }
-      return x.h > x.w * 1.35 || (source == "ja" && x.h >= x.w * 1.05 && x.text.count >= 2)
-    }
+    let vert = b.map { upright($0, source) }
     var parent = Array(b.indices)
     func find(_ x: Int) -> Int {
       var x = x
@@ -183,24 +202,31 @@ enum MangaTrans {
         if near { parent[find(i)] = find(j) }
       }
     }
-    var out: [MangaBox] = []
-    for g in Dictionary(grouping: b.indices, by: find).values {
-      let up = g.filter { vert[$0] }.count * 2 >= g.count && g.contains { isCJK(b[$0].text) }
-      // 先分欄（行）再排，避免容差比較不一致
-      let line = g.map { up ? min(b[$0].w, 1) : b[$0].h }.min()! * 0.5
-      var rows: [[Int]] = []
-      for i in g.sorted(by: { up ? b[$0].cx > b[$1].cx : b[$0].cy < b[$1].cy }) {
-        if let r = rows.last?.first, abs(up ? b[r].cx - b[i].cx : b[r].cy - b[i].cy) <= max(line, 0.004) { rows[rows.count - 1].append(i) } else { rows.append([i]) }
-      }
-      let l = rows.flatMap { $0.sorted { up ? b[$0].y < b[$1].y : b[$0].x < b[$1].x } }.map { b[$0] }
-      let cjk = l.contains { isCJK($0.text) && !hangul($0.text) }
-      let t = l.map(\.text.trimmed).joined(separator: cjk ? "" : " ").replacing("\\s+") { _ in " " }.trimmed
-      if t.isEmpty { continue }
-      let x = l.map(\.x).min()!, y = l.map(\.y).min()!
-      let w = min(max(l.map(\.right).max()! - x, 0.01), 1), h = min(max(l.map(\.bottom).max()! - y, 0.01), 1)
-      out.append(MangaBox(text: t, x: x, y: y, w: w, h: h, vertical: up && h > w * 1.15 && !hangul(t)))
-    }
+    let out = Dictionary(grouping: b.indices, by: find).values.compactMap { g in join(g.map { b[$0] }, source: source) }
     return order(out, japanese: source == "ja" || out.contains { kana($0.text) })
+  }
+  private static func upright(_ x: MangaBox, _ source: String) -> Bool {
+    if hangul(x.text) || !isCJK(x.text) { return false }
+    return x.h > x.w * 1.35 || (source == "ja" && x.h >= x.w * 1.05 && x.text.count >= 2)
+  }
+  /// 同一個對話框的幾行接成一段
+  static func join(_ b: [MangaBox], source: String) -> MangaBox? {
+    let vert = b.map { upright($0, source) }, g = Array(b.indices)
+    if g.isEmpty { return nil }
+    let up = g.filter { vert[$0] }.count * 2 >= g.count && g.contains { isCJK(b[$0].text) }
+    // 先分欄（行）再排，避免容差比較不一致
+    let line = g.map { up ? min(b[$0].w, 1) : b[$0].h }.min()! * 0.5
+    var rows: [[Int]] = []
+    for i in g.sorted(by: { up ? b[$0].cx > b[$1].cx : b[$0].cy < b[$1].cy }) {
+      if let r = rows.last?.first, abs(up ? b[r].cx - b[i].cx : b[r].cy - b[i].cy) <= max(line, 0.004) { rows[rows.count - 1].append(i) } else { rows.append([i]) }
+    }
+    let l = rows.flatMap { $0.sorted { up ? b[$0].y < b[$1].y : b[$0].x < b[$1].x } }.map { b[$0] }
+    let cjk = l.contains { isCJK($0.text) && !hangul($0.text) }
+    let t = l.map(\.text.trimmed).joined(separator: cjk ? "" : " ").replacing("\\s+") { _ in " " }.trimmed
+    if t.isEmpty { return nil }
+    let x = l.map(\.x).min()!, y = l.map(\.y).min()!
+    let w = min(max(l.map(\.right).max()! - x, 0.01), 1), h = min(max(l.map(\.bottom).max()! - y, 0.01), 1)
+    return MangaBox(text: t, x: x, y: y, w: w, h: h, vertical: up && h > w * 1.15 && !hangul(t))
   }
   static func order(_ l: [MangaBox], japanese: Bool) -> [MangaBox] {
     l.sorted {
@@ -356,12 +382,12 @@ enum MangaTrans {
     return JSON.text((c?["message"] as? [String: Any])?["content"]).trimmed
   }
 
-  static func llm(_ l: [String], target: String, glossary: [String: String] = [:], context: [String] = [], base b: String? = nil, key k: String? = nil, model m: String? = nil) async throws -> Reply {
+  static func llm(_ l: [String], target: String, glossary: [String: String] = [:], context: [String] = [], temperature: Double = 0.2, base b: String? = nil, key k: String? = nil, model m: String? = nil) async throws -> Reply {
     if l.isEmpty { return Reply(texts: []) }
     var j: [String: Any] = ["lines": l.enumerated().map { ["id": $0, "text": $1] as [String: Any] }]
     if !glossary.isEmpty { j["glossary"] = glossary }
     if !context.isEmpty { j["context"] = context }
-    let c = try await chat([["role": "system", "content": prompt(target)], ["role": "user", "content": JSON.string(j)]], base: b ?? base, key: k ?? key, model: m ?? model, temperature: 0.2, what: "AI 翻譯")
+    let c = try await chat([["role": "system", "content": prompt(target)], ["role": "user", "content": JSON.string(j)]], base: b ?? base, key: k ?? key, model: m ?? model, temperature: temperature, what: "AI 翻譯")
     guard let r = parse(c, l.count, glossary) else { throw AppError("AI 回傳格式無法解析：\(c.prefix(200))") }
     return r
   }
@@ -433,6 +459,8 @@ final class MangaTranslator {
 
   /// 本機模型由 App 提供
   nonisolated(unsafe) static var localOCR: (MangaTrans.Pixels) async throws -> [MangaBox] = { _ in throw AppError("這個版本沒有離線辨識") }
+  /// 找氣泡；沒有模型時是空的，照文字距離分
+  nonisolated(unsafe) static var bubbles: (MangaTrans.Pixels) async throws -> [MangaFind] = { _ in [] }
   nonisolated(unsafe) static var localLLM: ([String], String, [String: String]) async throws -> [String] = { _, _, _ in throw AppError("這個版本沒有本機翻譯模型") }
 
   private var mem: [String: [MangaRegion]] = [:]
@@ -442,7 +470,7 @@ final class MangaTranslator {
   private var job = 0
   private(set) var progress: (done: Int, total: Int)?
 
-  private func key(_ b: String, _ u: String) -> String { "\(b)|\(u)|\(MangaTrans.target)|\(MangaTrans.tag)".md5 }
+  private func key(_ b: String, _ u: String) -> String { "\(b)|\(u)|\(MangaTrans.target)|\(MangaTrans.tag)|2".md5 }
   func peek(_ b: String, _ u: String) -> [MangaRegion]? { mem[key(b, u)] }
   func busy(_ b: String, _ u: String) -> Bool { running[key(b, u)] != nil }
   func error(_ b: String, _ u: String) -> String? { errors[key(b, u)] }
@@ -492,38 +520,152 @@ final class MangaTranslator {
     }
   }
 
+  /// 塗色、擦字、可以排字的範圍
+  private nonisolated static func region(_ px: MangaTrans.Pixels, _ i: MangaGroup.Item, _ t: String) -> MangaRegion {
+    let c = MangaTrans.colors(px, i.box)
+    var r = MangaRegion(box: i.box, text: t, bg: c.0, fg: c.1)
+    let w = Double(px.width), h = Double(px.height), side = min(i.box.w * w, i.box.h * h)
+    if !i.free, let s = MangaPaint.shape(px, i.box, i.bubble) {
+      r.bg = s.bg
+      r.fg = MangaPaint.light(s.bg) >= 0.48 ? 0xFF11_1111 : 0xFFF7_F7F7
+      if !s.points.isEmpty {
+        r.shape = s.points
+        if let b = i.bubble { r.zone = b.union(i.box) } else {
+          let x = stride(from: 0, to: s.points.count, by: 2).map { s.points[$0] }, y = stride(from: 1, to: s.points.count, by: 2).map { s.points[$0] }
+          r.zone = MangaBox(text: "", x: x.min()!, y: y.min()!, w: x.max()! - x.min()!, h: y.max()! - y.min()!)
+        }
+      } else { r.zone = i.box.grow(side * 0.1 / w, side * 0.1 / h) }
+      return r
+    }
+    // 底色不是單色：不蓋方塊，只把字擦掉
+    if let p = MangaPaint.erase(px, i.box) {
+      r.patch = p.png
+      r.patchBox = p.box
+      r.fg = p.dark ? 0xFF11_1111 : 0xFFF7_F7F7
+      r.bg = p.dark ? 0xFFFF_FFFF : 0xFF11_1111
+    }
+    r.zone = i.box.grow(side * 0.12 / w, side * 0.12 / h)
+    return r
+  }
+  /// 直排的轉成橫的再讀；氣泡裡明明有字卻沒讀到的，切下來放大再讀一次
+  private nonisolated static func reread(_ i: CGImage, _ px: MangaTrans.Pixels, _ lines: [MangaBox], _ finds: [MangaFind], _ src: String) async throws -> [MangaBox] {
+    var out = lines, n = 0
+    let w = Double(i.width), h = Double(i.height), all = MangaGroup.clean(finds).filter { $0.kind != .bubble }
+    if src == "auto" || src == "ja" {
+      let up = all.map(\.box).filter { b in
+        if b.h * h < b.w * w * 1.2 { return false }
+        // 已經讀到橫的句子就不是直排
+        return lines.filter { b.holds($0.cx, $0.cy, 0.05) && $0.w * w > $0.h * h * 1.2 }.reduce(0) { $0 + $1.text.count } < 3
+      }
+      if !up.isEmpty, let s = MangaUpright.sheet(px, up) {
+        for (b, t) in zip(up, MangaUpright.texts(s, try await MangaTrans.see(s.image, src), up.count)) where MangaTrans.isCJK(t) {
+          let had = out.filter { b.holds($0.cx, $0.cy, 0.05) }.reduce(0) { $0 + $1.text.count }
+          if t.count < had { continue }
+          out.removeAll { b.holds($0.cx, $0.cy, 0.05) }
+          out.append(MangaBox(text: t, x: b.x, y: b.y, w: b.w, h: b.h, vertical: true))
+        }
+      }
+    }
+    let now = out
+    for f in all where f.kind == .text && n < 12 && !now.contains(where: { f.box.holds($0.cx, $0.cy, 0.05) }) {
+      n += 1
+      let b = f.box.grow(f.box.w * 0.08, f.box.h * 0.08), r = CGRect(x: b.x * w, y: b.y * h, width: b.w * w, height: b.h * h).integral
+      guard let c = i.cropping(to: r), let big = zoom(c) else { continue }
+      for var x in try await MangaTrans.see(big, src) {
+        (x.x, x.y, x.w, x.h) = ((r.minX + x.x * r.width) / w, (r.minY + x.y * r.height) / h, x.w * r.width / w, x.h * r.height / h)
+        out.append(x)
+      }
+    }
+    return out
+  }
+  private nonisolated static func zoom(_ c: CGImage) -> CGImage? {
+    let k = min(max(700 / Double(max(c.width, c.height)), 1), 3), w = Int(Double(c.width) * k), h = Int(Double(c.height) * k)
+    guard let x = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+    x.interpolationQuality = .high
+    x.draw(c, in: CGRect(x: 0, y: 0, width: w, height: h))
+    return x.makeImage()
+  }
+
   private nonisolated static func work(_ book: String, _ i: CGImage, _ ctx: [String]) async throws -> ([MangaRegion], [String]) {
     let target = MangaTrans.target, src = MangaTrans.source, g = MangaTrans.glossary(book)
-    let px = MangaTrans.Pixels(i)
-    func region(_ b: MangaBox, _ t: String) -> MangaRegion {
-      let c = MangaTrans.colors(px, b)
-      return MangaRegion(box: b, text: t, bg: c.0, fg: c.1)
+    let px = MangaTrans.Pixels(i), t0 = Date()
+    var finds: [MangaFind] = []
+    do { finds = try await bubbles(px) } catch { Log.add("漫譯：找氣泡失敗，改照文字距離分：\(error.localizedDescription)") }
+    Perf.add("漫譯：找氣泡", t0)
+    func home(_ b: MangaBox) -> MangaGroup.Item {
+      let o = MangaGroup.bubble(b.cx, b.cy, finds)
+      return .init(box: b, bubble: o, free: o == nil && finds.contains { $0.kind == .free && $0.box.holds(b.cx, b.cy) })
     }
     if MangaTrans.ocr == "vlm" {
       guard let d = jpeg(i, 1400) else { throw AppError("無法編碼圖片") }
       return (try await MangaTrans.vlm(d, target: target, glossary: g).map { b in
         var o = b
         o.text = ""
-        return region(o, b.text)
+        return region(px, home(o), b.text)
       }, [])
     }
-    let boxes = MangaTrans.ocr == "manga_ocr" ? try await localOCR(px) : MangaTrans.merge(try await MangaTrans.see(i, src), source: src, aspect: Double(i.height) / Double(max(i.width, 1)))
-    if boxes.isEmpty { return ([], []) }
-    let l = boxes.map(\.text)
-    var out: [String]
-    switch MangaTrans.engine {
-    case "local_llm": out = try await localLLM(l, target, g)
-    case "llm":
-      let r = try await MangaTrans.llm(l, target: target, glossary: g, context: ctx)
-      out = r.texts
+    let l: [MangaGroup.Item]
+    if MangaTrans.ocr == "manga_ocr" { l = try await localOCR(px).map(home) } else {
+      let lines = try await reread(i, px, try await MangaTrans.see(i, src), finds, src)
+      l = MangaGroup.items(lines, finds, source: src, aspect: Double(i.height) / Double(max(i.width, 1)))
+    }
+    if l.isEmpty { return ([], []) }
+    let out = try await translate(book, l, ctx, target, src, g), t1 = Date()
+    let r = l.enumerated().map { region(px, $1, out.indices.contains($0) ? filled(out[$0]) ?? $1.box.text : $1.box.text) }
+    Perf.add("漫譯：塗色與擦字", t1)
+    return (r, out.filter { !$0.trimmed.isEmpty })
+  }
+  private nonisolated static func translate(_ book: String, _ l: [MangaGroup.Item], _ ctx: [String], _ target: String, _ src: String, _ g: [String: String]) async throws -> [String] {
+    if MangaTrans.engine == "llm" {
+      let r = try await MangaTrans.llm(l.map(\.box.text), target: target, glossary: g, context: ctx)
       if MangaTrans.autoGlossary, !r.names.isEmpty {
         await MainActor.run { MangaTrans.setGlossary(book, MangaTrans.glossary(book).merging(r.names) { a, _ in a }) }
         Log.add("漫譯：自動收錄 \(r.names.count) 個專有名詞：\(r.names.keys.joined(separator: "、"))")
       }
-    default: out = try await MangaTrans.free(l, source: src, target: target)
+      return r.texts
     }
-    return (boxes.enumerated().map { region($1, out.indices.contains($0) ? filled(out[$0]) ?? $1.text : $1.text) }, out.filter { !$0.trimmed.isEmpty })
+    // 一句一句翻的引擎看不到前後文，拆成兩格的句子先接起來再翻
+    let p = MangaGroup.pairs(l), text = p.map { $0.count == 1 ? l[$0[0]].box.text : MangaGroup.join(l[$0[0]].box.text, l[$0[1]].box.text) }
+    let got = MangaTrans.engine == "local_llm" ? try await localLLM(text, target, g) : try await MangaTrans.free(text, source: src, target: target)
+    var out = l.map(\.box.text)
+    for (k, x) in p.enumerated() where got.indices.contains(k) {
+      if x.count == 1 { out[x[0]] = got[k] } else { (out[x[0]], out[x[1]]) = MangaGroup.split(got[k], out[x[0]].count, out[x[1]].count) }
+    }
+    return out
   }
+
+  // MARK: 單獨一句
+
+  /// 改一句：換譯文、藏起來
+  func edit(_ book: String, _ url: String, _ n: Int, _ f: (inout MangaRegion) -> Void) {
+    let k = key(book, url)
+    guard var l = mem[k], l.indices.contains(n) else { return }
+    f(&l[n])
+    mem[k] = l
+    try? Data(JSON.string(["regions": l.map(\.json), "targetLang": MangaTrans.target, "engine": MangaTrans.tag, "ts": Int(Date().timeIntervalSince1970 * 1000)] as [String: Any]).utf8).write(to: Self.dir.appendingPathComponent(k + ".json"))
+    tell(url)
+  }
+  /// 重翻一句；原文可以先改過
+  func again(_ book: String, _ url: String, _ n: Int, _ source: String) async throws -> String {
+    guard let l = peek(book, url), l.indices.contains(n) else { throw AppError("這一頁還沒翻好") }
+    let g = MangaTrans.glossary(book), target = MangaTrans.target
+    let t: String?
+    switch MangaTrans.ocr == "vlm" ? "llm" : MangaTrans.engine {
+    case "llm":
+      // 整頁的原文和譯文都給它參考，溫度高一點才不會翻出一樣的
+      let page = l.enumerated().filter { $0.offset != n && !$0.element.text.isEmpty }.map { $0.element.box.text.isEmpty ? $0.element.text : "\($0.element.box.text) → \($0.element.text)" }
+      t = try await MangaTrans.llm([source], target: target, glossary: g, context: page + ["上次翻成「\(l[n].text)」，請換一個更好的說法"], temperature: 0.7).texts.first
+    case "local_llm": t = try await Self.localLLM([source], target, g).first
+    default: t = try await MangaTrans.free([source], source: MangaTrans.source, target: target).first
+    }
+    guard let t = filled(t) else { throw AppError("翻譯服務沒有回傳內容") }
+    edit(book, url, n) {
+      $0.text = t
+      $0.box.text = source
+    }
+    return t
+  }
+
   private nonisolated static func jpeg(_ i: CGImage, _ side: Int) -> Data? {
     let d = NSMutableData()
     guard let c = CGImageDestinationCreateWithData(d, "public.jpeg" as CFString, 1, nil) else { return nil }

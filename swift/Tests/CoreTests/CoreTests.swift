@@ -847,6 +847,105 @@ final class CoreTests: XCTestCase {
 
   // MARK: 漫畫翻譯
 
+  /// 照氣泡分字、句子拆兩格、按詞換行
+  func testMangaBubbles() {
+    func b(_ t: String, _ x: Double, _ y: Double, _ w: Double, _ h: Double) -> MangaBox { MangaBox(text: t, x: x, y: y, w: w, h: h) }
+    // 兩個氣泡貼在一起，光看距離會併成一格
+    let lines = [b("明日の朝", 0.60, 0.10, 0.04, 0.2), b("早くから", 0.55, 0.10, 0.04, 0.2), b("みんなで", 0.49, 0.10, 0.04, 0.2), b("海へ行こう", 0.44, 0.10, 0.04, 0.2), b("ドン", 0.1, 0.8, 0.1, 0.05), b("別の", 0.1, 0.5, 0.1, 0.03)]
+    let finds = [MangaFind(.bubble, b("", 0.535, 0.05, 0.13, 0.3), 0.9), MangaFind(.bubble, b("", 0.42, 0.05, 0.12, 0.3), 0.9), MangaFind(.text, b("", 0.545, 0.09, 0.1, 0.22), 0.9), MangaFind(.text, b("", 0.435, 0.09, 0.1, 0.22), 0.9), MangaFind(.free, b("", 0.09, 0.79, 0.12, 0.07), 0.8), MangaFind(.free, b("", 0.44, 0.09, 0.1, 0.22), 0.5)]
+    let l = MangaGroup.items(lines, finds, source: "ja", aspect: 1.5)
+    XCTAssertEqual(l.map(\.box.text), ["明日の朝早くから", "みんなで海へ行こう", "別の", "ドン"])
+    XCTAssertEqual(l.map(\.free), [false, false, false, true])
+    XCTAssertEqual(l[0].bubble?.x, 0.535)
+    XCTAssertEqual(MangaTrans.merge(lines, source: "ja", aspect: 1.5).count, 3, "沒有氣泡資料時照舊")
+    XCTAssertEqual(MangaGroup.pairs(l), [[0, 1], [2], [3]])
+    XCTAssertFalse(MangaGroup.unfinished("行こう！"))
+    XCTAssertEqual(MangaGroup.join("明日の朝早くから…", "…みんなで"), "明日の朝早くから…みんなで")
+    XCTAssertEqual(MangaGroup.join("I want to", "go home"), "I want to go home")
+    let s = MangaGroup.split("明天一大早，大家一起去海邊吧", 8, 9)
+    XCTAssertEqual(s.0, "明天一大早，")
+    XCTAssertEqual(s.1, "大家一起去海邊吧")
+    let t = MangaGroup.split("明天一大早大家一起去海邊吧", 8, 9)
+    XCTAssertEqual(t.0 + t.1, "明天一大早大家一起去海邊吧")
+
+    let p = MangaLayout.pieces("你願意和我一起去海灘嗎？「好啊！」OK now")
+    XCTAssertEqual(p.joined(), "你願意和我一起去海灘嗎？「好啊！」OK now")
+    XCTAssertTrue(p.contains { $0.hasPrefix("海灘") }, "\(p)")
+    XCTAssertFalse(p.contains { "？！」".contains($0.first!) || $0.hasSuffix("「") }, "標點不能自己一段：\(p)")
+    XCTAssertEqual(MangaLayout.letters(["海灘", "嗎？"]), ["海", "灘", "嗎？"])
+    XCTAssertEqual(MangaLayout.fill(["一起", "去", "海灘", "嗎？"], rows: 2, width: { CGFloat($0.count) }, room: { [4, 5][$0] }), ["一起去", "海灘嗎？"])
+    XCTAssertNil(MangaLayout.fill(["一起", "去", "海灘", "嗎？"], rows: 1, width: { CGFloat($0.count) }, room: { _ in 4 }))
+    let box = [CGPoint(x: 0, y: 0), CGPoint(x: 10, y: 0), CGPoint(x: 10, y: 20), CGPoint(x: 0, y: 20)]
+    XCTAssertEqual(MangaLayout.half(box, 5, 8, center: 4), 4)
+    XCTAssertEqual(MangaLayout.half(box, 5, 8, center: 12, flip: true), 8)
+    XCTAssertEqual(MangaLayout.half(box, 5, 8, center: 12), 0)
+  }
+
+  private func canvas(_ w: Int, _ h: Int, _ f: (CGContext) -> Void) -> CGImage {
+    let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+    c.setFillColor(gray: 1, alpha: 1)
+    c.fill(CGRect(x: 0, y: 0, width: w, height: h))
+    // 左上角是原點
+    c.translateBy(x: 0, y: CGFloat(h))
+    c.scaleBy(x: 1, y: -1)
+    f(c)
+    return c.makeImage()!
+  }
+  private func letter(_ c: CGContext, _ s: String, _ x: CGFloat, _ y: CGFloat, _ size: CGFloat) {
+    let a = NSAttributedString(string: s, attributes: [NSAttributedString.Key(kCTFontAttributeName as String): CTFontCreateWithName("HiraMinProN-W6" as CFString, size, nil)])
+    c.saveGState()
+    c.textMatrix = .identity
+    c.translateBy(x: x, y: y + size * 0.88)
+    c.scaleBy(x: 1, y: -1)
+    c.textPosition = .zero
+    CTLineDraw(CTLineCreateWithAttributedString(a), c)
+    c.restoreGState()
+  }
+
+  /// 只塗氣泡裡面，框線留著；氣泡外只蓋掉字；直排轉成橫的讀得到
+  func testMangaPaint() throws {
+    let i = canvas(600, 600) { c in
+      c.setFillColor(gray: 0.7, alpha: 1)
+      c.fill(CGRect(x: 0, y: 0, width: 600, height: 600))
+      c.setFillColor(gray: 1, alpha: 1)
+      c.setStrokeColor(gray: 0, alpha: 1)
+      c.setLineWidth(5)
+      c.fillEllipse(in: CGRect(x: 300, y: 40, width: 240, height: 400))
+      c.strokeEllipse(in: CGRect(x: 300, y: 40, width: 240, height: 400))
+      for (k, t) in ["明日の朝", "早くから"].enumerated() { for (n, ch) in t.enumerated() { letter(c, String(ch), 430 - CGFloat(k) * 54, 140 + CGFloat(n) * 46, 42) } }
+      for (n, ch) in "夜だった".enumerated() { letter(c, String(ch), 80, 200 + CGFloat(n) * 56, 50) }
+    }
+    let p = MangaTrans.Pixels(i)
+    func b(_ x: Double, _ y: Double, _ w: Double, _ h: Double) -> MangaBox { MangaBox(text: "", x: x / 600, y: y / 600, w: w / 600, h: h / 600) }
+    let text = b(372, 136, 104, 190), s = try XCTUnwrap(MangaPaint.shape(p, text, b(297, 37, 246, 406)))
+    XCTAssertEqual(s.bg, 0xFFFF_FFFF)
+    let pts = stride(from: 0, to: s.points.count, by: 2).map { CGPoint(x: s.points[$0] * 600, y: s.points[$0 + 1] * 600) }
+    XCTAssertGreaterThan(pts.count, 12)
+    for q in pts {
+      let u = (q.x - 420) / 120, v = (q.y - 240) / 200, r = (u * u + v * v).squareRoot()
+      XCTAssertTrue((0.9...0.995).contains(r), "輪廓要貼著框線裡面：\(q) \(r)")
+    }
+    let w = try XCTUnwrap(MangaPaint.shape(p, text, nil))
+    XCTAssertGreaterThan(w.points.count, 8, "沒有偵測到氣泡也找得到輪廓")
+
+    let e = try XCTUnwrap(MangaPaint.erase(p, b(78, 198, 56, 224)))
+    XCTAssertTrue(e.dark)
+    let small = MangaTrans.Pixels(try XCTUnwrap(CGImageSourceCreateWithData(e.png as CFData, nil).flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) }))
+    // 補上去的顏色要接近旁邊的灰
+    var far = 0, solid = 0
+    for k in stride(from: 0, to: small.data.count, by: 4) where small.data[k + 3] == 255 {
+      solid += 1
+      if abs(Int(small.data[k]) - 178) > 25 { far += 1 }
+    }
+    XCTAssertGreaterThan(solid, 200)
+    XCTAssertLessThan(Double(far) / Double(max(solid, 1)), 0.05)
+
+    let sheet = try XCTUnwrap(MangaUpright.sheet(p, [text, b(78, 198, 56, 224)]))
+    XCTAssertEqual(sheet.rows.map(\.box), [0, 0, 1])
+    let got = MangaUpright.texts(sheet, try MangaTrans.vision(sheet.image, "ja"), 2)
+    XCTAssertEqual(got, ["明日の朝早くから", "夜だった"])
+  }
+
   func testMangaTranslate() throws {
     func b(_ t: String, _ x: Double, _ y: Double, _ w: Double, _ h: Double) -> MangaBox { MangaBox(text: t, x: x, y: y, w: w, h: h) }
     let v = MangaTrans.merge([b("行こう", 0.60, 0.1, 0.03, 0.12), b("さあ", 0.64, 0.1, 0.03, 0.10), b("別の泡", 0.1, 0.6, 0.03, 0.12)], source: "ja")

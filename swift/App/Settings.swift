@@ -555,6 +555,8 @@ struct AboutView: View {
       ・ZIPFoundation（MIT）
       ・OpenCC 字典（Apache-2.0）
       ・Material Icons（Apache-2.0）
+      ・ogkalu/comic-text-and-bubble-detector（Apache-2.0）
+      ・漫畫翻譯做法參考：MangaLens（Apache-2.0）、StarFlow（LGPL-3.0）、manga-translator-ui（GPL-3.0）
       """
     Dialog.show("開源專案與參考致謝", actions: [.init(title: "複製網址") { UIPasteboard.general.string = repo; app.show("已複製專案網址") }, .init(title: "關閉", filled: true)]) { Text(t).fs(13).lineSpacing(5).textSelection(.enabled) }
   }

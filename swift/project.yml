@@ -51,6 +51,8 @@ targets:
       - path: Core
       - path: App
       - path: Assets.xcassets
+      - path: Vendor/bubbles.onnx
+        buildPhase: resources
     dependencies:
       - package: SwiftSoup
       - package: ZIPFoundation

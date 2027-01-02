@@ -30,6 +30,12 @@ P
   rm -rf "$T"
 fi
 [ "${1:-}" = rules ] && exit 0
+# 找漫畫氣泡的模型（ogkalu/comic-text-and-bubble-detector，Apache-2.0），打包進 App
+if [ ! -f Vendor/bubbles.onnx ]; then
+  curl -fsSL --retry 5 -o Vendor/bubbles.tmp https://huggingface.co/ogkalu/comic-text-and-bubble-detector/resolve/main/detector-v4-s_int8.onnx
+  echo "5fe9e4f576e49d4e7e8b0e029d6d3cdc252abd4694113e1cae120e62c931ea79  Vendor/bubbles.tmp" | shasum -a 256 -c -
+  mv Vendor/bubbles.tmp Vendor/bubbles.onnx
+fi
 [ -d Vendor/SherpaOnnxC.xcframework ] && [ -d Vendor/llama.xcframework ] && exit 0
 rm -rf Vendor/*.xcframework Vendor/tmp && mkdir -p Vendor/tmp && cd Vendor/tmp
 curl -fsSL --retry 5 -o s.tgz https://pub.dev/api/archives/sherpa_onnx_ios-2.0.4.tar.gz

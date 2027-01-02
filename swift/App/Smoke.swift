@@ -474,18 +474,52 @@ import AVFoundation
         if mode == "mangatr" || mode == "mangapad" {
           let f = UIGraphicsImageRendererFormat()
           f.scale = 1
-          let i = UIGraphicsImageRenderer(size: CGSize(width: 800, height: 1150), format: f).image { c in
-            UIColor(white: 0.75, alpha: 1).setFill()
-            c.fill(CGRect(x: 0, y: 0, width: 800, height: 1150))
-            func bubble(_ r: CGRect) {
-              UIColor.white.setFill()
-              UIBezierPath(ovalIn: r).fill()
+          // 上格：網點底，兩個直排氣泡貼在一起，一句話拆成兩格；下格：斜線底，氣泡外的直排字，一個橫排氣泡
+          let i = UIGraphicsImageRenderer(size: CGSize(width: 900, height: 1300), format: f).image { c in
+            let g = c.cgContext, serif = { (s: CGFloat) in UIFont(name: "HiraMinProN-W6", size: s) ?? .boldSystemFont(ofSize: s) }
+            UIColor.white.setFill()
+            c.fill(CGRect(x: 0, y: 0, width: 900, height: 1300))
+            func frame(_ r: CGRect, _ v: CGFloat) {
+              UIColor(white: v, alpha: 1).setFill()
+              c.fill(r)
+              UIColor.black.setStroke()
+              g.setLineWidth(5)
+              g.stroke(r)
             }
-            bubble(CGRect(x: 480, y: 60, width: 260, height: 420))
-            bubble(CGRect(x: 60, y: 640, width: 460, height: 220))
-            let a: [NSAttributedString.Key: Any] = [.font: UIFont(name: "HiraMinProN-W6", size: 44) ?? .boldSystemFont(ofSize: 44), .foregroundColor: UIColor.black]
-            for (k, l) in ["今日はいい", "天気ですね"].enumerated() { for (n, ch) in l.enumerated() { (String(ch) as NSString).draw(at: CGPoint(x: 620 - k * 56, y: 150 + n * 50), withAttributes: a) } }
-            ("一緒に海へ\n行きませんか？" as NSString).draw(at: CGPoint(x: 130, y: 690), withAttributes: a)
+            frame(CGRect(x: 20, y: 20, width: 860, height: 620), 0.75)
+            UIColor(white: 0.6, alpha: 1).setFill()
+            for y in stride(from: 26, to: 634, by: 8) { for x in stride(from: 26, to: 874, by: 8) { g.fillEllipse(in: CGRect(x: x, y: y, width: 3, height: 3)) } }
+            frame(CGRect(x: 20, y: 670, width: 860, height: 610), 0.88)
+            g.saveGState()
+            g.clip(to: CGRect(x: 23, y: 673, width: 854, height: 604))
+            UIColor(white: 0.5, alpha: 1).setStroke()
+            g.setLineWidth(3)
+            for k in stride(from: -600, to: 900, by: 14) { g.strokeLineSegments(between: [CGPoint(x: k, y: 1278), CGPoint(x: k + 620, y: 672)]) }
+            g.restoreGState()
+            func bubble(_ r: CGRect) {
+              let p = UIBezierPath(ovalIn: r)
+              p.lineWidth = 5
+              UIColor.white.setFill()
+              UIColor.black.setStroke()
+              p.fill()
+              p.stroke()
+            }
+            func down(_ x: CGFloat, _ y: CGFloat, _ l: [String], _ s: CGFloat, line: Bool = false) {
+              for (k, t) in l.enumerated() {
+                for (n, ch) in t.enumerated() {
+                  let p = CGPoint(x: x - CGFloat(k) * (s + 12), y: y + CGFloat(n) * (s + 4))
+                  if line { (String(ch) as NSString).draw(at: p, withAttributes: [.font: serif(s), .strokeColor: UIColor.white, .strokeWidth: 26]) }
+                  (String(ch) as NSString).draw(at: p, withAttributes: [.font: serif(s), .foregroundColor: UIColor.black])
+                }
+              }
+            }
+            bubble(CGRect(x: 600, y: 50, width: 250, height: 390))
+            bubble(CGRect(x: 370, y: 90, width: 236, height: 340))
+            down(740, 110, ["明日の朝", "早くから"], 40)
+            down(505, 150, ["みんなで", "海へ行こう"], 40)
+            down(770, 720, ["静かな夜だった"], 54, line: true)
+            bubble(CGRect(x: 70, y: 860, width: 490, height: 280))
+            ("一緒に海へ\n行きませんか？" as NSString).draw(at: CGPoint(x: 130, y: 930), withAttributes: [.font: serif(50), .foregroundColor: UIColor.black])
           }
           app.importSources(String(decoding: try await HTTP.data("http://127.0.0.1:8765/manga.json").0, as: UTF8.self))
           guard let s = app.sources.first(where: { $0.type == 2 }), let b = try await WebBook(s, on: .reader).search("漫").first else { return Smoke.note("FAIL 漫畫源") }
@@ -511,9 +545,10 @@ import AVFoundation
               for _ in 0..<90 where t.peek(b.bookUrl, u) == nil && t.error(b.bookUrl, u) == nil { await sleep(1) }
               let l = t.peek(b.bookUrl, u) ?? []
               Smoke.note("OCR \(n) \(Int(Date().timeIntervalSince(a))) 秒 \(l.map { "\($0.box.text)→\($0.text)" }) \(t.error(b.bookUrl, u) ?? "")")
-              return l.count == 2
+              Smoke.note("OCR 形狀 \(l.map { "\($0.shape.count / 2) 點\($0.patch == nil ? "" : "、擦字")" })")
+              return l.count == 4 && l.filter { $0.shape.count > 20 }.count == 3 && l.filter { $0.patch != nil }.count == 1
             }
-            if await !wait("Vision") {
+            if await !wait("內建") {
               Prefs.shared.set("mangaOcrEngine", "manga_ocr")
               NotificationCenter.default.post(name: MangaTranslator.changed, object: nil)
               if await !wait("離線") { Smoke.note("FAIL 漫畫翻譯沒有結果") }
@@ -521,6 +556,8 @@ import AVFoundation
             await sleep(1)
             Smoke.note("TRANS")
             await sleep(5)
+            Sheet.show(0.6) { BubbleSheet(book: b.bookUrl, url: u, at: 0) }
+            await sleep(4)
           }
           Smoke.report()
           return Smoke.note("DONE \(mode)")

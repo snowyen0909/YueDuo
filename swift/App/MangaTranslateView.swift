@@ -11,11 +11,14 @@ enum MangaTr {
 
 // MARK: - 蓋在圖上的譯文
 
-/// 一個對話框：底色蓋掉原文，字級自動縮到放得下；直排由右到左
+/// 一個對話框：只塗氣泡裡面，譯文照氣泡的形狀排；氣泡外的字擦掉後加描邊
 private final class BubbleBox: UIView {
-  let r: MangaRegion
-  init(_ r: MangaRegion) {
+  let r: MangaRegion, at: Int
+  private let patch: UIImage?
+  init(_ r: MangaRegion, _ i: Int) {
     self.r = r
+    at = i
+    patch = r.patch.flatMap(UIImage.init(data:))
     super.init(frame: .zero)
     backgroundColor = .clear
     contentMode = .redraw
@@ -23,56 +26,113 @@ private final class BubbleBox: UIView {
   }
   required init?(coder: NSCoder) { fatalError() }
 
+  /// 佔整頁的範圍
+  lazy var whole: CGRect = {
+    func rect(_ b: MangaBox) -> CGRect { CGRect(x: b.x, y: b.y, width: b.w, height: b.h) }
+    var a = rect(r.zone).union(rect(r.box))
+    if let p = r.patchBox { a = a.union(rect(p)) }
+    for i in stride(from: 0, to: r.shape.count - 1, by: 2) { a = a.union(CGRect(x: r.shape[i], y: r.shape[i + 1], width: 0, height: 0)) }
+    return a
+  }()
+  private var page = CGSize.zero
+  func place(_ s: CGSize) {
+    page = s
+    frame = CGRect(x: whole.minX * s.width, y: whole.minY * s.height, width: whole.width * s.width, height: whole.height * s.height).insetBy(dx: -4, dy: -4)
+  }
+  private func here(_ b: MangaBox) -> CGRect { CGRect(x: b.x * page.width - frame.minX, y: b.y * page.height - frame.minY, width: b.w * page.width, height: b.h * page.height) }
+
   override func draw(_ all: CGRect) {
-    let box = bounds.insetBy(dx: 4, dy: 4), side = min(box.width, box.height), bg = RGB(r.bg).ui, fg = RGB(r.fg).ui
-    guard side >= 10, let c = UIGraphicsGetCurrentContext() else { return }
-    c.saveGState()
-    c.setShadow(offset: .zero, blur: 3, color: bg.withAlphaComponent(0.8).cgColor)
-    bg.setFill()
-    UIBezierPath(roundedRect: box, cornerRadius: side * 0.24).fill()
-    c.restoreGState()
-    let i = box.insetBy(dx: side * 0.07, dy: side * 0.07)
-    if i.width < 6 || i.height < 6 { return }
-    c.clip(to: i.insetBy(dx: -2, dy: -2))
-    r.box.vertical && i.height > i.width * 1.25 ? vertical(i, fg) : horizontal(i, fg)
-  }
-  /// 放得下的最大字級
-  private func fit(_ hi: CGFloat, _ ok: (CGFloat) -> Bool) -> CGFloat {
-    var a: CGFloat = 8, b = max(hi, 8), best = a
-    for _ in 0..<8 {
-      let m = (a + b) / 2
-      if ok(m) {
-        best = m
-        a = m
-      } else { b = m }
+    let zone = here(r.zone), bg = RGB(r.bg).ui
+    guard min(zone.width, zone.height) >= 8 else { return }
+    let line = stride(from: 0, to: r.shape.count - 1, by: 2).map { CGPoint(x: r.shape[$0] * page.width - frame.minX, y: r.shape[$0 + 1] * page.height - frame.minY) }
+    if let patch, let b = r.patchBox { patch.draw(in: here(b)) } else {
+      bg.setFill()
+      if line.count > 5 { Self.smooth(line).fill() } else { UIBezierPath(roundedRect: zone, cornerRadius: min(zone.width, zone.height) * 0.24).fill() }
     }
-    return best
+    let up = r.box.vertical && zone.height > zone.width * 1.05
+    write(zone, line.count > 5 ? line : [], up)
   }
-  private func horizontal(_ b: CGRect, _ fg: UIColor) {
-    let p = NSMutableParagraphStyle()
-    p.alignment = .center
-    func text(_ s: CGFloat) -> NSAttributedString { NSAttributedString(string: r.text, attributes: [.font: UIFont.systemFont(ofSize: s, weight: .semibold), .foregroundColor: fg, .paragraphStyle: p]) }
-    func size(_ s: CGFloat) -> CGSize { text(s).boundingRect(with: CGSize(width: b.width, height: .greatestFiniteMagnitude), options: .usesLineFragmentOrigin, context: nil).size }
-    let s = fit(min(26, b.height * 0.85)) {
-      let z = size($0)
-      return z.height <= b.height && z.width <= b.width + 1
+  /// 輪廓是從小圖描出來的，走每段的中點才不會有稜角
+  private static func smooth(_ l: [CGPoint]) -> UIBezierPath {
+    func mid(_ a: CGPoint, _ b: CGPoint) -> CGPoint { CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2) }
+    let p = UIBezierPath()
+    p.move(to: mid(l[l.count - 1], l[0]))
+    for i in l.indices { p.addQuadCurve(to: mid(l[i], l[(i + 1) % l.count]), controlPoint: l[i]) }
+    p.close()
+    return p
+  }
+
+  // MARK: 排字
+
+  private static var widths: [Character: CGFloat] = [:]
+  private static func width(_ s: String) -> CGFloat {
+    s.reduce(0) { n, c in
+      if let w = widths[c] { return n + w }
+      let w = (String(c) as NSString).size(withAttributes: [.font: UIFont.systemFont(ofSize: 20, weight: .semibold)]).width / 20
+      widths[c] = w
+      return n + w
     }
-    let h = size(s).height
-    text(s).draw(with: CGRect(x: b.minX, y: b.midY - h / 2, width: b.width, height: h), options: .usesLineFragmentOrigin, context: nil)
   }
-  private static let turn: [Character: Character] = ["—": "｜", "-": "｜", "─": "｜", "…": "⋮", "（": "︵", "(": "︵", "）": "︶", ")": "︶", "「": "﹁", "」": "﹂", "『": "﹃", "』": "﹄"]
-  private func vertical(_ b: CGRect, _ fg: UIColor) {
-    let l = r.text.filter { !$0.isWhitespace }.map { Self.turn[$0] ?? $0 }
-    if l.isEmpty { return }
-    func rows(_ s: CGFloat) -> Int { max(1, Int(b.height / (s * 1.12))) }
-    func cols(_ s: CGFloat) -> Int { (l.count + rows(s) - 1) / rows(s) }
-    let s = fit(min(24, b.width * 0.85)) { CGFloat(cols($0)) * $0 * 1.18 <= b.width + 1 }
-    let n = rows(s), ch = s * 1.12, cw = s * 1.18, right = b.midX + CGFloat(cols(s)) * cw / 2 - cw
-    let a: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: s, weight: .semibold), .foregroundColor: fg]
-    for (i, c) in l.enumerated() {
-      let k = i / n, len = min(n, l.count - k * n), z = (String(c) as NSString).size(withAttributes: a)
-      let x = right - CGFloat(k) * cw + (cw - z.width) / 2, y = b.midY - CGFloat(len) * ch / 2 + CGFloat(i % n) * ch + (ch - z.height) / 2
-      (String(c) as NSString).draw(at: CGPoint(x: x, y: y), withAttributes: a)
+  private static let turn: [Character: Character] = ["—": "｜", "-": "｜", "─": "｜", "ー": "｜", "～": "≀", "…": "⋮", "（": "︵", "(": "︵", "）": "︶", ")": "︶", "「": "﹁", "」": "﹂", "『": "﹃", "』": "﹄"]
+
+  /// 放得下的最大字級。[up] 是直排：行變成欄，由右到左
+  private func write(_ z: CGRect, _ shape: [CGPoint], _ up: Bool) {
+    let text = up ? String(r.text.filter { !$0.isWhitespace }) : r.text.trimmed, words = MangaLayout.pieces(text)
+    if words.isEmpty { return }
+    let lead: CGFloat = up ? 1.16 : 1.2, step: CGFloat = 1.06, mid = up ? z.midX : z.midY, side = up ? z.midY : z.midX
+    let long = up ? z.width : z.height, wide = (up ? z.height : z.width) / 2
+    // 氣泡中心不在輪廓裡（形狀很怪）就當成方的
+    let use = !shape.isEmpty && MangaLayout.half(shape, mid, mid + 1, center: side, flip: up) > wide * 0.35
+    func rows(_ s: CGFloat, _ p: [String]) -> [String]? {
+      let most = Int(long * 0.96 / (s * lead))
+      if most < 1 { return nil }
+      for n in 1...most {
+        let from = mid - CGFloat(n) * s * lead / 2
+        var room = (0..<n).map { i -> CGFloat in
+          let a = from + CGFloat(i) * s * lead, h = use ? MangaLayout.half(shape, a, a + s * lead, center: side, flip: up) : wide
+          return max(min(h, wide) * 2 - s * (up ? 0.3 : 0.45), 0)
+        }
+        // 直排每一欄從同一個高度開始
+        if up { room = room.map { _ in room.min()! } }
+        let order = up ? Array(room.reversed()) : room
+        if let l = MangaLayout.fill(p, rows: n, width: { up ? CGFloat($0.count) * s * step : Self.width($0) * s }, room: { order.indices.contains($0) ? order[$0] : 0 }) { return l }
+      }
+      return nil
+    }
+    func best(_ p: [String]) -> (s: CGFloat, l: [String])? {
+      var a: CGFloat = 7, b: CGFloat = up ? 25 : 27, got: (CGFloat, [String])?
+      guard let l = rows(a, p) else { return nil }
+      got = (a, l)
+      for _ in 0..<7 {
+        let m = (a + b) / 2
+        if let l = rows(m, p) { (got, a) = ((m, l), m) } else { b = m }
+      }
+      return got
+    }
+    // 不拆開詞；字會因此小很多才拆
+    let w = best(words), c = best(MangaLayout.letters(words))
+    var g: (s: CGFloat, l: [String]) = (7, [text])
+    if let w, w.s >= (c?.s ?? 0) * 0.82 { g = w } else if let c { g = c } else if let l = MangaLayout.fill(MangaLayout.letters(words), rows: .max, width: { up ? CGFloat($0.count) * 7 : Self.width($0) * 7 }, room: { _ in max(wide * 2, 14) }) { g.l = l }
+    let font = UIFont.systemFont(ofSize: g.s, weight: .semibold), fg = RGB(r.fg).ui, thick = g.s * lead
+    func put(_ s: String, _ p: CGPoint) {
+      if patch != nil { (s as NSString).draw(at: p, withAttributes: [.font: font, .foregroundColor: RGB(r.bg).ui, .strokeColor: RGB(r.bg).ui, .strokeWidth: 26]) }
+      (s as NSString).draw(at: p, withAttributes: [.font: font, .foregroundColor: fg])
+    }
+    if up {
+      let cell = g.s * step, most = g.l.map(\.count).max() ?? 1, top = z.midY - CGFloat(most) * cell / 2, right = mid + CGFloat(g.l.count) * thick / 2
+      for (i, l) in g.l.enumerated() {
+        for (n, c) in l.enumerated() {
+          let t = String(Self.turn[c] ?? c), k = (t as NSString).size(withAttributes: [.font: font]), stop = "，。、".contains(c)
+          // 標點靠右上
+          put(t, CGPoint(x: right - CGFloat(i + 1) * thick + (thick - k.width) / 2 + (stop ? g.s * 0.5 : 0), y: top + CGFloat(n) * cell + (cell - k.height) / 2 - (stop ? g.s * 0.5 : 0)))
+        }
+      }
+    } else {
+      let top = mid - CGFloat(g.l.count) * thick / 2
+      for (i, l) in g.l.enumerated() {
+        let k = (l as NSString).size(withAttributes: [.font: font])
+        put(l, CGPoint(x: side - k.width / 2, y: top + CGFloat(i) * thick + (thick - k.height) / 2))
+      }
     }
   }
 }
@@ -80,7 +140,13 @@ private final class BubbleBox: UIView {
 final class BubbleView: UIView {
   enum State { case none, busy, failed }
   let pill = UIButton(configuration: .filled())
-  private var boxes: [BubbleBox] = []
+  private var boxes: [BubbleBox] = [], all: [MangaRegion] = []
+  /// 按到第幾句；藏起來的也算，才找得回來
+  func index(_ p: CGPoint) -> Int? {
+    if bounds.width < 1 || bounds.height < 1 { return nil }
+    let x = p.x / bounds.width, y = p.y / bounds.height
+    return all.indices.filter { all[$0].zone.union(all[$0].box).holds(x, y, 0.05) }.min { all[$0].zone.area < all[$1].zone.area }
+  }
   override init(frame: CGRect) {
     super.init(frame: frame)
     isUserInteractionEnabled = false
@@ -94,7 +160,8 @@ final class BubbleView: UIView {
   func reset() { show([], .none) }
   func show(_ l: [MangaRegion], _ s: State) {
     boxes.forEach { $0.removeFromSuperview() }
-    boxes = l.filter { !$0.text.trimmed.isEmpty }.map(BubbleBox.init)
+    all = l
+    boxes = l.indices.filter { !l[$0].hidden && !l[$0].text.trimmed.isEmpty }.map { BubbleBox(l[$0], $0) }
     boxes.forEach(addSubview)
     setNeedsLayout()
     pill.isHidden = s == .none
@@ -106,10 +173,49 @@ final class BubbleView: UIView {
   }
   override func layoutSubviews() {
     super.layoutSubviews()
-    for v in boxes {
-      let b = v.r.box, px = max(b.w * 0.08, 0.006), py = max(b.h * 0.08, 0.005)
-      let x0 = max(b.x - px, 0), y0 = max(b.y - py, 0), x1 = min(b.right + px, 1), y1 = min(b.bottom + py, 1)
-      v.frame = CGRect(x: x0 * bounds.width, y: y0 * bounds.height, width: (x1 - x0) * bounds.width, height: (y1 - y0) * bounds.height).insetBy(dx: -4, dy: -4)
+    for v in boxes { v.place(bounds.size) }
+  }
+}
+
+// MARK: - 長按一句
+
+/// 看原文、改譯文、重翻、藏起來
+struct BubbleSheet: View {
+  @Environment(\.cs) private var cs
+  let book: String, url: String, at: Int
+  @State private var source: String
+  @State private var text: String
+  @State private var busy = false
+  private let hidden: Bool
+  init(book: String, url: String, at: Int) {
+    (self.book, self.url, self.at) = (book, url, at)
+    let r = MangaTranslator.shared.peek(book, url).flatMap { $0.indices.contains(at) ? $0[at] : nil }
+    _source = State(initialValue: r?.box.text ?? "")
+    _text = State(initialValue: r?.text ?? "")
+    hidden = r?.hidden ?? false
+  }
+  var body: some View {
+    ScrollView {
+      VStack(spacing: 12) {
+        if !source.isEmpty { Labeled("原文（認錯字可以改）") { TextField("", text: $source, axis: .vertical).lineLimit(1...6).autocorrectionDisabled() } }
+        Labeled("譯文") { TextField("", text: $text, axis: .vertical).lineLimit(1...6) }
+        HStack(spacing: 8) {
+          if !source.isEmpty { Button { again() } label: { if busy { Spinner(size: 18, width: 2) } else { IconLabel("refresh", "重翻") } }.buttonStyle(FilledStyle(kind: .neutral, wide: true)).disabled(busy) }
+          Button { GlossaryView.add(book) } label: { IconLabel("menu_book_outlined", "譯名") }.buttonStyle(FilledStyle(kind: .neutral, wide: true))
+          Button { Nav.close { MangaTranslator.shared.edit(book, url, at) { $0.hidden = !hidden } } } label: { IconLabel(hidden ? "visibility_outlined" : "visibility_off_outlined", hidden ? "顯示" : "隱藏") }.buttonStyle(FilledStyle(kind: .neutral, wide: true))
+        }
+        Button(tr("完成")) {
+          let t = text.trimmed, s = source.trimmed
+          Nav.close { MangaTranslator.shared.edit(book, url, at) { if !t.isEmpty { $0.text = t }; $0.box.text = s } }
+        }.buttonStyle(FilledStyle(wide: true)).disabled(busy)
+      }.padding(.horizontal, 20).padding(.bottom, 20)
+    }.scrollDismissesKeyboard(.interactively)
+  }
+  private func again() {
+    busy = true
+    Task {
+      defer { busy = false }
+      do { text = try await MangaTranslator.shared.again(book, url, at, source.trimmed) } catch { Overlay.toast(error.localizedDescription) }
     }
   }
 }
@@ -348,9 +454,9 @@ private struct GlossaryView: View {
   }
   var body: some View {
     let m = MangaTrans.glossary(book)
-    Page("本書名詞表", actions: { IconButton("add", "新增") { add() } }) {
+    Page("本書名詞表", actions: { IconButton("add", "新增") { Self.add(book) } }) {
       if m.isEmpty {
-        EmptyHint(icon: "menu_book_outlined", title: "尚無名詞對照") { Button { add() } label: { IconLabel("add", "新增名詞對照") }.buttonStyle(FilledStyle()) }
+        EmptyHint(icon: "menu_book_outlined", title: "尚無名詞對照") { Button { Self.add(book) } label: { IconLabel("add", "新增名詞對照") }.buttonStyle(FilledStyle()) }
       } else {
         ListPage {
           GroupCard {
@@ -368,7 +474,7 @@ private struct GlossaryView: View {
       }
     }
   }
-  private func add() {
+  static func add(_ book: String) {
     let x = Box()
     Dialog.show("新增名詞對照", actions: [.init(title: "取消"), .init(title: "加入", filled: true) {
       if x.a.trimmed.isEmpty || x.b.trimmed.isEmpty { return }

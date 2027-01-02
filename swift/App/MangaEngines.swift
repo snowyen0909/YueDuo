@@ -108,6 +108,80 @@ final class MangaOCR: @unchecked Sendable {
   }
 }
 
+/// 找出氣泡、氣泡裡的字、氣泡外的字（模型內附，10.6 MB）
+final class BubbleFinder: @unchecked Sendable {
+  static let shared = BubbleFinder()
+  private let queue = DispatchQueue(label: "manga.bubbles", qos: .userInitiated)
+  private var env: ORTEnv?, net: ORTSession?
+
+  func unload() { queue.async { self.net = nil } }
+  func run(_ p: MangaTrans.Pixels) async throws -> [MangaFind] { try await withCheckedThrowingContinuation { c in queue.async { c.resume(with: Result { try self.work(p) }) } } }
+
+  private func work(_ p: MangaTrans.Pixels) throws -> [MangaFind] {
+    if net == nil {
+      guard let u = Bundle.main.url(forResource: "bubbles", withExtension: "onnx") else { return [] }
+      let e = try env ?? ORTEnv(loggingLevel: .warning), o = try ORTSessionOptions()
+      env = e
+      try o.setIntraOpNumThreads(Int32(min(max(ProcessInfo.processInfo.processorCount - 1, 1), 4)))
+      net = try ORTSession(env: e, modelPath: u.path, sessionOptions: o)
+    }
+    // 條漫太長會縮到看不清，切成幾段
+    let part = p.width * 8 / 5
+    if p.height <= p.width * 11 / 5 { return try look(p, 0, p.height) }
+    var out: [MangaFind] = [], y = 0
+    while true {
+      let h = min(part, p.height - y)
+      // 切在邊上的留給完整的那一段
+      out += try look(p, y, h).filter { f in
+        let a = f.box.y * Double(p.height) - Double(y), b = f.box.bottom * Double(p.height) - Double(y)
+        return !(y > 0 && a < 4) && !(y + h < p.height && b > Double(h) - 4)
+      }
+      if y + h >= p.height { return out }
+      y += part * 3 / 4
+    }
+  }
+  private func look(_ p: MangaTrans.Pixels, _ top: Int, _ h: Int) throws -> [MangaFind] {
+    let n = 640, w = p.width
+    var t = [Float](repeating: 0, count: 3 * n * n)
+    p.data.withUnsafeBufferPointer { d in
+      for y in 0..<n {
+        let y0 = top + y * h / n, y1 = max(top + (y + 1) * h / n, y0 + 1)
+        for x in 0..<n {
+          let x0 = x * w / n, x1 = max((x + 1) * w / n, x0 + 1)
+          var s = (0, 0, 0)
+          for yy in y0..<y1 {
+            for xx in x0..<x1 {
+              let o = (yy * w + xx) * 4
+              s = (s.0 + Int(d[o]), s.1 + Int(d[o + 1]), s.2 + Int(d[o + 2]))
+            }
+          }
+          let k = Float((y1 - y0) * (x1 - x0)) * 255, i = y * n + x
+          t[i] = Float(s.0) / k
+          t[n * n + i] = Float(s.1) / k
+          t[2 * n * n + i] = Float(s.2) / k
+        }
+      }
+    }
+    return try autoreleasepool {
+      let size: [Int64] = [Int64(w), Int64(h)]
+      let out = try net!.run(withInputs: [
+        "images": try ORTValue(tensorData: NSMutableData(data: t.withUnsafeBytes { Data($0) }), elementType: .float, shape: [1, 3, NSNumber(value: n), NSNumber(value: n)]),
+        "orig_target_sizes": try ORTValue(tensorData: NSMutableData(data: size.withUnsafeBytes { Data($0) }), elementType: .int64, shape: [1, 2]),
+      ], outputNames: ["labels", "boxes", "scores"], runOptions: nil)
+      guard let l = out["labels"], let b = out["boxes"], let s = out["scores"] else { return [] }
+      let kinds = (try l.tensorData() as Data).withUnsafeBytes { Array($0.bindMemory(to: Int64.self)) }
+      let box = (try b.tensorData() as Data).withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }, score = (try s.tensorData() as Data).withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
+      let W = Double(w), H = Double(h), all = Double(p.height)
+      return score.indices.compactMap { i -> MangaFind? in
+        guard let k = MangaFind.Kind(rawValue: Int(kinds[i])), score[i] >= (k == .bubble ? 0.35 : 0.33) else { return nil }
+        let x0 = min(max(Double(box[i * 4]), 0), W), y0 = min(max(Double(box[i * 4 + 1]), 0), H), x1 = min(max(Double(box[i * 4 + 2]), 0), W), y1 = min(max(Double(box[i * 4 + 3]), 0), H)
+        if x1 - x0 < 10 || y1 - y0 < 10 { return nil }
+        return MangaFind(k, MangaBox(text: "", x: x0 / W, y: (Double(top) + y0) / all, w: (x1 - x0) / W, h: (y1 - y0) / all), Double(score[i]))
+      }
+    }
+  }
+}
+
 /// 本機 GGUF 翻譯模型，一句一句翻
 final class LocalLLM: @unchecked Sendable {
   static let shared = LocalLLM()

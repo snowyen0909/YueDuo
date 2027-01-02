@@ -157,10 +157,12 @@ final class LocalModels: ObservableObject {
   /// 離開漫畫就把模型從記憶體放掉
   func unload() {
     MangaOCR.shared.unload()
+    BubbleFinder.shared.unload()
     LocalLLM.shared.unload()
   }
   nonisolated static func connect() {
     MangaTranslator.localOCR = { try await MangaOCR.shared.run($0) }
+    MangaTranslator.bubbles = { try await BubbleFinder.shared.run($0) }
     MangaTranslator.localLLM = { try await LocalLLM.shared.run($0, $1, $2) }
   }
 }
