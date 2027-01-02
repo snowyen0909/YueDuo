@@ -95,7 +95,8 @@ private final class BubbleBox: UIView {
         // 直排每一欄從同一個高度開始
         if up { room = room.map { _ in room.min()! } }
         let order = up ? Array(room.reversed()) : room
-        if let l = MangaLayout.fill(p, rows: n, width: { up ? CGFloat($0.count) * s * step : Self.width($0) * s }, room: { order.indices.contains($0) ? order[$0] : 0 }) { return l }
+        func size(_ t: String) -> CGFloat { up ? CGFloat(t.count) * s * step : Self.width(t) * s }
+        if let l = MangaLayout.fill(p, rows: n, width: size, room: { order.indices.contains($0) ? order[$0] : 0 }) { return l }
       }
       return nil
     }
@@ -112,7 +113,9 @@ private final class BubbleBox: UIView {
     // 不拆開詞；字會因此小很多才拆
     let w = best(words), c = best(MangaLayout.letters(words))
     var g: (s: CGFloat, l: [String]) = (7, [text])
-    if let w, w.s >= (c?.s ?? 0) * 0.82 { g = w } else if let c { g = c } else if let l = MangaLayout.fill(MangaLayout.letters(words), rows: .max, width: { up ? CGFloat($0.count) * 7 : Self.width($0) * 7 }, room: { _ in max(wide * 2, 14) }) { g.l = l }
+    let small: CGFloat = c?.s ?? 0
+    func tiny(_ t: String) -> CGFloat { up ? CGFloat(t.count) * 7 : Self.width(t) * 7 }
+    if let w, w.s >= small * 0.82 { g = w } else if let c { g = c } else if let l = MangaLayout.fill(MangaLayout.letters(words), rows: .max, width: tiny, room: { _ in max(wide * 2, 14) }) { g.l = l }
     let font = UIFont.systemFont(ofSize: g.s, weight: .semibold), fg = RGB(r.fg).ui, thick = g.s * lead
     func put(_ s: String, _ p: CGPoint) {
       if patch != nil { (s as NSString).draw(at: p, withAttributes: [.font: font, .foregroundColor: RGB(r.bg).ui, .strokeColor: RGB(r.bg).ui, .strokeWidth: 26]) }
@@ -124,7 +127,8 @@ private final class BubbleBox: UIView {
         for (n, c) in l.enumerated() {
           let t = String(Self.turn[c] ?? c), k = (t as NSString).size(withAttributes: [.font: font]), stop = "，。、".contains(c)
           // 標點靠右上
-          put(t, CGPoint(x: right - CGFloat(i + 1) * thick + (thick - k.width) / 2 + (stop ? g.s * 0.5 : 0), y: top + CGFloat(n) * cell + (cell - k.height) / 2 - (stop ? g.s * 0.5 : 0)))
+          let px: CGFloat = right - CGFloat(i + 1) * thick + (thick - k.width) / 2, py: CGFloat = top + CGFloat(n) * cell + (cell - k.height) / 2, off: CGFloat = stop ? g.s * 0.5 : 0
+          put(t, CGPoint(x: px + off, y: py - off))
         }
       }
     } else {

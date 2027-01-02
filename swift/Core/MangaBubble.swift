@@ -33,10 +33,10 @@ enum MangaGroup {
   static func clean(_ l: [MangaFind]) -> [MangaFind] {
     var out: [MangaFind] = []
     for a in l.sorted(by: { $0.score > $1.score }) {
-      let same = out.contains { b in
+      let same = out.contains { b -> Bool in
         if (a.kind == .bubble) != (b.kind == .bubble) { return false }
-        let i = a.box.overlap(b.box)
-        return i / max(a.box.area + b.box.area - i, 1e-9) > 0.55 || (a.kind != .bubble && i / max(min(a.box.area, b.box.area), 1e-9) > 0.8)
+        let i: Double = a.box.overlap(b.box), all: Double = a.box.area + b.box.area - i, small: Double = min(a.box.area, b.box.area)
+        return i > all * 0.55 || (a.kind != .bubble && i > small * 0.8)
       }
       if !same { out.append(a) }
     }
@@ -122,7 +122,7 @@ enum MangaGroup {
   static func split(_ t: String, _ a: Int, _ b: Int) -> (String, String) {
     let c = Array(t.trimmed)
     if c.count < 4 { return (String(c), "") }
-    let at = min(max(Int((Double(c.count) * Double(max(a, 1)) / Double(max(a, 1) + max(b, 1))).rounded()), 1), c.count - 1), far = max(3, c.count / 4)
+    let part: Double = Double(max(a, 1)) / Double(max(a, 1) + max(b, 1)), at = min(max(Int((Double(c.count) * part).rounded()), 1), c.count - 1), far = max(3, c.count / 4)
     let mark = Set("，、。！？…—；,.!?; ")
     // 沒有標點就切在詞的邊界，不把一個詞切開
     let s = String(c), cuts = Set(MangaLayout.pieces(s).reduce(into: [0]) { $0.append($0.last! + $1.count) })
@@ -254,7 +254,13 @@ enum MangaPaint {
     }
     let c = contour(full, w, h)
     if c.count < 6 { return none }
-    return Shape(points: c.flatMap { [(Double(t.x0) + (Double($0.0) + 0.5) / t.sx) / pw, (Double(t.y0) + (Double($0.1) + 0.5) / t.sy) / ph] }, bg: none.bg)
+    var pts: [Double] = []
+    for q in c {
+      let px: Double = Double(t.x0) + (Double(q.0) + 0.5) / t.sx, py: Double = Double(t.y0) + (Double(q.1) + 0.5) / t.sy
+      pts.append(px / pw)
+      pts.append(py / ph)
+    }
+    return Shape(points: pts, bg: none.bg)
   }
   private static func spread(_ m: inout [Bool], _ q: inout [Int], _ w: Int, _ h: Int, _ ok: (Int) -> Bool) {
     while let i = q.popLast() {
@@ -275,7 +281,15 @@ enum MangaPaint {
       while let k = q.popLast() {
         n += 1
         let x = k % w, y = k / w
-        for (j, ok) in [(k - 1, x > 0), (k + 1, x + 1 < w), (k - w, y > 0), (k + w, y + 1 < h)] where ok && m[j] && !seen[j] { seen[j] = true; q.append(j) }
+        func add(_ j: Int) {
+          if !m[j] || seen[j] { return }
+          seen[j] = true
+          q.append(j)
+        }
+        if x > 0 { add(k - 1) }
+        if x + 1 < w { add(k + 1) }
+        if y > 0 { add(k - w) }
+        if y + 1 < h { add(k + w) }
       }
       if n > best { (best, start) = (n, i) }
     }
@@ -373,7 +387,12 @@ enum MangaPaint {
   }
   private static func blur(_ m: [Float], _ w: Int, _ h: Int) -> [Float] {
     var o = m
-    for y in 1..<(h - 1) { for x in 1..<(w - 1) { o[y * w + x] = (m[(y - 1) * w + x] + m[(y + 1) * w + x] + m[y * w + x - 1] + m[y * w + x + 1] + m[y * w + x] * 2) / 6 } }
+    for y in 1..<(h - 1) {
+      for x in 1..<(w - 1) {
+        let i = y * w + x, a: Float = m[i - w] + m[i + w], b: Float = m[i - 1] + m[i + 1]
+        o[i] = (a + b + m[i] * 2) / 6
+      }
+    }
     return o
   }
   /// 縮小再放大，把缺的地方從粗到細補起來
@@ -393,9 +412,11 @@ enum MangaPaint {
     var out = c
     for y in 0..<h {
       for x in 0..<w where hole[y * w + x] {
-        let fx = max((Float(x) - 0.5) / 2, 0), fy = max((Float(y) - 0.5) / 2, 0), x0 = min(Int(fx), w2 - 1), y0 = min(Int(fy), h2 - 1), x1 = min(x0 + 1, w2 - 1), y1 = min(y0 + 1, h2 - 1), dx = fx - Float(x0), dy = fy - Float(y0)
+        let fx: Float = max((Float(x) - 0.5) / 2, 0), fy: Float = max((Float(y) - 0.5) / 2, 0)
+        let x0 = min(Int(fx), w2 - 1), y0 = min(Int(fy), h2 - 1), x1 = min(x0 + 1, w2 - 1), y1 = min(y0 + 1, h2 - 1)
+        let dx: Float = fx - Float(x0), dy: Float = fy - Float(y0), ia = (y0 * w2 + x0) * 3, ib = (y0 * w2 + x1) * 3, ic = (y1 * w2 + x0) * 3, id = (y1 * w2 + x1) * 3
         for k in 0..<3 {
-          let a = low[(y0 * w2 + x0) * 3 + k] * (1 - dx) + low[(y0 * w2 + x1) * 3 + k] * dx, b = low[(y1 * w2 + x0) * 3 + k] * (1 - dx) + low[(y1 * w2 + x1) * 3 + k] * dx
+          let a: Float = low[ia + k] * (1 - dx) + low[ib + k] * dx, b: Float = low[ic + k] * (1 - dx) + low[id + k] * dx
           out[(y * w + x) * 3 + k] = a * (1 - dy) + b * dy
         }
       }
@@ -452,7 +473,9 @@ enum MangaUpright {
     for i in 0..<n { d[i] = min(d[i] / top, 1) }
     var ink = d.map { $0 > 0.45 }
     // 碰到邊的是框線或背景的線，不是字
-    var q = (0..<w).flatMap { [$0, (h - 1) * w + $0] } + (0..<h).flatMap { [$0 * w, $0 * w + w - 1] }, bad = [Bool](repeating: false, count: n)
+    var q: [Int] = [], bad = [Bool](repeating: false, count: n)
+    for x in 0..<w { q += [x, (h - 1) * w + x] }
+    for y in 0..<h { q += [y * w, y * w + w - 1] }
     q = q.filter { ink[$0] }
     for i in q { bad[i] = true }
     while let i = q.popLast() {
@@ -477,8 +500,17 @@ enum MangaUpright {
     var best = (cost: Double.infinity, p: big, from: Double(top))
     for p in stride(from: big * 0.9, to: big * 1.4, by: max(big * 0.02, 0.5)) {
       for off in stride(from: 0.0, to: p, by: max(p / 16, 1)) {
-        let cut = stride(from: Double(top) - off, to: Double(end + 1) + p, by: p).map { Int($0.rounded()) }.filter { $0 > top && $0 <= end }
-        let c = cut.reduce(0.0) { $0 + r[$1] + 0.5 * r[$1 - 1] + 0.5 * r[min($1 + 1, h - 1)] } / Double(max(cut.count, 1)) / big + abs(p / big - 1.08) * 0.25
+        var sum = 0.0, cuts = 0, at = Double(top) - off
+        while at < Double(end + 1) {
+          let y = Int(at.rounded())
+          if y > top, y <= end {
+            sum += r[y] + 0.5 * r[y - 1]
+            sum += 0.5 * r[min(y + 1, h - 1)]
+            cuts += 1
+          }
+          at += p
+        }
+        let c: Double = sum / Double(max(cuts, 1)) / big + abs(p / big - 1.08) * 0.25
         if c < best.cost { best = (c, p, Double(top) - off) }
       }
     }
@@ -504,9 +536,12 @@ enum MangaUpright {
           let fx = (Double(tx) + 0.5) * Double(sw) / Double(tw) - 0.5, fy = (Double(ty) + 0.5) * Double(sh) / Double(th) - 0.5
           // 逆時針轉九十度
           let u = turn ? Double(pw - 1) - fy : fx, v = turn ? fx : fy
-          let ux = min(max(u, 0), Double(pw - 1)), vy = min(max(v, 0), Double(ph - 1)), i = Int(ux), j = Int(vy), dx = Float(ux - Double(i)), dy = Float(vy - Double(j)), i1 = min(i + 1, pw - 1), j1 = min(j + 1, ph - 1)
+          let ux: Double = min(max(u, 0), Double(pw - 1)), vy: Double = min(max(v, 0), Double(ph - 1))
+          let i = Int(ux), j = Int(vy), i1 = min(i + 1, pw - 1), j1 = min(j + 1, ph - 1)
+          let dx = Float(ux - Double(i)), dy = Float(vy - Double(j))
           func at(_ x: Int, _ y: Int) -> Float { d[(c.a + y) * w + x0 + x] }
-          let z = (at(i, j) * (1 - dx) + at(i1, j) * dx) * (1 - dy) + (at(i, j1) * (1 - dx) + at(i1, j1) * dx) * dy
+          let hi: Float = at(i, j) * (1 - dx) + at(i1, j) * dx, lo: Float = at(i, j1) * (1 - dx) + at(i1, j1) * dx
+          let z: Float = hi * (1 - dy) + lo * dy
           let o = (oy + ty) * width + ox + tx
           if ox + tx >= 0, ox + tx < width, oy + ty >= 0, oy + ty < row { out[o] = max(out[o], z) }
         }
