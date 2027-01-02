@@ -681,7 +681,7 @@ import AVFoundation
               await sleep(i == 0 ? 10 : 12)
               stuck(t.rawValue)
               if i == 0 { for k in 1...3 { await sleep(10); stuck("推薦之後 \(k)") } }
-              Nav.close()
+              Nav.pop()
               await sleep(1)
               from = Date()
             }
