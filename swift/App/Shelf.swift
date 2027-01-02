@@ -683,7 +683,7 @@ struct FolderView: View {
           More {
             Button(tr("重新命名")) { renameFolder(name) { Nav.pop() } }
             Button(tr("解散資料夾（書回到書架）")) {
-              func go() {
+              @MainActor func go() {
                 app.renameFolder(name, to: "")
                 Nav.pop()
               }
