@@ -1519,7 +1519,7 @@ class RunTest {
     return jpg(b)
   }
 
-  @Test fun g_mangatr() {
+  @Test fun c_translate() {
     val page = japanese()
     val plain = comic(900, 1300, "ART", 0xFF2F5552.toInt())
     val web = MockWebServer().apply {
