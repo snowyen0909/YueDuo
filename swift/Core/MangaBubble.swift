@@ -186,13 +186,18 @@ enum MangaPaint {
 
   /// 從字旁邊的底色往外填，碰到框線就停；底色不是單色回傳 nil
   static func shape(_ p: MangaTrans.Pixels, _ text: MangaBox, _ bubble: MangaBox?) -> Shape? {
+    let a = shape(p, text, bubble, 0.6)
+    // 不知道氣泡多大：先看附近，不夠再看遠一點
+    return bubble == nil && a?.points.isEmpty == true ? shape(p, text, nil, 1.8) : a
+  }
+  private static func shape(_ p: MangaTrans.Pixels, _ text: MangaBox, _ bubble: MangaBox?, _ wide: Double) -> Shape? {
     let pw = Double(p.width), ph = Double(p.height)
     let area: MangaBox
     if let b = bubble {
       let m = max(3, min(b.w * pw, b.h * ph) * 0.04)
       area = b.union(text).grow(m / pw, m / ph)
     } else {
-      let m = min(text.w * pw, text.h * ph) * 0.6
+      let m = min(text.w * pw, text.h * ph) * wide
       area = text.grow(m / pw, m / ph)
     }
     guard let t = Tile(p, area, 200) else { return nil }
@@ -559,17 +564,20 @@ enum MangaLayout {
   static func pieces(_ t: String) -> [String] {
     let s = t.trimmed.replacing("\\s*\\n\\s*") { _ in " " }, k = NLTokenizer(unit: .word)
     if s.isEmpty { return [] }
+    // 系統的斷詞對繁體不準（「我們」會切開），換成簡體來切；字數不變，位置就對得上
+    let chars = Array(s), plain = ChineseConvert.shared.convert(s, "t2s"), q = plain.count == chars.count ? plain : s
     k.setLanguage(.simplifiedChinese)
-    k.string = s
-    var cut: [String.Index] = [s.startIndex]
-    k.enumerateTokens(in: s.startIndex..<s.endIndex) { r, _ in
-      cut += [r.lowerBound, r.upperBound]
+    k.string = q
+    var cut = [0]
+    k.enumerateTokens(in: q.startIndex..<q.endIndex) { r, _ in
+      let a = q.distance(from: q.startIndex, to: r.lowerBound)
+      cut += [a, a + q.distance(from: r.lowerBound, to: r.upperBound)]
       return true
     }
-    cut.append(s.endIndex)
+    cut.append(chars.count)
     var raw: [String] = []
     for (a, b) in zip(cut, cut.dropFirst()) where a < b {
-      let x = String(s[a..<b])
+      let x = String(chars[a..<b])
       // 斷詞沒切開的標點一個一個來
       if x.contains(where: { close.contains($0) || open.contains($0) || $0 == " " }), !x.matches("[A-Za-z0-9]") { raw += x.map(String.init) } else { raw.append(x) }
     }

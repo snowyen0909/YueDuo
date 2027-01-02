@@ -867,6 +867,8 @@ final class CoreTests: XCTestCase {
     XCTAssertEqual(s.1, "大家一起去海邊吧")
     let t = MangaGroup.split("明天一大早大家一起去海邊吧", 8, 9)
     XCTAssertEqual(t.0 + t.1, "明天一大早大家一起去海邊吧")
+    let u = MangaGroup.split("明天一早我們都去海灘吧", 8, 9)
+    XCTAssertFalse(u.0.hasSuffix("我"), "詞不能切開：\(u)")
 
     let p = MangaLayout.pieces("你願意和我一起去海灘嗎？「好啊！」OK now")
     XCTAssertEqual(p.joined(), "你願意和我一起去海灘嗎？「好啊！」OK now")
@@ -932,13 +934,15 @@ final class CoreTests: XCTestCase {
     XCTAssertTrue(e.dark)
     let small = MangaTrans.Pixels(try XCTUnwrap(CGImageSourceCreateWithData(e.png as CFData, nil).flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) }))
     // 補上去的顏色要接近旁邊的灰
-    var far = 0, solid = 0
+    let gray = Int(p.data[(20 * 600 + 20) * 4])
+    var far = 0, solid = 0, sum = 0
     for k in stride(from: 0, to: small.data.count, by: 4) where small.data[k + 3] == 255 {
       solid += 1
-      if abs(Int(small.data[k]) - 178) > 25 { far += 1 }
+      sum += Int(small.data[k])
+      if abs(Int(small.data[k]) - gray) > 25 { far += 1 }
     }
     XCTAssertGreaterThan(solid, 200)
-    XCTAssertLessThan(Double(far) / Double(max(solid, 1)), 0.05)
+    XCTAssertLessThan(Double(far) / Double(max(solid, 1)), 0.05, "底 \(gray)，補成 \(sum / max(solid, 1))")
 
     let sheet = try XCTUnwrap(MangaUpright.sheet(p, [text, b(78, 198, 56, 224)]))
     XCTAssertEqual(sheet.rows.map(\.box), [0, 0, 1])

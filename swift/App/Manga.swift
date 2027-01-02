@@ -593,7 +593,7 @@ class PictureHost: UIView, UIGestureRecognizerDelegate {
   @objc private func held(_ g: UILongPressGestureRecognizer) {
     guard g.state == .began, let ref, let book, let i = bubbles.index(g.location(in: bubbles)) else { return }
     UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-    Sheet.show(0.6) { BubbleSheet(book: book.bookUrl, url: ref.url, at: i) }
+    Sheet.show(0.5) { BubbleSheet(book: book.bookUrl, url: ref.url, at: i) }
   }
   override func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
     g is UILongPressGestureRecognizer ? MangaTr.on && MangaTr.shown && bubbles.index(g.location(in: bubbles)) != nil : super.gestureRecognizerShouldBegin(g)

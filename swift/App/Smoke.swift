@@ -471,7 +471,7 @@ import AVFoundation
           Smoke.report()
           return Smoke.note("DONE \(mode)")
         }
-        if mode == "mangatr" || mode == "mangapad" {
+        if ["mangatr", "mangapad", "mangareal"].contains(mode) {
           let f = UIGraphicsImageRendererFormat()
           f.scale = 1
           // 上格：網點底，兩個直排氣泡貼在一起，一句話拆成兩格；下格：斜線底，氣泡外的直排字，一個橫排氣泡
@@ -523,10 +523,16 @@ import AVFoundation
           }
           app.importSources(String(decoding: try await HTTP.data("http://127.0.0.1:8765/manga.json").0, as: UTF8.self))
           guard let s = app.sources.first(where: { $0.type == 2 }), let b = try await WebBook(s, on: .reader).search("漫").first else { return Smoke.note("FAIL 漫畫源") }
-          for n in 1...4 where mode == "mangatr" || n == 1 { try i.pngData()!.write(to: Pictures.cacheDir.appendingPathComponent("http://127.0.0.1:8765/p/0/\(n).png|".md5)) }
+          for n in 1...4 where mode != "mangapad" || n == 1 { try i.pngData()!.write(to: Pictures.cacheDir.appendingPathComponent("http://127.0.0.1:8765/p/0/\(n).png|".md5)) }
+          if mode == "mangareal" {
+            // 真的漫畫：Pepper&Carrot by David Revoy（CC BY 4.0），只在測試時下載
+            for (n, f) in ["ep01_Potion-of-Flight/low-res/ja_Pepper-and-Carrot_by-David-Revoy_E01P01.jpg", "ep06_The-Potion-Contest/low-res/ja_Pepper-and-Carrot_by-David-Revoy_E06P02.jpg", "ep06_The-Potion-Contest/low-res/en_Pepper-and-Carrot_by-David-Revoy_E06P02.jpg"].enumerated() {
+              if let d = try? await HTTP.data("https://www.peppercarrot.com/0_sources/" + f).0, UIImage(data: d) != nil { try d.write(to: Pictures.cacheDir.appendingPathComponent("http://127.0.0.1:8765/p/0/\(n + 1).png|".md5)) } else { Smoke.note("FAIL 漫畫下載 \(f)") }
+            }
+          }
           app.addBook(b)
           MangaTrans.setActive(MangaTrans.google)
-          Backup.set("mangaMode", mode == "mangatr" ? "ltr" : "curl_rtl")
+          Backup.set("mangaMode", mode != "mangapad" ? "ltr" : "curl_rtl")
           target = ReaderTarget(book: b)
           if mode == "mangapad" {
             await sleep(9)
@@ -536,6 +542,16 @@ import AVFoundation
               Smoke.note("PAD \(k) 話 \(app.books[0].durChapterIndex) 頁 \(app.books[0].durChapterPos)")
             }
             if app.books[0].durChapterIndex == 0 { Smoke.note("FAIL 雙頁沒有接到下一話") }
+          } else if mode == "mangareal" {
+            await sleep(3)
+            NotificationCenter.default.post(name: Smoke.menu, object: 9)
+            for n in 1...3 {
+              let u = "http://127.0.0.1:8765/p/0/\(n).png", t = MangaTranslator.shared
+              for _ in 0..<60 where t.peek(b.bookUrl, u) == nil && t.error(b.bookUrl, u) == nil { await sleep(1) }
+              Smoke.note("REAL \(n) \((t.peek(b.bookUrl, u) ?? []).map { "\($0.box.text)→\($0.text)（\($0.shape.count / 2) 點\($0.patch == nil ? "" : "、擦字")）" }) \(t.error(b.bookUrl, u) ?? "")")
+              await sleep(8)
+              NotificationCenter.default.post(name: Smoke.turn, object: true)
+            }
           } else {
             await sleep(3)
             NotificationCenter.default.post(name: Smoke.menu, object: 9)
@@ -555,9 +571,9 @@ import AVFoundation
             }
             await sleep(1)
             Smoke.note("TRANS")
-            await sleep(5)
-            Sheet.show(0.6) { BubbleSheet(book: b.bookUrl, url: u, at: 0) }
-            await sleep(4)
+            await sleep(10)
+            Sheet.show(0.5) { BubbleSheet(book: b.bookUrl, url: u, at: 0) }
+            await sleep(6)
           }
           Smoke.report()
           return Smoke.note("DONE \(mode)")

@@ -207,6 +207,7 @@ enum MangaTrans {
   }
   private static func upright(_ x: MangaBox, _ source: String) -> Bool {
     if hangul(x.text) || !isCJK(x.text) { return false }
+    if x.vertical { return true }
     return x.h > x.w * 1.35 || (source == "ja" && x.h >= x.w * 1.05 && x.text.count >= 2)
   }
   /// 同一個對話框的幾行接成一段
@@ -226,7 +227,7 @@ enum MangaTrans {
     if t.isEmpty { return nil }
     let x = l.map(\.x).min()!, y = l.map(\.y).min()!
     let w = min(max(l.map(\.right).max()! - x, 0.01), 1), h = min(max(l.map(\.bottom).max()! - y, 0.01), 1)
-    return MangaBox(text: t, x: x, y: y, w: w, h: h, vertical: up && h > w * 1.15 && !hangul(t))
+    return MangaBox(text: t, x: x, y: y, w: w, h: h, vertical: up && (h > w * 1.15 || b.contains(where: \.vertical)) && !hangul(t))
   }
   static func order(_ l: [MangaBox], japanese: Bool) -> [MangaBox] {
     l.sorted {
