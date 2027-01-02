@@ -271,6 +271,8 @@ class RunTest {
         return when {
           p == "/s" -> html((if (key == "霧中") row(1, "霧中鐘聲外傳") + row(2, "霧中") else "") + (3..12).joinToString("") { row(it, "別的書$it") })
           p.startsWith("/k/") -> html((1..18).joinToString("") { row(it + 18 * ((u.queryParameter("p") ?: "1").toInt() - 1), "書單$it 號 ${p.last()}") })
+          // 150 個書源用的：每個書源、每個分類的書都不一樣
+          p.startsWith("/m/") -> html((1..18).joinToString("") { row(it, "源${p.split("/")[2]}類${p.split("/")[3]}書${u.queryParameter("p")}之$it") })
           p.startsWith("/b/") -> html("<h1>霧中</h1><i>作者2</i><p>完整的簡介。</p><ul>" + (1..chapters).joinToString("") { "<li><a href='/c/$it'>第${it}章 標題$it</a></li>" } + "</ul>")
           p.startsWith("/c/") -> { val n = p.substringAfterLast('/'); html("<div id='t'>" + (if (n == "1") "<img src='/cover.png?pic'>" else "") + (1..40).joinToString("") { "<p>$host 第${n}章的第${it}段，他推開窗，聽見遠處傳來鐘聲，一共七下。</p>" } + "</div>") }
           p == "/cover.png" -> MockResponse().setHeader("Content-Type", "image/png").setBody(okio.Buffer().write(cover))
@@ -953,6 +955,41 @@ class RunTest {
     note("DONE4")
     Http.base = old
     web.shutdown()
+  }
+
+  // MARK: 書源很多時綜合發現不能卡
+
+  @Test fun d_many() {
+    val web = site()
+    // 每 5 個有 1 個連得上但永遠不回
+    val dead = java.net.ServerSocket(0, 200)
+    val names = "編輯推薦 人氣榜 月票榜 完本精選 新書上架 玄幻 仙俠 都市 歷史 科幻 遊戲 懸疑 軍事 體育 武俠 奇幻 靈異 輕小說 穿越 重生 系統 末世 同人 言情 校園 職場 推理 競技 諜戰 田園 種田 宮鬥 宅鬥 快穿 無限流 諸天 洪荒 修真 民國 短篇".split(" ")
+    val l = List(150) { i ->
+      val port = if (i % 5 == 0) dead.localPort else web.port
+      source("127.0.0.1", "源$i", web.port) + mapOf("bookSourceUrl" to "many$i", "exploreUrl" to names.mapIndexed { k, t -> "$t::http://127.0.0.1:$port/m/$i/$k?p={{page}}" }.joinToString("\n"))
+    }
+    main {
+      while (Nav.layers.isNotEmpty()) Nav.layers.removeAt(0)
+      AppState.remove(AppState.books); AppState.deleteSources(AppState.sources.map { it.url }.toSet())
+      Prefs.merge(mapOf("disclaimerAcceptedVersion" to "v1.0", "splashOn" to false, "discoverBlocked" to null, "discoverWiden" to false))
+      for (s in l) AppState.saveSource(BookSource(s), null)
+      AppState.add(Book(name = "常看的書", author = "某人", kind = "玄幻", bookUrl = "liked", origin = "many7", lastReadTime = System.currentTimeMillis()))
+    }
+    ctx.startActivity(Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    rest(2500)
+    // 主執行緒多久沒動
+    val gaps = java.util.Collections.synchronizedList(ArrayList<Long>())
+    var last = 0L
+    val tick = object : Runnable { override fun run() { val now = android.os.SystemClock.uptimeMillis(); if (last > 0 && now - last > 60) gaps += now - last; last = now; android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(this, 10) } }
+    main { tick.run() }
+    fun stuck(n: String) { synchronized(gaps) { note("MANY $n：停住 ${gaps.size} 次，共 ${gaps.sum()} 毫秒，最久 ${gaps.maxOrNull() ?: 0}"); gaps.clear() } }
+    main { Nav.push { com.yueduo.reader.ui.DiscoverView() } }
+    look(By.text("今日精選"), 30_000); stuck("出現推薦")
+    rest(10_000); stuck("推薦之後"); shot("119-many-home")
+    repeat(8) { dev.swipe(w / 2, h * 4 / 5, w / 2, h / 5, 12); rest(700) }; stuck("往下滑"); shot("119-many-scroll")
+    for (t in listOf("分類", "榜單")) { tap(t); rest(9000); stuck(t); shot("119-many-$t") }
+    main { android.os.Handler(android.os.Looper.getMainLooper()).removeCallbacks(tick); Nav.layers.clear(); AppState.remove(AppState.books); AppState.deleteSources(AppState.sources.map { it.url }.toSet()); Prefs.set("discoverWiden", null) }
+    dead.close(); web.shutdown()
   }
 
   // MARK: 綜合發現、書本大小、圖片背景
