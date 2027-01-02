@@ -10,7 +10,7 @@ object Translate {
   fun glossary(b: String) = Prefs.map("mangaGlossaries")[b].asMap().mapValues { Json.text(it.value) }
   fun setGlossary(b: String, m: Map<String, String>) = Prefs.set("mangaGlossaries", Prefs.map("mangaGlossaries").let { if (m.isEmpty()) it - b else it + (b to m) })
 
-  suspend fun free(l: List<String>, to: String = target): List<String> {
+  suspend fun free(l: List<String>, to: String = target, from: String = "auto"): List<String> {
     val chunks = ArrayList<ArrayList<String>>()
     var n = 0
     for (t in l) { if (chunks.isEmpty() || chunks.last().size >= 64 || n + t.length > 6000) { chunks += ArrayList<String>(); n = 0 }; chunks.last() += t; n += t.length }
@@ -21,7 +21,7 @@ object Translate {
       for (k in 0..2) {
         if (k > 0) delay(k * 500L)
         try {
-          val r = Http.data("https://translate.googleapis.com/translate_a/t?client=dict-chrome-ex&sl=auto&tl=${if (to == "zh_Hans") "zh-CN" else "zh-TW"}", "POST", body, mapOf("Content-Type" to "application/x-www-form-urlencoded; charset=utf-8", "User-Agent" to "Mozilla/5.0"), 25)
+          val r = Http.data("https://translate.googleapis.com/translate_a/t?client=dict-chrome-ex&sl=$from&tl=${if (to == "zh_Hans") "zh-CN" else "zh-TW"}", "POST", body, mapOf("Content-Type" to "application/x-www-form-urlencoded; charset=utf-8", "User-Agent" to "Mozilla/5.0"), 25)
           if (r.code != 200) { last = AppError("Google 翻譯失敗：HTTP ${r.code}"); if (r.code != 429 && r.code < 500) break } else { got = reply(String(r.body), c.size); if (got != null) break; last = AppError("Google 翻譯回傳格式不符") }
         } catch (e: CancellationException) { throw e } catch (e: Exception) { last = e }
       }

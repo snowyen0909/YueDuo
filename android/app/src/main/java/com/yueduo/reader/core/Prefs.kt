@@ -8,7 +8,7 @@ object Prefs {
     "themeMode" to "system", "appLanguage" to "system", "appFont" to "", "readerFont" to "", "shelfLayout" to "grid", "shelfSize" to 1, "shelfSort" to "recent", "shelfKind" to "",
     "ttsRate" to 0.5, "ttsPitch" to 1.0, "ttsVolume" to 1.0, "ttsVolumeFollowSystem" to true, "ttsHighlightStyle" to "text", "ttsHighlightColor" to 0, "ttsPronunciation" to "[]",
     "mangaMode" to "scroll", "mangaChapterMode" to "auto", "mangaSpread" to true, "mangaAutoSpeed" to 80.0,
-    "webdavUrl" to "", "webdavUser" to "", "webdavPass" to "", "syncProgress" to true, "backupFiles" to true, "ttsBoost" to 1.0, "mediaBoost" to 1.0, "browserZoom" to 100, "readerCompanion" to true, "companionOK" to false, "discoverTry" to true, "discoverWiden" to true, "novelTransMode" to "only", "novelTransEngine" to "google", "novelTransPreload" to true, "adBlock" to true, "adUpdate" to "wifi", "splashOn" to true, "splashSec" to 1.5, "hiddenTabs" to listOf(2),
+    "webdavUrl" to "", "webdavUser" to "", "webdavPass" to "", "syncProgress" to true, "backupFiles" to true, "ttsBoost" to 1.0, "mediaBoost" to 1.0, "browserZoom" to 100, "readerCompanion" to true, "companionOK" to false, "discoverTry" to true, "discoverWiden" to true, "novelTransMode" to "only", "novelTransEngine" to "google", "novelTransPreload" to true, "mangaTransEngine" to "free", "mangaTransSrc" to "auto", "mangaTransDst" to "auto", "adBlock" to true, "adUpdate" to "wifi", "splashOn" to true, "splashSec" to 1.5, "hiddenTabs" to listOf(2),
   )
   private val file = JsonFile("settings.json")
   private var state: MutableMap<String, Any?> = mutableMapOf()

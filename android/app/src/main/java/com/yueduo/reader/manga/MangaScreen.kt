@@ -3,10 +3,12 @@ package com.yueduo.reader.manga
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -97,6 +99,18 @@ private fun Bottom(m: MangaModel, modifier: Modifier) {
   @Composable fun RowScope.Toggle(t: String, on: Boolean, f: (Boolean) -> Unit) = Row(Modifier.weight(1f).padding(start = 10.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) { T(t, 14f, lines = 1, modifier = Modifier.weight(1f)); Box(Modifier.scale(0.8f)) { YDSwitch(on, f) } }
   Column(modifier.fillMaxWidth().background(cs.card).block().navigationBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
     Column(Modifier.widthIn(max = 620.dp)) {
+      if (!m.book.isPdf) Line1("翻譯") {
+        val go = MangaTr.loading[MangaPack.base.id]
+        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
+          Chip(if (go != null) "下載中 ${(go * 100).toInt()}%" else if (MangaTr.on) "已開啟" else "即時翻譯", MangaTr.on) { m.toggleTranslate() }
+          if (MangaTr.on) {
+            Chip(if (MangaTr.shown) "看原文" else "看譯文") { m.toggleShown() }
+            Chip(MangaTranslator.progress?.let { "${it.first}/${it.second}" } ?: "翻譯本話") { m.translateChapter() }
+          }
+        }
+        val b = m.book
+        IconButton("tune", "漫畫翻譯設定", 20f) { Nav.push { MangaTransSettings(b) } }
+      }
       Line1("翻頁") {
         Segmented(listOf("scroll" to "上下捲動", "slide" to "滑動", "curl" to "仿真"), mode.style, Modifier.weight(1f)) { m.set(MangaModel.Mode.make(it, mode.reversed)) }
         IconButton(if (m.locked) "lock" else "lock_open_outlined", if (m.locked) "已固定本書翻頁模式（點一下取消）" else "固定本書翻頁模式", 20f, if (m.locked) cs.accent else cs.soft) { m.toggleLock() }

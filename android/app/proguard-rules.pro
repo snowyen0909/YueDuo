@@ -7,3 +7,6 @@
 -keep class com.yueduo.reader.core.Native { *; }
 -keep class com.yueduo.reader.core.NativeError { *; }
 -keep class com.yueduo.reader.core.AidokuRuntime$Bridge { *; }
+
+# 由原生元件用名稱找
+-keep class ai.onnxruntime.** { *; }

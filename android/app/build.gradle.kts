@@ -124,6 +124,8 @@ val rust = tasks.register<RustTask>("rust") {
 }
 val hostRust = tasks.register<RustTask>("hostRust") { phones.set(emptyMap()); out.set(layout.buildDirectory.dir("hostRust")) }
 tasks.withType<RustTask>().configureEach { source.set(file("../native")); inputs2.from(fileTree("../native") { include("src/**", "Cargo.*") }) }
+// 這個元件一份 6 MB：發出去的只放 64 位元手機用的，其他的沒有漫畫翻譯
+androidComponents { onVariants(selector().withBuildType("release")) { v -> v.packaging.jniLibs.excludes.addAll("lib/armeabi-v7a/libonnx*", "lib/x86_64/libonnx*") } }
 androidComponents { onVariants { v -> v.sources.jniLibs?.addGeneratedSourceDirectory(rust, RustTask::out) } }
 
 tasks.withType<Test>().configureEach {
@@ -148,7 +150,11 @@ dependencies {
   implementation("androidx.media3:media3-exoplayer-dash:1.8.0")
   implementation("androidx.media3:media3-datasource-okhttp:1.8.0")
 
+  // 漫畫翻譯：找氣泡、認字
+  implementation("com.microsoft.onnxruntime:onnxruntime-android:1.22.0")
+
   testImplementation("junit:junit:4.13.2")
+  testImplementation("com.microsoft.onnxruntime:onnxruntime:1.22.0")
   testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
   androidTestImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
   androidTestImplementation("androidx.test:runner:1.7.0")

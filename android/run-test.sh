@@ -37,4 +37,4 @@ adb exec-out screencap -p > shots/44-formal.png
 [ -n "$(adb shell pidof com.yueduo.reader)" ] && echo "FORMAL OK" >> result.txt
 adb logcat -d -v time > shots/logcat.txt
 cp result.txt shots/
-grep -q "OK (9 tests)" result.txt && grep -q "RELEASE OK" result.txt && grep -q "RELEASE JS OK" result.txt && grep -q "RELEASE WASM OK" result.txt && grep -q "FORMAL OK" result.txt
+grep -q "OK (10 tests)" result.txt && grep -q "RELEASE OK" result.txt && grep -q "RELEASE JS OK" result.txt && grep -q "RELEASE WASM OK" result.txt && grep -q "FORMAL OK" result.txt

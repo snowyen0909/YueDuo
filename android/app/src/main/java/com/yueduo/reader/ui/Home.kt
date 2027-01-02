@@ -164,6 +164,7 @@ private fun SettingsView() {
           val l = listOf("system" to "跟隨系統", "zh_Hant" to "繁體中文", "zh_Hans" to "簡體中文")
           Sheet.pick(l.map { null to it.second }, l.indexOfFirst { it.first == AppLocale.code }) { Prefs.set("appLanguage", l[it].first) }
         } },
+        { Row1("translate", "漫畫翻譯", MangaTrans.service) { Nav.push { com.yueduo.reader.manga.MangaTransSettings() } } },
         { Row1("menu_book_outlined", "小說翻譯", if (NovelTrans.ai) "AI 翻譯" else "Google 翻譯") { Nav.push { NovelTransSettings() } } },
         { Row1("headphones_outlined", "朗讀聲音", Voice.name(Voice.current)) { Nav.push { VoicesView() } } },
         { Row1("notes", "淨化規則", "${ReplaceRules.all.count { it.enabled }} 條") { Nav.push { ReplaceRulesView() } } },
@@ -315,6 +316,9 @@ $REPO
 ・jsoup（MIT）
 ・OkHttp、Kotlin、AndroidX、Media3（Apache-2.0）
 ・OpenCC 字典（Apache-2.0）
+・ONNX Runtime（MIT）
+・PaddleOCR PP-OCRv6、Kellenok/PP-OCRv6_manga、monkt/paddleocr-onnx（Apache-2.0）
+・ogkalu/comic-text-and-bubble-detector（Apache-2.0）
 ・Material Icons（Apache-2.0）"""
 
 // MARK: 免責協議

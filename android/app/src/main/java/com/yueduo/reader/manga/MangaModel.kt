@@ -90,6 +90,8 @@ class MangaModel(b: Book) {
     fun show(r: PageRef)
     /** 換了翻頁方式 */
     fun rebuild()
+    /** 譯文變了，重畫 */
+    fun repaint()
     fun auto(on: Boolean)
   }
   var screen: Screen? = null
@@ -123,7 +125,40 @@ class MangaModel(b: Book) {
   /** 一個畫面幾張圖 */
   val step get() = if (mode != Mode.scroll && wide && Prefs.bool("mangaSpread")) 2 else 1
 
+  // MARK: 翻譯
+
+  fun toggleTranslate() {
+    if (MangaTr.on) { MangaTr.on = false; MangaTranslator.cancel(); return refresh() }
+    MangaTr.ready {
+      if (closed) return@ready
+      MangaTr.shown = true
+      MangaTr.on = true
+      Toast.show("已開啟漫畫翻譯（${MangaTrans.service}），長按譯文可以修改")
+      refresh()
+      preTranslate()
+    }
+  }
+  fun toggleShown() { MangaTr.shown = !MangaTr.shown; refresh() }
+  private fun refresh() { version++; screen?.repaint() }
+  /** 翻好一頁、開始翻或失敗；不一定在主執行緒 */
+  private val translated: () -> Unit = { scope.launch { if (MangaTr.on && !closed) refresh() } }
+  private fun preTranslate() {
+    if (!MangaTr.on || !MangaTrans.preload || current.page == PageRef.LAST) return
+    val l = pages[current.chapter] ?: return
+    for (k in 0..2) l.getOrNull(current.page + k)?.let { if (MangaTranslator.peek(book.bookUrl, it.url) == null && MangaTranslator.error(book.bookUrl, it.url) == null) MangaTr.go(it, book) }
+  }
+  fun translateChapter() {
+    if (MangaTranslator.progress != null) { MangaTranslator.cancel(); Toast.show("已停止整話翻譯"); return refresh() }
+    val l = pages[current.chapter] ?: return
+    val b = book
+    MangaTr.shown = true
+    MangaTranslator.chapter(b.bookUrl, l.map { r -> r.url to suspend { MangaTr.pixels(r, b) } })
+    refresh()
+  }
+
   init {
+    MangaTr.on = false
+    MangaTranslator.listeners += translated
     PictureCache.soft = mode.style == "curl"
     ReadingStats.start(b)
     begin()
@@ -208,6 +243,7 @@ class MangaModel(b: Book) {
     current = r
     load(r.chapter)
     prefetch()
+    preTranslate()
     save()
   }
   private var extending = false
@@ -301,6 +337,9 @@ class MangaModel(b: Book) {
     if (closed) return
     closed = true
     stopAuto()
+    MangaTr.on = false
+    MangaTranslator.listeners -= translated
+    MangaTranslator.stop()
     ReadingStats.stop()
     if (moved) AppState.saveProgress(book)
     scope.cancel()

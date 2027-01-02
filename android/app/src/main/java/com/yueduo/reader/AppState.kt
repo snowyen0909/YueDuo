@@ -83,6 +83,7 @@ object AppState {
     Host.online = { val m = App.me.getSystemService(android.net.ConnectivityManager::class.java); m.getNetworkCapabilities(m.activeNetwork)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) == true }
     Host.pageWants = com.yueduo.reader.browser.PageFetch::wants
     Host.pageFetch = com.yueduo.reader.browser.PageFetch::data
+    MangaTrans.png = com.yueduo.reader.manga.MangaTr::png
     if (android.os.Build.VERSION.SDK_INT >= 29) {
       val t by lazy { android.icu.text.Transliterator.getInstance("Han-Latin; Latin-ASCII; Lower") }
       Host.pinyin = { s -> synchronized(this) { t.transliterate(s) } }

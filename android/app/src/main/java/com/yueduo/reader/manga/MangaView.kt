@@ -15,6 +15,7 @@ import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.OverScroller
 import com.yueduo.reader.core.ImageRef
+import com.yueduo.reader.core.MangaTranslator
 import com.yueduo.reader.core.Pictures
 import com.yueduo.reader.core.Prefs
 import com.yueduo.reader.core.say
@@ -52,6 +53,8 @@ private interface Body {
   fun pinch(k: Float, x: Float, y: Float)
   fun pinchEnd()
   fun auto(on: Boolean) {}
+  /** 手指下是哪張圖的哪裡（0～1） */
+  fun find(x: Float, y: Float): Triple<ImageRef, Double, Double>?
   fun stop() {}
 }
 
@@ -71,7 +74,37 @@ private class Ink(private val v: View, private val m: MangaModel, private val da
   /** 這一輪畫出來的按鈕 */
   private val hits = ArrayList<Pair<RectF, () -> Unit>>()
 
-  fun begin() { hits.clear() }
+  private val bubbles = BubbleCache(d)
+  /** 這一輪畫出來的圖和位置，長按時找得到是哪一句 */
+  private val spots = ArrayList<Pair<ImageRef, RectF>>()
+  fun find(x: Float, y: Float) = spots.firstOrNull { it.second.contains(x, y) }?.let { (r, b) -> Triple(r, ((x - b.left) / b.width()).toDouble(), ((y - b.top) / b.height()).toDouble()) }
+  /** 譯文有沒有變；仿真翻頁先轉成圖，要知道什麼時候重轉 */
+  fun stamp(r: ImageRef?): Any? = if (r == null || !MangaTr.on) null else listOf(MangaTr.shown, MangaTranslator.peek(m.book.bookUrl, r.url)?.let(System::identityHashCode), MangaTranslator.error(m.book.bookUrl, r.url))
+  /** 譯文蓋在圖上；還沒翻的順便開始翻 */
+  fun translate(c: Canvas, r: ImageRef, x: Float, y: Float, w: Float, h: Float) {
+    if (!MangaTr.on) return
+    spots += r to RectF(x, y, x + w, y + h)
+    val b = m.book.bookUrl
+    val l = MangaTranslator.peek(b, r.url)
+    if (l != null) { if (MangaTr.shown) bubbles.draw(c, r.url, l, x, y, w, h); return }
+    val bad = MangaTranslator.error(b, r.url)
+    if (bad == null && !MangaTranslator.busy(b, r.url)) MangaTr.go(r, m.book)
+    // 右上角的狀態；長圖要跟著看得到的地方
+    val t = tr(if (bad == null) "翻譯中…" else "翻譯失敗，點此重試")
+    text.color = Color.WHITE
+    val old = text.textSize
+    text.textSize = 11.5f * d
+    val tw = text.measureText(t) + 20 * d
+    val top = maxOf(y, c.clipBounds.top.toFloat()) + 8 * d
+    val p = RectF(x + w - tw - 8 * d, top, x + w - 8 * d, top + 26 * d)
+    fill.color = if (bad == null) 0xA6000000.toInt() else 0xD9B71C1C.toInt()
+    c.drawRoundRect(p, 13 * d, 13 * d, fill)
+    c.drawText(t, p.left + 10 * d, p.centerY() + 4 * d, text)
+    text.textSize = old
+    if (bad != null) hits += p to { Toast.show(bad); MangaTr.go(r, m.book, true) }
+  }
+
+  fun begin() { hits.clear(); spots.clear() }
   fun hit(x: Float, y: Float): Boolean { val h = hits.firstOrNull { it.first.contains(x, y) } ?: return false; h.second(); return true }
 
   fun slot(r: ImageRef): Slot {
@@ -159,6 +192,7 @@ class MangaView(c: Context, private val m: MangaModel, private val dark: () -> B
   override fun ready(chapter: Int) = body.ready(chapter)
   override fun show(r: PageRef) = body.show(r)
   override fun auto(on: Boolean) = body.auto(on)
+  override fun repaint() = recolor()
   /** 日夜切換 */
   fun recolor() { body.view.invalidate(); (body.view as? ViewGroup)?.let { for (i in 0 until it.childCount) it.getChildAt(i).invalidate() } }
   override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
@@ -185,6 +219,7 @@ class MangaView(c: Context, private val m: MangaModel, private val dark: () -> B
   @SuppressLint("ClickableViewAccessibility")
   override fun onTouchEvent(e: MotionEvent): Boolean {
     scale.onTouchEvent(e)
+    if (e.actionMasked != MotionEvent.ACTION_DOWN && (e.actionMasked != MotionEvent.ACTION_MOVE || hypot(e.x - x0, e.y - y0) > slop)) removeCallbacks(held)
     when (e.actionMasked) {
       MotionEvent.ACTION_DOWN -> {
         x0 = e.x; y0 = e.y
@@ -192,6 +227,7 @@ class MangaView(c: Context, private val m: MangaModel, private val dark: () -> B
         speed = VelocityTracker.obtain().also { it.addMovement(e) }
         stopped = body.touch()
         touch = Touch.WAIT
+        if (MangaTr.on && MangaTr.shown && !stopped) postDelayed(held, 450)
       }
       MotionEvent.ACTION_POINTER_DOWN -> if (touch == Touch.WAIT || touch == Touch.DRAG) { if (touch == Touch.DRAG) body.dragEnd(0f, 0f, true); touch = Touch.PINCH; if (m.menu) m.menu = false }
       MotionEvent.ACTION_POINTER_UP -> if (touch == Touch.PINCH && e.pointerCount == 2) {
@@ -228,6 +264,15 @@ class MangaView(c: Context, private val m: MangaModel, private val dark: () -> B
       }
     }
     return true
+  }
+  /** 長按譯文：看原文、重翻、改、藏 */
+  private val held = Runnable {
+    if (touch != Touch.WAIT) return@Runnable
+    val (r, x, y) = body.find(x0, y0) ?: return@Runnable
+    val n = MangaTranslator.peek(m.book.bookUrl, r.url)?.let { l -> l.indices.filter { l[it].zone.union(l[it].box).holds(x, y, 0.05) }.minByOrNull { l[it].zone.area } } ?: return@Runnable
+    touch = Touch.NONE
+    performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+    bubbleSheet(m.book.bookUrl, r.url, n)
   }
   /** 捲動模式不分區，點一下就是選單；右到左時上一頁、下一頁對調 */
   private fun action(x: Float, y: Float): String {
@@ -353,7 +398,7 @@ private class Strip(c: Context, private val m: MangaModel, dark: () -> Boolean) 
         val s = ink.slot(p)
         val pic = s.pic
         val mid = ((maxOf(t, 0f) + minOf(b, height / z)) / 2)
-        if (pic != null) ink.picture(c, pic, 0f, t, w) else if (s.error != null) ink.message(c, w / 2, mid, w, "${tr(s.error!!)}\n\n${tr("點這裡重試")}") { s.error = null; invalidate() } else ink.spinner(c, w / 2, mid, s, p.url)
+        if (pic != null) { ink.picture(c, pic, 0f, t, w); ink.translate(c, p, 0f, t, w, w * pic.height / pic.width) } else if (s.error != null) ink.message(c, w / 2, mid, w, "${tr(s.error!!)}\n\n${tr("點這裡重試")}") { s.error = null; invalidate() } else ink.spinner(c, w / 2, mid, s, p.url)
       }
       i++
     }
@@ -416,6 +461,7 @@ private class Strip(c: Context, private val m: MangaModel, dark: () -> Boolean) 
     val h = height * 0.85f
     animate(0f, if (forward) h else -h, 260) { move(0f, it - done); done = it }
   }
+  override fun find(x: Float, y: Float) = ink.find((x - px) / z, y / z)
   override fun tap(x: Float, y: Float) = ink.hit((x - px) / z, y / z) || items.isEmpty() && ink.hit(x, y)
   private fun scaleTo(k: Float, x: Float, yy: Float) {
     val n = k.coerceIn(1f, 3f)
@@ -524,10 +570,12 @@ private class Flip(c: Context, private val m: MangaModel, dark: () -> Boolean) :
       val s = ink.slot(ref)
       val pic = s.pic
       if (pic == null) { if (s.error != null) ink.message(c, x + bw / 2, h / 2, bw, "${tr(s.error!!)}\n\n${tr("點這裡重試")}") { s.error = null; invalidate() } else ink.spinner(c, x + bw / 2, h / 2, s, ref.url); continue }
-      if (long(r) != null) { ink.picture(c, pic, 0f, 0f, w); continue }
+      if (long(r) != null) { ink.picture(c, pic, 0f, 0f, w); ink.translate(c, ref, 0f, 0f, w, w * pic.height / pic.width); continue }
       val f = minOf(bw / pic.width, h / pic.height)
       val pw = pic.width * f
-      ink.picture(c, pic, x + (bw - pw) * (if (k == 1) 0.5f else if (right) 0f else 1f), (h - pic.height * f) / 2, pw)
+      val left = x + (bw - pw) * (if (k == 1) 0.5f else if (right) 0f else 1f)
+      ink.picture(c, pic, left, (h - pic.height * f) / 2, pw)
+      ink.translate(c, ref, left, (h - pic.height * f) / 2, pw, pic.height * f)
     }
   }
   override fun onDraw(c: Canvas) {
@@ -560,7 +608,7 @@ private class Flip(c: Context, private val m: MangaModel, dark: () -> Boolean) :
     val p = paper ?: return
     p.bg = ink.bg
     p.fg = ink.fg
-    val key = listOf(r, ink.bg, (0 until m.step).map { m.image(r.copy(page = if (r.page == PageRef.LAST) 0 else r.page + it))?.let { i -> ink.slot(i).pic } }, m.slots(r.chapter))
+    val key = listOf(r, ink.bg, (0 until m.step).map { m.image(r.copy(page = if (r.page == PageRef.LAST) 0 else r.page + it))?.let { i -> listOf(ink.slot(i).pic, ink.stamp(i)) } }, m.slots(r.chapter))
     p.snap(key) { c -> if (rev) c.scale(-1f, 1f, width / 2f, 0f); c.drawColor(ink.bg); paint(c, r) }
   }
   /** 停下來時先把這一頁轉成圖，翻的時候就不用等 */
@@ -664,6 +712,7 @@ private class Flip(c: Context, private val m: MangaModel, dark: () -> Boolean) :
   private fun bound() { px = px.coerceIn(minOf(minX, 0f), 0f); py = py.coerceIn(minY, 0f) }
   override fun computeScroll() { if (scroller.computeScrollOffset()) { px = scroller.currX.toFloat(); py = scroller.currY.toFloat(); bound(); postInvalidateOnAnimation() } }
 
+  override fun find(x: Float, y: Float) = ink.find((x - px) / z, (y - py) / z)
   override fun tap(x: Float, y: Float) = ink.hit((x - px) / z, (y - py) / z)
   private fun scaleTo(k: Float, x: Float, y: Float) {
     val n = k.coerceIn(1f, 4f)

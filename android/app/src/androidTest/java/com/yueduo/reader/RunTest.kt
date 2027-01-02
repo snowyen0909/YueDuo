@@ -1485,4 +1485,122 @@ class RunTest {
     web.shutdown()
     assertEquals(emptyList<String>(), bad)
   }
+
+  // MARK: 漫畫翻譯
+
+  /** 上格：網點底，兩個直排氣泡貼在一起，一句話拆成兩格；下格：斜線底，氣泡外的直排字，一個橫排氣泡 */
+  private fun japanese(): ByteArray {
+    val b = Bitmap.createBitmap(900, 1300, Bitmap.Config.ARGB_8888)
+    val c = Canvas(b)
+    c.drawColor(Color.WHITE)
+    val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+    val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 5f }
+    val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply { textLocale = java.util.Locale.JAPAN; typeface = android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD) }
+    fun frame(t: Float, h: Float, g: Int) { fill.color = Color.rgb(g, g, g); c.drawRect(20f, t, 880f, t + h, fill); c.drawRect(20f, t, 880f, t + h, line) }
+    fun oval(l: Float, t: Float, r: Float, z: Float) { fill.color = Color.WHITE; c.drawOval(l, t, r, z, fill); c.drawOval(l, t, r, z, line) }
+    fun down(s: String, x: Float, y: Float, size: Float) { ink.textSize = size; s.forEachIndexed { i, k -> c.drawText(k.toString(), x, y + size + i * size * 1.1f, ink) } }
+    frame(20f, 620f, 190)
+    fill.color = Color.rgb(150, 150, 150)
+    for (y in 26..634 step 8) for (x in 26..874 step 8) c.drawCircle(x.toFloat(), y.toFloat(), 1.5f, fill)
+    oval(600f, 50f, 850f, 440f); oval(365f, 90f, 605f, 440f)
+    down("明日の朝", 740f, 110f, 54f); down("早くから", 660f, 110f, 54f)
+    down("みんなで", 500f, 130f, 50f); down("海へ行こう", 420f, 130f, 50f)
+    frame(670f, 610f, 225)
+    line.strokeWidth = 2f; line.color = Color.rgb(120, 120, 120)
+    c.save(); c.clipRect(23f, 673f, 877f, 1277f)
+    for (i in 0..120) c.drawLine(i * 13f, 673f, i * 13f - 620, 1293f, line)
+    c.restore()
+    line.strokeWidth = 5f; line.color = Color.BLACK
+    val halo = Paint(ink).apply { style = Paint.Style.STROKE; strokeWidth = 12f; color = Color.WHITE; textSize = 56f }
+    "静かな夜だった".forEachIndexed { i, k -> c.drawText(k.toString(), 765f, 770f + i * 62, halo) }
+    down("静かな夜だった", 765f, 714f, 56f)
+    oval(70f, 860f, 560f, 1150f)
+    ink.textSize = 54f; c.drawText("一緒に海へ", 180f, 990f, ink); c.drawText("行きませんか？", 130f, 1060f, ink)
+    return jpg(b)
+  }
+
+  @Test fun g_mangatr() {
+    val page = japanese()
+    val plain = comic(900, 1300, "ART", 0xFF2F5552.toInt())
+    val web = MockWebServer().apply {
+      dispatcher = object : Dispatcher() {
+        override fun dispatch(r: RecordedRequest): MockResponse {
+          val p = r.requestUrl!!.encodedPath
+          fun html(s: String) = MockResponse().setHeader("Content-Type", "text/html; charset=utf-8").setBody("<html><body>$s</body></html>")
+          return when {
+            p == "/b" -> html("<ul><li><a href='/c/1'>第1話</a></li><li><a href='/c/2'>第2話</a></li></ul>")
+            p.startsWith("/c/") -> html("<div id='t'><img src='/i${p.drop(2)}-1.jpg'><img src='/i${p.drop(2)}-2.jpg'></div>")
+            p.startsWith("/i/") -> MockResponse().setHeader("Content-Type", "image/jpeg").setBody(okio.Buffer().write(if (p.endsWith("-1.jpg")) page else plain))
+            else -> html("ok")
+          }
+        }
+      }
+      start(java.net.InetAddress.getByName("0.0.0.0"), 0)
+    }
+    val at = "http://127.0.0.1:${web.port}"
+    val tr = com.yueduo.reader.manga.MangaTr
+    main {
+      Prefs.merge(mapOf("disclaimerAcceptedVersion" to "v1.0", "splashOn" to false, "themeMode" to "light", "shelfLayout" to "grid", "mangaMode" to "scroll", "mangaTransEngine" to "free", "mangaTransSrc" to "auto", "mangaTransDst" to "zh_Hant"))
+      AppState.remove(AppState.books); while (Nav.layers.isNotEmpty()) Nav.layers.removeAt(0); AppState.tab = 0
+      AppState.saveSource(media(web.port, 2, "日漫"), null)
+      AppState.add(Book(name = "日漫測試", bookUrl = "$at/b?jp", tocUrl = "$at/b", origin = media(web.port, 2, "日漫").url, type = 2))
+    }
+    ctx.startActivity(Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); rest(1500)
+    // 模型真的去下載，順便驗證網址和檢查碼
+    MangaPack.base.delete()
+    main { com.yueduo.reader.reader.openBook(AppState.books[0]) }; rest(4000)
+    dev.click(w / 2, h / 2); rest(1000)
+    shot("190-mangatr-menu")
+    tap("即時翻譯"); rest(700)
+    shot("191-mangatr-ask")
+    tap("下載")
+    wait("下載辨識模型", 240_000) { tr.on }
+    val u = "$at/i/1-1.jpg"
+    val b = "$at/b?jp"
+    wait("翻好第一頁", 120_000) { MangaTranslator.peek(b, u) != null || MangaTranslator.error(b, u) != null }
+    val l = main { MangaTranslator.peek(b, u) }
+    for (r in l ?: emptyList()) note("TRANS ${r.box.text} → ${r.text}（${r.shape.size / 2} 點${if (r.patch != null) "、擦字" else ""}${if (r.box.vertical) "、直" else ""}）")
+    Perf.all.filter { "漫譯" in it.name }.forEach { note("PERF ${it.name} ${it.average.toInt()} ms × ${it.count}") }
+    assertNotNull("${MangaTranslator.error(b, u)}", l)
+    assertTrue("要讀到直排的字", l!!.any { "明日の朝" in it.box.text && it.box.vertical })
+    assertTrue("要有氣泡的形狀", l.count { it.shape.isNotEmpty() } >= 3)
+    assertTrue("氣泡外的字要擦掉", l.any { it.patch != null && "静か" in it.box.text })
+    dev.click(w / 2, h / 4)
+    rest(1500)
+    shot("192-mangatr")
+    val n = l.indexOfFirst { "明日" in it.box.text }
+    // 圖寬等於螢幕寬，標題高 44
+    val k = w.toFloat() / 900
+    val head = 44 * ctx.resources.displayMetrics.density
+    val px = (l[n].box.cx * w).toFloat()
+    val py = (l[n].box.cy * 1300 * k).toFloat() + head
+    val t = SystemClock.uptimeMillis()
+    fun send(a: Int) { val e = MotionEvent.obtain(t, SystemClock.uptimeMillis(), a, px, py, 0).also { it.source = InputDevice.SOURCE_TOUCHSCREEN }; ins.uiAutomation.injectInputEvent(e, true); e.recycle() }
+    send(MotionEvent.ACTION_DOWN); rest(900); send(MotionEvent.ACTION_UP); rest(1200)
+    text("原文（認錯字可以改）")
+    shot("193-mangatr-sheet")
+    tap("隱藏"); rest(1200)
+    assertTrue("藏起來", main { MangaTranslator.peek(b, u)!![n].hidden })
+    shot("194-mangatr-hidden")
+    main { MangaTranslator.edit(b, u, n) { it.copy(hidden = false, text = "明天一大早就出發吧") } }; rest(900)
+    // 滑動與仿真也要看得到譯文
+    val m = main { Nav.layers.size }
+    assertEquals(1, m)
+    for (s in listOf("rtl", "curl_rtl")) {
+      dev.pressBack(); rest(1500)
+      main { Prefs.set("mangaMode", s); com.yueduo.reader.reader.openBook(AppState.books[0]) }; rest(3000)
+      dev.click(w / 2, h / 2); rest(1000)
+      tap("即時翻譯"); rest(2500)
+      dev.click(w / 2, h / 5); rest(1200)
+      shot("195-mangatr-$s")
+      if (s == "curl_rtl") hold(w * 0.1f, h * 0.8f, w * 0.6f, h * 0.7f, "196-mangatr-curl")
+    }
+    dev.pressBack(); rest(1200)
+    main { Nav.push { com.yueduo.reader.manga.MangaTransSettings(AppState.books[0]) } }; rest(1200)
+    shot("197-mangatr-settings")
+    dev.pressBack(); rest(800)
+    for (x in Log.all.filter { "漫譯" in it }.takeLast(8)) note("LOG $x")
+    main { Prefs.merge(mapOf("mangaMode" to "scroll", "mangaTransDst" to "auto")); AppState.remove(AppState.books); AppState.deleteSources(setOf(media(web.port, 2, "日漫").url)) }
+    web.shutdown()
+  }
 }
