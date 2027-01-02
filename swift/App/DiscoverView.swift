@@ -491,8 +491,8 @@ private struct DiscoverHome: View {
     used = w.count
     if again == 0 || changed {
       // 精選要有封面，也要真的跟書架同類；不夠才放寬
-      let good = p.filter { !$0.book.coverUrl.isEmpty && !$0.why.isEmpty }, some = p.filter { !$0.book.coverUrl.isEmpty }
-      star = Discover.today(good.count >= 5 ? good : some.count >= 5 ? some : p)
+      let some = p.filter { !$0.book.coverUrl.isEmpty }, good = some.filter(\.sure), fair = some.filter { !$0.why.isEmpty }
+      star = Discover.today(good.count >= 5 ? good : fair.count >= 5 ? fair : some.count >= 5 ? some : p)
       top = min(top, max(star.count - 1, 0))
     }
     let have = Set(star.map(\.book.id))
@@ -520,7 +520,7 @@ private struct DiscoverHome: View {
       HStack(alignment: .top, spacing: 14) {
         BookCover(book: b, width: 84)
         VStack(alignment: .leading, spacing: 5) {
-          Text(p.why.isEmpty ? b.originName : tr("和《\(p.why)》同類")).fs(11.5, .semibold).fg(cs.accent).lineLimit(1)
+          Text(p.reason.isEmpty ? b.originName : p.reason).fs(11.5, .semibold).fg(cs.accent).lineLimit(1)
           Text(b.name).fs(17, .heavy).lineLimit(1)
           Text([b.author, b.originName].filter { !$0.isEmpty }.joined(separator: " · ")).fs(12.5).fg(cs.soft).lineLimit(1)
           Text(b.intro.replacing("\\s+") { _ in " " }).fs(12.5).fg(cs.soft).lineSpacing(3).lineLimit(2).multilineTextAlignment(.leading)

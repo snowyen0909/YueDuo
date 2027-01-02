@@ -40,6 +40,32 @@ class DiscoverTest {
     assertEquals(listOf("戊"), Discover.merge(listOf(listOf(b("甲"), b("戊"))), m.map { Discover.key(it) }.toSet()).map { it.name })
   }
 
+  /** 實際踩到的：輕小說簡介寫到「大明星」，就一直推明朝歷史書 */
+  @Test fun precise() {
+    fun cut(vararg l: String) = l.runningFold(0) { a, x -> a + x.length }.toSet()
+    fun fits(t: String, w: String, vararg l: String) = t.indexOf(w).let { Words.fits(t, cut(*l), it, it + w.length) }
+    assertFalse(fits("当红大明星", "大明", "当", "红", "大", "明星"))
+    assertFalse(fits("当红大明星", "大明", "当红", "大明星"))
+    assertFalse(fits("中原神话", "原神", "中原", "神话"))
+    assertTrue(fits("穿越大明当皇帝", "大明", "穿越", "大", "明", "当", "皇帝"))
+    assertTrue(fits("成为修仙者", "修仙", "成为", "修仙者"))
+
+    val now = System.currentTimeMillis()
+    fun b(n: String, kind: String, intro: String, at: Int = 0) = Book(name = n, author = "作者$n", kind = kind, intro = "$intro。這是一段夠長的簡介，用來避免被當成資料不齊的書扣分。", coverUrl = "c", bookUrl = n, origin = n, lastReadTime = if (at > 0) now else 0, durChapterIndex = at)
+    assertEquals(mapOf("历史" to 1.0, "大明" to 0.8), Discover.clues(b("大明馬弓手", "歷史,連載", "建文四年")))
+    assertEquals(0.35, Discover.clues(b("甲", "", "她在豪門當保姆"))["豪门"]!!, 0.001)
+    assertEquals(0.6, Discover.clues(b("甲", "", "豪門千金，嫁入豪門"))["豪门"]!!, 0.001)
+    val shelf = listOf(b("甲", "校園,後宮", "大明永樂年間", 200), b("乙", "後宮,百合", "日常", 150), b("丙", "後宮", "日常", 100), b("丁", "靈異", "日常", 90))
+    val taste = Discover.Taste(shelf, now = now)
+    assertEquals("后宫", taste.top.first())
+    val r = Discover.recommend(listOf(b("大明馬弓手", "", "建文四年，大明邊軍"), b("百合後宮", "後宮,百合", "日常"), b("只有豪門", "豪門", "日常"), b("後宮書", "後宮", "日常")), taste = taste)
+    assertEquals("百合後宮", r[0].book.name)
+    assertEquals("同類：後宮、百合", r[0].reason)
+    assertTrue(r[0].sure)
+    assertTrue("三本書都有的題材，一個就夠", r.first { it.book.name == "後宮書" }.sure)
+    assertFalse("只有一本簡介提過的題材不能上今日精選", r.first { it.book.name == "大明馬弓手" }.sure)
+  }
+
   @Test fun many() {
     val all = List(40) { source("s$it") }
     fun b(o: String) = Book(name = o, origin = o)
@@ -101,7 +127,7 @@ class DiscoverTest {
     val now = System.currentTimeMillis()
     val taste = Discover.Taste(listOf(b("常看的", "老作者", "玄幻,連載", read = now, at = 300), b("沒翻過", "別人", "都市")), now = now)
     assertEquals("玄幻", taste.top[0])
-    val l = listOf(b("普通", "甲", "歷史"), b("都市書", "乙", "都市"), b("玄幻書", "丙", "玄幻小說,完結"), b("新書", "老作者"), b("常看的", "老作者"), b("沒標題材", "丁", intro = "一個玄幻世界的故事"))
+    val l = listOf(b("普通", "甲", "歷史"), b("都市書", "乙", "都市"), b("玄幻書", "丙", "玄幻小說,完結"), b("新書", "老作者"), b("常看的", "老作者"), b("沒標題材", "丁", intro = "一個玄幻世界的故事，玄幻迷別錯過"))
     val r = Discover.recommend(l, taste = taste)
     val names = r.map { it.book.name }
     assertEquals("同作者最優先", "新書", names[0])

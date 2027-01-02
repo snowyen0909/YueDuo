@@ -1014,7 +1014,11 @@ class RunTest {
     tap("綜合發現")
     text("今日精選"); rest(2500)
     shot("121-discover-home")
-    assertTrue("精選要說跟哪本書同類", look(By.text("和《常看的書》同類")) != null)
+    assertTrue("精選要寫為什麼推", look(By.text("同類：玄幻")) != null)
+    // 手機自己的斷詞
+    for ((s, w, yes) in listOf(Triple("她是当红大明星", "大明", false), Triple("中原神话传说", "原神", false), Triple("百合花开", "百合", false), Triple("穿越大明当皇帝", "大明", true), Triple("回到大明做王爷", "大明", true), Triple("穿越成修仙者", "修仙", true),
+      Triple("末世文女主", "末世", true), Triple("我在原神当厨子", "原神", true), Triple("人在木叶", "木叶", true), Triple("综漫里的病娇妹妹", "病娇", true), Triple("成为大反派之后", "反派", true), Triple("无限流恐怖游戏", "无限流", true), Triple("她在豪门当保姆", "豪门", true)))
+      assertEquals("$s 切成 ${Words.cuts(s)}", yes, Words.count(s, listOf(w)).isNotEmpty())
     assertFalse("按書源不做", dev.hasObject(By.text("按書源")))
     tap("新書")
     text("新書搶先"); rest(1500)

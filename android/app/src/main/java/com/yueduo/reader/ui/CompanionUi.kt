@@ -313,7 +313,7 @@ object AIPickModel {
             val more = coroutineScope { a.words.take(3).flatMapIndexed { i, w -> src.map { s -> async { try { Discover.limited(12) { Discover.search(s, w, i) } } catch (e: CancellationException) { throw e } catch (_: Exception) { emptyList() } } } }.awaitAll().flatten() }
             Discover.recommend(more.filter { Discover.key(it).let { k -> k !in old && k !in have } }, taste = taste)
           }
-          r.books = r.books + best.take(8 - n).map { AIPick.Found(it.book, if (it.why.isEmpty()) "" else "和《${it.why}》同類", true) }
+          r.books = r.books + best.take(8 - n).map { AIPick.Found(it.book, it.reason, true) }
         }
         if (r.books.isEmpty() && r.text.isEmpty()) r.text = "這次沒有想到合適的書，換個說法再問我。"
       } catch (e: CancellationException) { throw e } catch (e: Exception) { r.text = e.say; r.failed = true } finally { r.busy = false }

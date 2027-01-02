@@ -45,6 +45,8 @@ class SearchRank(key: String) {
     const val UNRELATED = 5
     /** 不分繁簡、全半形、大小寫、空格與標點 */
     fun norm(s: String): String = ChineseConvert.convert(Normalizer.normalize(s, Normalizer.Form.NFKC), "t2s").cut("[\\s\\p{P}\\p{S}]").lowercase()
+    /** 轉成簡體、半形、小寫，標點留著 */
+    fun plain(s: String): String = ChineseConvert.convert(Normalizer.normalize(s, Normalizer.Form.NFKC), "t2s").lowercase()
     /** 書名：再去掉（全本）【完結】(1-200) 這類附註 */
     fun title(s: String): String = norm(s.cut("[（(\\[【]\\s*(全本|全集|完|完[结結本]|已完[结結]|[连連][载載]中?|精校[^)）\\]】]*|\\d+\\s*[-~－–]\\s*\\d+\\s*章?)\\s*[)）\\]】]")).ifEmpty { norm(s) }
     fun author(s: String) = norm(s.cut("^(作\\s*者|author)\\s*[:：]?\\s*", true))

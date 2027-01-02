@@ -424,8 +424,9 @@ private fun DiscoverHome(board: DiscoverBoard, sources: List<BookSource>, type: 
     if (again == 0 || changed) {
       // 精選要有封面，也要真的跟書架同類；不夠才放寬
       val some = p.filter { it.book.coverUrl.isNotEmpty() }
-      val good = some.filter { it.why.isNotEmpty() }
-      star = Discover.today(if (good.size >= 5) good else if (some.size >= 5) some else p)
+      val good = some.filter { it.sure }
+      val fair = some.filter { it.why.isNotEmpty() }
+      star = Discover.today(if (good.size >= 5) good else if (fair.size >= 5) fair else if (some.size >= 5) some else p)
     }
     hated = dislikes
     val have = star.map { it.book.id }.toSet()
@@ -576,7 +577,7 @@ private fun Featured(l: List<Discover.Pick>) {
       Row(Modifier.fillMaxWidth().height(146.dp).clip(RoundedCornerShape(22.dp)).background(cs.card).book(b).padding(14.dp), Arrangement.spacedBy(14.dp)) {
         BookCover(b, 84.dp, anchor = false)
         Column(Modifier.weight(1f), Arrangement.spacedBy(5.dp)) {
-          T(if (x.why.isEmpty()) b.originName else "和《${x.why}》同類", 11.5f, 600, cs.accent, lines = 1)
+          T(x.reason.ifEmpty { b.originName }, 11.5f, 600, cs.accent, lines = 1)
           T(b.name, 17f, 800, lines = 1)
           T(listOf(b.author, b.originName).filter { it.isNotEmpty() }.joinToString(" · "), 12.5f, color = cs.soft, lines = 1)
           T(b.intro.take(120).sub("\\s+") { " " }, 12.5f, color = cs.soft, lines = 2, lineHeight = 1.5f)

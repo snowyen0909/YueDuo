@@ -1425,7 +1425,7 @@ final class CoreTests: XCTestCase {
     let now = Date(), ms = now.timeIntervalSince1970 * 1000
     let shelf = [book("常看的", "老作者", "玄幻,連載", read: ms, at: 300), book("沒翻過", "別人", "都市")], taste = Discover.Taste(shelf, now: now)
     XCTAssertEqual(taste.top.first, "玄幻")
-    let l = [book("普通", "甲", "歷史"), book("都市書", "乙", "都市"), book("玄幻書", "丙", "玄幻小說,完結"), book("新書", "老作者"), book("常看的", "老作者"), book("沒標題材", "丁", intro: "一個玄幻世界的故事")]
+    let l = [book("普通", "甲", "歷史"), book("都市書", "乙", "都市"), book("玄幻書", "丙", "玄幻小說,完結"), book("新書", "老作者"), book("常看的", "老作者"), book("沒標題材", "丁", intro: "一個玄幻世界的故事，玄幻迷別錯過")]
     let r = Discover.recommend(l, taste: taste)
     XCTAssertEqual(r[0].book.name, "新書", "同作者最優先")
     XCTAssertFalse(r.contains { $0.book.name == "常看的" })
@@ -1440,6 +1440,34 @@ final class CoreTests: XCTestCase {
     let picks = (0..<20).map { Discover.Pick(book: book("\($0)", "z")) }
     XCTAssertEqual(Discover.today(picks, day: 1).map(\.book.name), ["5", "6", "7", "8", "9"])
     XCTAssertEqual(Discover.today(picks, day: 3).map(\.book.name), ["0", "1", "2", "3", "4"])
+  }
+
+  /// 實際踩到的：輕小說簡介寫到「大明星」，就一直推明朝歷史書
+  func testRecommendPrecise() {
+    for (s, w, yes) in [("她是当红大明星", "大明", false), ("中原神话传说", "原神", false), ("百合花开", "百合", false),
+                        ("穿越大明当皇帝", "大明", true), ("大明永乐年间", "大明", true), ("回到大明做王爷", "大明", true), ("穿越成修仙者", "修仙", true), ("末世文女主", "末世", true),
+                        ("我在原神当厨子", "原神", true), ("人在木叶", "木叶", true), ("综漫里的病娇妹妹", "病娇", true), ("成为大反派之后", "反派", true), ("无限流恐怖游戏", "无限流", true), ("她在豪门当保姆", "豪门", true)] {
+      XCTAssertEqual(Words.count(s, [w])[w] != nil, yes, "\(s) 切成 \(Words.cuts(s).sorted())")
+    }
+    XCTAssertEqual(Words.count("他的力量如此强大，明天就要出发", ["大明"]), [:])
+    XCTAssertEqual(Words.count("豪门千金，嫁入豪门", ["豪门"]), ["豪门": 2])
+
+    let ms = Date().timeIntervalSince1970 * 1000
+    func b(_ n: String, _ kind: String, _ intro: String, _ at: Int = 0) -> Book {
+      var b = Book(["name": n, "author": "作者" + n, "kind": kind, "intro": intro + "。這是一段夠長的簡介，用來避免被當成資料不齊的書扣分。", "coverUrl": "c", "bookUrl": n, "origin": n])
+      (b.lastReadTime, b.durChapterIndex) = (at > 0 ? ms : 0, at)
+      return b
+    }
+    XCTAssertEqual(Discover.clues(b("大明馬弓手", "歷史,連載", "建文四年")), ["历史": 1, "大明": 0.8])
+    XCTAssertEqual(Discover.clues(b("甲", "", "她在豪門當保姆"))["豪门"] ?? 0, 0.35, accuracy: 0.001)
+    let taste = Discover.Taste([b("甲", "校園,後宮", "大明永樂年間", 200), b("乙", "後宮,百合", "日常", 150), b("丙", "後宮", "日常", 100), b("丁", "靈異", "日常", 90)])
+    XCTAssertEqual(taste.top.first, "后宫")
+    let r = Discover.recommend([b("大明馬弓手", "", "建文四年，大明邊軍"), b("百合後宮", "後宮,百合", "日常"), b("只有豪門", "豪門", "日常"), b("後宮書", "後宮", "日常")], taste: taste)
+    XCTAssertEqual(r[0].book.name, "百合後宮")
+    XCTAssertEqual(r[0].same, ["后宫", "百合"])
+    XCTAssertTrue(r[0].sure)
+    XCTAssertTrue(r.first { $0.book.name == "後宮書" }!.sure, "三本書都有的題材，一個就夠")
+    XCTAssertFalse(r.first { $0.book.name == "大明馬弓手" }!.sure, "只有一本簡介提過的題材不能上今日精選")
   }
 
   /// 實際踩到的：只有「穿越」相同不算同類；評分高、有封面的要在前面

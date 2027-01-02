@@ -61,7 +61,7 @@ final class AIPickModel: ObservableObject {
           let old = Set(rounds[n].books.map { Discover.key($0.book) }), pool = more.filter { !old.contains(Discover.key($0)) && !have.contains(Discover.key($0)) }
           let best = await Task.detached { Discover.recommend(pool, taste: taste) }.value
           if Task.isCancelled { return }
-          rounds[n].books += best.prefix(8 - got.count).map { .init(book: $0.book, why: $0.why.isEmpty ? "" : tr("和《\($0.why)》同類"), loose: true) }
+          rounds[n].books += best.prefix(8 - got.count).map { .init(book: $0.book, why: $0.reason, loose: true) }
         }
         if rounds[n].books.isEmpty, rounds[n].text.isEmpty { rounds[n].text = tr("這次沒有想到合適的書，換個說法再問我。") }
       } catch {

@@ -255,15 +255,50 @@ enum Discover {
     ("碧蓝", "碧蓝 蔚蓝档案"), ("一人之下", "一人之下 异人界"), ("综漫", "综漫 二次元 动漫 动画 轻小说 次元"),
   ].map { ($0.0, $0.1.components(separatedBy: " ")) }
 
-  static func tags(_ b: Book, _ extra: Set<String> = []) -> Set<String> {
-    let kinds = b.kind.splitting(b.origin.hasPrefix(Aidoku.prefix) ? "[,，;；/|・·]+" : "[,，;；\\s/|・·]+").map(feedKey)
-      .filter { (2...6).contains($0.count) && $0.range(of: "完|连载|更新|字|分$|频$|vip|免费|\\d", options: .regularExpression) == nil }
-    let text = SearchRank.norm(b.name + b.kind + String(b.intro.prefix(300))) + "|" + extra.joined(separator: "|")
-    var out = Set(kinds).union(themes.filter(text.contains)).union(extra.filter { !$0.isEmpty })
-    let ip = works.filter { $0.words.contains(where: text.contains) }.map(\.name)
-    if !ip.isEmpty || text.range(of: "同人|衍生", options: .regularExpression) != nil { out.formUnion(ip.map { "作品:\($0)" } + ["同人"]) }
+  private static let clueCache = Locked<[String: [String: Double]]>([:])
+  private static let clueWords = themes + works.flatMap(\.words) + ["同人", "衍生"], themeSet = Set(themes)
+  /// 看得出哪些題材、各有多確定：書源標的分類 1，書名 0.8，簡介提到兩次 0.6、一次 0.35。[extra] 是在書源的哪些分類裡抓到的
+  static func clues(_ b: Book, _ extra: Set<String> = []) -> [String: Double] {
+    let intro = String(b.intro.prefix(300)), id = "\(b.origin.hasPrefix(Aidoku.prefix))\n\(b.name)\n\(b.kind)\n\(intro)"
+    let own = clueCache.with({ $0[id] }) ?? { () -> [String: Double] in
+      var out: [String: Double] = [:]
+      func add(_ t: String, _ v: Double) { if v > out[t] ?? 0 { out[t] = v } }
+      for k in b.kind.splitting(b.origin.hasPrefix(Aidoku.prefix) ? "[,，;；/|・·]+" : "[,，;；\\s/|・·]+").map(feedKey) where (2...6).contains(k.count) && k.range(of: "完|连载|更新|字|分$|频$|vip|免费|\\d", options: .regularExpression) == nil { add(k, 1) }
+      labels(SearchRank.norm(b.kind), add)
+      let name = Words.count(SearchRank.plain(b.name), clueWords), text = Words.count(SearchRank.plain(intro), clueWords)
+      for w in Set(name.keys).union(text.keys) {
+        let weak = name[w] != nil ? 0.8 : text[w] ?? 0 > 1 ? 0.6 : 0.35
+        if themeSet.contains(w) { add(w, weak) }
+        if w == "同人" || w == "衍生" { add("同人", weak) }
+        // 角色、地名很少有別的意思；「動畫、輕小說」這種就跟題材一樣看
+        for x in works where x.words.contains(w) {
+          let v = x.name == "综漫" ? weak : max(weak, 0.7)
+          add("作品:\(x.name)", v)
+          add("同人", v)
+        }
+      }
+      clueCache.with {
+        if $0.count > 4000 { $0 = [:] }
+        $0[id] = out
+      }
+      return out
+    }()
+    if extra.isEmpty { return own }
+    var out = own
+    for x in extra where !x.isEmpty { out[x] = 1 }
+    labels(extra.joined(separator: "|")) { t, v in out[t] = v }
     return out
   }
+  /// 書源標的分類：寫「玄幻奇幻」也算玄幻
+  private static func labels(_ t: String, _ add: (String, Double) -> Void) {
+    for x in themes where t.contains(x) { add(x, 1) }
+    for x in works where x.words.contains(where: t.contains) {
+      add("作品:\(x.name)", 1)
+      add("同人", 1)
+    }
+    if t.contains("同人") || t.contains("衍生") { add("同人", 1) }
+  }
+  static func tags(_ b: Book, _ extra: Set<String> = []) -> Set<String> { Set(clues(b, extra).keys) }
   private static func weight(_ t: String) -> Double { common.contains(t) ? 0.15 : t.hasPrefix("作品:") ? 1.6 : t == "都市" || t == "玄幻" ? 0.7 : 1 }
 
   // MARK: 書籍資訊
@@ -355,11 +390,23 @@ enum Discover {
     var why = ""
     /// 試新題材：書架上沒有的題材
     var new = ""
+    /// 真正加分的題材，由大到小
+    var same: [String] = []
+    /// 看過這位作者
+    var author = false
+    /// 夠像，可以放今日精選
+    var sure = false
+    /// 寫給人看的原因
+    var reason: String {
+      if author { return AppLocale.simplified ? "你看过这位作者" : "你看過這位作者" }
+      let l = same.prefix(2).map(Discover.tagName)
+      return l.isEmpty ? "" : (AppLocale.simplified ? "同类：" : "同類：") + l.joined(separator: "、")
+    }
   }
   /// 書架歸納出來的口味
   struct Taste: Sendable {
     fileprivate var tags: [String: Double] = [:], authors: [String: Double] = [:], have = Set<String>()
-    fileprivate var shelf: [(book: Book, tags: Set<String>, weight: Double, group: String)] = []
+    fileprivate var shelf: [(book: Book, tags: [String: Double], weight: Double, group: String)] = []
     /// 口味分成幾群、各佔多少：同時看同人和末世，兩種都要推
     fileprivate(set) var groups: [String: Double] = [:]
 
@@ -372,9 +419,9 @@ enum Discover {
         let sec = seconds[b.bookUrl] ?? 0
         // 看不到半小時就移出書架，多半是不合口味
         if i >= books.count, sec < 1800 { continue }
-        let t = Discover.tags(b)
+        let t = Discover.clues(b)
         if Discover.dropped(b, sec, now) {
-          for x in t { cold[x, default: 0] += 1 }
+          for x in t.keys { cold[x, default: 0] += 1 }
           continue
         }
         let days = max(0, now.timeIntervalSince1970 - b.lastReadTime / 1000) / 86400
@@ -384,14 +431,17 @@ enum Discover {
         w += min(log2(1 + hours) / 4, 1) * 1.2
         if b.totalChapters > 20, b.durChapterIndex + 1 >= b.totalChapters * 95 / 100 { w += 0.4 }
         if i >= books.count { w *= 0.6 }
-        for x in t {
-          tags[x, default: 0] += w * Discover.weight(x) / Double(t.count).squareRoot()
+        let n = max(t.values.reduce(0, +), 1).squareRoot()
+        for (x, v) in t {
+          tags[x, default: 0] += w * Discover.weight(x) * v / n
           warm[x, default: 0] += 1
         }
         let a = SearchRank.author(b.author)
         if a.count > 1 { authors[a, default: 0] += w }
         shelf.append((b, t, w, ""))
       }
+      // 只有一本書有的題材先打折，可能只是那本的簡介剛好寫到
+      if shelf.count > 2 { for (x, n) in warm where n < 2 { tags[x]? *= 0.5 } }
       for (x, n) in cold { tags[x]? *= (warm[x, default: 0] + 1) / (warm[x, default: 0] + 1 + n * 0.5) }
       for b in dislike {
         have.insert(Discover.key(b))
@@ -399,7 +449,7 @@ enum Discover {
         authors[SearchRank.author(b.author)] = nil
       }
       for i in shelf.indices {
-        let t = shelf[i].tags, work = t.contains { $0.hasPrefix("作品:") }
+        let t = shelf[i].tags.keys, work = t.contains { $0.hasPrefix("作品:") }
         shelf[i].group = t.filter { !Discover.common.contains($0) && !(work && $0 == "同人") }.max { x, y in
           let p: Double = tags[x] ?? 0, q: Double = tags[y] ?? 0
           return p == q ? x > y : p < q
@@ -435,7 +485,7 @@ enum Discover {
     var rows: [(tag: String, share: Double, books: [String])] {
       let l = tags.filter { !Discover.common.contains($0.key) && $0.key != "同人" }, full = max(l.values.max() ?? 0, 0.001)
       return l.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }.map { x in
-        (x.key, x.value / full, shelf.filter { $0.tags.contains(x.key) }.sorted { $0.weight > $1.weight }.prefix(3).map(\.book.name))
+        (x.key, x.value / full, shelf.filter { $0.tags[x.key] != nil }.sorted { $0.weight > $1.weight }.prefix(3).map(\.book.name))
       }
     }
     /// 最常看的作者（原本的寫法）
@@ -479,24 +529,34 @@ enum Discover {
   /// 先挑真的跟書架同類的（光是都有穿越、系統不算），再比好壞；同一群口味、同書源、同作者的不會擠在一起
   static func recommend(_ l: [Book], tags extra: [String: Set<String>] = [:], hot: [String: Double] = [:], fades: [String: Double] = [:], taste: Taste) -> [Pick] {
     var seen = taste.have
-    let c = l.filter { b in fades[key(b)] != 0 && seen.insert(key(b)).inserted && (taste.banned.isEmpty || tags(b, extra[key(b)] ?? []).isDisjoint(with: taste.banned)) }, t = c.map { tags($0, extra[key($0)] ?? []) }, q = c.map { quality($0, hot: hot[key($0)] ?? 0) * (fades[key($0)] ?? 1) }
+    let c = l.filter { b in fades[key(b)] != 0 && seen.insert(key(b)).inserted && (taste.banned.isEmpty || !clues(b, extra[key(b)] ?? []).contains { $0.value >= 0.5 && taste.banned.contains($0.key) }) }, t = c.map { clues($0, extra[key($0)] ?? []) }, q = c.map { quality($0, hot: hot[key($0)] ?? 0) * (fades[key($0)] ?? 1) }
     var df: [String: Double] = [:]
-    for x in t { for k in x { df[k, default: 0] += 1 } }
+    for x in t { for k in x.keys { df[k, default: 0] += 1 } }
     let full = max(taste.tags.values.max() ?? 0, 0.001), fullAuthor = max(taste.authors.values.max() ?? 0, 0.001)
     var score = [Double](repeating: 0, count: c.count), why = [String](repeating: "", count: c.count), group = why, near: [Int] = []
+    var same = [[String]](repeating: [], count: c.count), known = [Bool](repeating: false, count: c.count), sure = known
     for i in c.indices {
-      var real = false
-      for k in t[i] {
+      // 每個題材加了多少分；只在書架出現一點點的題材不足以當理由，簡介提到一次的要有兩個以上
+      var part: [String: Double] = [:], proof = 0.0, strong = 0
+      for (k, s) in t[i] {
         guard let v = taste.tags[k] else { continue }
-        // 只在書架出現一點點的題材不足以當理由
-        if weight(k) > 0.5, v / full > 0.12 { real = true }
-        score[i] += (v / full).squareRoot() * weight(k) * (0.6 + log(1 + Double(c.count) / df[k]!))
+        let rare: Double = 0.6 + log(1 + Double(c.count) / df[k]!), x: Double = (v / full).squareRoot() * weight(k) * s * rare
+        score[i] += x
+        if weight(k) <= 0.5 || v / full <= 0.12 { continue }
+        part[k] = x
+        proof += s * weight(k)
+        if k != "同人", s >= 0.5 { strong += v / full >= 0.3 ? 2 : 1 }
       }
-      if !t[i].isEmpty { score[i] /= t[i].reduce(0) { $0 + weight($1) }.squareRoot() }
+      var real = proof >= 0.4
+      if !t[i].isEmpty { score[i] /= max(t[i].reduce(0.0) { $0 + weight($1.key) * $1.value }, 0.3).squareRoot() }
       if let v = taste.authors[SearchRank.author(c[i].author)] {
         score[i] += 1.5 + v / fullAuthor
         real = true
+        known[i] = true
       }
+      sure[i] = known[i] || strong >= 2
+      same[i] = part.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }.map(\.key)
+      if same[i].contains(where: { $0.hasPrefix("作品:") }) { same[i].removeAll { $0 == "同人" } }
       score[i] *= q[i]
       if real {
         near.append(i)
@@ -504,7 +564,8 @@ enum Discover {
         var like: (name: String, group: String, score: Double)?
         for b in taste.shelf {
           var v = 0.0
-          for x in b.tags.intersection(t[i]) where weight(x) > 0.5 { v += weight(x) }
+          // 照真正加分的題材來比，不是看有沒有隨便一個詞相同
+          for (k, x) in part { v += x * (b.tags[k] ?? 0) }
           if a.count > 1, a == SearchRank.author(b.book.author) { v += 3 }
           v *= b.weight
           if v > like?.score ?? 0 { like = (b.book.name, b.group, v) }
@@ -528,7 +589,7 @@ enum Discover {
         if v > s { (best, s) = (j, v) }
       }
       let i = left.remove(at: best)
-      out.append(Pick(book: c[i], why: why[i]))
+      out.append(Pick(book: c[i], why: why[i], same: same[i], author: known[i], sure: sure[i]))
       source[c[i].origin, default: 0] += 1
       author[c[i].author, default: 0] += 1
       used[group[i], default: 0] += 1
@@ -542,7 +603,8 @@ enum Discover {
     if known.isEmpty { return l }
     var used = Set<String>(), new: [Pick] = []
     for p in l.filter({ $0.why.isEmpty && !$0.book.coverUrl.isEmpty }).sorted(by: { quality($0.book, hot: hot[key($0.book)] ?? 0) > quality($1.book, hot: hot[key($1.book)] ?? 0) }) {
-      let t = tags(p.book, extra[key(p.book)] ?? []).subtracting(common)
+      // 要很確定是這個題材才拿來試
+      let t = Set(clues(p.book, extra[key(p.book)] ?? []).filter { $0.value >= 0.6 && !common.contains($0.key) }.keys)
       guard let x = t.sorted().first(where: { themes.contains($0) || $0.hasPrefix("作品:") }), t.isDisjoint(with: known), used.insert(x).inserted else { continue }
       new.append(Pick(book: p.book, new: x))
       if new.count >= 12 { break }
@@ -611,7 +673,7 @@ enum Discover {
   }
 
   /// 看不出是什麼題材（書源沒給標籤，簡介也看不出來）
-  static func vague(_ b: Book) -> Bool { !tags(b).contains { !common.contains($0) } }
+  static func vague(_ b: Book) -> Bool { !clues(b).contains { $0.value >= 0.5 && !common.contains($0.key) } }
   /// 借別的書源同一本書的標籤和簡介，只拿來比對
   static func borrow(_ b: Book, _ l: [Book]) -> Book {
     var b = b

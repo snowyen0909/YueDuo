@@ -61,6 +61,8 @@ struct SearchRank: Sendable {
   static func norm(_ s: String) -> String {
     ChineseConvert.shared.convert(s.precomposedStringWithCompatibilityMapping, "t2s").removing("[\\s\\p{P}\\p{S}]").lowercased()
   }
+  /// 轉成簡體、半形、小寫，標點留著
+  static func plain(_ s: String) -> String { ChineseConvert.shared.convert(s.precomposedStringWithCompatibilityMapping, "t2s").lowercased() }
   /// 書名：再去掉（全本）【完結】(1-200) 這類附註
   static func title(_ s: String) -> String {
     let t = norm(s.removing("[（(\\[【]\\s*(全本|全集|完|完[结結本]|已完[结結]|[连連][载載]中?|精校[^)）\\]】]*|\\d+\\s*[-~－–]\\s*\\d+\\s*章?)\\s*[)）\\]】]"))
