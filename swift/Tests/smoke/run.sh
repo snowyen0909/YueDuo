@@ -37,7 +37,7 @@ fi
 if [ -n "$1" ] && [ "$1" != pages ]; then
   run "$1"
   F="$(xcrun simctl get_app_container "$UDID" $ID data)/Documents/smoke.txt"
-  for i in $(seq 10 60); do sleep 3; shot "$1-$i"; grep -q "DONE $1" "$F" 2>/dev/null && break; done
+  for i in $(seq 10 80); do sleep 3; shot "$1-$i"; grep -q "DONE $1" "$F" 2>/dev/null && break; done
   cp "$F" shots/; cat shots/smoke.txt
   cp ~/Library/Logs/DiagnosticReports/Yueduo* shots/ 2>/dev/null && echo "FAIL 閃退" >> shots/smoke.txt
   kill $SERVER
@@ -46,6 +46,7 @@ fi
 run explore; sleep 14; shot 1-explore
 run discover; sleep 3; shot 1b-entry; sleep 2.5; for i in home done fresh rank category settings; do shot 1b-$i; sleep 6.6; done; sleep 7
 run similar; sleep 9; shot 1d-similar; sleep 5
+run many; sleep 24; shot 1f-many; sleep 88
 run fanqie; sleep 9; shot 1e-fanqie-web; sleep 7; shot 1e-fanqie-folders; sleep 3; shot 1e-fanqie-list; sleep 7; shot 1e-fanqie-done; sleep 20
 run cover; sleep 10; shot 1f-vague; sleep 4; shot 1f-edit; sleep 5; shot 1f-cover; sleep 6; shot 1f-web; sleep 13
 run companion; sleep 10.6; shot 1g-menu; sleep 0.8; shot 1g-menu2; sleep 0.8; shot 1g-menu3; sleep 2.5; shot 1g-welcome; sleep 9; shot 1g-recap; sleep 6; shot 1g-ask; sleep 14

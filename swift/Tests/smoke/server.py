@@ -29,6 +29,9 @@ def dsource(name, kinds, path='/dl'):
 DISCOVER = [dsource('甲源', [('編輯推薦', 1), ('人氣榜', 1), ('月票榜', 1), ('完本精選', 1), ('男頻', 0)] + [(t, 1) for t in '玄幻 仙俠 都市 歷史 科幻 遊戲 懸疑 軍事 體育 武俠 奇幻 靈異 輕小說'.split()] + [('女頻', 0), ('玄幻', 1), ('言情', 1)]),
             dsource('乙源', [('🔥热门榜', 1), ('完结小说', 1), ('玄幻小说', 1), ('都市', 1), ('穿越', 1)]),
             dsource('壞源', [('推薦', 1)])]
+# 150 個書源，每 5 個有 1 個連得上但永遠不回
+MANY = [dsource('源%03d' % i, [(t, 1) for t in ('編輯推薦 人氣榜 月票榜 完本精選 新書上架 玄幻 仙俠 都市 歷史 科幻 遊戲 懸疑 軍事 體育 武俠 奇幻 靈異 輕小說 穿越 重生 系統 末世 同人 言情 校園 職場 推理 競技 諜戰 田園 種田 宮鬥 宅鬥 快穿 無限流 諸天 洪荒 修真 民國 短篇').split()]) for i in range(150)]
+for i in range(0, 150, 5): MANY[i]['exploreUrl'] = MANY[i]['exploreUrl'].replace('8765', '8766')
 DISCOVER[2]['exploreUrl'] = "<js>throw new Error('網站沒有回應')</js>"
 
 
@@ -241,6 +244,7 @@ class S(BaseHTTPRequestHandler):
             p = int(q.get('page', ['1'])[0])
             r = {'data': [{'id': p * 100 + i, 'name': '測試小說 %d' % (p * 100 + i), 'author': '測試作者', 'intro': '這是自動產生的簡介，用來看清單排版。' * 2} for i in range(12)]}
         elif u.path == '/discover.json': r = DISCOVER
+        elif u.path == '/many.json': r = MANY
         elif u.path == '/ds': r = {'data': [{'id': 'q' + q['s'][0], 'name': '沒標籤的書' if q['q'][0] != '孤單作者' else '孤單的另一本', 'author': '孤單作者', 'kind': '靈異,連載', 'cover': H + '/cover.png?' + q['s'][0]}]}
         elif u.path == '/dl':
             p, n, k = int(q.get('page', ['1'])[0]), q['s'][0], int(q['k'][0])
@@ -270,4 +274,5 @@ class S(BaseHTTPRequestHandler):
         self.wfile.write(b)
 
 
+DEAD = __import__('socket').create_server(('127.0.0.1', 8766), backlog=512)
 ThreadingHTTPServer(('127.0.0.1', 8765), S).serve_forever()

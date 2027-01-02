@@ -658,6 +658,40 @@ import AVFoundation
           Smoke.report()
           return Smoke.note("DONE mixaidoku")
         }
+        if mode == "many" {
+          // 書源很多時綜合發現不能卡
+          let before = app.sources, had = app.books, t0 = Date()
+          app.sources = []
+          app.importSources(String(decoding: try await HTTP.data("http://127.0.0.1:8765/many.json").0, as: UTF8.self))
+          var liked = Book(["name": "常看的書", "author": "某人", "kind": "玄幻", "bookUrl": "liked", "origin": "源007"])
+          liked.lastReadTime = Date().timeIntervalSince1970 * 1000
+          app.books = [liked]
+          Smoke.note("MANY 書源 \(app.discoverSources.count)，匯入 \(Int(-t0.timeIntervalSinceNow * 1000)) 毫秒")
+          await Task { @MainActor in
+            var from = Date()
+            func stuck(_ n: String) {
+              let l = Perf.entries.filter { $0.name == "畫面停住" && $0.at > from }.map(\.ms), all = -from.timeIntervalSinceNow * 1000
+              Smoke.note("MANY \(n)：\(Int(all / 1000)) 秒裡停住 \(l.count) 次，共 \(Int(l.reduce(0, +))) 毫秒，最久 \(Int(l.max() ?? 0))，載入 \(DiscoverStore.shared.feeds.count) 個、失敗 \(DiscoverStore.shared.failed.count) 個")
+              from = Date()
+            }
+            await sleep(3)
+            from = Date()
+            for (i, t) in DiscoverView.Tab.allCases.enumerated() {
+              Nav.push { Page("綜合發現") { DiscoverView(start: t) } }
+              await sleep(i == 0 ? 10 : 12)
+              stuck(t.rawValue)
+              if i == 0 { for k in 1...3 { await sleep(10); stuck("推薦之後 \(k)") } }
+              Nav.close()
+              await sleep(1)
+              from = Date()
+            }
+          }.value
+          app.books = had
+          app.sources = before
+          app.saveSources()
+          Smoke.report()
+          return Smoke.note("DONE many")
+        }
         if mode == "similar" {
           let before = app.sources
           app.sources = []
